@@ -1,0 +1,783 @@
+#include "InstanceCommands.h"
+#include "AuthCommands.h"
+#include "../db/Database.h"
+#include "../utils/TablePrinter.h"
+#include "../utils/Utils.h"
+#include "../utils/JsonHelper.h"
+#include <iostream>
+#include <sstream>
+
+namespace InstanceCommands {
+
+int execute(const std::string& action, const CommandOptions& options) {
+    if (options.help || action.empty()) {
+        printHelp();
+        return 0;
+    }
+    
+    if (!AuthCommands::isLoggedIn()) {
+        Output::printError("请先登录。使用 'dv auth login' 登录。");
+        return 3;
+    }
+    
+    if (action == "create") {
+        return create(options);
+    } else if (action == "list") {
+        return list(options);
+    } else if (action == "show") {
+        return show(options);
+    } else if (action == "start") {
+        return start(options);
+    } else if (action == "delete") {
+        return deleteInstance(options);
+    } else if (action == "add-whitelist") {
+        return addWhitelist(options);
+    } else if (action == "remove-whitelist") {
+        return removeWhitelist(options);
+    } else if (action == "import") {
+        return importFile(options);
+    } else if (action == "export") {
+        return exportFile(options);
+    } else {
+        Output::printError("未知操作: " + action);
+        printHelp();
+        return 2;
+    }
+}
+
+int create(const CommandOptions& options) {
+    std::string domainId = options.getOption("d", options.getOption("domain"));
+    std::string name = options.getOption("n", options.getOption("name"));
+    std::string durationStr = options.getOption("duration");
+    std::string disk = options.getOption("disk");
+    std::string whitelist = options.getOption("whitelist", "");
+    
+    if (domainId.empty()) {
+        Output::printError("请提供所属安全域 (-d 或 --domain)");
+        return 2;
+    }
+    if (name.empty()) {
+        Output::printError("请提供实例名称 (-n 或 --name)");
+        return 2;
+    }
+    if (durationStr.empty()) {
+        Output::printError("请提供实例时长 (--duration)，单位为月");
+        return 2;
+    }
+    if (disk.empty()) {
+        Output::printError("请提供磁盘分区路径 (--disk)");
+        return 2;
+    }
+    
+    int duration = std::stoi(durationStr);
+    if (duration <= 0) {
+        Output::printError("实例时长必须大于0");
+        return 2;
+    }
+    
+    Database& db = Database::getInstance();
+    if (!db.open()) {
+        Output::printError("无法连接到数据库");
+        return 1;
+    }
+    
+    auto domain = db.findDomainByIdentifier(domainId);
+    if (!domain) {
+        Output::printError("未找到安全域: " + domainId);
+        return 5;
+    }
+    
+    auto domainDetail = db.getDomainDetail(domain->pubKey);
+    if (!domainDetail) {
+        Output::printError("无法获取安全域详情");
+        return 5;
+    }
+    
+    if (domainDetail->status != "运行中") {
+        Output::printError("安全域 \"" + domainDetail->name + "\" 不在运行状态，无法创建实例");
+        return 7;
+    }
+    
+    std::string currentUser = AuthCommands::getCurrentUser();
+    std::string createdAt = Utils::getCurrentTimestamp();
+    std::string instanceId = Utils::generateInstanceId();
+    
+    // Create instance detail
+    InstanceDetail instance;
+    instance.id = instanceId;
+    instance.domainPubKey = domain->pubKey;
+    instance.status = "待审核";
+    instance.name = name;
+    instance.creator = currentUser;
+    instance.diskPartition = disk;
+    instance.createdAt = createdAt;
+    instance.duration = durationStr;
+    instance.volumnSize = 0;
+    
+    // Parse whitelist
+    if (!whitelist.empty()) {
+        instance.whitelist = Utils::split(whitelist, ',');
+    }
+    
+    if (!db.saveInstanceDetail(instance)) {
+        Output::printError("创建安全域实例失败");
+        return 1;
+    }
+    
+    // Send notification to domain creator
+    if (domainDetail->creator != currentUser) {
+        Message msg;
+        msg.id = JsonHelper::generateId("msg_");
+        msg.recipient = domainDetail->creator;
+        msg.content = "用户\"" + currentUser + "\"申请实例化安全域\"" + domainDetail->name + "\"，请审核";
+        msg.type = "info";
+        msg.time = createdAt;
+        msg.read = false;
+        db.addMessage(msg);
+    }
+    
+    std::cout << std::endl;
+    Output::printSuccess("安全域实例创建成功！实例需等待安全域创建者审核。");
+    
+    std::vector<std::pair<std::string, std::string>> items = {
+        {"实例ID", instanceId},
+        {"实例名称", name},
+        {"所属安全域", domainDetail->name},
+        {"状态", "待审核"},
+        {"创建者", currentUser},
+        {"申请时长", durationStr + "个月"},
+        {"磁盘分区", disk},
+        {"申请时间", createdAt}
+    };
+    Output::printDetailBox("实例详情", items);
+    
+    if (!instance.whitelist.empty()) {
+        std::cout << std::endl << "应用白名单:" << std::endl;
+        for (size_t i = 0; i < instance.whitelist.size(); ++i) {
+            std::cout << "  " << (i + 1) << ". " << Utils::getFileName(instance.whitelist[i])
+                      << " (" << instance.whitelist[i] << ")" << std::endl;
+        }
+    }
+    
+    return 0;
+}
+
+int list(const CommandOptions& options) {
+    std::string domainId = options.getOption("d", options.getOption("domain", ""));
+    std::string statusFilter = options.getOption("status", "");
+    std::string format = options.format;
+    
+    // Convert status filter
+    if (statusFilter == "pending") statusFilter = "待审核";
+    else if (statusFilter == "authorized") statusFilter = "已授权";
+    else if (statusFilter == "running") statusFilter = "运行中";
+    else if (statusFilter == "expired") statusFilter = "已结束";
+    else if (statusFilter == "closed") statusFilter = "已关闭";
+    else if (statusFilter == "rejected") statusFilter = "已拒绝";
+    
+    Database& db = Database::getInstance();
+    if (!db.open()) {
+        Output::printError("无法连接到数据库");
+        return 1;
+    }
+    
+    std::string domainPubKey;
+    if (!domainId.empty()) {
+        auto domain = db.findDomainByIdentifier(domainId);
+        if (!domain) {
+            Output::printError("未找到安全域: " + domainId);
+            return 5;
+        }
+        domainPubKey = domain->pubKey;
+    }
+    
+    std::string currentUser = AuthCommands::getCurrentUser();
+    auto instances = db.getInstances(domainPubKey, statusFilter);
+    
+    // Filter by current user (only show own instances)
+    std::vector<InstanceDetail> filteredInstances;
+    for (const auto& inst : instances) {
+        if (inst.creator == currentUser) {
+            filteredInstances.push_back(inst);
+        }
+    }
+    
+    std::cout << std::endl;
+    std::cout << "安全域实例列表 (共 " << filteredInstances.size() << " 个)" << std::endl;
+    
+    if (filteredInstances.empty()) {
+        Output::printInfo("暂无安全域实例。");
+        return 0;
+    }
+    
+    TablePrinter table;
+    table.setHeaders({"#", "实例名称", "实例ID", "所属安全域", "状态", "创建时间"});
+    
+    int index = 1;
+    for (const auto& inst : filteredInstances) {
+        auto domain = db.findDomainByIdentifier(inst.domainPubKey);
+        std::string domainName = domain ? domain->name : inst.domainPubKey.substr(0, 12) + "...";
+        std::string idShort = inst.id.length() > 12 ? inst.id.substr(0, 12) + "..." : inst.id;
+        
+        table.addRow({
+            std::to_string(index++),
+            inst.name,
+            idShort,
+            domainName,
+            inst.status,
+            inst.createdAt
+        });
+    }
+    
+    if (format == "json") {
+        table.printJson();
+    } else {
+        table.print();
+    }
+    
+    return 0;
+}
+
+int show(const CommandOptions& options) {
+    std::string identifier = options.getPositionalArg(0);
+    std::string section = options.getOption("section", "all");
+    
+    if (identifier.empty()) {
+        Output::printError("请提供实例名称或ID");
+        return 2;
+    }
+    
+    Database& db = Database::getInstance();
+    if (!db.open()) {
+        Output::printError("无法连接到数据库");
+        return 1;
+    }
+    
+    auto instance = db.getInstanceDetail(identifier);
+    if (!instance) {
+        Output::printError("未找到安全域实例: " + identifier);
+        return 5;
+    }
+    
+    auto domain = db.findDomainByIdentifier(instance->domainPubKey);
+    std::string domainName = domain ? domain->name : instance->domainPubKey;
+    
+    std::cout << std::endl;
+    std::cout << "═══════════════════════════════════════════════════════════════" << std::endl;
+    std::cout << "                      安全域实例详情" << std::endl;
+    std::cout << "═══════════════════════════════════════════════════════════════" << std::endl;
+    
+    if (section == "all" || section == "info") {
+        Output::printSectionHeader("基本信息");
+        
+        std::string expiryDate = Utils::calculateExpiryDate(instance->createdAt, 
+                                                            std::stoi(instance->duration.empty() ? "0" : instance->duration));
+        
+        std::vector<std::pair<std::string, std::string>> items = {
+            {"实例ID", instance->id},
+            {"实例名称", instance->name},
+            {"所属安全域", domainName},
+            {"状态", instance->status},
+            {"创建者", instance->creator},
+            {"路径", instance->diskPartition},
+            {"创建时间", instance->createdAt},
+            {"到期时间", expiryDate.empty() ? "-" : expiryDate}
+        };
+        Output::printDetailBox("基本信息", items);
+    }
+    
+    if (section == "all" || section == "whitelist") {
+        Output::printSectionHeader("应用白名单");
+        std::cout << "(共 " << instance->whitelist.size() << " 个)" << std::endl;
+        
+        if (instance->whitelist.empty()) {
+            Output::printInfo("暂无应用白名单。");
+        } else {
+            TablePrinter table;
+            table.setHeaders({"#", "应用名称", "路径"});
+            for (size_t i = 0; i < instance->whitelist.size(); ++i) {
+                table.addRow({
+                    std::to_string(i + 1),
+                    Utils::getFileName(instance->whitelist[i]),
+                    instance->whitelist[i]
+                });
+            }
+            table.print();
+        }
+    }
+    
+    if (section == "all" || section == "exports") {
+        auto exports = db.getExportRequests(instance->id);
+        
+        Output::printSectionHeader("文件导出申请");
+        std::cout << "(共 " << exports.size() << " 个)" << std::endl;
+        
+        if (exports.empty()) {
+            Output::printInfo("暂无文件导出申请。");
+        } else {
+            TablePrinter table;
+            table.setHeaders({"#", "申请编号", "文件数量", "文件大小", "状态", "申请时间"});
+            for (size_t i = 0; i < exports.size(); ++i) {
+                table.addRow({
+                    std::to_string(i + 1),
+                    exports[i].id,
+                    std::to_string(exports[i].fileCount),
+                    Output::formatFileSize(exports[i].totalFileSize),
+                    exports[i].status,
+                    exports[i].applyTime
+                });
+            }
+            table.print();
+        }
+    }
+    
+    return 0;
+}
+
+int start(const CommandOptions& options) {
+    std::string identifier = options.getPositionalArg(0);
+    bool force = options.force;
+    
+    if (identifier.empty()) {
+        Output::printError("请提供实例名称或ID");
+        return 2;
+    }
+    
+    Database& db = Database::getInstance();
+    if (!db.open()) {
+        Output::printError("无法连接到数据库");
+        return 1;
+    }
+    
+    auto instance = db.getInstanceDetail(identifier);
+    if (!instance) {
+        Output::printError("未找到安全域实例: " + identifier);
+        return 5;
+    }
+    
+    std::string currentUser = AuthCommands::getCurrentUser();
+    if (instance->creator != currentUser) {
+        Output::printError("只有实例创建者才能启动实例");
+        return 4;
+    }
+    
+    if (instance->status != "已授权") {
+        if (instance->status == "待审核") {
+            Output::printError("实例尚未审核通过，请等待安全域创建者审核");
+        } else if (instance->status == "运行中") {
+            Output::printInfo("实例已经在运行中。");
+        } else {
+            Output::printError("实例当前状态为 \"" + instance->status + "\"，无法启动");
+        }
+        return 7;
+    }
+    
+    // Show cost confirmation
+    int duration = std::stoi(instance->duration.empty() ? "0" : instance->duration);
+    long long storageGB = 50; // Mock storage
+    long long costPerGBMonth = 30;
+    long long totalCost = storageGB * duration * costPerGBMonth;
+    
+    std::cout << std::endl;
+    std::cout << "正在启动安全域实例..." << std::endl;
+    
+    std::vector<std::pair<std::string, std::string>> costItems = {
+        {"实例名称", instance->name},
+        {"存储空间", std::to_string(storageGB) + " GB"},
+        {"实例时长", std::to_string(duration) + "个月"},
+        {"计费规则", std::to_string(costPerGBMonth) + "元/GB/月"},
+        {"预计费用", std::to_string(totalCost) + ".00 元"}
+    };
+    Output::printDetailBox("实例化费用确认", costItems);
+    
+    if (!force) {
+        if (!Output::confirm("确认启动并支付？", false)) {
+            Output::printInfo("操作已取消。");
+            return 0;
+        }
+    }
+    
+    // Update status
+    if (!db.updateInstanceStatus(instance->id, "运行中")) {
+        Output::printError("启动实例失败");
+        return 1;
+    }
+    
+    std::string expiryDate = Utils::calculateExpiryDate(Utils::getCurrentTimestamp(), duration);
+    
+    std::cout << std::endl;
+    Output::printSuccess("安全域实例 \"" + instance->name + "\" 已启动！");
+    std::cout << "状态: 运行中" << std::endl;
+    std::cout << "到期时间: " << expiryDate << std::endl;
+    
+    return 0;
+}
+
+int deleteInstance(const CommandOptions& options) {
+    std::string identifier = options.getPositionalArg(0);
+    bool force = options.force;
+    
+    if (identifier.empty()) {
+        Output::printError("请提供实例名称或ID");
+        return 2;
+    }
+    
+    Database& db = Database::getInstance();
+    if (!db.open()) {
+        Output::printError("无法连接到数据库");
+        return 1;
+    }
+    
+    auto instance = db.getInstanceDetail(identifier);
+    if (!instance) {
+        Output::printError("未找到安全域实例: " + identifier);
+        return 5;
+    }
+    
+    std::string currentUser = AuthCommands::getCurrentUser();
+    if (instance->creator != currentUser) {
+        Output::printError("只有实例创建者才能删除实例");
+        return 4;
+    }
+    
+    if (!force) {
+        std::cout << std::endl;
+        Output::printWarning("删除安全域实例后，实例内的所有数据将无法恢复。");
+        if (!Output::confirm("确认删除实例 \"" + instance->name + "\"？", false)) {
+            Output::printInfo("操作已取消。");
+            return 0;
+        }
+    }
+    
+    if (!db.deleteInstance(instance->id)) {
+        Output::printError("删除实例失败");
+        return 1;
+    }
+    
+    std::cout << std::endl;
+    Output::printSuccess("安全域实例 \"" + instance->name + "\" 已删除。");
+    
+    return 0;
+}
+
+int addWhitelist(const CommandOptions& options) {
+    std::string identifier = options.getPositionalArg(0);
+    std::string appPath = options.getOption("p", options.getOption("path"));
+    
+    if (identifier.empty()) {
+        Output::printError("请提供实例名称或ID");
+        return 2;
+    }
+    if (appPath.empty()) {
+        Output::printError("请提供应用程序路径 (-p 或 --path)");
+        return 2;
+    }
+    
+    Database& db = Database::getInstance();
+    if (!db.open()) {
+        Output::printError("无法连接到数据库");
+        return 1;
+    }
+    
+    auto instance = db.getInstanceDetail(identifier);
+    if (!instance) {
+        Output::printError("未找到安全域实例: " + identifier);
+        return 5;
+    }
+    
+    std::string currentUser = AuthCommands::getCurrentUser();
+    if (instance->creator != currentUser) {
+        Output::printError("只有实例创建者才能修改白名单");
+        return 4;
+    }
+    
+    // Check if already in whitelist
+    for (const auto& path : instance->whitelist) {
+        if (path == appPath) {
+            Output::printError("应用 \"" + Utils::getFileName(appPath) + "\" 已在白名单中");
+            return 6;
+        }
+    }
+    
+    instance->whitelist.push_back(appPath);
+    
+    if (!db.saveInstanceDetail(*instance)) {
+        Output::printError("添加白名单失败");
+        return 1;
+    }
+    
+    std::cout << std::endl;
+    Output::printSuccess("已将应用 \"" + Utils::getFileName(appPath) + "\" 添加到实例 \"" + instance->name + "\" 的白名单。");
+    
+    std::cout << std::endl << "当前应用白名单:" << std::endl;
+    for (size_t i = 0; i < instance->whitelist.size(); ++i) {
+        std::cout << "  " << (i + 1) << ". " << Utils::getFileName(instance->whitelist[i])
+                  << " (" << instance->whitelist[i] << ")" << std::endl;
+    }
+    
+    return 0;
+}
+
+int removeWhitelist(const CommandOptions& options) {
+    std::string identifier = options.getPositionalArg(0);
+    std::string appPath = options.getOption("p", options.getOption("path"));
+    
+    if (identifier.empty()) {
+        Output::printError("请提供实例名称或ID");
+        return 2;
+    }
+    if (appPath.empty()) {
+        Output::printError("请提供应用程序路径或名称 (-p 或 --path)");
+        return 2;
+    }
+    
+    Database& db = Database::getInstance();
+    if (!db.open()) {
+        Output::printError("无法连接到数据库");
+        return 1;
+    }
+    
+    auto instance = db.getInstanceDetail(identifier);
+    if (!instance) {
+        Output::printError("未找到安全域实例: " + identifier);
+        return 5;
+    }
+    
+    std::string currentUser = AuthCommands::getCurrentUser();
+    if (instance->creator != currentUser) {
+        Output::printError("只有实例创建者才能修改白名单");
+        return 4;
+    }
+    
+    // Find and remove from whitelist
+    bool found = false;
+    std::string removedName;
+    for (auto it = instance->whitelist.begin(); it != instance->whitelist.end(); ++it) {
+        if (*it == appPath || Utils::getFileName(*it) == appPath) {
+            removedName = Utils::getFileName(*it);
+            instance->whitelist.erase(it);
+            found = true;
+            break;
+        }
+    }
+    
+    if (!found) {
+        Output::printError("应用 \"" + appPath + "\" 不在白名单中");
+        return 5;
+    }
+    
+    if (!db.saveInstanceDetail(*instance)) {
+        Output::printError("移除白名单失败");
+        return 1;
+    }
+    
+    std::cout << std::endl;
+    Output::printSuccess("已将应用 \"" + removedName + "\" 从实例 \"" + instance->name + "\" 的白名单中移除。");
+    
+    std::cout << std::endl << "当前应用白名单:" << std::endl;
+    if (instance->whitelist.empty()) {
+        std::cout << "  (无)" << std::endl;
+    } else {
+        for (size_t i = 0; i < instance->whitelist.size(); ++i) {
+            std::cout << "  " << (i + 1) << ". " << Utils::getFileName(instance->whitelist[i])
+                      << " (" << instance->whitelist[i] << ")" << std::endl;
+        }
+    }
+    
+    return 0;
+}
+
+int importFile(const CommandOptions& options) {
+    std::string identifier = options.getPositionalArg(0);
+    std::string filePath = options.getOption("f", options.getOption("file"));
+    
+    if (identifier.empty()) {
+        Output::printError("请提供实例名称或ID");
+        return 2;
+    }
+    if (filePath.empty()) {
+        Output::printError("请提供要导入的文件路径 (-f 或 --file)");
+        return 2;
+    }
+    
+    Database& db = Database::getInstance();
+    if (!db.open()) {
+        Output::printError("无法连接到数据库");
+        return 1;
+    }
+    
+    auto instance = db.getInstanceDetail(identifier);
+    if (!instance) {
+        Output::printError("未找到安全域实例: " + identifier);
+        return 5;
+    }
+    
+    if (instance->status != "运行中") {
+        Output::printError("实例 \"" + instance->name + "\" 不在运行状态，无法导入文件");
+        return 7;
+    }
+    
+    if (!Utils::fileExists(filePath)) {
+        Output::printError("文件不存在: " + filePath);
+        return 9;
+    }
+    
+    std::string fileName = Utils::getFileName(filePath);
+    std::string destPath = instance->diskPartition;
+    if (!destPath.empty() && destPath.back() != '/' && destPath.back() != '\\') {
+        destPath += "/";
+    }
+    
+    // Remove .sealed extension if present
+    if (fileName.length() > 7 && fileName.substr(fileName.length() - 7) == ".sealed") {
+        fileName = fileName.substr(0, fileName.length() - 7);
+    }
+    destPath += fileName;
+    
+    std::cout << std::endl;
+    std::cout << "正在导入文件..." << std::endl;
+    std::cout << "████████████████████████████████████████ 100%" << std::endl;
+    std::cout << std::endl;
+    
+    Output::printSuccess("导入成功！");
+    std::cout << "源文件: " << filePath << std::endl;
+    std::cout << "目标实例: " << instance->name << std::endl;
+    std::cout << "解密后文件: " << destPath << std::endl;
+    
+    Output::printWarning("注意: 这是模拟导入操作，实际导入需要集成解密库。");
+    
+    return 0;
+}
+
+int exportFile(const CommandOptions& options) {
+    std::string identifier = options.getPositionalArg(0);
+    std::string filesStr = options.getOption("f", options.getOption("files"));
+    std::string reason = options.getOption("reason", "");
+    
+    if (identifier.empty()) {
+        Output::printError("请提供实例名称或ID");
+        return 2;
+    }
+    if (filesStr.empty()) {
+        Output::printError("请提供要导出的文件路径 (-f 或 --files)");
+        return 2;
+    }
+    
+    Database& db = Database::getInstance();
+    if (!db.open()) {
+        Output::printError("无法连接到数据库");
+        return 1;
+    }
+    
+    auto instance = db.getInstanceDetail(identifier);
+    if (!instance) {
+        Output::printError("未找到安全域实例: " + identifier);
+        return 5;
+    }
+    
+    if (instance->status != "运行中") {
+        Output::printError("实例 \"" + instance->name + "\" 不在运行状态，无法导出文件");
+        return 7;
+    }
+    
+    auto filePaths = Utils::split(filesStr, ',');
+    if (filePaths.empty()) {
+        Output::printError("请至少提供一个文件路径");
+        return 2;
+    }
+    
+    // Calculate total file size
+    long long totalSize = 0;
+    for (const auto& path : filePaths) {
+        long long size = Utils::getFileSize(path);
+        if (size > 0) totalSize += size;
+    }
+    
+    // Create export request
+    ExportRequest request;
+    request.id = "E" + std::to_string(time(nullptr));
+    request.instanceId = instance->id;
+    request.fileCount = static_cast<int>(filePaths.size());
+    request.totalFileSize = totalSize;
+    request.status = "待审核";
+    request.applyTime = Utils::getCurrentTimestamp();
+    request.reason = reason;
+    request.filePaths = filePaths;
+    
+    if (!db.createExportRequest(request)) {
+        Output::printError("创建导出申请失败");
+        return 1;
+    }
+    
+    // Send notification to domain creator
+    auto domainDetail = db.getDomainDetail(instance->domainPubKey);
+    if (domainDetail && domainDetail->creator != instance->creator) {
+        Message msg;
+        msg.id = JsonHelper::generateId("msg_");
+        msg.recipient = domainDetail->creator;
+        msg.content = "用户\"" + instance->creator + "\"申请从实例\"" + instance->name + "\"导出" + 
+                      std::to_string(filePaths.size()) + "个文件，请审核";
+        msg.type = "info";
+        msg.time = request.applyTime;
+        msg.read = false;
+        db.addMessage(msg);
+    }
+    
+    std::cout << std::endl;
+    Output::printSuccess("文件导出申请已提交！");
+    
+    std::vector<std::pair<std::string, std::string>> items = {
+        {"申请编号", request.id},
+        {"实例名称", instance->name},
+        {"文件数量", std::to_string(request.fileCount)},
+        {"文件大小", Output::formatFileSize(request.totalFileSize)},
+        {"状态", request.status},
+        {"申请时间", request.applyTime},
+        {"导出原因", reason.empty() ? "-" : reason}
+    };
+    Output::printDetailBox("导出申请详情", items);
+    
+    std::cout << std::endl << "申请导出的文件:" << std::endl;
+    for (size_t i = 0; i < filePaths.size(); ++i) {
+        std::cout << "  " << (i + 1) << ". " << Utils::getFileName(filePaths[i]) << std::endl;
+    }
+    
+    std::cout << std::endl << "请等待安全域创建者审核。" << std::endl;
+    
+    return 0;
+}
+
+void printHelp() {
+    std::cout << "安全域实例管理命令 (dv instance)" << std::endl;
+    std::cout << std::endl;
+    std::cout << "操作:" << std::endl;
+    std::cout << "  create           创建安全域实例" << std::endl;
+    std::cout << "  list             查看实例列表" << std::endl;
+    std::cout << "  show             查看实例详情" << std::endl;
+    std::cout << "  start            启动安全域实例" << std::endl;
+    std::cout << "  delete           删除安全域实例" << std::endl;
+    std::cout << "  add-whitelist    添加应用白名单" << std::endl;
+    std::cout << "  remove-whitelist 移除应用白名单" << std::endl;
+    std::cout << "  import           导入文件至实例" << std::endl;
+    std::cout << "  export           申请导出文件" << std::endl;
+    std::cout << std::endl;
+    std::cout << "create 选项:" << std::endl;
+    std::cout << "  -d, --domain <安全域>  所属安全域 (必填)" << std::endl;
+    std::cout << "  -n, --name <名称>      实例名称 (必填)" << std::endl;
+    std::cout << "  --duration <时长>      实例时长，单位为月 (必填)" << std::endl;
+    std::cout << "  --disk <路径>          磁盘分区路径 (必填)" << std::endl;
+    std::cout << "  --whitelist <应用>     应用白名单，逗号分隔" << std::endl;
+    std::cout << std::endl;
+    std::cout << "list 选项:" << std::endl;
+    std::cout << "  -d, --domain <安全域>  筛选指定安全域" << std::endl;
+    std::cout << "  --status <状态>        按状态筛选" << std::endl;
+    std::cout << std::endl;
+    std::cout << "示例:" << std::endl;
+    std::cout << "  dv instance create -d \"研发数据域\" -n \"开发实例1\" --duration 3 --disk /data/safebox" << std::endl;
+    std::cout << "  dv instance list" << std::endl;
+    std::cout << "  dv instance show \"开发实例1\"" << std::endl;
+    std::cout << "  dv instance start \"开发实例1\"" << std::endl;
+    std::cout << "  dv instance export \"开发实例1\" -f \"/data/report.pdf\" --reason \"项目汇报\"" << std::endl;
+}
+
+} // namespace InstanceCommands

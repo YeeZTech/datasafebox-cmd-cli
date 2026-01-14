@@ -1,0 +1,269 @@
+#include "MessageCommands.h"
+#include "AuthCommands.h"
+#include "../db/Database.h"
+#include "../utils/TablePrinter.h"
+#include "../utils/Utils.h"
+#include <iostream>
+
+namespace MessageCommands {
+
+int execute(const std::string& action, const CommandOptions& options) {
+    if (options.help || action.empty()) {
+        printHelp();
+        return 0;
+    }
+    
+    if (!AuthCommands::isLoggedIn()) {
+        Output::printError("请先登录。使用 'dv auth login' 登录。");
+        return 3;
+    }
+    
+    if (action == "list") {
+        return list(options);
+    } else if (action == "show") {
+        return show(options);
+    } else if (action == "read") {
+        return read(options);
+    } else if (action == "read-all") {
+        return readAll(options);
+    } else if (action == "delete") {
+        return deleteMessage(options);
+    } else {
+        Output::printError("未知操作: " + action);
+        printHelp();
+        return 2;
+    }
+}
+
+int list(const CommandOptions& options) {
+    std::string filter = options.getOption("filter", "all");
+    std::string pageStr = options.getOption("page", "1");
+    std::string sizeStr = options.getOption("size", "10");
+    std::string format = options.format;
+    
+    int page = std::stoi(pageStr);
+    int pageSize = std::stoi(sizeStr);
+    if (page < 1) page = 1;
+    if (pageSize < 1) pageSize = 10;
+    
+    Database& db = Database::getInstance();
+    if (!db.open()) {
+        Output::printError("无法连接到数据库");
+        return 1;
+    }
+    
+    std::string currentUser = AuthCommands::getCurrentUser();
+    auto messages = db.getMessages(currentUser, filter);
+    
+    int totalMessages = static_cast<int>(messages.size());
+    int totalPages = (totalMessages + pageSize - 1) / pageSize;
+    if (totalPages < 1) totalPages = 1;
+    if (page > totalPages) page = totalPages;
+    
+    int startIndex = (page - 1) * pageSize;
+    int endIndex = std::min(startIndex + pageSize, totalMessages);
+    
+    std::cout << std::endl;
+    if (filter == "unread") {
+        std::cout << "未读消息 (共 " << totalMessages << " 条)" << std::endl;
+    } else {
+        std::cout << "消息列表 (共 " << totalMessages << " 条)" << std::endl;
+    }
+    
+    if (messages.empty()) {
+        Output::printInfo("暂无消息。");
+        return 0;
+    }
+    
+    TablePrinter table;
+    table.setHeaders({"#", "状态", "内容", "时间"});
+    
+    for (int i = startIndex; i < endIndex; ++i) {
+        const auto& msg = messages[i];
+        std::string status = msg.read ? "○" : "●";
+        std::string content = msg.content;
+        if (content.length() > 40) {
+            content = content.substr(0, 37) + "...";
+        }
+        
+        table.addRow({
+            std::to_string(i + 1),
+            status,
+            content,
+            msg.time
+        });
+    }
+    
+    if (format == "json") {
+        table.printJson();
+    } else {
+        table.print();
+    }
+    
+    std::cout << std::endl;
+    std::cout << "页码: " << page << "/" << totalPages << std::endl;
+    std::cout << "(●=未读, ○=已读)" << std::endl;
+    
+    return 0;
+}
+
+int show(const CommandOptions& options) {
+    std::string messageId = options.getPositionalArg(0);
+    
+    if (messageId.empty()) {
+        Output::printError("请提供消息ID");
+        return 2;
+    }
+    
+    Database& db = Database::getInstance();
+    if (!db.open()) {
+        Output::printError("无法连接到数据库");
+        return 1;
+    }
+    
+    auto message = db.getMessage(messageId);
+    if (!message) {
+        Output::printError("未找到消息: " + messageId);
+        return 5;
+    }
+    
+    std::cout << std::endl;
+    std::cout << "消息详情" << std::endl;
+    
+    std::vector<std::pair<std::string, std::string>> items = {
+        {"消息ID", message->id},
+        {"状态", message->read ? "已读" : "未读"},
+        {"时间", message->time}
+    };
+    Output::printDetailBox("消息详情", items);
+    
+    std::cout << std::endl << "内容:" << std::endl;
+    std::cout << message->content << std::endl;
+    
+    // Mark as read after viewing
+    if (!message->read) {
+        db.markMessageAsRead(messageId);
+    }
+    
+    return 0;
+}
+
+int read(const CommandOptions& options) {
+    std::string messageId = options.getPositionalArg(0);
+    
+    if (messageId.empty()) {
+        Output::printError("请提供消息ID");
+        return 2;
+    }
+    
+    Database& db = Database::getInstance();
+    if (!db.open()) {
+        Output::printError("无法连接到数据库");
+        return 1;
+    }
+    
+    auto message = db.getMessage(messageId);
+    if (!message) {
+        Output::printError("未找到消息: " + messageId);
+        return 5;
+    }
+    
+    if (message->read) {
+        Output::printInfo("消息 \"" + messageId + "\" 已经是已读状态。");
+        return 0;
+    }
+    
+    if (!db.markMessageAsRead(messageId)) {
+        Output::printError("标记消息失败");
+        return 1;
+    }
+    
+    std::cout << std::endl;
+    Output::printSuccess("消息 \"" + messageId + "\" 已标记为已读。");
+    
+    return 0;
+}
+
+int readAll(const CommandOptions& options) {
+    Database& db = Database::getInstance();
+    if (!db.open()) {
+        Output::printError("无法连接到数据库");
+        return 1;
+    }
+    
+    std::string currentUser = AuthCommands::getCurrentUser();
+    int count = db.markAllMessagesAsRead(currentUser);
+    
+    std::cout << std::endl;
+    Output::printSuccess("已将所有消息标记为已读。(共 " + std::to_string(count) + " 条)");
+    
+    return 0;
+}
+
+int deleteMessage(const CommandOptions& options) {
+    std::string messageId = options.getPositionalArg(0);
+    bool force = options.force;
+    
+    if (messageId.empty()) {
+        Output::printError("请提供消息ID");
+        return 2;
+    }
+    
+    Database& db = Database::getInstance();
+    if (!db.open()) {
+        Output::printError("无法连接到数据库");
+        return 1;
+    }
+    
+    auto message = db.getMessage(messageId);
+    if (!message) {
+        Output::printError("未找到消息: " + messageId);
+        return 5;
+    }
+    
+    if (!force) {
+        if (!Output::confirm("确认删除消息 \"" + messageId + "\"？", false)) {
+            Output::printInfo("操作已取消。");
+            return 0;
+        }
+    }
+    
+    if (!db.deleteMessage(messageId)) {
+        Output::printError("删除消息失败");
+        return 1;
+    }
+    
+    std::cout << std::endl;
+    Output::printSuccess("消息 \"" + messageId + "\" 已删除。");
+    
+    return 0;
+}
+
+void printHelp() {
+    std::cout << "消息中心命令 (dv message)" << std::endl;
+    std::cout << std::endl;
+    std::cout << "操作:" << std::endl;
+    std::cout << "  list     查看消息列表" << std::endl;
+    std::cout << "  show     查看消息详情" << std::endl;
+    std::cout << "  read     标记消息为已读" << std::endl;
+    std::cout << "  read-all 标记所有消息为已读" << std::endl;
+    std::cout << "  delete   删除消息" << std::endl;
+    std::cout << std::endl;
+    std::cout << "list 选项:" << std::endl;
+    std::cout << "  --filter <条件>  过滤: all (默认) / unread" << std::endl;
+    std::cout << "  --page <页码>    页码，默认为 1" << std::endl;
+    std::cout << "  --size <数量>    每页数量，默认为 10" << std::endl;
+    std::cout << std::endl;
+    std::cout << "delete 选项:" << std::endl;
+    std::cout << "  --force  跳过确认" << std::endl;
+    std::cout << std::endl;
+    std::cout << "示例:" << std::endl;
+    std::cout << "  dv message list" << std::endl;
+    std::cout << "  dv message list --filter unread" << std::endl;
+    std::cout << "  dv message show msg_001" << std::endl;
+    std::cout << "  dv message read msg_001" << std::endl;
+    std::cout << "  dv message read-all" << std::endl;
+    std::cout << "  dv message delete msg_001" << std::endl;
+}
+
+} // namespace MessageCommands

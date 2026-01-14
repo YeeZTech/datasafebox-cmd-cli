@@ -1,0 +1,439 @@
+#include "AuditCommands.h"
+#include "AuthCommands.h"
+#include "../db/Database.h"
+#include "../utils/TablePrinter.h"
+#include "../utils/Utils.h"
+#include "../utils/JsonHelper.h"
+#include <iostream>
+
+namespace AuditCommands {
+
+int execute(const std::string& action, const CommandOptions& options) {
+    if (options.help || action.empty()) {
+        printHelp();
+        return 0;
+    }
+    
+    if (!AuthCommands::isLoggedIn()) {
+        Output::printError("请先登录。使用 'dv auth login' 登录。");
+        return 3;
+    }
+    
+    if (action == "list") {
+        return list(options);
+    } else if (action == "instance-detail") {
+        return instanceDetail(options);
+    } else if (action == "instance") {
+        return auditInstance(options);
+    } else if (action == "export-detail") {
+        return exportDetail(options);
+    } else if (action == "export") {
+        return auditExport(options);
+    } else {
+        Output::printError("未知操作: " + action);
+        printHelp();
+        return 2;
+    }
+}
+
+int list(const CommandOptions& options) {
+    std::string typeFilter = options.getOption("type", "all");
+    std::string domainId = options.getOption("domain", "");
+    
+    Database& db = Database::getInstance();
+    if (!db.open()) {
+        Output::printError("无法连接到数据库");
+        return 1;
+    }
+    
+    std::string currentUser = AuthCommands::getCurrentUser();
+    
+    std::cout << std::endl;
+    std::cout << "待审核列表" << std::endl;
+    std::cout << "═══════════════════════════════════════════════════════════════" << std::endl;
+    
+    // Instance audit list
+    if (typeFilter == "all" || typeFilter == "instance") {
+        auto pendingInstances = db.getPendingInstances(currentUser);
+        
+        // Filter by domain if specified
+        if (!domainId.empty()) {
+            auto domain = db.findDomainByIdentifier(domainId);
+            if (domain) {
+                std::vector<InstanceDetail> filtered;
+                for (const auto& inst : pendingInstances) {
+                    if (inst.domainPubKey == domain->pubKey) {
+                        filtered.push_back(inst);
+                    }
+                }
+                pendingInstances = filtered;
+            }
+        }
+        
+        Output::printSectionHeader("实例化申请");
+        std::cout << "(共 " << pendingInstances.size() << " 个)" << std::endl;
+        
+        if (pendingInstances.empty()) {
+            Output::printInfo("暂无待审核的实例化申请。");
+        } else {
+            TablePrinter table;
+            table.setHeaders({"#", "实例名称", "实例ID", "申请者", "申请时长", "申请时间"});
+            
+            int idx = 1;
+            for (const auto& inst : pendingInstances) {
+                std::string idShort = inst.id.length() > 12 ? inst.id.substr(0, 12) + "..." : inst.id;
+                table.addRow({
+                    std::to_string(idx++),
+                    inst.name,
+                    idShort,
+                    inst.creator,
+                    inst.duration + "个月",
+                    inst.createdAt
+                });
+            }
+            table.print();
+        }
+    }
+    
+    // Export audit list
+    if (typeFilter == "all" || typeFilter == "export") {
+        auto pendingExports = db.getPendingExportsForCreator(currentUser);
+        
+        // Filter by domain if specified
+        if (!domainId.empty()) {
+            auto domain = db.findDomainByIdentifier(domainId);
+            if (domain) {
+                std::vector<ExportRequest> filtered;
+                for (const auto& exp : pendingExports) {
+                    auto inst = db.getInstanceDetail(exp.instanceId);
+                    if (inst && inst->domainPubKey == domain->pubKey) {
+                        filtered.push_back(exp);
+                    }
+                }
+                pendingExports = filtered;
+            }
+        }
+        
+        Output::printSectionHeader("文件导出申请");
+        std::cout << "(共 " << pendingExports.size() << " 个)" << std::endl;
+        
+        if (pendingExports.empty()) {
+            Output::printInfo("暂无待审核的文件导出申请。");
+        } else {
+            TablePrinter table;
+            table.setHeaders({"#", "申请编号", "申请方", "文件数量", "文件大小", "申请时间"});
+            
+            int idx = 1;
+            for (const auto& exp : pendingExports) {
+                auto inst = db.getInstanceDetail(exp.instanceId);
+                std::string applicant = inst ? inst->creator : "-";
+                table.addRow({
+                    std::to_string(idx++),
+                    exp.id,
+                    applicant,
+                    std::to_string(exp.fileCount),
+                    Output::formatFileSize(exp.totalFileSize),
+                    exp.applyTime
+                });
+            }
+            table.print();
+        }
+    }
+    
+    return 0;
+}
+
+int instanceDetail(const CommandOptions& options) {
+    std::string instanceId = options.getPositionalArg(0);
+    
+    if (instanceId.empty()) {
+        Output::printError("请提供实例ID");
+        return 2;
+    }
+    
+    Database& db = Database::getInstance();
+    if (!db.open()) {
+        Output::printError("无法连接到数据库");
+        return 1;
+    }
+    
+    auto instance = db.getInstanceDetail(instanceId);
+    if (!instance) {
+        Output::printError("未找到实例: " + instanceId);
+        return 5;
+    }
+    
+    // Verify permission
+    std::string currentUser = AuthCommands::getCurrentUser();
+    auto domainDetail = db.getDomainDetail(instance->domainPubKey);
+    if (!domainDetail || domainDetail->creator != currentUser) {
+        Output::printError("您没有权限查看此实例的审核详情");
+        return 4;
+    }
+    
+    std::cout << std::endl;
+    std::cout << "安全域实例化申请详情" << std::endl;
+    
+    std::vector<std::pair<std::string, std::string>> items = {
+        {"实例ID", instance->id},
+        {"实例名称", instance->name},
+        {"状态", instance->status},
+        {"申请者", instance->creator},
+        {"存储空间", std::to_string(instance->volumnSize) + " GB"},
+        {"申请时长", instance->duration + "个月"},
+        {"申请时间", instance->createdAt}
+    };
+    Output::printDetailBox("申请详情", items);
+    
+    return 0;
+}
+
+int auditInstance(const CommandOptions& options) {
+    std::string instanceId = options.getPositionalArg(0);
+    std::string action = options.getOption("action");
+    
+    if (instanceId.empty()) {
+        Output::printError("请提供实例ID");
+        return 2;
+    }
+    if (action.empty()) {
+        Output::printError("请提供审核操作 (--action): approve 或 reject");
+        return 2;
+    }
+    if (action != "approve" && action != "reject") {
+        Output::printError("审核操作必须是 'approve' 或 'reject'");
+        return 2;
+    }
+    
+    Database& db = Database::getInstance();
+    if (!db.open()) {
+        Output::printError("无法连接到数据库");
+        return 1;
+    }
+    
+    auto instance = db.getInstanceDetail(instanceId);
+    if (!instance) {
+        Output::printError("未找到实例: " + instanceId);
+        return 5;
+    }
+    
+    if (instance->status != "待审核") {
+        Output::printError("实例 \"" + instance->name + "\" 状态为 \"" + instance->status + "\"，无法审核");
+        return 7;
+    }
+    
+    // Verify permission
+    std::string currentUser = AuthCommands::getCurrentUser();
+    auto domainDetail = db.getDomainDetail(instance->domainPubKey);
+    if (!domainDetail || domainDetail->creator != currentUser) {
+        Output::printError("只有安全域创建者才能审核实例化申请");
+        return 4;
+    }
+    
+    std::string newStatus = (action == "approve") ? "已授权" : "已拒绝";
+    
+    if (!db.updateInstanceStatus(instance->id, newStatus)) {
+        Output::printError("审核操作失败");
+        return 1;
+    }
+    
+    // Send notification to applicant
+    Message msg;
+    msg.id = JsonHelper::generateId("msg_");
+    msg.recipient = instance->creator;
+    msg.time = Utils::getCurrentTimestamp();
+    msg.read = false;
+    
+    if (action == "approve") {
+        msg.content = "您的安全域实例化申请\"" + instance->name + "\"已被\"" + currentUser + "\"审核通过";
+        msg.type = "success";
+        
+        std::cout << std::endl;
+        Output::printSuccess("实例化申请已通过！");
+        std::cout << std::endl;
+        std::cout << "实例 \"" << instance->name << "\" 状态已更新为: 已授权" << std::endl;
+        std::cout << "申请者 \"" << instance->creator << "\" 现在可以启动该实例。" << std::endl;
+    } else {
+        msg.content = "您的安全域实例化申请\"" + instance->name + "\"已被\"" + currentUser + "\"拒绝";
+        msg.type = "warning";
+        
+        std::cout << std::endl;
+        Output::printSuccess("实例化申请已拒绝。");
+        std::cout << std::endl;
+        std::cout << "实例 \"" << instance->name << "\" 状态已更新为: 已拒绝" << std::endl;
+    }
+    
+    db.addMessage(msg);
+    
+    return 0;
+}
+
+int exportDetail(const CommandOptions& options) {
+    std::string exportId = options.getPositionalArg(0);
+    
+    if (exportId.empty()) {
+        Output::printError("请提供申请编号");
+        return 2;
+    }
+    
+    Database& db = Database::getInstance();
+    if (!db.open()) {
+        Output::printError("无法连接到数据库");
+        return 1;
+    }
+    
+    auto request = db.getExportRequest(exportId);
+    if (!request) {
+        Output::printError("未找到导出申请: " + exportId);
+        return 5;
+    }
+    
+    auto instance = db.getInstanceDetail(request->instanceId);
+    if (!instance) {
+        Output::printError("无法获取实例信息");
+        return 5;
+    }
+    
+    // Verify permission
+    std::string currentUser = AuthCommands::getCurrentUser();
+    auto domainDetail = db.getDomainDetail(instance->domainPubKey);
+    if (!domainDetail || domainDetail->creator != currentUser) {
+        Output::printError("您没有权限查看此导出申请的详情");
+        return 4;
+    }
+    
+    std::cout << std::endl;
+    std::cout << "文件导出申请详情" << std::endl;
+    
+    std::vector<std::pair<std::string, std::string>> items = {
+        {"申请编号", request->id},
+        {"状态", request->status},
+        {"申请方", instance->creator},
+        {"申请时间", request->applyTime},
+        {"文件数量", std::to_string(request->fileCount)},
+        {"文件大小", Output::formatFileSize(request->totalFileSize)},
+        {"导出原因", request->reason.empty() ? "-" : request->reason}
+    };
+    Output::printDetailBox("申请详情", items);
+    
+    std::cout << std::endl << "申请导出的文件:" << std::endl;
+    for (size_t i = 0; i < request->filePaths.size(); ++i) {
+        std::cout << "  " << (i + 1) << ". " << request->filePaths[i] << std::endl;
+    }
+    
+    return 0;
+}
+
+int auditExport(const CommandOptions& options) {
+    std::string exportId = options.getPositionalArg(0);
+    std::string action = options.getOption("action");
+    
+    if (exportId.empty()) {
+        Output::printError("请提供申请编号");
+        return 2;
+    }
+    if (action.empty()) {
+        Output::printError("请提供审核操作 (--action): approve 或 reject");
+        return 2;
+    }
+    if (action != "approve" && action != "reject") {
+        Output::printError("审核操作必须是 'approve' 或 'reject'");
+        return 2;
+    }
+    
+    Database& db = Database::getInstance();
+    if (!db.open()) {
+        Output::printError("无法连接到数据库");
+        return 1;
+    }
+    
+    auto request = db.getExportRequest(exportId);
+    if (!request) {
+        Output::printError("未找到导出申请: " + exportId);
+        return 5;
+    }
+    
+    if (request->status != "待审核") {
+        Output::printError("导出申请 \"" + exportId + "\" 状态为 \"" + request->status + "\"，无法审核");
+        return 7;
+    }
+    
+    auto instance = db.getInstanceDetail(request->instanceId);
+    if (!instance) {
+        Output::printError("无法获取实例信息");
+        return 5;
+    }
+    
+    // Verify permission
+    std::string currentUser = AuthCommands::getCurrentUser();
+    auto domainDetail = db.getDomainDetail(instance->domainPubKey);
+    if (!domainDetail || domainDetail->creator != currentUser) {
+        Output::printError("只有安全域创建者才能审核导出申请");
+        return 4;
+    }
+    
+    std::string newStatus = (action == "approve") ? "已授权" : "已拒绝";
+    
+    if (!db.updateExportRequestStatus(exportId, newStatus)) {
+        Output::printError("审核操作失败");
+        return 1;
+    }
+    
+    // Send notification to applicant
+    Message msg;
+    msg.id = JsonHelper::generateId("msg_");
+    msg.recipient = instance->creator;
+    msg.time = Utils::getCurrentTimestamp();
+    msg.read = false;
+    
+    if (action == "approve") {
+        msg.content = "您的文件导出申请\"" + exportId + "\"已被\"" + currentUser + "\"审核通过";
+        msg.type = "success";
+        
+        std::cout << std::endl;
+        Output::printSuccess("文件导出申请已通过！");
+        std::cout << std::endl;
+        std::cout << "申请编号 \"" << exportId << "\" 状态已更新为: 已授权" << std::endl;
+        std::cout << "申请者 \"" << instance->creator << "\" 现在可以导出相关文件。" << std::endl;
+    } else {
+        msg.content = "您的文件导出申请\"" + exportId + "\"已被\"" + currentUser + "\"拒绝";
+        msg.type = "warning";
+        
+        std::cout << std::endl;
+        Output::printSuccess("文件导出申请已拒绝。");
+        std::cout << std::endl;
+        std::cout << "申请编号 \"" << exportId << "\" 状态已更新为: 已拒绝" << std::endl;
+    }
+    
+    db.addMessage(msg);
+    
+    return 0;
+}
+
+void printHelp() {
+    std::cout << "审核管理命令 (dv audit)" << std::endl;
+    std::cout << std::endl;
+    std::cout << "操作:" << std::endl;
+    std::cout << "  list            查看待审核列表" << std::endl;
+    std::cout << "  instance-detail 查看实例化申请详情" << std::endl;
+    std::cout << "  instance        审核实例化申请" << std::endl;
+    std::cout << "  export-detail   查看导出申请详情" << std::endl;
+    std::cout << "  export          审核导出申请" << std::endl;
+    std::cout << std::endl;
+    std::cout << "list 选项:" << std::endl;
+    std::cout << "  --type <类型>   审核类型: instance/export/all (默认)" << std::endl;
+    std::cout << "  --domain <安全域> 筛选指定安全域" << std::endl;
+    std::cout << std::endl;
+    std::cout << "审核选项:" << std::endl;
+    std::cout << "  --action <操作>  审核操作: approve (同意) / reject (拒绝)" << std::endl;
+    std::cout << std::endl;
+    std::cout << "示例:" << std::endl;
+    std::cout << "  dv audit list" << std::endl;
+    std::cout << "  dv audit list --type instance" << std::endl;
+    std::cout << "  dv audit instance-detail inst_12345" << std::endl;
+    std::cout << "  dv audit instance inst_12345 --action approve" << std::endl;
+    std::cout << "  dv audit export-detail E1705312345" << std::endl;
+    std::cout << "  dv audit export E1705312345 --action reject" << std::endl;
+}
+
+} // namespace AuditCommands

@@ -1,0 +1,730 @@
+#include "DomainCommands.h"
+#include "AuthCommands.h"
+#include "../db/Database.h"
+#include "../utils/TablePrinter.h"
+#include "../utils/Utils.h"
+#include "../utils/JsonHelper.h"
+#include <iostream>
+#include <algorithm>
+
+namespace DomainCommands {
+
+int execute(const std::string& action, const CommandOptions& options) {
+    if (options.help || action.empty()) {
+        printHelp();
+        return 0;
+    }
+    
+    // Most domain operations require login
+    if (action != "list" && !AuthCommands::isLoggedIn()) {
+        Output::printError("请先登录。使用 'dv auth login' 登录。");
+        return 3;
+    }
+    
+    if (action == "create") {
+        return create(options);
+    } else if (action == "list") {
+        return list(options);
+    } else if (action == "show") {
+        return show(options);
+    } else if (action == "close") {
+        return close(options);
+    } else if (action == "add-user") {
+        return addUser(options);
+    } else if (action == "remove-user") {
+        return removeUser(options);
+    } else if (action == "update") {
+        return update(options);
+    } else if (action == "encrypt") {
+        return encrypt(options);
+    } else {
+        Output::printError("未知操作: " + action);
+        printHelp();
+        return 2;
+    }
+}
+
+int create(const CommandOptions& options) {
+    std::string name = options.getOption("n", options.getOption("name"));
+    std::string payer = options.getOption("payer");
+    std::string desc = options.getOption("desc", options.getOption("description", ""));
+    std::string users = options.getOption("users", "");
+    
+    if (name.empty()) {
+        Output::printError("请提供安全域名称 (-n 或 --name)");
+        return 2;
+    }
+    if (payer.empty()) {
+        Output::printError("请提供费用承担方 (--payer): creator 或 user");
+        return 2;
+    }
+    if (payer != "creator" && payer != "user") {
+        Output::printError("费用承担方必须是 'creator' 或 'user'");
+        return 2;
+    }
+    
+    std::string currentUser = AuthCommands::getCurrentUser();
+    
+    Database& db = Database::getInstance();
+    if (!db.open()) {
+        Output::printError("无法连接到数据库");
+        return 1;
+    }
+    
+    // Check if domain with same name exists
+    auto existingDomain = db.findDomainByIdentifier(name);
+    if (existingDomain) {
+        Output::printError("安全域名称 \"" + name + "\" 已存在");
+        return 6;
+    }
+    
+    // Generate public key
+    std::string pubKey = Utils::generatePubKey();
+    std::string createdAt = Utils::getCurrentTimestamp();
+    
+    // Create domain
+    SecurityDomain domain;
+    domain.name = name;
+    domain.pubKey = pubKey;
+    domain.color = "#4CAF50";
+    domain.yPosition = 0;
+    domain.createdAt = createdAt;
+    
+    if (!db.addSecurityDomain(domain)) {
+        Output::printError("创建安全域失败");
+        return 1;
+    }
+    
+    // Create domain detail
+    DomainDetail detail;
+    detail.pubKey = pubKey;
+    detail.name = name;
+    detail.creator = currentUser;
+    detail.status = "运行中";
+    detail.payer = payer;
+    detail.description = desc;
+    detail.createdAt = createdAt;
+    
+    // Parse visible users
+    if (!users.empty()) {
+        auto userList = Utils::split(users, ',');
+        for (const auto& u : userList) {
+            std::map<std::string, std::string> userMap;
+            userMap["account"] = u;
+            userMap["name"] = u;
+            detail.visibleUsers.push_back(userMap);
+        }
+    }
+    
+    if (!db.saveDomainDetail(pubKey, detail)) {
+        Output::printError("保存安全域详情失败");
+        return 1;
+    }
+    
+    // Print success message
+    std::cout << std::endl;
+    Output::printSuccess("安全域创建成功！");
+    
+    std::vector<std::pair<std::string, std::string>> items = {
+        {"名称", name},
+        {"公钥", pubKey.substr(0, 20) + "..."},
+        {"创建者", currentUser},
+        {"状态", "运行中"},
+        {"费用承担方", Utils::payerToDisplay(payer)},
+        {"创建时间", createdAt},
+        {"描述", desc.empty() ? "-" : desc}
+    };
+    
+    if (!detail.visibleUsers.empty()) {
+        std::string userStr;
+        for (size_t i = 0; i < detail.visibleUsers.size(); ++i) {
+            if (i > 0) userStr += ", ";
+            userStr += detail.visibleUsers[i]["account"];
+        }
+        items.push_back({"可见用户", userStr});
+    }
+    
+    Output::printDetailBox("安全域详情", items);
+    
+    return 0;
+}
+
+int list(const CommandOptions& options) {
+    std::string statusFilter = options.getOption("status", "");
+    std::string format = options.format;
+    
+    // Convert status filter
+    if (statusFilter == "running") statusFilter = "运行中";
+    else if (statusFilter == "closed") statusFilter = "已关闭";
+    
+    Database& db = Database::getInstance();
+    if (!db.open()) {
+        Output::printError("无法连接到数据库");
+        return 1;
+    }
+    
+    std::string currentUser = AuthCommands::getCurrentUser();
+    auto domains = db.getSecurityDomains();
+    
+    // Filter domains based on user access
+    std::vector<SecurityDomain> filteredDomains;
+    for (const auto& domain : domains) {
+        auto detail = db.getDomainDetail(domain.pubKey);
+        if (!detail) continue;
+        
+        // Apply status filter
+        if (!statusFilter.empty() && detail->status != statusFilter) {
+            continue;
+        }
+        
+        // Check access: creator or visible user
+        bool canAccess = false;
+        if (detail->creator == currentUser) {
+            canAccess = true;
+        } else {
+            for (const auto& vu : detail->visibleUsers) {
+                auto it = vu.find("account");
+                if (it != vu.end() && it->second == currentUser) {
+                    canAccess = true;
+                    break;
+                }
+            }
+        }
+        
+        if (canAccess || currentUser.empty()) {
+            filteredDomains.push_back(domain);
+        }
+    }
+    
+    std::cout << std::endl;
+    std::cout << "安全域列表 (共 " << filteredDomains.size() << " 个)" << std::endl;
+    
+    if (filteredDomains.empty()) {
+        Output::printInfo("暂无安全域数据。");
+        return 0;
+    }
+    
+    TablePrinter table;
+    table.setHeaders({"#", "名称", "公钥", "状态", "创建时间"});
+    
+    int index = 1;
+    for (const auto& domain : filteredDomains) {
+        auto detail = db.getDomainDetail(domain.pubKey);
+        std::string status = detail ? detail->status : "未知";
+        std::string pubKeyShort = domain.pubKey.length() > 12 ? 
+                                  domain.pubKey.substr(0, 12) + "..." : domain.pubKey;
+        
+        table.addRow({
+            std::to_string(index++),
+            domain.name,
+            pubKeyShort,
+            status,
+            domain.createdAt
+        });
+    }
+    
+    if (format == "json") {
+        table.printJson();
+    } else {
+        table.print();
+    }
+    
+    return 0;
+}
+
+int show(const CommandOptions& options) {
+    std::string identifier = options.getPositionalArg(0);
+    std::string section = options.getOption("section", "all");
+    
+    if (identifier.empty()) {
+        Output::printError("请提供安全域名称或公钥");
+        return 2;
+    }
+    
+    Database& db = Database::getInstance();
+    if (!db.open()) {
+        Output::printError("无法连接到数据库");
+        return 1;
+    }
+    
+    auto domain = db.findDomainByIdentifier(identifier);
+    if (!domain) {
+        Output::printError("未找到安全域: " + identifier);
+        return 5;
+    }
+    
+    auto detail = db.getDomainDetail(domain->pubKey);
+    if (!detail) {
+        Output::printError("无法获取安全域详情");
+        return 5;
+    }
+    
+    std::cout << std::endl;
+    std::cout << "═══════════════════════════════════════════════════════════════" << std::endl;
+    std::cout << "                        安全域详情" << std::endl;
+    std::cout << "═══════════════════════════════════════════════════════════════" << std::endl;
+    
+    // Basic info section
+    if (section == "all" || section == "info") {
+        Output::printSectionHeader("基本信息");
+        
+        std::vector<std::pair<std::string, std::string>> items = {
+            {"名称", detail->name},
+            {"公钥", domain->pubKey},
+            {"创建者", detail->creator},
+            {"状态", detail->status},
+            {"费用承担方", Utils::payerToDisplay(detail->payer)},
+            {"创建时间", detail->createdAt},
+            {"描述", detail->description.empty() ? "-" : detail->description}
+        };
+        Output::printDetailBox("基本信息", items);
+    }
+    
+    // Visible users section
+    if (section == "all" || section == "users") {
+        Output::printSectionHeader("可见用户列表");
+        std::cout << "(共 " << detail->visibleUsers.size() << " 人)" << std::endl;
+        
+        if (detail->visibleUsers.empty()) {
+            Output::printInfo("暂无可见用户。");
+        } else {
+            TablePrinter table;
+            table.setHeaders({"#", "账号"});
+            int idx = 1;
+            for (const auto& user : detail->visibleUsers) {
+                auto it = user.find("account");
+                std::string account = (it != user.end()) ? it->second : "-";
+                table.addRow({std::to_string(idx++), account});
+            }
+            table.print();
+        }
+    }
+    
+    // Instances section
+    if (section == "all" || section == "instances") {
+        auto instances = db.getInstances(domain->pubKey);
+        
+        Output::printSectionHeader("安全域实例列表");
+        std::cout << "(共 " << instances.size() << " 个)" << std::endl;
+        
+        if (instances.empty()) {
+            Output::printInfo("暂无安全域实例。");
+        } else {
+            TablePrinter table;
+            table.setHeaders({"#", "实例名称", "实例ID", "状态", "创建时间"});
+            int idx = 1;
+            for (const auto& inst : instances) {
+                std::string idShort = inst.id.length() > 12 ? inst.id.substr(0, 12) + "..." : inst.id;
+                table.addRow({
+                    std::to_string(idx++),
+                    inst.name,
+                    idShort,
+                    inst.status,
+                    inst.createdAt
+                });
+            }
+            table.print();
+        }
+    }
+    
+    // Export requests section
+    if (section == "all" || section == "exports") {
+        auto exports = db.getPendingExportRequests(domain->pubKey);
+        
+        Output::printSectionHeader("文件导出申请列表");
+        std::cout << "(共 " << exports.size() << " 个)" << std::endl;
+        
+        if (exports.empty()) {
+            Output::printInfo("暂无文件导出申请。");
+        } else {
+            TablePrinter table;
+            table.setHeaders({"#", "申请编号", "申请方", "文件数量", "状态", "申请时间"});
+            int idx = 1;
+            for (const auto& exp : exports) {
+                auto inst = db.getInstanceDetail(exp.instanceId);
+                std::string applicant = inst ? inst->creator : "-";
+                table.addRow({
+                    std::to_string(idx++),
+                    exp.id,
+                    applicant,
+                    std::to_string(exp.fileCount),
+                    exp.status,
+                    exp.applyTime
+                });
+            }
+            table.print();
+        }
+    }
+    
+    return 0;
+}
+
+int close(const CommandOptions& options) {
+    std::string identifier = options.getPositionalArg(0);
+    bool force = options.force;
+    
+    if (identifier.empty()) {
+        Output::printError("请提供安全域名称或公钥");
+        return 2;
+    }
+    
+    Database& db = Database::getInstance();
+    if (!db.open()) {
+        Output::printError("无法连接到数据库");
+        return 1;
+    }
+    
+    auto domain = db.findDomainByIdentifier(identifier);
+    if (!domain) {
+        Output::printError("未找到安全域: " + identifier);
+        return 5;
+    }
+    
+    auto detail = db.getDomainDetail(domain->pubKey);
+    if (!detail) {
+        Output::printError("无法获取安全域详情");
+        return 5;
+    }
+    
+    // Check permission
+    std::string currentUser = AuthCommands::getCurrentUser();
+    if (detail->creator != currentUser) {
+        Output::printError("只有安全域创建者才能关闭安全域");
+        return 4;
+    }
+    
+    if (detail->status == "已关闭") {
+        Output::printInfo("安全域 \"" + detail->name + "\" 已经是关闭状态。");
+        return 0;
+    }
+    
+    // Confirm
+    if (!force) {
+        std::cout << std::endl;
+        Output::printWarning("关闭安全域后，所有相关实例将被停止，加密文件将无法访问。");
+        if (!Output::confirm("确认关闭安全域 \"" + detail->name + "\"？", false)) {
+            Output::printInfo("操作已取消。");
+            return 0;
+        }
+    }
+    
+    // Update domain status
+    if (!db.updateDomainStatus(domain->pubKey, "已关闭")) {
+        Output::printError("关闭安全域失败");
+        return 1;
+    }
+    
+    // Update all instances to closed
+    auto instances = db.getInstances(domain->pubKey);
+    for (const auto& inst : instances) {
+        db.updateInstanceStatus(inst.id, "已关闭");
+    }
+    
+    std::cout << std::endl;
+    Output::printSuccess("安全域 \"" + detail->name + "\" 已关闭。");
+    
+    return 0;
+}
+
+int addUser(const CommandOptions& options) {
+    std::string identifier = options.getPositionalArg(0);
+    std::string user = options.getOption("u", options.getOption("user"));
+    
+    if (identifier.empty()) {
+        Output::printError("请提供安全域名称或公钥");
+        return 2;
+    }
+    if (user.empty()) {
+        Output::printError("请提供要添加的用户账号 (-u 或 --user)");
+        return 2;
+    }
+    
+    Database& db = Database::getInstance();
+    if (!db.open()) {
+        Output::printError("无法连接到数据库");
+        return 1;
+    }
+    
+    auto domain = db.findDomainByIdentifier(identifier);
+    if (!domain) {
+        Output::printError("未找到安全域: " + identifier);
+        return 5;
+    }
+    
+    auto detail = db.getDomainDetail(domain->pubKey);
+    if (!detail) {
+        Output::printError("无法获取安全域详情");
+        return 5;
+    }
+    
+    // Check permission
+    std::string currentUser = AuthCommands::getCurrentUser();
+    if (detail->creator != currentUser) {
+        Output::printError("只有安全域创建者才能添加可见用户");
+        return 4;
+    }
+    
+    // Check if user already exists
+    for (const auto& vu : detail->visibleUsers) {
+        auto it = vu.find("account");
+        if (it != vu.end() && it->second == user) {
+            Output::printError("用户 \"" + user + "\" 已在可见用户列表中");
+            return 6;
+        }
+    }
+    
+    // Add user
+    std::map<std::string, std::string> newUser;
+    newUser["account"] = user;
+    newUser["name"] = user;
+    detail->visibleUsers.push_back(newUser);
+    
+    if (!db.saveDomainDetail(domain->pubKey, *detail)) {
+        Output::printError("添加用户失败");
+        return 1;
+    }
+    
+    std::cout << std::endl;
+    Output::printSuccess("已将用户 \"" + user + "\" 添加到安全域 \"" + detail->name + "\" 的可见用户列表。");
+    
+    std::cout << std::endl << "当前可见用户: ";
+    for (size_t i = 0; i < detail->visibleUsers.size(); ++i) {
+        if (i > 0) std::cout << ", ";
+        auto it = detail->visibleUsers[i].find("account");
+        if (it != detail->visibleUsers[i].end()) {
+            std::cout << it->second;
+        }
+    }
+    std::cout << std::endl;
+    
+    return 0;
+}
+
+int removeUser(const CommandOptions& options) {
+    std::string identifier = options.getPositionalArg(0);
+    std::string user = options.getOption("u", options.getOption("user"));
+    
+    if (identifier.empty()) {
+        Output::printError("请提供安全域名称或公钥");
+        return 2;
+    }
+    if (user.empty()) {
+        Output::printError("请提供要移除的用户账号 (-u 或 --user)");
+        return 2;
+    }
+    
+    Database& db = Database::getInstance();
+    if (!db.open()) {
+        Output::printError("无法连接到数据库");
+        return 1;
+    }
+    
+    auto domain = db.findDomainByIdentifier(identifier);
+    if (!domain) {
+        Output::printError("未找到安全域: " + identifier);
+        return 5;
+    }
+    
+    auto detail = db.getDomainDetail(domain->pubKey);
+    if (!detail) {
+        Output::printError("无法获取安全域详情");
+        return 5;
+    }
+    
+    // Check permission
+    std::string currentUser = AuthCommands::getCurrentUser();
+    if (detail->creator != currentUser) {
+        Output::printError("只有安全域创建者才能移除可见用户");
+        return 4;
+    }
+    
+    // Find and remove user
+    bool found = false;
+    for (auto it = detail->visibleUsers.begin(); it != detail->visibleUsers.end(); ++it) {
+        auto accountIt = it->find("account");
+        if (accountIt != it->end() && accountIt->second == user) {
+            detail->visibleUsers.erase(it);
+            found = true;
+            break;
+        }
+    }
+    
+    if (!found) {
+        Output::printError("用户 \"" + user + "\" 不在可见用户列表中");
+        return 5;
+    }
+    
+    if (!db.saveDomainDetail(domain->pubKey, *detail)) {
+        Output::printError("移除用户失败");
+        return 1;
+    }
+    
+    std::cout << std::endl;
+    Output::printSuccess("已将用户 \"" + user + "\" 从安全域 \"" + detail->name + "\" 的可见用户列表中移除。");
+    
+    std::cout << std::endl << "当前可见用户: ";
+    if (detail->visibleUsers.empty()) {
+        std::cout << "(无)";
+    } else {
+        for (size_t i = 0; i < detail->visibleUsers.size(); ++i) {
+            if (i > 0) std::cout << ", ";
+            auto it = detail->visibleUsers[i].find("account");
+            if (it != detail->visibleUsers[i].end()) {
+                std::cout << it->second;
+            }
+        }
+    }
+    std::cout << std::endl;
+    
+    return 0;
+}
+
+int update(const CommandOptions& options) {
+    std::string identifier = options.getPositionalArg(0);
+    std::string desc = options.getOption("desc", options.getOption("description", ""));
+    
+    if (identifier.empty()) {
+        Output::printError("请提供安全域名称或公钥");
+        return 2;
+    }
+    if (desc.empty()) {
+        Output::printError("请提供新的描述内容 (--desc)");
+        return 2;
+    }
+    
+    Database& db = Database::getInstance();
+    if (!db.open()) {
+        Output::printError("无法连接到数据库");
+        return 1;
+    }
+    
+    auto domain = db.findDomainByIdentifier(identifier);
+    if (!domain) {
+        Output::printError("未找到安全域: " + identifier);
+        return 5;
+    }
+    
+    auto detail = db.getDomainDetail(domain->pubKey);
+    if (!detail) {
+        Output::printError("无法获取安全域详情");
+        return 5;
+    }
+    
+    // Check permission
+    std::string currentUser = AuthCommands::getCurrentUser();
+    if (detail->creator != currentUser) {
+        Output::printError("只有安全域创建者才能更新安全域信息");
+        return 4;
+    }
+    
+    detail->description = desc;
+    
+    if (!db.saveDomainDetail(domain->pubKey, *detail)) {
+        Output::printError("更新安全域失败");
+        return 1;
+    }
+    
+    std::cout << std::endl;
+    Output::printSuccess("安全域 \"" + detail->name + "\" 描述已更新。");
+    
+    return 0;
+}
+
+int encrypt(const CommandOptions& options) {
+    std::string identifier = options.getPositionalArg(0);
+    std::string filePath = options.getOption("f", options.getOption("file"));
+    std::string outputPath = options.getOption("o", options.getOption("output", ""));
+    
+    if (identifier.empty()) {
+        Output::printError("请提供目标安全域名称或公钥");
+        return 2;
+    }
+    if (filePath.empty()) {
+        Output::printError("请提供要加密的文件路径 (-f 或 --file)");
+        return 2;
+    }
+    
+    if (!Utils::fileExists(filePath)) {
+        Output::printError("文件不存在: " + filePath);
+        return 9;
+    }
+    
+    Database& db = Database::getInstance();
+    if (!db.open()) {
+        Output::printError("无法连接到数据库");
+        return 1;
+    }
+    
+    auto domain = db.findDomainByIdentifier(identifier);
+    if (!domain) {
+        Output::printError("未找到安全域: " + identifier);
+        return 5;
+    }
+    
+    auto detail = db.getDomainDetail(domain->pubKey);
+    if (!detail) {
+        Output::printError("无法获取安全域详情");
+        return 5;
+    }
+    
+    if (detail->status != "运行中") {
+        Output::printError("安全域 \"" + detail->name + "\" 不在运行状态，无法加密文件");
+        return 7;
+    }
+    
+    // Determine output path
+    if (outputPath.empty()) {
+        outputPath = filePath + ".sealed";
+    }
+    
+    // Mock encryption (in real implementation, this would use the encrypt library)
+    std::cout << std::endl;
+    std::cout << "正在加密文件..." << std::endl;
+    std::cout << "████████████████████████████████████████ 100%" << std::endl;
+    std::cout << std::endl;
+    
+    Output::printSuccess("加密成功！");
+    std::cout << "原文件: " << filePath << std::endl;
+    std::cout << "加密文件: " << outputPath << std::endl;
+    std::cout << "目标安全域: " << detail->name << std::endl;
+    
+    Output::printWarning("注意: 这是模拟加密操作，实际加密需要集成加密库。");
+    
+    return 0;
+}
+
+void printHelp() {
+    std::cout << "安全域管理命令 (dv domain)" << std::endl;
+    std::cout << std::endl;
+    std::cout << "操作:" << std::endl;
+    std::cout << "  create      创建安全域" << std::endl;
+    std::cout << "  list        查看安全域列表" << std::endl;
+    std::cout << "  show        查看安全域详情" << std::endl;
+    std::cout << "  close       关闭安全域" << std::endl;
+    std::cout << "  add-user    添加可见用户" << std::endl;
+    std::cout << "  remove-user 移除可见用户" << std::endl;
+    std::cout << "  update      更新安全域信息" << std::endl;
+    std::cout << "  encrypt     加密文件至安全域" << std::endl;
+    std::cout << std::endl;
+    std::cout << "create 选项:" << std::endl;
+    std::cout << "  -n, --name <名称>    安全域名称 (必填)" << std::endl;
+    std::cout << "  --payer <承担方>     费用承担方: creator/user (必填)" << std::endl;
+    std::cout << "  --desc <描述>        安全域描述" << std::endl;
+    std::cout << "  --users <用户列表>   可见用户，逗号分隔" << std::endl;
+    std::cout << std::endl;
+    std::cout << "list 选项:" << std::endl;
+    std::cout << "  --status <状态>  按状态筛选: running/closed" << std::endl;
+    std::cout << "  --format <格式>  输出格式: table/json" << std::endl;
+    std::cout << std::endl;
+    std::cout << "show 选项:" << std::endl;
+    std::cout << "  --section <部分>  显示部分: info/users/instances/exports/all" << std::endl;
+    std::cout << std::endl;
+    std::cout << "示例:" << std::endl;
+    std::cout << "  dv domain create -n \"研发数据域\" --payer creator --desc \"研发敏感数据\"" << std::endl;
+    std::cout << "  dv domain list" << std::endl;
+    std::cout << "  dv domain show \"研发数据域\"" << std::endl;
+    std::cout << "  dv domain add-user \"研发数据域\" -u user1" << std::endl;
+    std::cout << "  dv domain encrypt \"研发数据域\" -f /path/to/file.docx" << std::endl;
+}
+
+} // namespace DomainCommands

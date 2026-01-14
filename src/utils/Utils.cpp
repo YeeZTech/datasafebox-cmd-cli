@@ -1,0 +1,185 @@
+#include "Utils.h"
+#include <algorithm>
+#include <sstream>
+#include <ctime>
+#include <iomanip>
+#include <random>
+#include <sys/stat.h>
+
+#ifdef PLATFORM_WINDOWS
+#include <windows.h>
+#else
+#include <unistd.h>
+#endif
+
+namespace Utils {
+
+std::string trim(const std::string& str) {
+    size_t start = str.find_first_not_of(" \t\n\r");
+    if (start == std::string::npos) return "";
+    size_t end = str.find_last_not_of(" \t\n\r");
+    return str.substr(start, end - start + 1);
+}
+
+std::vector<std::string> split(const std::string& str, char delimiter) {
+    std::vector<std::string> tokens;
+    std::stringstream ss(str);
+    std::string token;
+    while (std::getline(ss, token, delimiter)) {
+        if (!token.empty()) {
+            tokens.push_back(trim(token));
+        }
+    }
+    return tokens;
+}
+
+std::string join(const std::vector<std::string>& vec, const std::string& delimiter) {
+    std::string result;
+    for (size_t i = 0; i < vec.size(); ++i) {
+        if (i > 0) result += delimiter;
+        result += vec[i];
+    }
+    return result;
+}
+
+std::string toLower(const std::string& str) {
+    std::string result = str;
+    std::transform(result.begin(), result.end(), result.begin(), ::tolower);
+    return result;
+}
+
+std::string generatePubKey() {
+    static std::random_device rd;
+    static std::mt19937 gen(rd());
+    static std::uniform_int_distribution<> dis(0, 15);
+    
+    const char* hex = "0123456789abcdef";
+    std::string key = "pk_";
+    for (int i = 0; i < 64; ++i) {
+        key += hex[dis(gen)];
+    }
+    return key;
+}
+
+std::string generateInstanceId() {
+    static std::random_device rd;
+    static std::mt19937 gen(rd());
+    static std::uniform_int_distribution<> dis(0, 999999);
+    
+    time_t now = time(nullptr);
+    std::stringstream ss;
+    ss << "inst_" << now << "_" << std::setfill('0') << std::setw(6) << dis(gen);
+    return ss.str();
+}
+
+std::string statusToDisplay(const std::string& status) {
+    if (status == "running" || status == "0") return "运行中";
+    if (status == "deactivated" || status == "closed" || status == "1") return "已关闭";
+    if (status == "pending" || status == "2") return "待审核";
+    if (status == "rejected" || status == "3") return "已拒绝";
+    if (status == "authorized" || status == "4") return "已授权";
+    if (status == "finished" || status == "expired" || status == "5") return "已结束";
+    return status;
+}
+
+std::string payerToDisplay(const std::string& payer) {
+    if (payer == "creator") return "创建者";
+    if (payer == "user") return "使用者";
+    return payer;
+}
+
+std::string getCurrentTimestamp() {
+    time_t now = time(nullptr);
+    struct tm* tm_info = localtime(&now);
+    
+    std::stringstream ss;
+    ss << std::setfill('0')
+       << (tm_info->tm_year + 1900) << "-"
+       << std::setw(2) << (tm_info->tm_mon + 1) << "-"
+       << std::setw(2) << tm_info->tm_mday << " "
+       << std::setw(2) << tm_info->tm_hour << ":"
+       << std::setw(2) << tm_info->tm_min << ":"
+       << std::setw(2) << tm_info->tm_sec;
+    return ss.str();
+}
+
+std::string calculateExpiryDate(const std::string& createdAt, int durationMonths) {
+    if (createdAt.empty() || durationMonths <= 0) return "";
+    
+    struct tm tm_info = {};
+    // Parse format: YYYY-MM-DD HH:MM:SS
+    if (sscanf(createdAt.c_str(), "%d-%d-%d %d:%d:%d",
+               &tm_info.tm_year, &tm_info.tm_mon, &tm_info.tm_mday,
+               &tm_info.tm_hour, &tm_info.tm_min, &tm_info.tm_sec) < 3) {
+        return "";
+    }
+    
+    tm_info.tm_year -= 1900;
+    tm_info.tm_mon -= 1;
+    
+    // Add months
+    tm_info.tm_mon += durationMonths;
+    while (tm_info.tm_mon >= 12) {
+        tm_info.tm_year++;
+        tm_info.tm_mon -= 12;
+    }
+    
+    // Normalize
+    mktime(&tm_info);
+    
+    std::stringstream ss;
+    ss << std::setfill('0')
+       << (tm_info.tm_year + 1900) << "-"
+       << std::setw(2) << (tm_info.tm_mon + 1) << "-"
+       << std::setw(2) << tm_info.tm_mday << " "
+       << std::setw(2) << tm_info.tm_hour << ":"
+       << std::setw(2) << tm_info.tm_min << ":"
+       << std::setw(2) << tm_info.tm_sec;
+    return ss.str();
+}
+
+bool fileExists(const std::string& path) {
+    struct stat st;
+    return stat(path.c_str(), &st) == 0;
+}
+
+long long getFileSize(const std::string& path) {
+    struct stat st;
+    if (stat(path.c_str(), &st) != 0) return -1;
+    return static_cast<long long>(st.st_size);
+}
+
+std::string getFileName(const std::string& path) {
+    size_t pos = path.find_last_of("/\\");
+    if (pos == std::string::npos) return path;
+    return path.substr(pos + 1);
+}
+
+std::string getFileExtension(const std::string& path) {
+    std::string filename = getFileName(path);
+    size_t pos = filename.find_last_of('.');
+    if (pos == std::string::npos) return "";
+    return filename.substr(pos + 1);
+}
+
+std::string normalizePath(const std::string& path) {
+    std::string result = path;
+#ifdef PLATFORM_WINDOWS
+    std::replace(result.begin(), result.end(), '/', '\\');
+#else
+    std::replace(result.begin(), result.end(), '\\', '/');
+#endif
+    return result;
+}
+
+bool isAbsolutePath(const std::string& path) {
+    if (path.empty()) return false;
+#ifdef PLATFORM_WINDOWS
+    return (path.length() >= 2 && path[1] == ':') || 
+           (path.length() >= 2 && path[0] == '\\' && path[1] == '\\');
+#else
+    return path[0] == '/';
+#endif
+}
+
+} // namespace Utils

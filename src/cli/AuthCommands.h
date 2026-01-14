@@ -1,0 +1,21 @@
+#ifndef AUTH_COMMANDS_H
+#define AUTH_COMMANDS_H
+
+#include "CommandParser.h"
+
+namespace AuthCommands {
+    int execute(const std::string& action, const CommandOptions& options);
+    
+    int login(const CommandOptions& options);
+    int registerUser(const CommandOptions& options);
+    int logout(const CommandOptions& options);
+    int whoami(const CommandOptions& options);
+    
+    void printHelp();
+    
+    // Helper to check if user is logged in
+    bool isLoggedIn();
+    std::string getCurrentUser();
+}
+
+#endif // AUTH_COMMANDS_H
