@@ -2,7 +2,16 @@
 #include "db/Database.h"
 #include <iostream>
 
+#ifdef _WIN32
+#include <windows.h>
+#endif
+
 int main(int argc, char* argv[]) {
+#ifdef _WIN32
+    // Set console output to UTF-8 on Windows
+    SetConsoleOutputCP(CP_UTF8);
+#endif
+
     // Initialize database connection
     Database& db = Database::getInstance();
     if (!db.open()) {

@@ -80,6 +80,7 @@ endif()
 # Platform-specific settings
 if(WIN32)
     # Windows-specific settings
+    target_compile_options(${PROJECT_NAME} PRIVATE "$<$<CXX_COMPILER_ID:MSVC>:/utf-8>")
     target_compile_definitions(${PROJECT_NAME} PRIVATE
         _CRT_SECURE_NO_WARNINGS
         NOMINMAX
