@@ -3,6 +3,7 @@
 #include "../utils/JsonHelper.h"
 #include <fstream>
 #include <sstream>
+#include <iostream>
 #include <ctime>
 #include <algorithm>
 
@@ -27,6 +28,7 @@ bool Database::open() {
         return false;
     }
     
+    std::cout << "db path: " << dbPath << std::endl;
     int rc = sqlite3_open(dbPath.c_str(), &m_db);
     if (rc != SQLITE_OK) {
         if (m_db) {
