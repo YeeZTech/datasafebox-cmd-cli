@@ -57,7 +57,8 @@ std::string generatePubKey() {
     static std::uniform_int_distribution<> dis(0, 15);
     
     const char* hex = "0123456789abcdef";
-    std::string key = "pk_";
+    std::string key;
+    key.reserve(64);
     for (int i = 0; i < 64; ++i) {
         key += hex[dis(gen)];
     }
@@ -71,6 +72,7 @@ std::string generateInstanceId() {
     
     time_t now = time(nullptr);
     std::stringstream ss;
+    ss.imbue(std::locale::classic()); // avoid locale thousands separators
     ss << "inst_" << now << "_" << std::setfill('0') << std::setw(6) << dis(gen);
     return ss.str();
 }

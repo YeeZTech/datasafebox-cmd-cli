@@ -108,7 +108,7 @@ call :run_cmd "%DV% domain show %DOMAIN1%"
 call :run_cmd "%DV% domain show %DOMAIN1% --section info"
 call :run_cmd "%DV% domain show %DOMAIN1% --section users"
 
-:: 更新安全域
+:: update domain
 call :run_cmd "%DV% domain update %DOMAIN1% --desc 更新后的描述"
 
 :: 添加可见用户
