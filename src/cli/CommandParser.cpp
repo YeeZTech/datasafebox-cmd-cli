@@ -70,6 +70,12 @@ void CommandParser::parseArgs(int argc, char* argv[]) {
             m_options.help = true;
         } else if (arg == "--force") {
             m_options.force = true;
+        } else if (arg == "--format" && argIndex + 1 < m_args.size()) {
+            m_options.format = m_args[++argIndex];
+            m_options.options["format"] = m_options.format;
+        } else if (arg.rfind("--format=", 0) == 0) {
+            m_options.format = arg.substr(std::string("--format=").size());
+            m_options.options["format"] = m_options.format;
         } else if (arg.length() >= 2 && arg[0] == '-' && arg[1] == '-') {
             // Long option
             std::string key = arg.substr(2);
