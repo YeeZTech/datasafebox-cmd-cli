@@ -158,8 +158,8 @@ call :run_cmd "%DV% auth login -u alice -p 123456"
 :: 查看实例详情
 call :run_cmd "%DV% instance show %INSTANCE1%"
 
-:: 启动实例
-call :run_cmd "%DV% instance start %INSTANCE1%"
+:: 启动实例 (使用 --force 跳过确认)
+call :run_cmd "%DV% instance start %INSTANCE1% --force"
 
 :: 添加白名单
 call :run_cmd "%DV% instance add-whitelist %INSTANCE1% -p notepad.exe"
@@ -171,9 +171,105 @@ call :run_cmd "%DV% instance remove-whitelist %INSTANCE1% -p notepad.exe"
 call :run_cmd "%DV% instance add-whitelist %INSTANCE1% -p excel.exe"
 
 :: ============================================================
-:: 8. 消息中心测试
+:: 8. 文件加密测试 - domain encrypt
+:: ============================================================
+call :section "文件加密测试 - domain encrypt"
+
+:: 创建测试文件
+set TEST_DIR=%~dp0test_files
+set TEST_FILE=%TEST_DIR%\test_document.txt
+set SEALED_FILE=%TEST_DIR%\test_document.txt.sealed
+
+:: 创建测试目录和文件
+if not exist "%TEST_DIR%" mkdir "%TEST_DIR%"
+echo This is a test document for encryption testing. > "%TEST_FILE%"
+echo Created at: %date% %time% >> "%TEST_FILE%"
+echo [INFO] 创建测试文件: %TEST_FILE%
+
+:: 使用 bob 的安全域加密文件 (切换到 bob)
+%DV% auth logout >nul 2>&1
+call :run_cmd "%DV% auth login -u bob -p 123456"
+
+:: 加密文件到安全域
+call :run_cmd "%DV% domain encrypt %DOMAIN1% -f %TEST_FILE%"
+
+:: 验证加密文件已生成
+if exist "%SEALED_FILE%" (
+    echo [INFO] 加密文件已生成: %SEALED_FILE%
+) else (
+    echo [WARNING] 加密文件未找到，检查其他可能的路径...
+)
+
+:: ============================================================
+:: 9. 文件导入测试 - instance import
+:: ============================================================
+call :section "文件导入测试 - instance import"
+
+:: 切换到 alice (实例所有者)
+%DV% auth logout >nul 2>&1
+call :run_cmd "%DV% auth login -u alice -p 123456"
+
+:: 创建未加密的测试文件
+set PLAIN_FILE=%TEST_DIR%\plain_document.txt
+echo This is a plain unencrypted document. > "%PLAIN_FILE%"
+echo For import testing without encryption. >> "%PLAIN_FILE%"
+echo [INFO] 创建未加密测试文件: %PLAIN_FILE%
+
+:: 导入未加密文件
+call :run_cmd "%DV% instance import %INSTANCE1% -f %PLAIN_FILE%"
+
+:: 导入加密文件 (如果存在)
+if exist "%SEALED_FILE%" (
+    call :run_cmd "%DV% instance import %INSTANCE1% -f %SEALED_FILE%"
+) else (
+    echo [INFO] 跳过加密文件导入测试 (加密文件不存在)
+)
+
+:: ============================================================
+:: 10. 文件导出申请测试 - instance export
+:: ============================================================
+call :section "文件导出申请测试 - instance export"
+
+:: alice 申请导出文件
+set EXPORT_FILE=E:\plain_document.txt
+call :run_cmd "%DV% instance export %INSTANCE1% -f %EXPORT_FILE% --reason 测试导出功能"
+
+:: ============================================================
+:: 11. 导出审核测试 - bob 审核导出申请
+:: ============================================================
+call :section "导出审核测试 - bob 审核"
+
+:: 切换到 bob (安全域创建者)
+%DV% auth logout >nul 2>&1
+call :run_cmd "%DV% auth login -u bob -p 123456"
+
+:: 查看待审核的导出申请
+call :run_cmd "%DV% audit list --type export"
+
+:: 审核导出申请 - 从输出中提取E开头的申请编号
+set "EXPORT_ID="
+for /f "tokens=*" %%L in ('%DV% audit list --type export 2^>nul ^| findstr /r "E[0-9]"') do (
+    for %%W in (%%L) do (
+        echo %%W | findstr /r "^E[0-9]" >nul && (
+            if not defined EXPORT_ID set "EXPORT_ID=%%W"
+        )
+    )
+)
+if defined EXPORT_ID (
+    echo [INFO] 找到导出申请ID: !EXPORT_ID!
+    call :run_cmd "%DV% audit export !EXPORT_ID! --action approve"
+) else (
+    echo [INFO] 未找到待审核的导出申请，跳过导出审核
+)
+
+:: ============================================================
+:: 12. 消息中心测试
 :: ============================================================
 call :section "消息中心测试"
+
+:: 切换到 alice 查看消息
+%DV% auth logout >nul 2>&1
+call :run_cmd "%DV% auth login -u alice -p 123456"
 
 :: 查看消息列表
 call :run_cmd "%DV% message list"
@@ -184,17 +280,7 @@ call :run_cmd "%DV% message list --page 1 --size 5"
 call :run_cmd "%DV% message read-all"
 
 :: ============================================================
-:: 9. 文件导出申请测试 (简化，不实际创建文件)
-:: ============================================================
-call :section "文件导出相关测试"
-
-:: alice 申请导出 (这里会报错因为文件不存在，但测试命令解析)
-echo [INFO] 测试导出申请命令格式 (预期会因文件不存在而失败)
-%DV% instance export %INSTANCE1% -f D:\nonexistent.txt --reason 测试导出 2>&1
-echo [INFO] 上述错误是预期的，继续测试...
-
-:: ============================================================
-:: 10. 安全域关闭测试
+:: 13. 安全域关闭测试
 :: ============================================================
 call :section "安全域关闭测试"
 
@@ -209,7 +295,7 @@ call :run_cmd "%DV% domain close %DOMAIN2% --force"
 call :run_cmd "%DV% domain list --status closed"
 
 :: ============================================================
-:: 11. 删除测试
+:: 14. 删除测试
 :: ============================================================
 call :section "删除测试"
 
@@ -228,11 +314,17 @@ call :run_cmd "%DV% auth login -u bob -p 123456"
 call :run_cmd "%DV% domain remove-user %DOMAIN1% -u alice"
 
 :: ============================================================
-:: 12. 最终清理和登出
+:: 15. 最终清理和登出
 :: ============================================================
 call :section "最终清理"
 
 call :run_cmd "%DV% auth logout"
+
+:: 清理测试文件
+if exist "%TEST_DIR%" (
+    echo [INFO] 清理测试文件目录: %TEST_DIR%
+    rmdir /s /q "%TEST_DIR%" 2>nul
+)
 
 :: ============================================================
 :: 测试结果统计
