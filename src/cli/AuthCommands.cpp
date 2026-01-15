@@ -35,6 +35,11 @@ int execute(const std::string& action, const CommandOptions& options) {
 int login(const CommandOptions& options) {
     std::string username = options.getOption("u", options.getOption("username"));
     std::string password = options.getOption("p", options.getOption("password"));
+    bool passwordProvided = options.hasOption("p") || options.hasOption("password");
+    if (passwordProvided && password == "true") {
+        // "-p" provided without value; treat as not provided so we prompt
+        password.clear();
+    }
     
     if (username.empty()) {
         Output::printError("请提供用户名 (-u 或 --username)");

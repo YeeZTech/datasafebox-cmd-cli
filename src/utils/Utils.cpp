@@ -96,6 +96,7 @@ std::string getCurrentTimestamp() {
     struct tm* tm_info = localtime(&now);
     
     std::stringstream ss;
+    ss.imbue(std::locale::classic()); // avoid locale thousands separators
     ss << std::setfill('0')
        << (tm_info->tm_year + 1900) << "-"
        << std::setw(2) << (tm_info->tm_mon + 1) << "-"
@@ -131,6 +132,7 @@ std::string calculateExpiryDate(const std::string& createdAt, int durationMonths
     mktime(&tm_info);
     
     std::stringstream ss;
+    ss.imbue(std::locale::classic()); // avoid locale thousands separators
     ss << std::setfill('0')
        << (tm_info.tm_year + 1900) << "-"
        << std::setw(2) << (tm_info.tm_mon + 1) << "-"
@@ -194,6 +196,10 @@ std::string readPassword(const std::string& prompt) {
 #ifdef _WIN32
     char ch;
     while ((ch = _getch()) != '\r' && ch != '\n') {
+        if (ch == 3) { // Ctrl+C
+            std::cout << std::endl;
+            std::exit(1);
+        }
         if (ch == '\b' || ch == 127) {
             if (!password.empty()) {
                 password.pop_back();
