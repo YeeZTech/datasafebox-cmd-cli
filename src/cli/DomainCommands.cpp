@@ -132,7 +132,7 @@ int create(const CommandOptions& options) {
     
     std::vector<std::pair<std::string, std::string>> items = {
         {"名称", name},
-        {"公钥", pubKey.substr(0, 20) + "..."},
+        {"公钥", pubKey},
         {"创建者", currentUser},
         {"状态", "运行中"},
         {"费用承担方", Utils::payerToDisplay(payer)},
@@ -216,13 +216,10 @@ int list(const CommandOptions& options) {
     for (const auto& domain : filteredDomains) {
         auto detail = db.getDomainDetail(domain.pubKey);
         std::string status = detail ? detail->status : "未知";
-        std::string pubKeyShort = domain.pubKey.length() > 12 ? 
-                                  domain.pubKey.substr(0, 12) + "..." : domain.pubKey;
-        
         table.addRow({
             std::to_string(index++),
             domain.name,
-            pubKeyShort,
+            domain.pubKey,
             status,
             domain.createdAt
         });
@@ -319,11 +316,10 @@ int show(const CommandOptions& options) {
             table.setHeaders({"#", "实例名称", "实例ID", "状态", "创建时间"});
             int idx = 1;
             for (const auto& inst : instances) {
-                std::string idShort = inst.id.length() > 12 ? inst.id.substr(0, 12) + "..." : inst.id;
                 table.addRow({
                     std::to_string(idx++),
                     inst.name,
-                    idShort,
+                    inst.id,
                     inst.status,
                     inst.createdAt
                 });

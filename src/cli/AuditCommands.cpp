@@ -86,11 +86,10 @@ int list(const CommandOptions& options) {
             
             int idx = 1;
             for (const auto& inst : pendingInstances) {
-                std::string idShort = inst.id.length() > 12 ? inst.id.substr(0, 12) + "..." : inst.id;
                 table.addRow({
                     std::to_string(idx++),
                     inst.name,
-                    idShort,
+                    inst.id,
                     inst.creator,
                     inst.duration + "个月",
                     inst.createdAt

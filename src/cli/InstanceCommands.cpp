@@ -221,13 +221,12 @@ int list(const CommandOptions& options) {
     int index = 1;
     for (const auto& inst : filteredInstances) {
         auto domain = db.findDomainByIdentifier(inst.domainPubKey);
-        std::string domainName = domain ? domain->name : inst.domainPubKey.substr(0, 12) + "...";
-        std::string idShort = inst.id.length() > 12 ? inst.id.substr(0, 12) + "..." : inst.id;
+        std::string domainName = domain ? domain->name : inst.domainPubKey;
         
         table.addRow({
             std::to_string(index++),
             inst.name,
-            idShort,
+            inst.id,
             domainName,
             inst.status,
             inst.createdAt

@@ -86,15 +86,10 @@ int list(const CommandOptions& options) {
     for (int i = startIndex; i < endIndex; ++i) {
         const auto& msg = messages[i];
         std::string status = msg.read ? "○" : "●";
-        std::string content = msg.content;
-        if (content.length() > 40) {
-            content = content.substr(0, 37) + "...";
-        }
-        
         table.addRow({
             std::to_string(i + 1),
             status,
-            content,
+            msg.content,
             msg.time
         });
     }
