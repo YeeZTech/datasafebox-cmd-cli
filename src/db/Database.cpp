@@ -382,7 +382,8 @@ bool Database::saveInstanceDetail(const InstanceDetail& detail) {
     if (!m_isOpen) return false;
     
     std::string whitelistJson = JsonHelper::vectorToJsonArray(detail.whitelist);
-    std::string extraJson = detail.extra.empty() ? "{\"whitelist\":" + whitelistJson + "}" : detail.extra;
+    // Always update whitelist in extra JSON
+    std::string extraJson = "{\"whitelist\":" + whitelistJson + "}";
     
     std::string sql = "INSERT OR REPLACE INTO instance_details "
                       "(id, domain_pub_key, status, name, creator, disk_partition, created_at, duration, "

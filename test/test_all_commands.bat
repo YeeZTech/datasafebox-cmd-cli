@@ -12,6 +12,19 @@ set PASSED=0
 set FAILED=0
 set CURRENT_CMD=
 
+:: 生成4位随机数后缀
+set /a RAND_SUFFIX=%RANDOM% %% 9000 + 1000
+set DOMAIN1=TestDomain_%RAND_SUFFIX%_A
+set DOMAIN2=TestDomain_%RAND_SUFFIX%_B
+set INSTANCE1=TestInstance_%RAND_SUFFIX%
+set "TEST_FAILED="
+
+echo [INFO] 本次测试使用的名称:
+echo   安全域1: %DOMAIN1%
+echo   安全域2: %DOMAIN2%
+echo   实例: %INSTANCE1%
+echo.
+
 :: 检查 dv.exe 是否存在
 if not exist "%DV%" (
     echo [错误] 未找到 dv.exe，请先编译项目
@@ -62,7 +75,7 @@ call :section "用户认证测试 - 注册用户"
 call :section "用户认证测试 - 登录登出"
 
 :: alice 登录
-call :run_cmd_with_input "%DV% auth login -u alice -p 123456"
+call :run_cmd "%DV% auth login -u alice -p 123456"
 
 :: 查看当前用户
 call :run_cmd "%DV% auth whoami"
@@ -71,7 +84,7 @@ call :run_cmd "%DV% auth whoami"
 call :run_cmd "%DV% auth logout"
 
 :: bob 登录
-call :run_cmd_with_input "%DV% auth login -u bob -p 123456"
+call :run_cmd "%DV% auth login -u bob -p 123456"
 
 :: 查看当前用户
 call :run_cmd "%DV% auth whoami"
@@ -82,8 +95,8 @@ call :run_cmd "%DV% auth whoami"
 call :section "安全域管理测试 (bob 创建)"
 
 :: 创建安全域
-call :run_cmd "%DV% domain create -n TestDomain1 --payer creator --desc 测试安全域1"
-call :run_cmd "%DV% domain create -n TestDomain2 --payer user --desc 测试安全域2 --users alice"
+call :run_cmd "%DV% domain create -n %DOMAIN1% --payer creator --desc 测试安全域1"
+call :run_cmd "%DV% domain create -n %DOMAIN2% --payer user --desc 测试安全域2 --users alice"
 
 :: 查看安全域列表
 call :run_cmd "%DV% domain list"
@@ -91,15 +104,15 @@ call :run_cmd "%DV% domain list --status running"
 call :run_cmd "%DV% domain list --format json"
 
 :: 查看安全域详情
-call :run_cmd "%DV% domain show TestDomain1"
-call :run_cmd "%DV% domain show TestDomain1 --section info"
-call :run_cmd "%DV% domain show TestDomain1 --section users"
+call :run_cmd "%DV% domain show %DOMAIN1%"
+call :run_cmd "%DV% domain show %DOMAIN1% --section info"
+call :run_cmd "%DV% domain show %DOMAIN1% --section users"
 
 :: 更新安全域
-call :run_cmd "%DV% domain update TestDomain1 --desc 更新后的描述"
+call :run_cmd "%DV% domain update %DOMAIN1% --desc 更新后的描述"
 
 :: 添加可见用户
-call :run_cmd "%DV% domain add-user TestDomain1 -u alice"
+call :run_cmd "%DV% domain add-user %DOMAIN1% -u alice"
 
 :: ============================================================
 :: 5. 安全域实例测试 - alice 申请实例
@@ -108,14 +121,14 @@ call :section "安全域实例测试 - alice 申请实例"
 
 :: 切换到 alice
 %DV% auth logout >nul 2>&1
-call :run_cmd_with_input "%DV% auth login -u alice -p 123456"
+call :run_cmd "%DV% auth login -u alice -p 123456"
 
 :: alice 创建实例 (需要 bob 审核)
-call :run_cmd "%DV% instance create -d TestDomain1 -n TestInstance1 --duration 3 --disk E:\"
+call :run_cmd "%DV% instance create -d %DOMAIN1% -n %INSTANCE1% --duration 3 --disk E:\"
 
 :: 查看实例列表
 call :run_cmd "%DV% instance list"
-call :run_cmd "%DV% instance list -d TestDomain1"
+call :run_cmd "%DV% instance list -d %DOMAIN1%"
 
 :: ============================================================
 :: 6. 审核测试 - bob 审核 alice 的实例申请
@@ -124,33 +137,14 @@ call :section "审核测试 - bob 审核实例申请"
 
 :: 切换到 bob
 %DV% auth logout >nul 2>&1
-call :run_cmd_with_input "%DV% auth login -u bob -p 123456"
+call :run_cmd "%DV% auth login -u bob -p 123456"
 
 :: 查看待审核列表
 call :run_cmd "%DV% audit list"
 call :run_cmd "%DV% audit list --type instance"
 
-:: 获取实例ID并审核 (这里需要动态获取，简化处理)
-:: 由于实例ID是动态生成的，我们用一个简化的方式
-for /f "tokens=3" %%i in ('%DV% instance list -d TestDomain1 2^>nul ^| findstr /r "inst_"') do (
-    set INSTANCE_ID=%%i
-    goto :got_instance_id
-)
-:got_instance_id
-
-if defined INSTANCE_ID (
-    :: 去掉可能的省略号
-    set INSTANCE_ID=!INSTANCE_ID:...=!
-    echo [INFO] 找到实例ID: !INSTANCE_ID!
-    
-    :: 查看实例详情
-    call :run_cmd "%DV% audit instance-detail !INSTANCE_ID!"
-    
-    :: 审核通过
-    call :run_cmd "%DV% audit instance !INSTANCE_ID! --action approve"
-) else (
-    echo [WARNING] 未找到待审核的实例ID，跳过审核测试
-)
+:: 审核实例 (使用实例名称)
+call :run_cmd "%DV% audit instance %INSTANCE1% --action approve"
 
 :: ============================================================
 :: 7. 实例操作测试 - alice 操作实例
@@ -159,20 +153,22 @@ call :section "实例操作测试 - alice 操作实例"
 
 :: 切换到 alice
 %DV% auth logout >nul 2>&1
-call :run_cmd_with_input "%DV% auth login -u alice -p 123456"
+call :run_cmd "%DV% auth login -u alice -p 123456"
 
 :: 查看实例详情
-call :run_cmd "%DV% instance show TestInstance1"
+call :run_cmd "%DV% instance show %INSTANCE1%"
 
 :: 启动实例
-call :run_cmd "%DV% instance start TestInstance1"
+call :run_cmd "%DV% instance start %INSTANCE1%"
 
 :: 添加白名单
-call :run_cmd "%DV% instance add-whitelist TestInstance1 --app notepad"
-call :run_cmd "%DV% instance add-whitelist TestInstance1 --app excel"
+call :run_cmd "%DV% instance add-whitelist %INSTANCE1% -p notepad.exe"
 
 :: 移除白名单
-call :run_cmd "%DV% instance remove-whitelist TestInstance1 --app notepad"
+call :run_cmd "%DV% instance remove-whitelist %INSTANCE1% -p notepad.exe"
+
+:: 再次添加白名单测试
+call :run_cmd "%DV% instance add-whitelist %INSTANCE1% -p excel.exe"
 
 :: ============================================================
 :: 8. 消息中心测试
@@ -194,7 +190,7 @@ call :section "文件导出相关测试"
 
 :: alice 申请导出 (这里会报错因为文件不存在，但测试命令解析)
 echo [INFO] 测试导出申请命令格式 (预期会因文件不存在而失败)
-%DV% instance export TestInstance1 -f D:\nonexistent.txt --reason 测试导出 2>&1
+%DV% instance export %INSTANCE1% -f D:\nonexistent.txt --reason 测试导出 2>&1
 echo [INFO] 上述错误是预期的，继续测试...
 
 :: ============================================================
@@ -204,10 +200,10 @@ call :section "安全域关闭测试"
 
 :: 切换到 bob 关闭安全域
 %DV% auth logout >nul 2>&1
-call :run_cmd_with_input "%DV% auth login -u bob -p 123456"
+call :run_cmd "%DV% auth login -u bob -p 123456"
 
-:: 关闭 TestDomain2
-call :run_cmd "%DV% domain close TestDomain2 --force"
+:: 关闭 DOMAIN2
+call :run_cmd "%DV% domain close %DOMAIN2% --force"
 
 :: 查看关闭后的状态
 call :run_cmd "%DV% domain list --status closed"
@@ -219,17 +215,17 @@ call :section "删除测试"
 
 :: 切换到 alice 删除实例
 %DV% auth logout >nul 2>&1
-call :run_cmd_with_input "%DV% auth login -u alice -p 123456"
+call :run_cmd "%DV% auth login -u alice -p 123456"
 
 :: 删除实例
-call :run_cmd "%DV% instance delete TestInstance1 --force"
+call :run_cmd "%DV% instance delete %INSTANCE1% --force"
 
 :: 切换到 bob
 %DV% auth logout >nul 2>&1
-call :run_cmd_with_input "%DV% auth login -u bob -p 123456"
+call :run_cmd "%DV% auth login -u bob -p 123456"
 
 :: 移除可见用户
-call :run_cmd "%DV% domain remove-user TestDomain1 -u alice"
+call :run_cmd "%DV% domain remove-user %DOMAIN1% -u alice"
 
 :: ============================================================
 :: 12. 最终清理和登出
@@ -265,6 +261,7 @@ goto :end
 :: ============================================================
 
 :section
+if defined TEST_FAILED exit /b
 echo.
 echo ────────────────────────────────────────────────────────────
 echo   %~1
@@ -272,6 +269,8 @@ echo ─────────────────────────
 exit /b
 
 :run_cmd
+:: 如果已经失败，跳过后续命令
+if defined TEST_FAILED exit /b 1
 set /a TOTAL+=1
 set "CURRENT_CMD=%~1"
 echo.
@@ -285,35 +284,12 @@ if !errorlevel! NEQ 0 (
     echo [ERROR] 错误码: !errorlevel!
     echo.
     echo 测试中止！
-    goto :show_stats
+    set "TEST_FAILED=1"
+    exit /b 1
 )
 set /a PASSED+=1
 echo [OK] 成功
-exit /b
-
-:run_cmd_with_input
-set /a TOTAL+=1
-set "CURRENT_CMD=%~1"
-echo.
-echo [%TOTAL%] 执行: %CURRENT_CMD% (带交互输入)
-echo --------------------------------------------------------
-if "%~3"=="" (
-    echo %~2| %~1
-) else (
-    (echo %~2& echo %~3)| %~1
-)
-if !errorlevel! NEQ 0 (
-    set /a FAILED+=1
-    echo.
-    echo [FAILED] 命令执行失败: %CURRENT_CMD%
-    echo [ERROR] 错误码: !errorlevel!
-    echo.
-    echo 测试中止！
-    goto :show_stats
-)
-set /a PASSED+=1
-echo [OK] 成功
-exit /b
+exit /b 0
 
 :show_stats
 echo.
@@ -326,6 +302,23 @@ echo   失败: %FAILED%
 echo   失败命令: %CURRENT_CMD%
 echo ============================================================
 goto :end
+
+:get_and_audit_instance
+if defined TEST_FAILED exit /b
+:: 获取实例ID并审核
+set "INSTANCE_ID="
+for /f "tokens=3" %%i in ('%DV% instance list -d %DOMAIN1% 2^>nul ^| findstr /r "inst_"') do (
+    set "INSTANCE_ID=%%i"
+)
+if defined INSTANCE_ID (
+    set "INSTANCE_ID=!INSTANCE_ID:...=!"
+    echo [INFO] 找到实例ID: !INSTANCE_ID!
+    call :run_cmd "%DV% audit instance-detail !INSTANCE_ID!"
+    call :run_cmd "%DV% audit instance !INSTANCE_ID! --action approve"
+) else (
+    echo [WARNING] 未找到待审核的实例ID，跳过审核测试
+)
+exit /b
 
 :end
 echo.
