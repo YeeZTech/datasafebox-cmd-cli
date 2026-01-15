@@ -1,0 +1,57 @@
+#ifndef ENCRYPT_UTILS_H
+#define ENCRYPT_UTILS_H
+
+#include <string>
+#include <vector>
+
+namespace EncryptUtils {
+
+// Key pair structure
+struct KeyPair {
+    std::string privateKey;  // Hex string
+    std::string publicKey;   // Hex string
+};
+
+// Check if encryption library is available
+bool isAvailable();
+
+// Generate ECC key pair (private key and public key)
+// Returns KeyPair with hex-encoded keys
+KeyPair generateKeyPair();
+
+// Encrypt (seal) a file using public key
+// inputPath: path to the file to encrypt
+// outputPath: path for the encrypted output file (will have .sealed extension)
+// pubKey: hex string of the domain's public key
+// Returns 0 on success, non-zero error code on failure
+int encryptFile(const std::string& inputPath,
+                const std::string& outputPath,
+                const std::string& pubKey);
+
+// Decrypt (unseal) a file using private key
+// sealedFilePath: path to the encrypted .sealed file
+// outputPath: path for the decrypted output file
+// privateKey: hex string of the domain's private key
+// Returns 0 on success, non-zero error code on failure
+int decryptFile(const std::string& sealedFilePath,
+                const std::string& outputPath,
+                const std::string& privateKey);
+
+// Copy a file to a destination directory
+// sourcePath: path to the source file
+// destPath: path for the destination file
+// Returns 0 on success, non-zero error code on failure
+int copyFile(const std::string& sourcePath,
+             const std::string& destPath);
+
+// Generate a unique output path if the file already exists
+// Adds (1), (2), etc. before the extension if needed
+std::string ensureUniquePath(const std::string& desiredPath);
+
+// Generate sealed file path with unique naming
+std::string generateSealedPath(const std::string& originalPath,
+                               const std::string& outputDir);
+
+} // namespace EncryptUtils
+
+#endif // ENCRYPT_UTILS_H

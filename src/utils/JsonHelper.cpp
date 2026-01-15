@@ -105,6 +105,7 @@ std::string domainDetailToJson(const DomainDetail& detail) {
     std::stringstream ss;
     ss << "{";
     ss << "\"pubKey\":\"" << escapeJsonString(detail.pubKey) << "\",";
+    ss << "\"privateKey\":\"" << escapeJsonString(detail.privateKey) << "\",";
     ss << "\"name\":\"" << escapeJsonString(detail.name) << "\",";
     ss << "\"creator\":\"" << escapeJsonString(detail.creator) << "\",";
     ss << "\"status\":\"" << escapeJsonString(detail.status) << "\",";
@@ -238,6 +239,7 @@ std::unique_ptr<DomainDetail> jsonToDomainDetail(const std::string& json) {
     
     auto detail = std::make_unique<DomainDetail>();
     detail->pubKey = extractJsonStringValue(json, "pubKey");
+    detail->privateKey = extractJsonStringValue(json, "privateKey");
     detail->name = extractJsonStringValue(json, "name");
     detail->creator = extractJsonStringValue(json, "creator");
     detail->status = extractJsonStringValue(json, "status");

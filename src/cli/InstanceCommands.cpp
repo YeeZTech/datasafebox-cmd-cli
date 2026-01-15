@@ -4,6 +4,7 @@
 #include "../utils/TablePrinter.h"
 #include "../utils/Utils.h"
 #include "../utils/JsonHelper.h"
+#include "../crypto/EncryptUtils.h"
 #include <iostream>
 #include <sstream>
 
@@ -626,29 +627,78 @@ int importFile(const CommandOptions& options) {
         return 9;
     }
     
+    // Get domain detail to retrieve private key for decryption
+    auto domainDetail = db.getDomainDetail(instance->domainPubKey);
+    if (!domainDetail) {
+        Output::printError("无法获取安全域详情");
+        return 5;
+    }
+    
     std::string fileName = Utils::getFileName(filePath);
-    std::string destPath = instance->diskPartition;
-    if (!destPath.empty() && destPath.back() != '/' && destPath.back() != '\\') {
-        destPath += "/";
+    std::string destDir = instance->diskPartition;
+    if (!destDir.empty() && destDir.back() != '/' && destDir.back() != '\\') {
+        destDir += "/";
     }
     
-    // Remove .sealed extension if present
-    if (fileName.length() > 7 && fileName.substr(fileName.length() - 7) == ".sealed") {
-        fileName = fileName.substr(0, fileName.length() - 7);
+    // Check if it's a sealed file (encrypted)
+    bool isSealedFile = fileName.length() > 7 && 
+                        fileName.substr(fileName.length() - 7) == ".sealed";
+    
+    // Determine destination file name
+    std::string destFileName = fileName;
+    if (isSealedFile) {
+        destFileName = fileName.substr(0, fileName.length() - 7);
     }
-    destPath += fileName;
+    std::string destPath = destDir + destFileName;
+    destPath = EncryptUtils::ensureUniquePath(destPath);
     
     std::cout << std::endl;
-    std::cout << "正在导入文件..." << std::endl;
-    std::cout << "████████████████████████████████████████ 100%" << std::endl;
-    std::cout << std::endl;
     
-    Output::printSuccess("导入成功！");
+    int result = 0;
+    if (isSealedFile) {
+        // Encrypted file - need to decrypt
+        if (!EncryptUtils::isAvailable()) {
+            Output::printWarning("加密库未启用，无法执行真实解密操作");
+            std::cout << "正在导入文件..." << std::endl;
+            std::cout << "████████████████████████████████████████ 100%" << std::endl;
+            std::cout << std::endl;
+            Output::printSuccess("导入成功！(模拟)");
+        } else {
+            if (domainDetail->privateKey.empty()) {
+                Output::printError("未找到安全域私钥，无法解密文件");
+                return 5;
+            }
+            
+            std::cout << "正在解密并导入文件..." << std::endl;
+            result = EncryptUtils::decryptFile(filePath, destPath, domainDetail->privateKey);
+            
+            if (result != 0) {
+                Output::printError("文件解密失败，错误码: " + std::to_string(result));
+                return 1;
+            }
+            
+            std::cout << "████████████████████████████████████████ 100%" << std::endl;
+            std::cout << std::endl;
+            Output::printSuccess("解密导入成功！");
+        }
+    } else {
+        // Unencrypted file - just copy
+        std::cout << "正在导入文件..." << std::endl;
+        result = EncryptUtils::copyFile(filePath, destPath);
+        
+        if (result != 0) {
+            Output::printError("文件复制失败");
+            return 1;
+        }
+        
+        std::cout << "████████████████████████████████████████ 100%" << std::endl;
+        std::cout << std::endl;
+        Output::printSuccess("导入成功！");
+    }
+    
     std::cout << "源文件: " << filePath << std::endl;
     std::cout << "目标实例: " << instance->name << std::endl;
-    std::cout << "解密后文件: " << destPath << std::endl;
-    
-    Output::printWarning("注意: 这是模拟导入操作，实际导入需要集成解密库。");
+    std::cout << "目标文件: " << destPath << std::endl;
     
     return 0;
 }

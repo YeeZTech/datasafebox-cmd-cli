@@ -4,6 +4,7 @@
 #include "../utils/TablePrinter.h"
 #include "../utils/Utils.h"
 #include "../utils/JsonHelper.h"
+#include "../crypto/EncryptUtils.h"
 #include <iostream>
 #include <algorithm>
 
@@ -83,8 +84,25 @@ int create(const CommandOptions& options) {
         return 6;
     }
     
-    // Generate public key
-    std::string pubKey = Utils::generatePubKey();
+    // Generate key pair using EncryptUtils
+    std::string pubKey;
+    std::string privateKey;
+    
+    if (EncryptUtils::isAvailable()) {
+        auto keyPair = EncryptUtils::generateKeyPair();
+        if (keyPair.publicKey.empty() || keyPair.privateKey.empty()) {
+            Output::printError("生成密钥对失败");
+            return 1;
+        }
+        pubKey = keyPair.publicKey;
+        privateKey = keyPair.privateKey;
+    } else {
+        // Fallback to random key generation if ycrypto is not available
+        pubKey = Utils::generatePubKey();
+        privateKey = "";
+        Output::printWarning("加密库未启用，使用随机公钥（无加密功能）");
+    }
+    
     std::string createdAt = Utils::getCurrentTimestamp();
     
     // Create domain
@@ -103,6 +121,7 @@ int create(const CommandOptions& options) {
     // Create domain detail
     DomainDetail detail;
     detail.pubKey = pubKey;
+    detail.privateKey = privateKey;
     detail.name = name;
     detail.creator = currentUser;
     detail.status = "运行中";
@@ -673,14 +692,38 @@ int encrypt(const CommandOptions& options) {
         return 7;
     }
     
-    // Determine output path
+    // Generate unique output path
     if (outputPath.empty()) {
-        outputPath = filePath + ".sealed";
+        outputPath = EncryptUtils::generateSealedPath(filePath, "");
+    } else {
+        outputPath = EncryptUtils::ensureUniquePath(outputPath);
     }
     
-    // Mock encryption (in real implementation, this would use the encrypt library)
+    // Check if encryption library is available
+    if (!EncryptUtils::isAvailable()) {
+        Output::printWarning("加密库未启用，无法执行真实加密操作");
+        std::cout << std::endl;
+        std::cout << "正在加密文件..." << std::endl;
+        std::cout << "████████████████████████████████████████ 100%" << std::endl;
+        std::cout << std::endl;
+        Output::printSuccess("加密成功！(模拟)");
+        std::cout << "原文件: " << filePath << std::endl;
+        std::cout << "加密文件: " << outputPath << std::endl;
+        std::cout << "目标安全域: " << detail->name << std::endl;
+        return 0;
+    }
+    
+    // Perform real encryption using EncryptUtils
     std::cout << std::endl;
     std::cout << "正在加密文件..." << std::endl;
+    
+    int result = EncryptUtils::encryptFile(filePath, outputPath, domain->pubKey);
+    
+    if (result != 0) {
+        Output::printError("文件加密失败，错误码: " + std::to_string(result));
+        return 1;
+    }
+    
     std::cout << "████████████████████████████████████████ 100%" << std::endl;
     std::cout << std::endl;
     
@@ -688,8 +731,6 @@ int encrypt(const CommandOptions& options) {
     std::cout << "原文件: " << filePath << std::endl;
     std::cout << "加密文件: " << outputPath << std::endl;
     std::cout << "目标安全域: " << detail->name << std::endl;
-    
-    Output::printWarning("注意: 这是模拟加密操作，实际加密需要集成加密库。");
     
     return 0;
 }

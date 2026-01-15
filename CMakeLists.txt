@@ -30,6 +30,48 @@ if(NOT SQLite3_FOUND AND NOT SQLITE3_FOUND)
     set(SQLITE3_INCLUDE_DIRS "")
 endif()
 
+# ycrypto library configuration
+# Must be set via environment variable YCRYPTO_ROOT_DIR or CMake variable
+if(NOT DEFINED YCRYPTO_ROOT_DIR)
+    set(YCRYPTO_ROOT_DIR $ENV{YCRYPTO_ROOT_DIR})
+endif()
+
+if(YCRYPTO_ROOT_DIR)
+    message(STATUS "YCrypto root dir: ${YCRYPTO_ROOT_DIR}")
+    set(YCRYPTO_INCLUDE_DIRS ${YCRYPTO_ROOT_DIR}/include)
+    set(YCRYPTO_LIBRARY_DIRS ${YCRYPTO_ROOT_DIR}/lib)
+    set(YCRYPTO_FOUND TRUE)
+    set(YCRYPTO_AVAILABLE 1)
+else()
+    message(STATUS "YCRYPTO_ROOT_DIR not set, encryption features will be disabled")
+    set(YCRYPTO_FOUND FALSE)
+    set(YCRYPTO_AVAILABLE 0)
+endif()
+
+message(STATUS "YCRYPTO_AVAILABLE: ${YCRYPTO_AVAILABLE}")
+
+# OpenSSL configuration
+if(NOT DEFINED OPENSSL_ROOT_DIR)
+    set(OPENSSL_ROOT_DIR $ENV{OPENSSL_ROOT_DIR})
+endif()
+
+if(OPENSSL_ROOT_DIR)
+    message(STATUS "OpenSSL root dir: ${OPENSSL_ROOT_DIR}")
+    set(OPENSSL_INCLUDE_DIRS ${OPENSSL_ROOT_DIR}/include)
+    set(OPENSSL_LIBRARY_DIRS ${OPENSSL_ROOT_DIR}/lib)
+endif()
+
+# secp256k1 configuration
+if(NOT DEFINED SECP256K1_ROOT_DIR)
+    set(SECP256K1_ROOT_DIR $ENV{SECP256K1_ROOT_DIR})
+endif()
+
+if(SECP256K1_ROOT_DIR)
+    message(STATUS "Secp256k1 root dir: ${SECP256K1_ROOT_DIR}")
+    set(SECP256K1_INCLUDE_DIRS ${SECP256K1_ROOT_DIR}/include)
+    set(SECP256K1_LIBRARY_DIRS ${SECP256K1_ROOT_DIR}/lib)
+endif()
+
 # Source files
 set(SOURCES
     src/main.cpp
@@ -44,6 +86,7 @@ set(SOURCES
     src/utils/TablePrinter.cpp
     src/utils/Utils.cpp
     src/utils/JsonHelper.cpp
+    src/crypto/EncryptUtils.cpp
 )
 
 set(HEADERS
@@ -58,6 +101,7 @@ set(HEADERS
     src/utils/TablePrinter.h
     src/utils/Utils.h
     src/utils/JsonHelper.h
+    src/crypto/EncryptUtils.h
 )
 
 # Create executable
@@ -69,6 +113,28 @@ target_include_directories(${PROJECT_NAME} PRIVATE
     ${SQLite3_INCLUDE_DIRS}
     ${SQLITE3_INCLUDE_DIRS}
 )
+
+# Add ycrypto include directories and libraries if available
+if(YCRYPTO_FOUND)
+    target_include_directories(${PROJECT_NAME} PRIVATE ${YCRYPTO_INCLUDE_DIRS})
+    target_link_directories(${PROJECT_NAME} PRIVATE ${YCRYPTO_LIBRARY_DIRS})
+    target_link_libraries(${PROJECT_NAME} PRIVATE ycrypto_toolkit ycrypto_core ycrypto_stdeth)
+    target_compile_definitions(${PROJECT_NAME} PRIVATE YCRYPTO_AVAILABLE=${YCRYPTO_AVAILABLE})
+    
+    if(OPENSSL_ROOT_DIR)
+        target_include_directories(${PROJECT_NAME} PRIVATE ${OPENSSL_INCLUDE_DIRS})
+        target_link_directories(${PROJECT_NAME} PRIVATE ${OPENSSL_LIBRARY_DIRS})
+        target_link_libraries(${PROJECT_NAME} PRIVATE libcrypto libssl)
+    endif()
+    
+    if(SECP256K1_ROOT_DIR)
+        target_include_directories(${PROJECT_NAME} PRIVATE ${SECP256K1_INCLUDE_DIRS})
+        target_link_directories(${PROJECT_NAME} PRIVATE ${SECP256K1_LIBRARY_DIRS})
+        target_link_libraries(${PROJECT_NAME} PRIVATE libsecp256k1)
+    endif()
+else()
+    target_compile_definitions(${PROJECT_NAME} PRIVATE YCRYPTO_AVAILABLE=${YCRYPTO_AVAILABLE})
+endif()
 
 # Link libraries
 if(SQLite3_FOUND)

@@ -24,6 +24,7 @@ struct SecurityDomain {
 
 struct DomainDetail {
     std::string pubKey;
+    std::string privateKey;  // ECC private key (hex string) for decryption
     std::string name;
     std::string creator;
     std::string status;
