@@ -8,8 +8,13 @@
 namespace MessageCommands {
 
 int execute(const std::string& action, const CommandOptions& options) {
-    if (options.help || action.empty()) {
+    if (action.empty()) {
         printHelp();
+        return 0;
+    }
+    
+    if (options.help) {
+        printActionHelp(action);
         return 0;
     }
     
@@ -264,6 +269,59 @@ void printHelp() {
     std::cout << "  dv message read msg_001" << std::endl;
     std::cout << "  dv message read-all" << std::endl;
     std::cout << "  dv message delete msg_001" << std::endl;
+}
+
+void printActionHelp(const std::string& action) {
+    if (action == "list") {
+        std::cout << "查看消息列表 (dv message list)" << std::endl;
+        std::cout << std::endl;
+        std::cout << "用法: dv message list [选项]" << std::endl;
+        std::cout << std::endl;
+        std::cout << "选项:" << std::endl;
+        std::cout << "  --filter <条件>  过滤: all (默认) / unread" << std::endl;
+        std::cout << "  --page <页码>    页码，默认为 1" << std::endl;
+        std::cout << "  --size <数量>    每页数量，默认为 10" << std::endl;
+        std::cout << "  --format <格式>  输出格式: table/json" << std::endl;
+        std::cout << std::endl;
+        std::cout << "示例:" << std::endl;
+        std::cout << "  dv message list" << std::endl;
+        std::cout << "  dv message list --filter unread" << std::endl;
+        std::cout << "  dv message list --page 2 --size 20" << std::endl;
+    } else if (action == "show") {
+        std::cout << "查看消息详情 (dv message show)" << std::endl;
+        std::cout << std::endl;
+        std::cout << "用法: dv message show <消息ID>" << std::endl;
+        std::cout << std::endl;
+        std::cout << "示例:" << std::endl;
+        std::cout << "  dv message show msg_001" << std::endl;
+    } else if (action == "read") {
+        std::cout << "标记消息为已读 (dv message read)" << std::endl;
+        std::cout << std::endl;
+        std::cout << "用法: dv message read <消息ID>" << std::endl;
+        std::cout << std::endl;
+        std::cout << "示例:" << std::endl;
+        std::cout << "  dv message read msg_001" << std::endl;
+    } else if (action == "read-all") {
+        std::cout << "标记所有消息为已读 (dv message read-all)" << std::endl;
+        std::cout << std::endl;
+        std::cout << "用法: dv message read-all" << std::endl;
+        std::cout << std::endl;
+        std::cout << "示例:" << std::endl;
+        std::cout << "  dv message read-all" << std::endl;
+    } else if (action == "delete") {
+        std::cout << "删除消息 (dv message delete)" << std::endl;
+        std::cout << std::endl;
+        std::cout << "用法: dv message delete <消息ID> [选项]" << std::endl;
+        std::cout << std::endl;
+        std::cout << "选项:" << std::endl;
+        std::cout << "  --force  跳过确认提示" << std::endl;
+        std::cout << std::endl;
+        std::cout << "示例:" << std::endl;
+        std::cout << "  dv message delete msg_001" << std::endl;
+        std::cout << "  dv message delete msg_001 --force" << std::endl;
+    } else {
+        printHelp();
+    }
 }
 
 } // namespace MessageCommands

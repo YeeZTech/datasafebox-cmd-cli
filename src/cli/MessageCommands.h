@@ -13,6 +13,7 @@ namespace MessageCommands {
     int deleteMessage(const CommandOptions& options);
     
     void printHelp();
+    void printActionHelp(const std::string& action);
 }
 
 #endif // MESSAGE_COMMANDS_H

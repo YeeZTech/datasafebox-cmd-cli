@@ -16,6 +16,7 @@ namespace DomainCommands {
     int encrypt(const CommandOptions& options);
     
     void printHelp();
+    void printActionHelp(const std::string& action);
 }
 
 #endif // DOMAIN_COMMANDS_H

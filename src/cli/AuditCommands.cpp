@@ -9,8 +9,13 @@
 namespace AuditCommands {
 
 int execute(const std::string& action, const CommandOptions& options) {
-    if (options.help || action.empty()) {
+    if (action.empty()) {
         printHelp();
+        return 0;
+    }
+    
+    if (options.help) {
+        printActionHelp(action);
         return 0;
     }
     
@@ -434,6 +439,61 @@ void printHelp() {
     std::cout << "  dv audit instance inst_12345 --action approve" << std::endl;
     std::cout << "  dv audit export-detail E1705312345" << std::endl;
     std::cout << "  dv audit export E1705312345 --action reject" << std::endl;
+}
+
+void printActionHelp(const std::string& action) {
+    if (action == "list") {
+        std::cout << "查看待审核列表 (dv audit list)" << std::endl;
+        std::cout << std::endl;
+        std::cout << "用法: dv audit list [选项]" << std::endl;
+        std::cout << std::endl;
+        std::cout << "选项:" << std::endl;
+        std::cout << "  --type <类型>     审核类型: instance/export/all (默认: all)" << std::endl;
+        std::cout << "  --domain <安全域> 筛选指定安全域" << std::endl;
+        std::cout << std::endl;
+        std::cout << "示例:" << std::endl;
+        std::cout << "  dv audit list" << std::endl;
+        std::cout << "  dv audit list --type instance" << std::endl;
+        std::cout << "  dv audit list --domain \"研发数据域\"" << std::endl;
+    } else if (action == "instance-detail") {
+        std::cout << "查看实例化申请详情 (dv audit instance-detail)" << std::endl;
+        std::cout << std::endl;
+        std::cout << "用法: dv audit instance-detail <实例ID>" << std::endl;
+        std::cout << std::endl;
+        std::cout << "示例:" << std::endl;
+        std::cout << "  dv audit instance-detail inst_12345" << std::endl;
+    } else if (action == "instance") {
+        std::cout << "审核实例化申请 (dv audit instance)" << std::endl;
+        std::cout << std::endl;
+        std::cout << "用法: dv audit instance <实例ID> [选项]" << std::endl;
+        std::cout << std::endl;
+        std::cout << "选项:" << std::endl;
+        std::cout << "  --action <操作>  审核操作: approve (同意) / reject (拒绝) (必填)" << std::endl;
+        std::cout << std::endl;
+        std::cout << "示例:" << std::endl;
+        std::cout << "  dv audit instance inst_12345 --action approve" << std::endl;
+        std::cout << "  dv audit instance inst_12345 --action reject" << std::endl;
+    } else if (action == "export-detail") {
+        std::cout << "查看导出申请详情 (dv audit export-detail)" << std::endl;
+        std::cout << std::endl;
+        std::cout << "用法: dv audit export-detail <申请编号>" << std::endl;
+        std::cout << std::endl;
+        std::cout << "示例:" << std::endl;
+        std::cout << "  dv audit export-detail E1705312345" << std::endl;
+    } else if (action == "export") {
+        std::cout << "审核导出申请 (dv audit export)" << std::endl;
+        std::cout << std::endl;
+        std::cout << "用法: dv audit export <申请编号> [选项]" << std::endl;
+        std::cout << std::endl;
+        std::cout << "选项:" << std::endl;
+        std::cout << "  --action <操作>  审核操作: approve (同意) / reject (拒绝) (必填)" << std::endl;
+        std::cout << std::endl;
+        std::cout << "示例:" << std::endl;
+        std::cout << "  dv audit export E1705312345 --action approve" << std::endl;
+        std::cout << "  dv audit export E1705312345 --action reject" << std::endl;
+    } else {
+        printHelp();
+    }
 }
 
 } // namespace AuditCommands

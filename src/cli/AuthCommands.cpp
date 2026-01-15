@@ -7,8 +7,13 @@
 namespace AuthCommands {
 
 int execute(const std::string& action, const CommandOptions& options) {
-    if (options.help || action.empty()) {
+    if (action.empty()) {
         printHelp();
+        return 0;
+    }
+    
+    if (options.help) {
+        printActionHelp(action);
         return 0;
     }
     
@@ -36,8 +41,11 @@ int login(const CommandOptions& options) {
         return 2;
     }
     if (password.empty()) {
-        Output::printError("请提供密码 (-p 或 --password)");
-        return 2;
+        password = Utils::readPassword("Enter password: ");
+        if (password.empty()) {
+            Output::printError("密码不能为空");
+            return 2;
+        }
     }
     
     Database& db = Database::getInstance();
@@ -75,12 +83,18 @@ int registerUser(const CommandOptions& options) {
         return 2;
     }
     if (password.empty()) {
-        Output::printError("请提供密码 (-p 或 --password)");
-        return 2;
+        password = Utils::readPassword("Enter password: ");
+        if (password.empty()) {
+            Output::printError("密码不能为空");
+            return 2;
+        }
     }
     if (confirm.empty()) {
-        Output::printError("请提供确认密码 (--confirm)");
-        return 2;
+        confirm = Utils::readPassword("Confirm password: ");
+        if (confirm.empty()) {
+            Output::printError("确认密码不能为空");
+            return 2;
+        }
     }
     if (password != confirm) {
         Output::printError("两次输入的密码不一致");
@@ -190,10 +204,55 @@ void printHelp() {
     std::cout << "  --confirm <确认密码>     确认密码 (必填)" << std::endl;
     std::cout << std::endl;
     std::cout << "示例:" << std::endl;
-    std::cout << "  dv auth login -u admin -p mypassword" << std::endl;
-    std::cout << "  dv auth register -u newuser -p mypassword --confirm mypassword" << std::endl;
+    std::cout << "  dv auth login -u admin -p" << std::endl;
+    std::cout << "  dv auth register -u newuser -p" << std::endl;
     std::cout << "  dv auth logout" << std::endl;
     std::cout << "  dv auth whoami" << std::endl;
+}
+
+void printActionHelp(const std::string& action) {
+    if (action == "login") {
+        std::cout << "用户登录 (dv auth login)" << std::endl;
+        std::cout << std::endl;
+        std::cout << "用法: dv auth login [选项]" << std::endl;
+        std::cout << std::endl;
+        std::cout << "选项:" << std::endl;
+        std::cout << "  -u, --username <用户名>  用户名 (必填)" << std::endl;
+        std::cout << "  -p, --password           密码 (交互式输入，不显示)" << std::endl;
+        std::cout << std::endl;
+        std::cout << "示例:" << std::endl;
+        std::cout << "  dv auth login -u admin -p" << std::endl;
+    } else if (action == "register") {
+        std::cout << "用户注册 (dv auth register)" << std::endl;
+        std::cout << std::endl;
+        std::cout << "用法: dv auth register [选项]" << std::endl;
+        std::cout << std::endl;
+        std::cout << "选项:" << std::endl;
+        std::cout << "  -u, --username <用户名>  用户名 (必填)" << std::endl;
+        std::cout << "  -p, --password           密码 (交互式输入，不显示)" << std::endl;
+        std::cout << "  --confirm                确认密码 (交互式输入，不显示)" << std::endl;
+        std::cout << std::endl;
+        std::cout << "注意: 密码长度至少为6位。" << std::endl;
+        std::cout << std::endl;
+        std::cout << "示例:" << std::endl;
+        std::cout << "  dv auth register -u newuser -p" << std::endl;
+    } else if (action == "logout") {
+        std::cout << "用户登出 (dv auth logout)" << std::endl;
+        std::cout << std::endl;
+        std::cout << "用法: dv auth logout" << std::endl;
+        std::cout << std::endl;
+        std::cout << "示例:" << std::endl;
+        std::cout << "  dv auth logout" << std::endl;
+    } else if (action == "whoami") {
+        std::cout << "查看当前用户 (dv auth whoami)" << std::endl;
+        std::cout << std::endl;
+        std::cout << "用法: dv auth whoami" << std::endl;
+        std::cout << std::endl;
+        std::cout << "示例:" << std::endl;
+        std::cout << "  dv auth whoami" << std::endl;
+    } else {
+        printHelp();
+    }
 }
 
 } // namespace AuthCommands

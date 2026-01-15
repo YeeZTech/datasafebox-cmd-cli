@@ -17,6 +17,7 @@ namespace InstanceCommands {
     int exportFile(const CommandOptions& options);
     
     void printHelp();
+    void printActionHelp(const std::string& action);
 }
 
 #endif // INSTANCE_COMMANDS_H

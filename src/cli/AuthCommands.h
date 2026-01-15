@@ -11,11 +11,12 @@ namespace AuthCommands {
     int logout(const CommandOptions& options);
     int whoami(const CommandOptions& options);
     
-    void printHelp();
-    
     // Helper to check if user is logged in
     bool isLoggedIn();
     std::string getCurrentUser();
+    
+    void printHelp();
+    void printActionHelp(const std::string& action);
 }
 
 #endif // AUTH_COMMANDS_H

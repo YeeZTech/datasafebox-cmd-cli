@@ -5,11 +5,14 @@
 #include <iomanip>
 #include <random>
 #include <sys/stat.h>
+#include <iostream>
 
-#ifdef PLATFORM_WINDOWS
+#ifdef _WIN32
 #include <windows.h>
+#include <conio.h>
 #else
 #include <unistd.h>
+#include <termios.h>
 #endif
 
 namespace Utils {
@@ -164,7 +167,7 @@ std::string getFileExtension(const std::string& path) {
 
 std::string normalizePath(const std::string& path) {
     std::string result = path;
-#ifdef PLATFORM_WINDOWS
+#ifdef _WIN32
     std::replace(result.begin(), result.end(), '/', '\\');
 #else
     std::replace(result.begin(), result.end(), '\\', '/');
@@ -174,12 +177,45 @@ std::string normalizePath(const std::string& path) {
 
 bool isAbsolutePath(const std::string& path) {
     if (path.empty()) return false;
-#ifdef PLATFORM_WINDOWS
+#ifdef _WIN32
     return (path.length() >= 2 && path[1] == ':') || 
            (path.length() >= 2 && path[0] == '\\' && path[1] == '\\');
 #else
     return path[0] == '/';
 #endif
+}
+
+std::string readPassword(const std::string& prompt) {
+    std::cout << prompt;
+    std::cout.flush();
+    
+    std::string password;
+    
+#ifdef _WIN32
+    char ch;
+    while ((ch = _getch()) != '\r' && ch != '\n') {
+        if (ch == '\b' || ch == 127) {
+            if (!password.empty()) {
+                password.pop_back();
+            }
+        } else if (ch >= 32) {
+            password += ch;
+        }
+    }
+#else
+    struct termios oldSettings, newSettings;
+    tcgetattr(STDIN_FILENO, &oldSettings);
+    newSettings = oldSettings;
+    newSettings.c_lflag &= ~ECHO;
+    tcsetattr(STDIN_FILENO, TCSANOW, &newSettings);
+    
+    std::getline(std::cin, password);
+    
+    tcsetattr(STDIN_FILENO, TCSANOW, &oldSettings);
+#endif
+    
+    std::cout << std::endl;
+    return password;
 }
 
 } // namespace Utils

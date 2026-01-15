@@ -66,7 +66,9 @@ void CommandParser::parseArgs(int argc, char* argv[]) {
     while (argIndex < m_args.size()) {
         const std::string& arg = m_args[argIndex];
         
-        if (arg == "--force") {
+        if (arg == "-h" || arg == "--help") {
+            m_options.help = true;
+        } else if (arg == "--force") {
             m_options.force = true;
         } else if (arg.length() >= 2 && arg[0] == '-' && arg[1] == '-') {
             // Long option
@@ -99,7 +101,7 @@ void CommandParser::parseArgs(int argc, char* argv[]) {
 }
 
 int CommandParser::execute() {
-    if (m_options.help || m_commandGroup.empty()) {
+    if (m_commandGroup.empty()) {
         printHelp();
         return 0;
     }

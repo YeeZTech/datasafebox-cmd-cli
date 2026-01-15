@@ -10,8 +10,13 @@
 namespace InstanceCommands {
 
 int execute(const std::string& action, const CommandOptions& options) {
-    if (options.help || action.empty()) {
+    if (action.empty()) {
         printHelp();
+        return 0;
+    }
+    
+    if (options.help) {
+        printActionHelp(action);
         return 0;
     }
     
@@ -778,6 +783,112 @@ void printHelp() {
     std::cout << "  dv instance show \"开发实例1\"" << std::endl;
     std::cout << "  dv instance start \"开发实例1\"" << std::endl;
     std::cout << "  dv instance export \"开发实例1\" -f \"/data/report.pdf\" --reason \"项目汇报\"" << std::endl;
+}
+
+void printActionHelp(const std::string& action) {
+    if (action == "create") {
+        std::cout << "创建安全域实例 (dv instance create)" << std::endl;
+        std::cout << std::endl;
+        std::cout << "用法: dv instance create [选项]" << std::endl;
+        std::cout << std::endl;
+        std::cout << "选项:" << std::endl;
+        std::cout << "  -d, --domain <安全域>  所属安全域名称或公钥 (必填)" << std::endl;
+        std::cout << "  -n, --name <名称>      实例名称 (必填)" << std::endl;
+        std::cout << "  --duration <时长>      实例时长，单位为月 (必填)" << std::endl;
+        std::cout << "  --disk <路径>          磁盘分区路径 (必填)" << std::endl;
+        std::cout << "  --whitelist <应用>     应用白名单，逗号分隔" << std::endl;
+        std::cout << std::endl;
+        std::cout << "示例:" << std::endl;
+        std::cout << "  dv instance create -d \"研发数据域\" -n \"开发实例1\" --duration 3 --disk /data/safebox" << std::endl;
+        std::cout << "  dv instance create -d \"财务域\" -n \"财务实例\" --duration 6 --disk D:\\safebox --whitelist excel,word" << std::endl;
+    } else if (action == "list") {
+        std::cout << "查看实例列表 (dv instance list)" << std::endl;
+        std::cout << std::endl;
+        std::cout << "用法: dv instance list [选项]" << std::endl;
+        std::cout << std::endl;
+        std::cout << "选项:" << std::endl;
+        std::cout << "  -d, --domain <安全域>  筛选指定安全域" << std::endl;
+        std::cout << "  --status <状态>        按状态筛选: running/closed/pending" << std::endl;
+        std::cout << "  --format <格式>        输出格式: table/json" << std::endl;
+        std::cout << std::endl;
+        std::cout << "示例:" << std::endl;
+        std::cout << "  dv instance list" << std::endl;
+        std::cout << "  dv instance list -d \"研发数据域\"" << std::endl;
+        std::cout << "  dv instance list --status running" << std::endl;
+    } else if (action == "show") {
+        std::cout << "查看实例详情 (dv instance show)" << std::endl;
+        std::cout << std::endl;
+        std::cout << "用法: dv instance show <实例名称或ID>" << std::endl;
+        std::cout << std::endl;
+        std::cout << "示例:" << std::endl;
+        std::cout << "  dv instance show \"开发实例1\"" << std::endl;
+    } else if (action == "start") {
+        std::cout << "启动安全域实例 (dv instance start)" << std::endl;
+        std::cout << std::endl;
+        std::cout << "用法: dv instance start <实例名称或ID>" << std::endl;
+        std::cout << std::endl;
+        std::cout << "注意: 只有状态为\"已授权\"的实例才能启动。" << std::endl;
+        std::cout << std::endl;
+        std::cout << "示例:" << std::endl;
+        std::cout << "  dv instance start \"开发实例1\"" << std::endl;
+    } else if (action == "delete") {
+        std::cout << "删除安全域实例 (dv instance delete)" << std::endl;
+        std::cout << std::endl;
+        std::cout << "用法: dv instance delete <实例名称或ID> [选项]" << std::endl;
+        std::cout << std::endl;
+        std::cout << "选项:" << std::endl;
+        std::cout << "  --force  跳过确认提示" << std::endl;
+        std::cout << std::endl;
+        std::cout << "示例:" << std::endl;
+        std::cout << "  dv instance delete \"开发实例1\"" << std::endl;
+        std::cout << "  dv instance delete \"开发实例1\" --force" << std::endl;
+    } else if (action == "add-whitelist") {
+        std::cout << "添加应用白名单 (dv instance add-whitelist)" << std::endl;
+        std::cout << std::endl;
+        std::cout << "用法: dv instance add-whitelist <实例名称或ID> [选项]" << std::endl;
+        std::cout << std::endl;
+        std::cout << "选项:" << std::endl;
+        std::cout << "  --app <应用名称>  要添加的应用名称 (必填)" << std::endl;
+        std::cout << std::endl;
+        std::cout << "示例:" << std::endl;
+        std::cout << "  dv instance add-whitelist \"开发实例1\" --app excel" << std::endl;
+    } else if (action == "remove-whitelist") {
+        std::cout << "移除应用白名单 (dv instance remove-whitelist)" << std::endl;
+        std::cout << std::endl;
+        std::cout << "用法: dv instance remove-whitelist <实例名称或ID> [选项]" << std::endl;
+        std::cout << std::endl;
+        std::cout << "选项:" << std::endl;
+        std::cout << "  --app <应用名称>  要移除的应用名称 (必填)" << std::endl;
+        std::cout << std::endl;
+        std::cout << "示例:" << std::endl;
+        std::cout << "  dv instance remove-whitelist \"开发实例1\" --app excel" << std::endl;
+    } else if (action == "import") {
+        std::cout << "导入文件至实例 (dv instance import)" << std::endl;
+        std::cout << std::endl;
+        std::cout << "用法: dv instance import <实例名称或ID> [选项]" << std::endl;
+        std::cout << std::endl;
+        std::cout << "选项:" << std::endl;
+        std::cout << "  -f, --file <文件路径>  要导入的文件路径 (必填，可多次指定)" << std::endl;
+        std::cout << std::endl;
+        std::cout << "示例:" << std::endl;
+        std::cout << "  dv instance import \"开发实例1\" -f /path/to/file.docx" << std::endl;
+        std::cout << "  dv instance import \"开发实例1\" -f file1.xlsx -f file2.pdf" << std::endl;
+    } else if (action == "export") {
+        std::cout << "申请导出文件 (dv instance export)" << std::endl;
+        std::cout << std::endl;
+        std::cout << "用法: dv instance export <实例名称或ID> [选项]" << std::endl;
+        std::cout << std::endl;
+        std::cout << "选项:" << std::endl;
+        std::cout << "  -f, --file <文件路径>  要导出的文件路径 (必填，可多次指定)" << std::endl;
+        std::cout << "  --reason <原因>        导出原因" << std::endl;
+        std::cout << std::endl;
+        std::cout << "注意: 文件导出需要安全域创建者审核。" << std::endl;
+        std::cout << std::endl;
+        std::cout << "示例:" << std::endl;
+        std::cout << "  dv instance export \"开发实例1\" -f /data/report.pdf --reason \"项目汇报\"" << std::endl;
+    } else {
+        printHelp();
+    }
 }
 
 } // namespace InstanceCommands

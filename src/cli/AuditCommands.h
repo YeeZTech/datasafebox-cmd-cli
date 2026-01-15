@@ -13,6 +13,7 @@ namespace AuditCommands {
     int auditExport(const CommandOptions& options);
     
     void printHelp();
+    void printActionHelp(const std::string& action);
 }
 
 #endif // AUDIT_COMMANDS_H

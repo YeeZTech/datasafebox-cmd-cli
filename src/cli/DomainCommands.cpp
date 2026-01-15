@@ -10,8 +10,13 @@
 namespace DomainCommands {
 
 int execute(const std::string& action, const CommandOptions& options) {
-    if (options.help || action.empty()) {
+    if (action.empty()) {
         printHelp();
+        return 0;
+    }
+    
+    if (options.help) {
+        printActionHelp(action);
         return 0;
     }
     
@@ -725,6 +730,105 @@ void printHelp() {
     std::cout << "  dv domain show \"研发数据域\"" << std::endl;
     std::cout << "  dv domain add-user \"研发数据域\" -u user1" << std::endl;
     std::cout << "  dv domain encrypt \"研发数据域\" -f /path/to/file.docx" << std::endl;
+}
+
+void printActionHelp(const std::string& action) {
+    if (action == "create") {
+        std::cout << "创建安全域 (dv domain create)" << std::endl;
+        std::cout << std::endl;
+        std::cout << "用法: dv domain create [选项]" << std::endl;
+        std::cout << std::endl;
+        std::cout << "选项:" << std::endl;
+        std::cout << "  -n, --name <名称>    安全域名称 (必填)" << std::endl;
+        std::cout << "  --payer <承担方>     费用承担方: creator/user (必填)" << std::endl;
+        std::cout << "  --desc <描述>        安全域描述" << std::endl;
+        std::cout << "  --users <用户列表>   可见用户，逗号分隔" << std::endl;
+        std::cout << std::endl;
+        std::cout << "示例:" << std::endl;
+        std::cout << "  dv domain create -n \"研发数据域\" --payer creator" << std::endl;
+        std::cout << "  dv domain create -n \"财务数据域\" --payer user --desc \"财务敏感数据\" --users alice,bob" << std::endl;
+    } else if (action == "list") {
+        std::cout << "查看安全域列表 (dv domain list)" << std::endl;
+        std::cout << std::endl;
+        std::cout << "用法: dv domain list [选项]" << std::endl;
+        std::cout << std::endl;
+        std::cout << "选项:" << std::endl;
+        std::cout << "  --status <状态>  按状态筛选: running/closed" << std::endl;
+        std::cout << "  --format <格式>  输出格式: table/json" << std::endl;
+        std::cout << std::endl;
+        std::cout << "示例:" << std::endl;
+        std::cout << "  dv domain list" << std::endl;
+        std::cout << "  dv domain list --status running" << std::endl;
+        std::cout << "  dv domain list --format json" << std::endl;
+    } else if (action == "show") {
+        std::cout << "查看安全域详情 (dv domain show)" << std::endl;
+        std::cout << std::endl;
+        std::cout << "用法: dv domain show <安全域名称或公钥> [选项]" << std::endl;
+        std::cout << std::endl;
+        std::cout << "选项:" << std::endl;
+        std::cout << "  --section <部分>  显示部分: info/users/instances/exports/all (默认: all)" << std::endl;
+        std::cout << std::endl;
+        std::cout << "示例:" << std::endl;
+        std::cout << "  dv domain show \"研发数据域\"" << std::endl;
+        std::cout << "  dv domain show \"研发数据域\" --section users" << std::endl;
+    } else if (action == "close") {
+        std::cout << "关闭安全域 (dv domain close)" << std::endl;
+        std::cout << std::endl;
+        std::cout << "用法: dv domain close <安全域名称或公钥> [选项]" << std::endl;
+        std::cout << std::endl;
+        std::cout << "选项:" << std::endl;
+        std::cout << "  --force  跳过确认提示" << std::endl;
+        std::cout << std::endl;
+        std::cout << "注意: 关闭安全域后，所有相关实例将被停止，加密文件将无法访问。" << std::endl;
+        std::cout << std::endl;
+        std::cout << "示例:" << std::endl;
+        std::cout << "  dv domain close \"研发数据域\"" << std::endl;
+        std::cout << "  dv domain close \"研发数据域\" --force" << std::endl;
+    } else if (action == "add-user") {
+        std::cout << "添加可见用户 (dv domain add-user)" << std::endl;
+        std::cout << std::endl;
+        std::cout << "用法: dv domain add-user <安全域名称或公钥> [选项]" << std::endl;
+        std::cout << std::endl;
+        std::cout << "选项:" << std::endl;
+        std::cout << "  -u, --user <用户账号>  要添加的用户账号 (必填)" << std::endl;
+        std::cout << std::endl;
+        std::cout << "示例:" << std::endl;
+        std::cout << "  dv domain add-user \"研发数据域\" -u alice" << std::endl;
+    } else if (action == "remove-user") {
+        std::cout << "移除可见用户 (dv domain remove-user)" << std::endl;
+        std::cout << std::endl;
+        std::cout << "用法: dv domain remove-user <安全域名称或公钥> [选项]" << std::endl;
+        std::cout << std::endl;
+        std::cout << "选项:" << std::endl;
+        std::cout << "  -u, --user <用户账号>  要移除的用户账号 (必填)" << std::endl;
+        std::cout << std::endl;
+        std::cout << "示例:" << std::endl;
+        std::cout << "  dv domain remove-user \"研发数据域\" -u alice" << std::endl;
+    } else if (action == "update") {
+        std::cout << "更新安全域信息 (dv domain update)" << std::endl;
+        std::cout << std::endl;
+        std::cout << "用法: dv domain update <安全域名称或公钥> [选项]" << std::endl;
+        std::cout << std::endl;
+        std::cout << "选项:" << std::endl;
+        std::cout << "  --desc <描述>  新的安全域描述 (必填)" << std::endl;
+        std::cout << std::endl;
+        std::cout << "示例:" << std::endl;
+        std::cout << "  dv domain update \"研发数据域\" --desc \"新的描述内容\"" << std::endl;
+    } else if (action == "encrypt") {
+        std::cout << "加密文件至安全域 (dv domain encrypt)" << std::endl;
+        std::cout << std::endl;
+        std::cout << "用法: dv domain encrypt <安全域名称或公钥> [选项]" << std::endl;
+        std::cout << std::endl;
+        std::cout << "选项:" << std::endl;
+        std::cout << "  -f, --file <文件路径>    要加密的文件路径 (必填)" << std::endl;
+        std::cout << "  -o, --output <输出路径>  加密后文件的输出路径 (默认: 原文件名.sealed)" << std::endl;
+        std::cout << std::endl;
+        std::cout << "示例:" << std::endl;
+        std::cout << "  dv domain encrypt \"研发数据域\" -f /path/to/file.docx" << std::endl;
+        std::cout << "  dv domain encrypt \"研发数据域\" -f data.xlsx -o data_encrypted.sealed" << std::endl;
+    } else {
+        printHelp();
+    }
 }
 
 } // namespace DomainCommands

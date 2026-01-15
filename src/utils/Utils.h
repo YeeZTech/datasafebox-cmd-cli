@@ -35,6 +35,9 @@ namespace Utils {
     // Path utilities
     std::string normalizePath(const std::string& path);
     bool isAbsolutePath(const std::string& path);
+    
+    // Console input utilities
+    std::string readPassword(const std::string& prompt);
 }
 
 #endif // UTILS_H
