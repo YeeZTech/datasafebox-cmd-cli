@@ -60,11 +60,11 @@ int create(const CommandOptions& options) {
         return 2;
     }
     if (payer.empty()) {
-        Output::printError("请提供费用承担方 (--payer): creator 或 user");
+        Output::printError("请提供费用承担方 (--payer): 创建者 或 使用者");
         return 2;
     }
-    if (payer != "creator" && payer != "user") {
-        Output::printError("费用承担方必须是 'creator' 或 'user'");
+    if (payer != "创建者" && payer != "使用者") {
+        Output::printError("费用承担方必须是“创建者”或“使用者” (--payer)");
         return 2;
     }
     
@@ -713,7 +713,7 @@ void printHelp() {
     std::cout << std::endl;
     std::cout << "create 选项:" << std::endl;
     std::cout << "  -n, --name <名称>    安全域名称 (必填)" << std::endl;
-    std::cout << "  --payer <承担方>     费用承担方: creator/user (必填)" << std::endl;
+    std::cout << "  --payer <承担方>     费用承担方: 创建者/使用者 (必填)" << std::endl;
     std::cout << "  --desc <描述>        安全域描述" << std::endl;
     std::cout << "  --users <用户列表>   可见用户，逗号分隔" << std::endl;
     std::cout << std::endl;
@@ -725,7 +725,7 @@ void printHelp() {
     std::cout << "  --section <部分>  显示部分: info/users/instances/exports/all" << std::endl;
     std::cout << std::endl;
     std::cout << "示例:" << std::endl;
-    std::cout << "  dv domain create -n \"研发数据域\" --payer creator --desc \"研发敏感数据\"" << std::endl;
+    std::cout << "  dv domain create -n \"研发数据域\" --payer 创建者 --desc \"研发敏感数据\"" << std::endl;
     std::cout << "  dv domain list" << std::endl;
     std::cout << "  dv domain show \"研发数据域\"" << std::endl;
     std::cout << "  dv domain add-user \"研发数据域\" -u user1" << std::endl;
@@ -740,13 +740,13 @@ void printActionHelp(const std::string& action) {
         std::cout << std::endl;
         std::cout << "选项:" << std::endl;
         std::cout << "  -n, --name <名称>    安全域名称 (必填)" << std::endl;
-        std::cout << "  --payer <承担方>     费用承担方: creator/user (必填)" << std::endl;
+        std::cout << "  --payer <承担方>     费用承担方: 创建者/使用者 (必填)" << std::endl;
         std::cout << "  --desc <描述>        安全域描述" << std::endl;
         std::cout << "  --users <用户列表>   可见用户，逗号分隔" << std::endl;
         std::cout << std::endl;
         std::cout << "示例:" << std::endl;
-        std::cout << "  dv domain create -n \"研发数据域\" --payer creator" << std::endl;
-        std::cout << "  dv domain create -n \"财务数据域\" --payer user --desc \"财务敏感数据\" --users alice,bob" << std::endl;
+        std::cout << "  dv domain create -n \"研发数据域\" --payer 创建者" << std::endl;
+        std::cout << "  dv domain create -n \"财务数据域\" --payer 使用者 --desc \"财务敏感数据\" --users alice,bob" << std::endl;
     } else if (action == "list") {
         std::cout << "查看安全域列表 (dv domain list)" << std::endl;
         std::cout << std::endl;

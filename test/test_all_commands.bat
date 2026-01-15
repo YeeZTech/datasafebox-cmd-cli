@@ -95,8 +95,8 @@ call :run_cmd "%DV% auth whoami"
 call :section "安全域管理测试 (bob 创建)"
 
 :: create domain
-call :run_cmd "%DV% domain create -n %DOMAIN1% --payer creator --desc 测试安全域1"
-call :run_cmd "%DV% domain create -n %DOMAIN2% --payer user --desc 测试安全域2 --users alice"
+call :run_cmd "%DV% domain create -n %DOMAIN1% --payer 创建者 --desc 测试安全域1"
+call :run_cmd "%DV% domain create -n %DOMAIN2% --payer 使用者 --desc 测试安全域2 --users alice"
 
 :: 查看安全域列表
 call :run_cmd "%DV% domain list"
