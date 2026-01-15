@@ -85,23 +85,13 @@ int create(const CommandOptions& options) {
     }
     
     // Generate key pair using EncryptUtils
-    std::string pubKey;
-    std::string privateKey;
-    
-    if (EncryptUtils::isAvailable()) {
-        auto keyPair = EncryptUtils::generateKeyPair();
-        if (keyPair.publicKey.empty() || keyPair.privateKey.empty()) {
-            Output::printError("生成密钥对失败");
-            return 1;
-        }
-        pubKey = keyPair.publicKey;
-        privateKey = keyPair.privateKey;
-    } else {
-        // Fallback to random key generation if ycrypto is not available
-        pubKey = Utils::generatePubKey();
-        privateKey = "";
-        Output::printWarning("加密库未启用，使用随机公钥（无加密功能）");
+    auto keyPair = EncryptUtils::generateKeyPair();
+    if (keyPair.publicKey.empty() || keyPair.privateKey.empty()) {
+        Output::printError("生成密钥对失败");
+        return 1;
     }
+    std::string pubKey = keyPair.publicKey;
+    std::string privateKey = keyPair.privateKey;
     
     std::string createdAt = Utils::getCurrentTimestamp();
     
@@ -697,20 +687,6 @@ int encrypt(const CommandOptions& options) {
         outputPath = EncryptUtils::generateSealedPath(filePath, "");
     } else {
         outputPath = EncryptUtils::ensureUniquePath(outputPath);
-    }
-    
-    // Check if encryption library is available
-    if (!EncryptUtils::isAvailable()) {
-        Output::printWarning("加密库未启用，无法执行真实加密操作");
-        std::cout << std::endl;
-        std::cout << "正在加密文件..." << std::endl;
-        std::cout << "████████████████████████████████████████ 100%" << std::endl;
-        std::cout << std::endl;
-        Output::printSuccess("加密成功！(模拟)");
-        std::cout << "原文件: " << filePath << std::endl;
-        std::cout << "加密文件: " << outputPath << std::endl;
-        std::cout << "目标安全域: " << detail->name << std::endl;
-        return 0;
     }
     
     // Perform real encryption using EncryptUtils

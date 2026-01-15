@@ -4,32 +4,22 @@
 #include <iostream>
 #include <memory>
 
-#if YCRYPTO_AVAILABLE
 #include <toolkit/sealer.h>
+#include <toolkit/terminus.h>
 #include <crypto/stdeth.h>
 #include <core/byte.h>
-#endif
 
 namespace fs = std::filesystem;
 
 namespace EncryptUtils {
 
-bool isAvailable() {
-#if YCRYPTO_AVAILABLE
-    return true;
-#else
-    return false;
-#endif
-}
-
 KeyPair generateKeyPair() {
     KeyPair result;
     
-#if YCRYPTO_AVAILABLE
     try {
         auto crypto_ptr = std::make_shared<ycrypto::crypto_pack_t<ycrypto::eth_crypto>>();
         ycrypto::bytes skey, pkey;
-        generate_ecc_private_key_and_public_key(crypto_ptr.get(), skey, pkey);
+        ycrypto::generate_ecc_private_key_and_public_key(crypto_ptr.get(), skey, pkey);
         
         // Convert to hex strings
         auto hex_skey = skey.as<ycrypto::hex_bytes>();
@@ -48,7 +38,6 @@ KeyPair generateKeyPair() {
     } catch (const std::exception& e) {
         std::cerr << "Error generating key pair: " << e.what() << std::endl;
     }
-#endif
     
     return result;
 }
@@ -56,7 +45,6 @@ KeyPair generateKeyPair() {
 int encryptFile(const std::string& inputPath,
                 const std::string& outputPath,
                 const std::string& pubKey) {
-#if YCRYPTO_AVAILABLE
     try {
         auto crypto_ptr = std::make_shared<ycrypto::crypto_pack_t<ycrypto::eth_crypto>>();
         
@@ -81,16 +69,11 @@ int encryptFile(const std::string& inputPath,
         std::cerr << "Encryption error: " << e.what() << std::endl;
         return 1;
     }
-#else
-    std::cerr << "Encryption library not available" << std::endl;
-    return -1;
-#endif
 }
 
 int decryptFile(const std::string& sealedFilePath,
                 const std::string& outputPath,
                 const std::string& privateKey) {
-#if YCRYPTO_AVAILABLE
     try {
         auto crypto_ptr = std::make_shared<ycrypto::crypto_pack_t<ycrypto::eth_crypto>>();
         
@@ -115,10 +98,6 @@ int decryptFile(const std::string& sealedFilePath,
         std::cerr << "Decryption error: " << e.what() << std::endl;
         return 1;
     }
-#else
-    std::cerr << "Encryption library not available" << std::endl;
-    return -1;
-#endif
 }
 
 int copyFile(const std::string& sourcePath, const std::string& destPath) {

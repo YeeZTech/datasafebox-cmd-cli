@@ -656,31 +656,22 @@ int importFile(const CommandOptions& options) {
     
     int result = 0;
     if (isSealedFile) {
-        // Encrypted file - need to decrypt
-        if (!EncryptUtils::isAvailable()) {
-            Output::printWarning("加密库未启用，无法执行真实解密操作");
-            std::cout << "正在导入文件..." << std::endl;
-            std::cout << "████████████████████████████████████████ 100%" << std::endl;
-            std::cout << std::endl;
-            Output::printSuccess("导入成功！(模拟)");
-        } else {
-            if (domainDetail->privateKey.empty()) {
-                Output::printError("未找到安全域私钥，无法解密文件");
-                return 5;
-            }
-            
-            std::cout << "正在解密并导入文件..." << std::endl;
-            result = EncryptUtils::decryptFile(filePath, destPath, domainDetail->privateKey);
-            
-            if (result != 0) {
-                Output::printError("文件解密失败，错误码: " + std::to_string(result));
-                return 1;
-            }
-            
-            std::cout << "████████████████████████████████████████ 100%" << std::endl;
-            std::cout << std::endl;
-            Output::printSuccess("解密导入成功！");
+        if (domainDetail->privateKey.empty()) {
+            Output::printError("未找到安全域私钥，无法解密文件");
+            return 5;
         }
+            
+        std::cout << "正在解密并导入文件..." << std::endl;
+        result = EncryptUtils::decryptFile(filePath, destPath, domainDetail->privateKey);
+            
+        if (result != 0) {
+            Output::printError("文件解密失败，错误码: " + std::to_string(result));
+            return 1;
+        }
+            
+        std::cout << "████████████████████████████████████████ 100%" << std::endl;
+        std::cout << std::endl;
+        Output::printSuccess("解密导入成功！");
     } else {
         // Unencrypted file - just copy
         std::cout << "正在导入文件..." << std::endl;

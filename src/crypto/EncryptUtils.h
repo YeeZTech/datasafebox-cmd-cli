@@ -12,9 +12,6 @@ struct KeyPair {
     std::string publicKey;   // Hex string
 };
 
-// Check if encryption library is available
-bool isAvailable();
-
 // Generate ECC key pair (private key and public key)
 // Returns KeyPair with hex-encoded keys
 KeyPair generateKeyPair();

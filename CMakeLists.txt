@@ -23,11 +23,9 @@ if(NOT SQLite3_FOUND)
     endif()
 endif()
 
-# If still not found, use bundled or system sqlite
+# Require SQLite3
 if(NOT SQLite3_FOUND AND NOT SQLITE3_FOUND)
-    message(STATUS "SQLite3 not found via find_package or pkg-config, trying direct linking")
-    set(SQLITE3_LIBRARIES sqlite3)
-    set(SQLITE3_INCLUDE_DIRS "")
+    message(FATAL_ERROR "SQLite3 not found. Please install it and set SQLite3_DIR (or use the vcpkg toolchain).")
 endif()
 
 # ycrypto library configuration
@@ -41,14 +39,9 @@ if(YCRYPTO_ROOT_DIR)
     set(YCRYPTO_INCLUDE_DIRS ${YCRYPTO_ROOT_DIR}/include)
     set(YCRYPTO_LIBRARY_DIRS ${YCRYPTO_ROOT_DIR}/lib)
     set(YCRYPTO_FOUND TRUE)
-    set(YCRYPTO_AVAILABLE 1)
 else()
-    message(STATUS "YCRYPTO_ROOT_DIR not set, encryption features will be disabled")
-    set(YCRYPTO_FOUND FALSE)
-    set(YCRYPTO_AVAILABLE 0)
+    message(FATAL_ERROR "YCRYPTO_ROOT_DIR not set. Please provide -DYCRYPTO_ROOT_DIR=... when configuring.")
 endif()
-
-message(STATUS "YCRYPTO_AVAILABLE: ${YCRYPTO_AVAILABLE}")
 
 # OpenSSL configuration
 if(NOT DEFINED OPENSSL_ROOT_DIR)
@@ -59,6 +52,8 @@ if(OPENSSL_ROOT_DIR)
     message(STATUS "OpenSSL root dir: ${OPENSSL_ROOT_DIR}")
     set(OPENSSL_INCLUDE_DIRS ${OPENSSL_ROOT_DIR}/include)
     set(OPENSSL_LIBRARY_DIRS ${OPENSSL_ROOT_DIR}/lib)
+else()
+    message(FATAL_ERROR "OPENSSL_ROOT_DIR not set. Please provide -DOPENSSL_ROOT_DIR=... when configuring.")
 endif()
 
 # secp256k1 configuration
@@ -70,6 +65,8 @@ if(SECP256K1_ROOT_DIR)
     message(STATUS "Secp256k1 root dir: ${SECP256K1_ROOT_DIR}")
     set(SECP256K1_INCLUDE_DIRS ${SECP256K1_ROOT_DIR}/include)
     set(SECP256K1_LIBRARY_DIRS ${SECP256K1_ROOT_DIR}/lib)
+else()
+    message(FATAL_ERROR "SECP256K1_ROOT_DIR not set. Please provide -DSECP256K1_ROOT_DIR=... when configuring.")
 endif()
 
 # Source files
@@ -119,7 +116,6 @@ if(YCRYPTO_FOUND)
     target_include_directories(${PROJECT_NAME} PRIVATE ${YCRYPTO_INCLUDE_DIRS})
     target_link_directories(${PROJECT_NAME} PRIVATE ${YCRYPTO_LIBRARY_DIRS})
     target_link_libraries(${PROJECT_NAME} PRIVATE ycrypto_toolkit ycrypto_core ycrypto_stdeth)
-    target_compile_definitions(${PROJECT_NAME} PRIVATE YCRYPTO_AVAILABLE=${YCRYPTO_AVAILABLE})
     
     if(OPENSSL_ROOT_DIR)
         target_include_directories(${PROJECT_NAME} PRIVATE ${OPENSSL_INCLUDE_DIRS})
@@ -132,8 +128,6 @@ if(YCRYPTO_FOUND)
         target_link_directories(${PROJECT_NAME} PRIVATE ${SECP256K1_LIBRARY_DIRS})
         target_link_libraries(${PROJECT_NAME} PRIVATE libsecp256k1)
     endif()
-else()
-    target_compile_definitions(${PROJECT_NAME} PRIVATE YCRYPTO_AVAILABLE=${YCRYPTO_AVAILABLE})
 endif()
 
 # Link libraries
