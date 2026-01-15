@@ -246,12 +246,16 @@ call :run_cmd "%DV% auth login -u bob -p 123456"
 :: 查看待审核的导出申请
 call :run_cmd "%DV% audit list --type export"
 
-:: 审核导出申请 - 从输出中提取E开头的申请编号
+:: 审核导出申请 - 使用 tokens 和 delims 直接提取第2列(申请编号)
 set "EXPORT_ID="
-for /f "tokens=*" %%L in ('%DV% audit list --type export 2^>nul ^| findstr /r "E[0-9]"') do (
-    for %%W in (%%L) do (
-        echo %%W | findstr /r "^E[0-9]" >nul && (
-            if not defined EXPORT_ID set "EXPORT_ID=%%W"
+for /f "tokens=1,2,3,4 delims=|" %%a in ('%DV% audit list --type export 2^>nul') do (
+    set "COL2=%%b"
+    if defined COL2 (
+        for /f "tokens=1" %%x in ("!COL2!") do (
+            set "TRIMMED=%%x"
+            if "!TRIMMED:~0,1!"=="E" (
+                if not defined EXPORT_ID set "EXPORT_ID=!TRIMMED!"
+            )
         )
     )
 )
