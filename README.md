@@ -29,16 +29,19 @@ dv <子命令组> <操作> [参数] [选项]
 ### 1.1 用户登录
 
 ```bash
-dv auth login -u <用户名> -p <密码>
+dv auth login -u <用户名> -p
 ```
 
 **参数说明：**
 - `-u, --username`：用户名（必填）
-- `-p, --password`：密码（必填）
+- `-p, --password`：密码（交互式输入，不显示明文）
+
+**说明：** 使用 `-p` 选项后，系统将提示您输入密码，输入过程中密码不会显示在屏幕上，以确保安全性。
 
 **示例：**
 ```bash
-$ dv auth login -u admin -p mypassword
+$ dv auth login -u admin -p
+Enter password: 
 
 登录成功！
 用户名: admin
@@ -48,17 +51,21 @@ $ dv auth login -u admin -p mypassword
 ### 1.2 用户注册
 
 ```bash
-dv auth register -u <用户名> -p <密码> --confirm <确认密码>
+dv auth register -u <用户名> -p
 ```
 
 **参数说明：**
 - `-u, --username`：用户名（必填）
-- `-p, --password`：密码（必填）
-- `--confirm`：确认密码（必填）
+- `-p, --password`：密码（交互式输入，不显示明文）
+- `--confirm`：确认密码（交互式输入，不显示明文）
+
+**说明：** 使用 `-p` 选项后，系统将依次提示您输入密码和确认密码，输入过程中密码不会显示在屏幕上。密码长度至少为6位。
 
 **示例：**
 ```bash
-$ dv auth register -u newuser -p mypassword --confirm mypassword
+$ dv auth register -u newuser -p
+Enter password: 
+Confirm password: 
 
 注册成功！
 用户名: newuser
@@ -104,13 +111,13 @@ dv domain create -n <名称> --payer <费用承担方> [--desc <描述>] [--user
 
 **参数说明：**
 - `-n, --name`：安全域名称（必填）
-- `--payer`：费用承担方，可选值：`creator`（创建者）或 `user`（使用者）（必填）
+- `--payer`：费用承担方，可选值：`创建者` 或 `使用者`（必填）
 - `--desc`：安全域描述（可选）
 - `--users`：可见用户列表，逗号分隔（可选）
 
 **示例：**
 ```bash
-$ dv domain create -n "研发数据域" --payer creator --desc "用于存储研发敏感数据" --users "user1,user2"
+$ dv domain create -n "研发数据域" --payer 创建者 --desc "用于存储研发敏感数据" --users "user1,user2"
 
 安全域创建成功！
 ┌─────────────────────────────────────────────────────────────┐
