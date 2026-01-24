@@ -65,9 +65,9 @@ int list(const CommandOptions& options) {
         if (!domainId.empty()) {
             auto domain = db.findDomainByIdentifier(domainId);
             if (domain) {
-                std::vector<InstanceDetail> filtered;
+                std::vector<DomainInstance> filtered;
                 for (const auto& inst : pendingInstances) {
-                    if (inst.domainPubKey == domain->pubKey) {
+                    if (inst.domainPubKey == domain->publicKey) {
                         filtered.push_back(inst);
                     }
                 }
@@ -107,10 +107,9 @@ int list(const CommandOptions& options) {
         if (!domainId.empty()) {
             auto domain = db.findDomainByIdentifier(domainId);
             if (domain) {
-                std::vector<ExportRequest> filtered;
+                std::vector<ExporAudit> filtered;
                 for (const auto& exp : pendingExports) {
-                    auto inst = db.getInstanceDetail(exp.instanceId);
-                    if (inst && inst->domainPubKey == domain->pubKey) {
+                    if (exp.publicKey == domain->publicKey) {
                         filtered.push_back(exp);
                     }
                 }
@@ -129,12 +128,10 @@ int list(const CommandOptions& options) {
             
             int idx = 1;
             for (const auto& exp : pendingExports) {
-                auto inst = db.getInstanceDetail(exp.instanceId);
-                std::string applicant = inst ? inst->creator : "-";
                 table.addRow({
                     std::to_string(idx++),
                     exp.id,
-                    applicant,
+                    exp.applicant.empty() ? "-" : exp.applicant,
                     std::to_string(exp.fileCount),
                     Output::formatFileSize(exp.totalFileSize),
                     exp.applyTime
@@ -161,7 +158,7 @@ int instanceDetail(const CommandOptions& options) {
         return 1;
     }
     
-    auto instance = db.getInstanceDetail(instanceId);
+    auto instance = db.getDomainInstance(instanceId);
     if (!instance) {
         Output::printError("未找到实例: " + instanceId);
         return 5;
@@ -169,7 +166,7 @@ int instanceDetail(const CommandOptions& options) {
     
     // Verify permission
     std::string currentUser = AuthCommands::getCurrentUser();
-    auto domainDetail = db.getDomainDetail(instance->domainPubKey);
+    auto domainDetail = db.getDomain(instance->domainPubKey);
     if (!domainDetail || domainDetail->creator != currentUser) {
         Output::printError("您没有权限查看此实例的审核详情");
         return 4;
@@ -215,7 +212,7 @@ int auditInstance(const CommandOptions& options) {
         return 1;
     }
     
-    auto instance = db.getInstanceDetail(instanceId);
+    auto instance = db.getDomainInstance(instanceId);
     if (!instance) {
         Output::printError("未找到实例: " + instanceId);
         return 5;
@@ -228,7 +225,7 @@ int auditInstance(const CommandOptions& options) {
     
     // Verify permission
     std::string currentUser = AuthCommands::getCurrentUser();
-    auto domainDetail = db.getDomainDetail(instance->domainPubKey);
+    auto domainDetail = db.getDomain(instance->domainPubKey);
     if (!domainDetail || domainDetail->creator != currentUser) {
         Output::printError("只有安全域创建者才能审核实例化申请");
         return 4;
@@ -286,13 +283,13 @@ int exportDetail(const CommandOptions& options) {
         return 1;
     }
     
-    auto request = db.getExportRequest(exportId);
+    auto request = db.getExporAudit(exportId);
     if (!request) {
         Output::printError("未找到导出申请: " + exportId);
         return 5;
     }
     
-    auto instance = db.getInstanceDetail(request->instanceId);
+    auto instance = db.getDomainInstance(request->instanceId);
     if (!instance) {
         Output::printError("无法获取实例信息");
         return 5;
@@ -300,7 +297,7 @@ int exportDetail(const CommandOptions& options) {
     
     // Verify permission
     std::string currentUser = AuthCommands::getCurrentUser();
-    auto domainDetail = db.getDomainDetail(instance->domainPubKey);
+    auto domainDetail = db.getDomain(instance->domainPubKey);
     if (!domainDetail || domainDetail->creator != currentUser) {
         Output::printError("您没有权限查看此导出申请的详情");
         return 4;
@@ -312,7 +309,7 @@ int exportDetail(const CommandOptions& options) {
     std::vector<std::pair<std::string, std::string>> items = {
         {"申请编号", request->id},
         {"状态", request->status},
-        {"申请方", instance->creator},
+        {"申请方", request->applicant.empty() ? instance->creator : request->applicant},
         {"申请时间", request->applyTime},
         {"文件数量", std::to_string(request->fileCount)},
         {"文件大小", Output::formatFileSize(request->totalFileSize)},
@@ -351,7 +348,7 @@ int auditExport(const CommandOptions& options) {
         return 1;
     }
     
-    auto request = db.getExportRequest(exportId);
+    auto request = db.getExporAudit(exportId);
     if (!request) {
         Output::printError("未找到导出申请: " + exportId);
         return 5;
@@ -362,7 +359,7 @@ int auditExport(const CommandOptions& options) {
         return 7;
     }
     
-    auto instance = db.getInstanceDetail(request->instanceId);
+    auto instance = db.getDomainInstance(request->instanceId);
     if (!instance) {
         Output::printError("无法获取实例信息");
         return 5;
@@ -370,7 +367,7 @@ int auditExport(const CommandOptions& options) {
     
     // Verify permission
     std::string currentUser = AuthCommands::getCurrentUser();
-    auto domainDetail = db.getDomainDetail(instance->domainPubKey);
+    auto domainDetail = db.getDomain(instance->domainPubKey);
     if (!domainDetail || domainDetail->creator != currentUser) {
         Output::printError("只有安全域创建者才能审核导出申请");
         return 4;
@@ -378,7 +375,7 @@ int auditExport(const CommandOptions& options) {
     
     std::string newStatus = (action == "approve") ? "已授权" : "已拒绝";
     
-    if (!db.updateExportRequestStatus(exportId, newStatus)) {
+    if (!db.updateExporAuditStatus(exportId, newStatus)) {
         Output::printError("审核操作失败");
         return 1;
     }

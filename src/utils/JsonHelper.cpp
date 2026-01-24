@@ -101,54 +101,6 @@ std::vector<std::string> jsonArrayToVector(const std::string& json) {
     return result;
 }
 
-std::string domainDetailToJson(const DomainDetail& detail) {
-    std::stringstream ss;
-    ss << "{";
-    ss << "\"pubKey\":\"" << escapeJsonString(detail.pubKey) << "\",";
-    ss << "\"privateKey\":\"" << escapeJsonString(detail.privateKey) << "\",";
-    ss << "\"name\":\"" << escapeJsonString(detail.name) << "\",";
-    ss << "\"creator\":\"" << escapeJsonString(detail.creator) << "\",";
-    ss << "\"status\":\"" << escapeJsonString(detail.status) << "\",";
-    ss << "\"payer\":\"" << escapeJsonString(detail.payer) << "\",";
-    ss << "\"description\":\"" << escapeJsonString(detail.description) << "\",";
-    ss << "\"createdAt\":\"" << escapeJsonString(detail.createdAt) << "\",";
-    
-    // visibleUsers array
-    ss << "\"visibleUsers\":[";
-    for (size_t i = 0; i < detail.visibleUsers.size(); ++i) {
-        if (i > 0) ss << ",";
-        ss << "{";
-        const auto& user = detail.visibleUsers[i];
-        bool first = true;
-        for (const auto& kv : user) {
-            if (!first) ss << ",";
-            ss << "\"" << escapeJsonString(kv.first) << "\":\"" << escapeJsonString(kv.second) << "\"";
-            first = false;
-        }
-        ss << "}";
-    }
-    ss << "],";
-    
-    // instances array
-    ss << "\"instances\":[";
-    for (size_t i = 0; i < detail.instances.size(); ++i) {
-        if (i > 0) ss << ",";
-        ss << "{";
-        const auto& inst = detail.instances[i];
-        bool first = true;
-        for (const auto& kv : inst) {
-            if (!first) ss << ",";
-            ss << "\"" << escapeJsonString(kv.first) << "\":\"" << escapeJsonString(kv.second) << "\"";
-            first = false;
-        }
-        ss << "}";
-    }
-    ss << "]";
-    
-    ss << "}";
-    return ss.str();
-}
-
 // Simple JSON string value extractor
 static std::string extractJsonStringValue(const std::string& json, const std::string& key) {
     std::string searchKey = "\"" + key + "\":";
@@ -210,50 +162,6 @@ static std::string extractJsonArray(const std::string& json, const std::string& 
         ++pos;
     }
     return "[]";
-}
-
-// Parse array of objects
-static std::vector<std::map<std::string, std::string>> parseJsonArrayOfObjects(const std::string& json) {
-    std::vector<std::map<std::string, std::string>> result;
-    if (json.empty() || json[0] != '[') return result;
-    
-    int depth = 0;
-    size_t objStart = 0;
-    for (size_t i = 0; i < json.length(); ++i) {
-        if (json[i] == '{') {
-            if (depth == 0) objStart = i;
-            depth++;
-        } else if (json[i] == '}') {
-            depth--;
-            if (depth == 0) {
-                std::string objStr = json.substr(objStart, i - objStart + 1);
-                result.push_back(parseJsonObject(objStr));
-            }
-        }
-    }
-    return result;
-}
-
-std::unique_ptr<DomainDetail> jsonToDomainDetail(const std::string& json) {
-    if (json.empty()) return nullptr;
-    
-    auto detail = std::make_unique<DomainDetail>();
-    detail->pubKey = extractJsonStringValue(json, "pubKey");
-    detail->privateKey = extractJsonStringValue(json, "privateKey");
-    detail->name = extractJsonStringValue(json, "name");
-    detail->creator = extractJsonStringValue(json, "creator");
-    detail->status = extractJsonStringValue(json, "status");
-    detail->payer = extractJsonStringValue(json, "payer");
-    detail->description = extractJsonStringValue(json, "description");
-    detail->createdAt = extractJsonStringValue(json, "createdAt");
-    
-    std::string visibleUsersArr = extractJsonArray(json, "visibleUsers");
-    detail->visibleUsers = parseJsonArrayOfObjects(visibleUsersArr);
-    
-    std::string instancesArr = extractJsonArray(json, "instances");
-    detail->instances = parseJsonArrayOfObjects(instancesArr);
-    
-    return detail;
 }
 
 std::map<std::string, std::string> parseJsonObject(const std::string& json) {

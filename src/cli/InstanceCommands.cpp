@@ -93,7 +93,7 @@ int create(const CommandOptions& options) {
         return 5;
     }
     
-    auto domainDetail = db.getDomainDetail(domain->pubKey);
+    auto domainDetail = db.getDomain(domain->publicKey);
     if (!domainDetail) {
         Output::printError("无法获取安全域详情");
         return 5;
@@ -109,9 +109,9 @@ int create(const CommandOptions& options) {
     std::string instanceId = Utils::generateInstanceId();
     
     // Create instance detail
-    InstanceDetail instance;
+    DomainInstance instance;
     instance.id = instanceId;
-    instance.domainPubKey = domain->pubKey;
+    instance.domainPubKey = domain->publicKey;
     instance.status = "待审核";
     instance.name = name;
     instance.creator = currentUser;
@@ -125,7 +125,7 @@ int create(const CommandOptions& options) {
         instance.whitelist = Utils::split(whitelist, ',');
     }
     
-    if (!db.saveInstanceDetail(instance)) {
+    if (!db.saveDomainInstance(instance)) {
         Output::printError("创建安全域实例失败");
         return 1;
     }
@@ -194,14 +194,14 @@ int list(const CommandOptions& options) {
             Output::printError("未找到安全域: " + domainId);
             return 5;
         }
-        domainPubKey = domain->pubKey;
+        domainPubKey = domain->publicKey;
     }
     
     std::string currentUser = AuthCommands::getCurrentUser();
-    auto instances = db.getInstances(domainPubKey, statusFilter);
+    auto instances = db.getDomainInstances(domainPubKey, statusFilter);
     
     // Filter by current user (only show own instances)
-    std::vector<InstanceDetail> filteredInstances;
+    std::vector<DomainInstance> filteredInstances;
     for (const auto& inst : instances) {
         if (inst.creator == currentUser) {
             filteredInstances.push_back(inst);
@@ -258,7 +258,7 @@ int show(const CommandOptions& options) {
         return 1;
     }
     
-    auto instance = db.getInstanceDetail(identifier);
+    auto instance = db.getDomainInstance(identifier);
     if (!instance) {
         Output::printError("未找到安全域实例: " + identifier);
         return 5;
@@ -312,7 +312,7 @@ int show(const CommandOptions& options) {
     }
     
     if (section == "all" || section == "exports") {
-        auto exports = db.getExportRequests(instance->id);
+        auto exports = db.getExporAudits(instance->id);
         
         Output::printSectionHeader("文件导出申请");
         std::cout << "(共 " << exports.size() << " 个)" << std::endl;
@@ -354,7 +354,7 @@ int start(const CommandOptions& options) {
         return 1;
     }
     
-    auto instance = db.getInstanceDetail(identifier);
+    auto instance = db.getDomainInstance(identifier);
     if (!instance) {
         Output::printError("未找到安全域实例: " + identifier);
         return 5;
@@ -433,7 +433,7 @@ int deleteInstance(const CommandOptions& options) {
         return 1;
     }
     
-    auto instance = db.getInstanceDetail(identifier);
+    auto instance = db.getDomainInstance(identifier);
     if (!instance) {
         Output::printError("未找到安全域实例: " + identifier);
         return 5;
@@ -484,7 +484,7 @@ int addWhitelist(const CommandOptions& options) {
         return 1;
     }
     
-    auto instance = db.getInstanceDetail(identifier);
+    auto instance = db.getDomainInstance(identifier);
     if (!instance) {
         Output::printError("未找到安全域实例: " + identifier);
         return 5;
@@ -506,7 +506,7 @@ int addWhitelist(const CommandOptions& options) {
     
     instance->whitelist.push_back(appPath);
     
-    if (!db.saveInstanceDetail(*instance)) {
+    if (!db.saveDomainInstance(*instance)) {
         Output::printError("添加白名单失败");
         return 1;
     }
@@ -542,7 +542,7 @@ int removeWhitelist(const CommandOptions& options) {
         return 1;
     }
     
-    auto instance = db.getInstanceDetail(identifier);
+    auto instance = db.getDomainInstance(identifier);
     if (!instance) {
         Output::printError("未找到安全域实例: " + identifier);
         return 5;
@@ -571,7 +571,7 @@ int removeWhitelist(const CommandOptions& options) {
         return 5;
     }
     
-    if (!db.saveInstanceDetail(*instance)) {
+    if (!db.saveDomainInstance(*instance)) {
         Output::printError("移除白名单失败");
         return 1;
     }
@@ -611,7 +611,7 @@ int importFile(const CommandOptions& options) {
         return 1;
     }
     
-    auto instance = db.getInstanceDetail(identifier);
+    auto instance = db.getDomainInstance(identifier);
     if (!instance) {
         Output::printError("未找到安全域实例: " + identifier);
         return 5;
@@ -628,7 +628,7 @@ int importFile(const CommandOptions& options) {
     }
     
     // Get domain detail to retrieve private key for decryption
-    auto domainDetail = db.getDomainDetail(instance->domainPubKey);
+    auto domainDetail = db.getDomain(instance->domainPubKey);
     if (!domainDetail) {
         Output::printError("无法获取安全域详情");
         return 5;
@@ -714,7 +714,7 @@ int exportFile(const CommandOptions& options) {
         return 1;
     }
     
-    auto instance = db.getInstanceDetail(identifier);
+    auto instance = db.getDomainInstance(identifier);
     if (!instance) {
         Output::printError("未找到安全域实例: " + identifier);
         return 5;
@@ -739,7 +739,7 @@ int exportFile(const CommandOptions& options) {
     }
     
     // Create export request
-    ExportRequest request;
+    ExporAudit request;
     request.id = "E" + std::to_string(time(nullptr));
     request.instanceId = instance->id;
     request.fileCount = static_cast<int>(filePaths.size());
@@ -749,13 +749,13 @@ int exportFile(const CommandOptions& options) {
     request.reason = reason;
     request.filePaths = filePaths;
     
-    if (!db.createExportRequest(request)) {
+    if (!db.createExporAudit(request)) {
         Output::printError("创建导出申请失败");
         return 1;
     }
     
     // Send notification to domain creator
-    auto domainDetail = db.getDomainDetail(instance->domainPubKey);
+    auto domainDetail = db.getDomain(instance->domainPubKey);
     if (domainDetail && domainDetail->creator != instance->creator) {
         Message msg;
         msg.id = JsonHelper::generateId("msg_");

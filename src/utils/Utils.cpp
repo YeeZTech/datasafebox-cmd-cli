@@ -4,6 +4,7 @@
 #include <ctime>
 #include <iomanip>
 #include <random>
+#include <chrono>
 #include <sys/stat.h>
 #include <iostream>
 
@@ -65,16 +66,18 @@ std::string generatePubKey() {
     return key;
 }
 
+std::string generateDomainId() {
+    auto now = std::chrono::time_point_cast<std::chrono::milliseconds>(
+        std::chrono::system_clock::now());
+    auto ms = now.time_since_epoch().count();
+    return "D" + std::to_string(ms);
+}
+
 std::string generateInstanceId() {
-    static std::random_device rd;
-    static std::mt19937 gen(rd());
-    static std::uniform_int_distribution<> dis(0, 999999);
-    
-    time_t now = time(nullptr);
-    std::stringstream ss;
-    ss.imbue(std::locale::classic()); // avoid locale thousands separators
-    ss << "inst_" << now << "_" << std::setfill('0') << std::setw(6) << dis(gen);
-    return ss.str();
+    auto now = std::chrono::time_point_cast<std::chrono::milliseconds>(
+        std::chrono::system_clock::now());
+    auto ms = now.time_since_epoch().count();
+    return "I" + std::to_string(ms);
 }
 
 std::string statusToDisplay(const std::string& status) {

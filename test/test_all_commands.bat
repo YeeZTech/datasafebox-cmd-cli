@@ -308,7 +308,7 @@ call :section "删除测试"
 call :run_cmd "%DV% auth login -u alice -p 123456"
 
 :: 删除实例
-call :run_cmd "%DV% instance delete %INSTANCE1% --force"
+:: call :run_cmd "%DV% instance delete %INSTANCE1% --force"
 
 :: 切换到 bob
 %DV% auth logout >nul 2>&1

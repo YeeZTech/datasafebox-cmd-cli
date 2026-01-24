@@ -13,30 +13,20 @@ struct User {
     std::string createdAt;
 };
 
-struct SecurityDomain {
-    int id;
-    std::string name;
-    std::string pubKey;
-    std::string color;
-    int yPosition;
-    std::string createdAt;
-};
-
-struct DomainDetail {
-    std::string pubKey;
-    std::string privateKey;  // ECC private key (hex string) for decryption
-    std::string name;
-    std::string creator;
+struct ExporAudit {
+    std::string id;
+    std::string instanceId;
+    std::string publicKey;
+    std::string applicant;
+    int fileCount;
+    long long totalFileSize;
     std::string status;
-    std::string payer;
-    std::string description;
-    std::string createdAt;
-    std::vector<std::map<std::string, std::string>> visibleUsers;
-    std::vector<std::map<std::string, std::string>> instances;
-    std::vector<std::map<std::string, std::string>> exportRequests;
+    std::string applyTime;
+    std::string reason;
+    std::vector<std::string> filePaths;
 };
 
-struct InstanceDetail {
+struct DomainInstance {
     std::string id;
     std::string domainPubKey;
     std::string status;
@@ -50,19 +40,30 @@ struct InstanceDetail {
     std::string authFile;
     std::string acl;
     std::string extra;
-    std::vector<std::map<std::string, std::string>> exportRequests;
+    std::vector<ExporAudit> exportAudits;
     std::vector<std::string> whitelist;
 };
 
-struct ExportRequest {
+struct VisibleUser {
+    std::string publicKey;
+    std::string account;
+    std::string name;
+};
+
+struct Domain {
     std::string id;
-    std::string instanceId;
-    int fileCount;
-    long long totalFileSize;
+    std::string name;
+    std::string creator;
     std::string status;
-    std::string applyTime;
-    std::string reason;
-    std::vector<std::string> filePaths;
+    std::string payer;
+    std::string description;
+    std::string publicKey;
+    std::string privateKey;
+    std::string createdAt;
+    std::string updatedAt;
+    std::vector<VisibleUser> visibleUsers;
+    std::vector<DomainInstance> domainInstances;
+    std::vector<ExporAudit> exporAudits;
 };
 
 struct Message {
@@ -95,32 +96,28 @@ public:
     std::string loadSession();
     bool clearSession();
     
-    // Security Domain operations
-    bool addSecurityDomain(const SecurityDomain& domain);
-    bool updateSecurityDomain(const std::string& identifier, const SecurityDomain& domain);
-    bool removeSecurityDomain(const std::string& identifier);
-    std::vector<SecurityDomain> getSecurityDomains(const std::string& statusFilter = "");
-    std::unique_ptr<SecurityDomain> findDomainByIdentifier(const std::string& identifier);
-    
-    // Domain Detail operations
-    bool saveDomainDetail(const std::string& pubKey, const DomainDetail& detail);
-    std::unique_ptr<DomainDetail> getDomainDetail(const std::string& pubKey);
-    std::unique_ptr<DomainDetail> getDomainDetailByName(const std::string& name);
-    bool updateDomainStatus(const std::string& pubKey, const std::string& status);
+    // Domain operations
+    bool addDomain(const Domain& domain);
+    bool updateDomain(const std::string& identifier, const Domain& domain);
+    bool removeDomain(const std::string& identifier);
+    std::vector<Domain> getDomains(const std::string& statusFilter = "");
+    std::unique_ptr<Domain> findDomainByIdentifier(const std::string& identifier);
+    std::unique_ptr<Domain> getDomain(const std::string& identifier);
+    bool updateDomainStatus(const std::string& identifier, const std::string& status);
     
     // Instance operations
-    bool saveInstanceDetail(const InstanceDetail& detail);
-    std::unique_ptr<InstanceDetail> getInstanceDetail(const std::string& identifier);
-    std::vector<InstanceDetail> getInstances(const std::string& domainPubKey = "", const std::string& statusFilter = "");
+    bool saveDomainInstance(const DomainInstance& detail);
+    std::unique_ptr<DomainInstance> getDomainInstance(const std::string& identifier);
+    std::vector<DomainInstance> getDomainInstances(const std::string& domainPubKey = "", const std::string& statusFilter = "");
     bool updateInstanceStatus(const std::string& instanceId, const std::string& status);
     bool deleteInstance(const std::string& identifier);
     
-    // Export request operations
-    bool createExportRequest(const ExportRequest& request);
-    std::unique_ptr<ExportRequest> getExportRequest(const std::string& exportId);
-    std::vector<ExportRequest> getExportRequests(const std::string& instanceId = "");
-    bool updateExportRequestStatus(const std::string& exportId, const std::string& status);
-    std::vector<ExportRequest> getPendingExportRequests(const std::string& domainPubKey = "");
+    // Export audit operations
+    bool createExporAudit(const ExporAudit& audit);
+    std::unique_ptr<ExporAudit> getExporAudit(const std::string& auditId);
+    std::vector<ExporAudit> getExporAudits(const std::string& instanceId = "");
+    bool updateExporAuditStatus(const std::string& auditId, const std::string& status);
+    std::vector<ExporAudit> getPendingExporAudits(const std::string& domainPubKey = "");
     
     // Message operations
     bool addMessage(const Message& message);
@@ -132,8 +129,8 @@ public:
     int getUnreadCount(const std::string& recipient);
     
     // Audit operations - get pending items for domain creators
-    std::vector<InstanceDetail> getPendingInstances(const std::string& creatorUsername);
-    std::vector<ExportRequest> getPendingExportsForCreator(const std::string& creatorUsername);
+    std::vector<DomainInstance> getPendingInstances(const std::string& creatorUsername);
+    std::vector<ExporAudit> getPendingExportsForCreator(const std::string& creatorUsername);
 
 private:
     Database();

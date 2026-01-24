@@ -6,13 +6,7 @@
 #include <map>
 #include <memory>
 
-struct DomainDetail;
-
 namespace JsonHelper {
-    // Simple JSON parsing and generation (no external dependency)
-    std::string domainDetailToJson(const DomainDetail& detail);
-    std::unique_ptr<DomainDetail> jsonToDomainDetail(const std::string& json);
-    
     std::string vectorToJsonArray(const std::vector<std::string>& vec);
     std::vector<std::string> jsonArrayToVector(const std::string& json);
     

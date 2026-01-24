@@ -14,6 +14,7 @@ namespace Utils {
     
     // Generate public key (mock implementation for CLI)
     std::string generatePubKey();
+    std::string generateDomainId();
     
     // Generate instance ID
     std::string generateInstanceId();
