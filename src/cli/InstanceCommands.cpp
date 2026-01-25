@@ -5,6 +5,7 @@
 #include "../utils/Utils.h"
 #include "../utils/JsonHelper.h"
 #include "../crypto/EncryptUtils.h"
+#include "../net/ApiClient.h"
 #include <iostream>
 #include <sstream>
 
@@ -129,6 +130,11 @@ int create(const CommandOptions& options) {
         Output::printError("创建安全域实例失败");
         return 1;
     }
+
+    auto& api = ApiClient::Client::instance();
+    if (api.enabled() && !api.createDomainInstance(instance)) {
+        Output::printWarning("后端同步失败: 创建安全域实例");
+    }
     
     // Send notification to domain creator
     if (domainDetail->creator != currentUser) {
@@ -140,6 +146,10 @@ int create(const CommandOptions& options) {
         msg.time = createdAt;
         msg.read = false;
         db.addMessage(msg);
+
+        if (api.enabled() && !api.upsertMessage(msg)) {
+            Output::printWarning("后端同步失败: 发送实例申请通知");
+        }
     }
     
     std::cout << std::endl;
@@ -407,6 +417,11 @@ int start(const CommandOptions& options) {
         Output::printError("启动实例失败");
         return 1;
     }
+
+    auto& api = ApiClient::Client::instance();
+    if (api.enabled() && !api.updateDomainInstance(instance->id, {{"status", "运行中"}})) {
+        Output::printWarning("后端同步失败: 启动实例");
+    }
     
     std::string expiryDate = Utils::calculateExpiryDate(Utils::getCurrentTimestamp(), duration);
     
@@ -457,6 +472,11 @@ int deleteInstance(const CommandOptions& options) {
     if (!db.deleteInstance(instance->id)) {
         Output::printError("删除实例失败");
         return 1;
+    }
+
+    auto& api = ApiClient::Client::instance();
+    if (api.enabled() && !api.deleteDomainInstance(instance->id)) {
+        Output::printWarning("后端同步失败: 删除实例");
     }
     
     std::cout << std::endl;
@@ -509,6 +529,12 @@ int addWhitelist(const CommandOptions& options) {
     if (!db.saveDomainInstance(*instance)) {
         Output::printError("添加白名单失败");
         return 1;
+    }
+
+    std::string extraJson = "{\"whitelist\":" + JsonHelper::vectorToJsonArray(instance->whitelist) + "}";
+    auto& api = ApiClient::Client::instance();
+    if (api.enabled() && !api.updateDomainInstance(instance->id, {{"extra", extraJson}})) {
+        Output::printWarning("后端同步失败: 更新白名单");
     }
     
     std::cout << std::endl;
@@ -574,6 +600,12 @@ int removeWhitelist(const CommandOptions& options) {
     if (!db.saveDomainInstance(*instance)) {
         Output::printError("移除白名单失败");
         return 1;
+    }
+
+    std::string extraJson = "{\"whitelist\":" + JsonHelper::vectorToJsonArray(instance->whitelist) + "}";
+    auto& api = ApiClient::Client::instance();
+    if (api.enabled() && !api.updateDomainInstance(instance->id, {{"extra", extraJson}})) {
+        Output::printWarning("后端同步失败: 更新白名单");
     }
     
     std::cout << std::endl;
@@ -753,6 +785,13 @@ int exportFile(const CommandOptions& options) {
         Output::printError("创建导出申请失败");
         return 1;
     }
+
+    request.publicKey = instance->domainPubKey;
+    request.applicant = instance->creator;
+    auto& api = ApiClient::Client::instance();
+    if (api.enabled() && !api.upsertExportAudit(request)) {
+        Output::printWarning("后端同步失败: 提交导出申请");
+    }
     
     // Send notification to domain creator
     auto domainDetail = db.getDomain(instance->domainPubKey);
@@ -766,6 +805,10 @@ int exportFile(const CommandOptions& options) {
         msg.time = request.applyTime;
         msg.read = false;
         db.addMessage(msg);
+
+        if (api.enabled() && !api.upsertMessage(msg)) {
+            Output::printWarning("后端同步失败: 发送导出申请通知");
+        }
     }
     
     std::cout << std::endl;

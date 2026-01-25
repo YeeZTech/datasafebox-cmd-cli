@@ -1,0 +1,367 @@
+#include "ApiClient.h"
+
+#include "../utils/JsonHelper.h"
+#include <curl/curl.h>
+#include <cctype>
+#include <sstream>
+
+namespace ApiClient {
+
+namespace {
+size_t writeCallback(char* ptr, size_t size, size_t nmemb, void* userdata) {
+    if (!userdata || !ptr) {
+        return 0;
+    }
+    std::string* out = static_cast<std::string*>(userdata);
+    out->append(ptr, size * nmemb);
+    return size * nmemb;
+}
+
+std::string trimSlashes(const std::string& input) {
+    std::string out = input;
+    while (!out.empty() && out.back() == '/') {
+        out.pop_back();
+    }
+    return out;
+}
+
+} // namespace
+
+Client& Client::instance() {
+    static Client client;
+    return client;
+}
+
+Client::Client()
+    : m_baseUrl(DOMAIN_MGR_SERVICE_URL)
+    , m_enabled(ENABLE_BACKEND_API != 0)
+{
+    curl_global_init(CURL_GLOBAL_DEFAULT);
+    m_baseUrl = trimSlashes(m_baseUrl);
+}
+
+bool Client::enabled() const {
+    return m_enabled && !m_baseUrl.empty();
+}
+
+const std::string& Client::baseUrl() const {
+    return m_baseUrl;
+}
+
+Client::ApiResponse Client::request(const std::string& method,
+                                    const std::string& endpoint,
+                                    const std::string& body,
+                                    const std::vector<std::pair<std::string, std::string>>& query) {
+    ApiResponse resp;
+    if (!enabled()) {
+        resp.error = "backend disabled";
+        return resp;
+    }
+
+    CURL* curl = curl_easy_init();
+    if (!curl) {
+        resp.error = "curl init failed";
+        return resp;
+    }
+
+    std::string url = buildUrl(endpoint, query, curl);
+    curl_easy_setopt(curl, CURLOPT_URL, url.c_str());
+    curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 1L);
+    curl_easy_setopt(curl, CURLOPT_TIMEOUT, 10L);
+    curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, writeCallback);
+    curl_easy_setopt(curl, CURLOPT_WRITEDATA, &resp.body);
+
+    struct curl_slist* headers = nullptr;
+    headers = curl_slist_append(headers, "Accept: application/json");
+    headers = curl_slist_append(headers, "Content-Type: application/json");
+    curl_easy_setopt(curl, CURLOPT_HTTPHEADER, headers);
+
+    if (method == "POST") {
+        curl_easy_setopt(curl, CURLOPT_POST, 1L);
+        curl_easy_setopt(curl, CURLOPT_POSTFIELDS, body.c_str());
+    } else if (method == "PUT") {
+        curl_easy_setopt(curl, CURLOPT_CUSTOMREQUEST, "PUT");
+        if (!body.empty()) {
+            curl_easy_setopt(curl, CURLOPT_POSTFIELDS, body.c_str());
+        }
+    } else {
+        // For DELETE/GET without body
+        curl_easy_setopt(curl, CURLOPT_CUSTOMREQUEST, method.c_str());
+    }
+
+    CURLcode code = curl_easy_perform(curl);
+    if (code != CURLE_OK) {
+        resp.error = curl_easy_strerror(code);
+    }
+
+    curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &resp.httpCode);
+
+    curl_slist_free_all(headers);
+    curl_easy_cleanup(curl);
+
+    resp.ok = isResponseSuccess(resp);
+    return resp;
+}
+
+bool Client::isResponseSuccess(const ApiResponse& response) const {
+    if (response.httpCode < 200 || response.httpCode >= 300) {
+        return false;
+    }
+    if (response.body.empty()) {
+        return true;
+    }
+    auto parsed = JsonHelper::parseJsonObject(response.body);
+    auto it = parsed.find("resultCode");
+    if (it == parsed.end()) {
+        return true;
+    }
+    return it->second == "100";
+}
+
+std::string Client::buildUrl(const std::string& endpoint,
+                             const std::vector<std::pair<std::string, std::string>>& query,
+                             void* curlHandle) const {
+    std::string path = endpoint;
+    if (!path.empty() && path.front() != '/') {
+        path = "/" + path;
+    }
+    std::string url = m_baseUrl + path;
+    if (!query.empty() && curlHandle) {
+        url += "?";
+        for (size_t i = 0; i < query.size(); ++i) {
+            if (i > 0) url += "&";
+            char* keyEscaped = curl_easy_escape(static_cast<CURL*>(curlHandle), query[i].first.c_str(), 0);
+            char* valEscaped = curl_easy_escape(static_cast<CURL*>(curlHandle), query[i].second.c_str(), 0);
+            if (keyEscaped) {
+                url += keyEscaped;
+                curl_free(keyEscaped);
+            }
+            url += "=";
+            if (valEscaped) {
+                url += valEscaped;
+                curl_free(valEscaped);
+            }
+        }
+    }
+    return url;
+}
+
+std::string Client::buildDomainJson(const Domain& domain) const {
+    std::stringstream ss;
+    ss << "{";
+    bool first = true;
+    auto addField = [&](const std::string& key, const std::string& value) {
+        if (value.empty()) return;
+        if (!first) ss << ",";
+        ss << "\"" << key << "\":\"" << JsonHelper::escapeJsonString(value) << "\"";
+        first = false;
+    };
+
+    addField("id", domain.id);
+    addField("pubKey", domain.publicKey);
+    addField("name", domain.name);
+    addField("creator", domain.creator);
+    addField("status", domain.status);
+    addField("payer", domain.payer);
+    addField("description", domain.description);
+    addField("createdAt", domain.createdAt);
+    addField("updatedAt", domain.updatedAt);
+
+    ss << "}";
+    return ss.str();
+}
+
+std::string Client::buildDomainInstanceJson(const DomainInstance& instance) const {
+    std::stringstream ss;
+    ss << "{";
+    bool first = true;
+    auto addField = [&](const std::string& key, const std::string& value) {
+        if (value.empty()) return;
+        if (!first) ss << ",";
+        ss << "\"" << key << "\":\"" << JsonHelper::escapeJsonString(value) << "\"";
+        first = false;
+    };
+    auto addNumber = [&](const std::string& key, long long value) {
+        if (value == 0) return;
+        if (!first) ss << ",";
+        ss << "\"" << key << "\":" << value;
+        first = false;
+    };
+
+    addField("id", instance.id);
+    addField("pubKey", instance.domainPubKey);
+    addField("status", instance.status);
+    addField("name", instance.name);
+    addField("creator", instance.creator);
+    addField("diskPartition", instance.diskPartition);
+    addField("createdAt", instance.createdAt);
+    addField("duration", instance.duration);
+    addField("volumnId", instance.volumnId);
+    addNumber("volumnSize", instance.volumnSize);
+    addField("authFile", instance.authFile);
+    addField("acl", instance.acl);
+
+    std::string extra = instance.extra;
+    if (extra.empty() && !instance.whitelist.empty()) {
+        extra = "{\"whitelist\":" + JsonHelper::vectorToJsonArray(instance.whitelist) + "}";
+    }
+    addField("extra", extra);
+
+    ss << "}";
+    return ss.str();
+}
+
+std::string Client::buildExportAuditJson(const ExporAudit& audit) const {
+    std::stringstream ss;
+    ss << "{";
+    bool first = true;
+    auto addField = [&](const std::string& key, const std::string& value) {
+        if (!first) ss << ",";
+        ss << "\"" << key << "\":\"" << JsonHelper::escapeJsonString(value) << "\"";
+        first = false;
+    };
+    auto addNumber = [&](const std::string& key, long long value) {
+        if (!first) ss << ",";
+        ss << "\"" << key << "\":" << value;
+        first = false;
+    };
+
+    addField("id", audit.id);
+    addField("instanceId", audit.instanceId);
+    addField("publicKey", audit.publicKey);
+    addField("applicant", audit.applicant);
+    addNumber("fileCount", audit.fileCount);
+    addNumber("totalFileSize", audit.totalFileSize);
+    addField("status", audit.status);
+    addField("applyTime", audit.applyTime);
+    addField("reason", audit.reason);
+
+    std::string filePathsJson = JsonHelper::vectorToJsonArray(audit.filePaths);
+    addField("filePaths", filePathsJson);
+
+    ss << "}";
+    return ss.str();
+}
+
+std::string Client::buildMessageJson(const Message& message) const {
+    std::stringstream ss;
+    ss << "{";
+    bool first = true;
+    auto addField = [&](const std::string& key, const std::string& value) {
+        if (!first) ss << ",";
+        ss << "\"" << key << "\":\"" << JsonHelper::escapeJsonString(value) << "\"";
+        first = false;
+    };
+    auto addNumber = [&](const std::string& key, long long value) {
+        if (!first) ss << ",";
+        ss << "\"" << key << "\":" << value;
+        first = false;
+    };
+
+    addField("id", message.id);
+    addField("recipient", message.recipient);
+    addField("content", message.content);
+    addField("type", message.type);
+    addField("time", message.time);
+    addNumber("read", message.read ? 1 : 0);
+
+    ss << "}";
+    return ss.str();
+}
+
+bool Client::createDomain(const Domain& domain) {
+    auto resp = request("POST", "/domain", buildDomainJson(domain));
+    return resp.ok;
+}
+
+bool Client::updateDomain(const std::string& pubKey, const std::map<std::string, std::string>& fields) {
+    if (pubKey.empty()) return false;
+    std::stringstream ss;
+    ss << "{";
+    bool first = true;
+    for (const auto& kv : fields) {
+        if (!first) ss << ",";
+        ss << "\"" << kv.first << "\":\"" << JsonHelper::escapeJsonString(kv.second) << "\"";
+        first = false;
+    }
+    ss << "}";
+    auto resp = request("PUT", "/domain/" + pubKey, ss.str());
+    return resp.ok;
+}
+
+bool Client::syncVisibleUsers(const std::string& pubKey, const std::vector<VisibleUser>& users) {
+    if (pubKey.empty()) return false;
+    std::stringstream ss;
+    ss << "[";
+    for (size_t i = 0; i < users.size(); ++i) {
+        const auto& u = users[i];
+        if (i > 0) ss << ",";
+        ss << "{"
+           << "\"publicKey\":\"" << JsonHelper::escapeJsonString(pubKey) << "\","
+           << "\"account\":\"" << JsonHelper::escapeJsonString(u.account) << "\","
+           << "\"name\":\"" << JsonHelper::escapeJsonString(u.name.empty() ? u.account : u.name) << "\""
+           << "}";
+    }
+    ss << "]";
+    auto resp = request("PUT", "/visible-user/" + pubKey, ss.str());
+    return resp.ok;
+}
+
+bool Client::createDomainInstance(const DomainInstance& instance) {
+    auto resp = request("POST", "/domain-instance", buildDomainInstanceJson(instance));
+    return resp.ok;
+}
+
+bool Client::updateDomainInstance(const std::string& id,
+                                  const std::map<std::string, std::string>& fields,
+                                  const std::map<std::string, long long>& numericFields) {
+    if (id.empty()) return false;
+    std::stringstream ss;
+    ss << "{";
+    bool first = true;
+    for (const auto& kv : fields) {
+        if (!first) ss << ",";
+        ss << "\"" << kv.first << "\":\"" << JsonHelper::escapeJsonString(kv.second) << "\"";
+        first = false;
+    }
+    for (const auto& kv : numericFields) {
+        if (!first) ss << ",";
+        ss << "\"" << kv.first << "\":" << kv.second;
+        first = false;
+    }
+    ss << "}";
+    auto resp = request("PUT", "/domain-instance/" + id, ss.str());
+    return resp.ok;
+}
+
+bool Client::deleteDomainInstance(const std::string& id) {
+    if (id.empty()) return false;
+    auto resp = request("DELETE", "/domain-instance/" + id);
+    return resp.ok;
+}
+
+bool Client::upsertExportAudit(const ExporAudit& audit) {
+    auto resp = request("POST", "/export-audit", buildExportAuditJson(audit));
+    return resp.ok;
+}
+
+bool Client::updateExportAuditStatus(const std::string& id, const std::string& status) {
+    if (id.empty()) return false;
+    auto resp = request("PUT", "/export-audit/" + id + "/status", "",
+                        {{"status", status}});
+    return resp.ok;
+}
+
+bool Client::upsertMessage(const Message& message) {
+    auto resp = request("POST", "/message", buildMessageJson(message));
+    return resp.ok;
+}
+
+bool Client::updateMessageRead(const std::string& id, int read) {
+    if (id.empty()) return false;
+    auto resp = request("PUT", "/message/" + id + "/read", "",
+                        {{"read", std::to_string(read)}});
+    return resp.ok;
+}
+
+} // namespace ApiClient

@@ -4,6 +4,10 @@ project(dv VERSION 1.0.0 LANGUAGES CXX)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
+# Backend API configuration (compile-time)
+set(DOMAIN_MGR_SERVICE_URL "http://localhost:8080" CACHE STRING "Domain manager service base URL")
+set(ENABLE_BACKEND_API "0" CACHE STRING "Enable backend API calls (1/0)")
+
 # Platform detection
 if(WIN32)
     add_definitions(-DPLATFORM_WINDOWS)
@@ -80,6 +84,7 @@ set(SOURCES
     src/cli/InstanceCommands.cpp
     src/cli/AuditCommands.cpp
     src/cli/MessageCommands.cpp
+    src/net/ApiClient.cpp
     src/utils/TablePrinter.cpp
     src/utils/Utils.cpp
     src/utils/JsonHelper.cpp
@@ -95,6 +100,7 @@ set(HEADERS
     src/cli/InstanceCommands.h
     src/cli/AuditCommands.h
     src/cli/MessageCommands.h
+    src/net/ApiClient.h
     src/utils/TablePrinter.h
     src/utils/Utils.h
     src/utils/JsonHelper.h
@@ -103,6 +109,12 @@ set(HEADERS
 
 # Create executable
 add_executable(${PROJECT_NAME} ${SOURCES} ${HEADERS})
+
+# Backend API compile-time definitions
+target_compile_definitions(${PROJECT_NAME} PRIVATE
+    DOMAIN_MGR_SERVICE_URL="${DOMAIN_MGR_SERVICE_URL}"
+    ENABLE_BACKEND_API=${ENABLE_BACKEND_API}
+)
 
 # Include directories
 target_include_directories(${PROJECT_NAME} PRIVATE
@@ -136,6 +148,10 @@ if(SQLite3_FOUND)
 else()
     target_link_libraries(${PROJECT_NAME} PRIVATE ${SQLITE3_LIBRARIES})
 endif()
+
+# libcurl for backend API calls
+find_package(CURL REQUIRED)
+target_link_libraries(${PROJECT_NAME} PRIVATE CURL::libcurl)
 
 # Platform-specific settings
 if(WIN32)

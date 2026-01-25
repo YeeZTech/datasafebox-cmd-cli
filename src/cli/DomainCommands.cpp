@@ -5,6 +5,7 @@
 #include "../utils/Utils.h"
 #include "../utils/JsonHelper.h"
 #include "../crypto/EncryptUtils.h"
+#include "../net/ApiClient.h"
 #include <iostream>
 #include <algorithm>
 
@@ -123,6 +124,16 @@ int create(const CommandOptions& options) {
     if (!db.addDomain(domain)) {
         Output::printError("创建安全域失败");
         return 1;
+    }
+
+    auto& api = ApiClient::Client::instance();
+    if (api.enabled() && !api.createDomain(domain)) {
+        Output::printWarning("后端同步失败: 创建安全域");
+    }
+    if (api.enabled() && !domain.visibleUsers.empty()) {
+        if (!api.syncVisibleUsers(pubKey, domain.visibleUsers)) {
+            Output::printWarning("后端同步失败: 同步可见用户");
+        }
     }
     
     // Print success message
@@ -410,6 +421,18 @@ int close(const CommandOptions& options) {
     for (const auto& inst : instances) {
         db.updateInstanceStatus(inst.id, "已关闭");
     }
+
+    auto& api = ApiClient::Client::instance();
+    if (api.enabled() && !api.updateDomain(detail->publicKey, {{"status", "已关闭"}})) {
+        Output::printWarning("后端同步失败: 关闭安全域");
+    }
+    if (api.enabled()) {
+        for (const auto& inst : instances) {
+            if (!api.updateDomainInstance(inst.id, {{"status", "已关闭"}})) {
+                Output::printWarning("后端同步失败: 关闭实例 " + inst.id);
+            }
+        }
+    }
     
     std::cout << std::endl;
     Output::printSuccess("安全域 \"" + detail->name + "\" 已关闭。");
@@ -473,6 +496,11 @@ int addUser(const CommandOptions& options) {
     if (!db.updateDomain(detail->publicKey, *detail)) {
         Output::printError("添加用户失败");
         return 1;
+    }
+
+    auto& api = ApiClient::Client::instance();
+    if (api.enabled() && !api.syncVisibleUsers(detail->publicKey, detail->visibleUsers)) {
+        Output::printWarning("后端同步失败: 同步可见用户");
     }
     
     std::cout << std::endl;
@@ -545,6 +573,11 @@ int removeUser(const CommandOptions& options) {
         Output::printError("移除用户失败");
         return 1;
     }
+
+    auto& api = ApiClient::Client::instance();
+    if (api.enabled() && !api.syncVisibleUsers(detail->publicKey, detail->visibleUsers)) {
+        Output::printWarning("后端同步失败: 同步可见用户");
+    }
     
     std::cout << std::endl;
     Output::printSuccess("已将用户 \"" + user + "\" 从安全域 \"" + detail->name + "\" 的可见用户列表中移除。");
@@ -606,6 +639,11 @@ int update(const CommandOptions& options) {
     if (!db.updateDomain(detail->publicKey, *detail)) {
         Output::printError("更新安全域失败");
         return 1;
+    }
+
+    auto& api = ApiClient::Client::instance();
+    if (api.enabled() && !api.updateDomain(detail->publicKey, {{"description", desc}})) {
+        Output::printWarning("后端同步失败: 更新安全域");
     }
     
     std::cout << std::endl;

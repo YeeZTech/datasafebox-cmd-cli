@@ -3,6 +3,7 @@
 #include "../db/Database.h"
 #include "../utils/TablePrinter.h"
 #include "../utils/Utils.h"
+#include "../net/ApiClient.h"
 #include <iostream>
 
 namespace MessageCommands {
@@ -143,6 +144,10 @@ int show(const CommandOptions& options) {
     // Mark as read after viewing
     if (!message->read) {
         db.markMessageAsRead(messageId);
+        auto& api = ApiClient::Client::instance();
+        if (api.enabled() && !api.updateMessageRead(messageId, 1)) {
+            Output::printWarning("后端同步失败: 标记消息已读");
+        }
     }
     
     return 0;
@@ -177,6 +182,11 @@ int read(const CommandOptions& options) {
         Output::printError("标记消息失败");
         return 1;
     }
+
+    auto& api = ApiClient::Client::instance();
+    if (api.enabled() && !api.updateMessageRead(messageId, 1)) {
+        Output::printWarning("后端同步失败: 标记消息已读");
+    }
     
     std::cout << std::endl;
     Output::printSuccess("消息 \"" + messageId + "\" 已标记为已读。");
@@ -190,9 +200,21 @@ int readAll(const CommandOptions& options) {
         Output::printError("无法连接到数据库");
         return 1;
     }
-    
+
     std::string currentUser = AuthCommands::getCurrentUser();
+    auto messages = db.getMessages(currentUser, "all");
     int count = db.markAllMessagesAsRead(currentUser);
+
+    auto& api = ApiClient::Client::instance();
+    if (api.enabled()) {
+        for (const auto& msg : messages) {
+            if (!msg.read) {
+                if (!api.updateMessageRead(msg.id, 1)) {
+                    Output::printWarning("后端同步失败: 标记消息已读 " + msg.id);
+                }
+            }
+        }
+    }
     
     std::cout << std::endl;
     Output::printSuccess("已将所有消息标记为已读。(共 " + std::to_string(count) + " 条)");

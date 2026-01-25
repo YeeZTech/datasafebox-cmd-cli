@@ -1,0 +1,64 @@
+#ifndef API_CLIENT_H
+#define API_CLIENT_H
+
+#include <string>
+#include <map>
+#include <vector>
+
+#include "../db/Database.h"
+
+namespace ApiClient {
+
+class Client {
+public:
+    static Client& instance();
+
+    bool enabled() const;
+    const std::string& baseUrl() const;
+
+    bool createDomain(const Domain& domain);
+    bool updateDomain(const std::string& pubKey, const std::map<std::string, std::string>& fields);
+    bool syncVisibleUsers(const std::string& pubKey, const std::vector<VisibleUser>& users);
+
+    bool createDomainInstance(const DomainInstance& instance);
+    bool updateDomainInstance(const std::string& id,
+                              const std::map<std::string, std::string>& fields,
+                              const std::map<std::string, long long>& numericFields = {});
+    bool deleteDomainInstance(const std::string& id);
+
+    bool upsertExportAudit(const ExporAudit& audit);
+    bool updateExportAuditStatus(const std::string& id, const std::string& status);
+
+    bool upsertMessage(const Message& message);
+    bool updateMessageRead(const std::string& id, int read);
+
+private:
+    Client();
+
+    struct ApiResponse {
+        bool ok = false;
+        long httpCode = 0;
+        std::string body;
+        std::string error;
+    };
+
+    ApiResponse request(const std::string& method,
+                        const std::string& endpoint,
+                        const std::string& body = "",
+                        const std::vector<std::pair<std::string, std::string>>& query = {});
+    bool isResponseSuccess(const ApiResponse& response) const;
+    std::string buildUrl(const std::string& endpoint,
+                         const std::vector<std::pair<std::string, std::string>>& query,
+                         void* curlHandle) const;
+    std::string buildDomainJson(const Domain& domain) const;
+    std::string buildDomainInstanceJson(const DomainInstance& instance) const;
+    std::string buildExportAuditJson(const ExporAudit& audit) const;
+    std::string buildMessageJson(const Message& message) const;
+
+    std::string m_baseUrl;
+    bool m_enabled;
+};
+
+} // namespace ApiClient
+
+#endif // API_CLIENT_H

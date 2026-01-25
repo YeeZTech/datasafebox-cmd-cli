@@ -4,6 +4,7 @@
 #include "../utils/TablePrinter.h"
 #include "../utils/Utils.h"
 #include "../utils/JsonHelper.h"
+#include "../net/ApiClient.h"
 #include <iostream>
 
 namespace AuditCommands {
@@ -237,6 +238,11 @@ int auditInstance(const CommandOptions& options) {
         Output::printError("审核操作失败");
         return 1;
     }
+
+    auto& api = ApiClient::Client::instance();
+    if (api.enabled() && !api.updateDomainInstance(instance->id, {{"status", newStatus}})) {
+        Output::printWarning("后端同步失败: 实例审核状态");
+    }
     
     // Send notification to applicant
     Message msg;
@@ -265,6 +271,9 @@ int auditInstance(const CommandOptions& options) {
     }
     
     db.addMessage(msg);
+    if (api.enabled() && !api.upsertMessage(msg)) {
+        Output::printWarning("后端同步失败: 实例审核通知");
+    }
     
     return 0;
 }
@@ -379,6 +388,11 @@ int auditExport(const CommandOptions& options) {
         Output::printError("审核操作失败");
         return 1;
     }
+
+    auto& api = ApiClient::Client::instance();
+    if (api.enabled() && !api.updateExportAuditStatus(exportId, newStatus)) {
+        Output::printWarning("后端同步失败: 导出审核状态");
+    }
     
     // Send notification to applicant
     Message msg;
@@ -407,6 +421,9 @@ int auditExport(const CommandOptions& options) {
     }
     
     db.addMessage(msg);
+    if (api.enabled() && !api.upsertMessage(msg)) {
+        Output::printWarning("后端同步失败: 导出审核通知");
+    }
     
     return 0;
 }
