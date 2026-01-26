@@ -3,7 +3,7 @@
 
 #include <string>
 #include <functional>
-#include "../db/Database.h"
+#include "db/Database.h"
 
 class SyncManager {
 public:

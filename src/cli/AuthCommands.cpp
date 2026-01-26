@@ -1,7 +1,7 @@
 #include "AuthCommands.h"
-#include "../db/Database.h"
-#include "../utils/TablePrinter.h"
-#include "../utils/Utils.h"
+#include "db/Database.h"
+#include "utils/TablePrinter.h"
+#include "utils/Utils.h"
 #include <iostream>
 
 namespace AuthCommands {

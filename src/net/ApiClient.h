@@ -5,7 +5,7 @@
 #include <map>
 #include <vector>
 
-#include "../db/Database.h"
+#include "db/Database.h"
 
 namespace ApiClient {
 

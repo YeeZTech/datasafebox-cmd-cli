@@ -1,6 +1,6 @@
 #include "Database.h"
 #include "DatabasePath.h"
-#include "../utils/JsonHelper.h"
+#include "utils/JsonHelper.h"
 #include <fstream>
 #include <sstream>
 #include <ctime>

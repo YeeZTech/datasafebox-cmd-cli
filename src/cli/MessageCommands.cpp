@@ -1,11 +1,11 @@
 #include "MessageCommands.h"
 #include "AuthCommands.h"
-#include "../db/Database.h"
-#include "../utils/TablePrinter.h"
-#include "../utils/Utils.h"
-#include "../utils/JsonHelper.h"
-#include "../net/ApiClient.h"
-#include "../net/SyncManager.h"
+#include "db/Database.h"
+#include "utils/TablePrinter.h"
+#include "utils/Utils.h"
+#include "utils/JsonHelper.h"
+#include "net/ApiClient.h"
+#include "net/SyncManager.h"
 #include <iostream>
 #include <sstream>
 

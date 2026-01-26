@@ -1,5 +1,5 @@
 #include "JsonHelper.h"
-#include "../db/Database.h"
+#include "db/Database.h"
 #include <sstream>
 #include <ctime>
 #include <iomanip>

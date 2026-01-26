@@ -1,6 +1,6 @@
 #include "ApiClient.h"
 
-#include "../utils/JsonHelper.h"
+#include "utils/JsonHelper.h"
 #include <curl/curl.h>
 #include <cctype>
 #include <sstream>

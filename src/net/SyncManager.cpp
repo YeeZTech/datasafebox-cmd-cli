@@ -1,6 +1,6 @@
 #include "SyncManager.h"
 #include "ApiClient.h"
-#include "../utils/JsonHelper.h"
+#include "utils/JsonHelper.h"
 #include <iostream>
 
 SyncManager& SyncManager::getInstance() {

@@ -4,7 +4,7 @@
 #include "InstanceCommands.h"
 #include "AuditCommands.h"
 #include "MessageCommands.h"
-#include "../utils/TablePrinter.h"
+#include "utils/TablePrinter.h"
 #include <iostream>
 
 CommandParser::CommandParser(int argc, char* argv[]) {
