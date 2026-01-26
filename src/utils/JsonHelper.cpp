@@ -193,6 +193,35 @@ static std::string extractNestedObject(const std::string& json, size_t start) {
     return "{}";
 }
 
+// Extract a nested JSON array starting at position
+static std::string extractNestedArray(const std::string& json, size_t start) {
+    if (start >= json.length() || json[start] != '[') return "[]";
+    int depth = 0;
+    size_t end = start;
+    bool inString = false;
+    bool escape = false;
+    while (end < json.length()) {
+        char c = json[end];
+        if (escape) {
+            escape = false;
+        } else if (c == '\\') {
+            escape = true;
+        } else if (c == '"') {
+            inString = !inString;
+        } else if (!inString) {
+            if (c == '[') depth++;
+            else if (c == ']') {
+                depth--;
+                if (depth == 0) {
+                    return json.substr(start, end - start + 1);
+                }
+            }
+        }
+        ++end;
+    }
+    return "[]";
+}
+
 std::map<std::string, std::string> parseJsonObject(const std::string& json) {
     std::map<std::string, std::string> result;
     if (json.empty() || json[0] != '{') return result;
@@ -244,6 +273,14 @@ std::map<std::string, std::string> parseJsonObject(const std::string& json) {
             }
             ++i; // skip closing quote
             result[key] = value;
+        } else if (i < json.length() && json[i] == '{') {
+            std::string objStr = extractNestedObject(json, i);
+            result[key] = objStr;
+            i += objStr.length();
+        } else if (i < json.length() && json[i] == '[') {
+            std::string arrStr = extractNestedArray(json, i);
+            result[key] = arrStr;
+            i += arrStr.length();
         } else {
             // Non-string value (number, bool, null)
             std::string value;
