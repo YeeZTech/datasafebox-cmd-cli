@@ -618,7 +618,6 @@ int removeUser(const CommandOptions& options) {
     vuPayload << "{\"publicKey\":\"" << JsonHelper::escapeJsonString(detail->publicKey)
               << "\",\"account\":\"" << JsonHelper::escapeJsonString(user) << "\"}";
     syncMgr.enqueueMutation("visible_user", detail->publicKey + "_" + user, "delete", vuPayload.str());
-    syncMgr.startSync();
     
     std::cout << std::endl;
     Output::printSuccess("已将用户 \"" + user + "\" 从安全域 \"" + detail->name + "\" 的可见用户列表中移除。");
