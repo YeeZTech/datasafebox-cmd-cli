@@ -1,4 +1,4 @@
-#include "AuthCommands.h"
+﻿#include "AuthCommands.h"
 #include "db/Database.h"
 #include "net/SyncManager.h"
 #include "net/ApiClient.h"
@@ -49,6 +49,15 @@ int login(const CommandOptions& options) {
         Output::printError("请提供用户名 (-u 或 --username)");
         return 2;
     }
+    std::string existingUser = Database::getInstance().loadSession();
+    if (!existingUser.empty()) {
+        if (existingUser != username) {
+            Output::printError("当前已登录用户 \"" + existingUser + "\"，请先退出再登录其他用户");
+            return 4;
+        }
+        Output::printInfo("用户 \"" + username + "\" 已登录。");
+        return 0;
+    }
     if (password.empty()) {
         password = Utils::readPassword("Enter password: ");
         if (password.empty()) {
@@ -89,6 +98,16 @@ int registerUser(const CommandOptions& options) {
     std::string username = options.getOption("u", options.getOption("username"));
     std::string password = options.getOption("p", options.getOption("password"));
     std::string confirm = options.getOption("confirm");
+    bool passwordProvided = options.hasOption("p") || options.hasOption("password");
+    bool confirmProvided = options.hasOption("confirm");
+    if (passwordProvided && password == "true") {
+        // "-p" provided without value; treat as not provided so we prompt
+        password.clear();
+    }
+    if (confirmProvided && confirm == "true") {
+        // "--confirm" provided without value; treat as not provided so we prompt
+        confirm.clear();
+    }
     
     if (username.empty()) {
         Output::printError("请提供用户名 (-u 或 --username)");

@@ -24,8 +24,8 @@ int execute(const std::string& action, const CommandOptions& options) {
         return 0;
     }
     
-    // Most domain operations require login
-    if (action != "list" && !AuthCommands::isLoggedIn()) {
+    // Domain operations require login
+    if (!AuthCommands::isLoggedIn()) {
         Output::printError("请先登录。使用 'dv auth login' 登录。");
         return 3;
     }
