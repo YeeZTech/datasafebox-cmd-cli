@@ -1,8 +1,12 @@
 #include "AuthCommands.h"
 #include "db/Database.h"
+#include "net/SyncManager.h"
+#include "net/ApiClient.h"
 #include "utils/TablePrinter.h"
 #include "utils/Utils.h"
+#include "utils/JsonHelper.h"
 #include <iostream>
+#include <algorithm>
 
 namespace AuthCommands {
 
@@ -74,6 +78,9 @@ int login(const CommandOptions& options) {
     Output::printSuccess("登录成功！");
     std::cout << "用户名: " << user->username << std::endl;
     std::cout << "登录时间: " << Utils::getCurrentTimestamp() << std::endl;
+    
+    // Trigger sync after login
+    triggerSync(username);
     
     return 0;
 }
@@ -257,6 +264,258 @@ void printActionHelp(const std::string& action) {
         std::cout << "  dv auth whoami" << std::endl;
     } else {
         printHelp();
+    }
+}
+
+void applyRemoteChange(const std::string& entityType,
+                       const std::string& entityId,
+                       const std::string& op,
+                       const std::map<std::string, std::string>& payload) {
+    Database& db = Database::getInstance();
+    if (!db.open()) return;
+    
+    if (entityType == "domain") {
+        std::string pubKey = entityId;
+        if (pubKey.empty()) {
+            auto it = payload.find("pubKey");
+            if (it != payload.end()) pubKey = it->second;
+            if (pubKey.empty()) {
+                it = payload.find("publicKey");
+                if (it != payload.end()) pubKey = it->second;
+            }
+        }
+        if (pubKey.empty()) return;
+        
+        if (op == "delete") {
+            db.removeDomain(pubKey);
+            return;
+        }
+        
+        // Upsert domain
+        Domain domain;
+        domain.publicKey = pubKey;
+        auto getField = [&payload](const std::string& key) -> std::string {
+            auto it = payload.find(key);
+            return it != payload.end() ? it->second : "";
+        };
+        domain.id = getField("id");
+        domain.name = getField("name");
+        domain.creator = getField("creator");
+        domain.status = getField("status");
+        domain.payer = getField("payer");
+        domain.description = getField("description");
+        domain.createdAt = getField("createdAt");
+        domain.updatedAt = getField("updatedAt");
+        
+        auto existing = db.getDomain(pubKey);
+        if (existing) {
+            // Preserve local fields not in payload
+            if (domain.name.empty()) domain.name = existing->name;
+            if (domain.creator.empty()) domain.creator = existing->creator;
+            if (domain.status.empty()) domain.status = existing->status;
+            if (domain.privateKey.empty()) domain.privateKey = existing->privateKey;
+            domain.visibleUsers = existing->visibleUsers;
+            domain.domainInstances = existing->domainInstances;
+            db.updateDomain(pubKey, domain);
+        } else {
+            if (domain.status.empty()) domain.status = "运行中";
+            db.addDomain(domain);
+        }
+        return;
+    }
+    
+    if (entityType == "domain_instance") {
+        std::string id = entityId;
+        if (id.empty()) {
+            auto it = payload.find("id");
+            if (it != payload.end()) id = it->second;
+        }
+        if (id.empty()) return;
+        
+        if (op == "delete") {
+            db.deleteInstance(id);
+            return;
+        }
+        
+        DomainInstance instance;
+        instance.id = id;
+        auto getField = [&payload](const std::string& key) -> std::string {
+            auto it = payload.find(key);
+            return it != payload.end() ? it->second : "";
+        };
+        instance.domainPubKey = getField("pubKey");
+        if (instance.domainPubKey.empty()) instance.domainPubKey = getField("publicKey");
+        instance.name = getField("name");
+        instance.creator = getField("creator");
+        instance.status = getField("status");
+        instance.diskPartition = getField("diskPartition");
+        instance.createdAt = getField("createdAt");
+        instance.duration = getField("duration");
+        instance.volumnId = getField("volumnId");
+        instance.authFile = getField("authFile");
+        instance.acl = getField("acl");
+        instance.extra = getField("extra");
+        
+        std::string volumnSizeStr = getField("volumnSize");
+        if (!volumnSizeStr.empty()) {
+            try { instance.volumnSize = std::stoll(volumnSizeStr); } catch (...) {}
+        }
+        
+        // Parse whitelist from extra if present
+        if (!instance.extra.empty()) {
+            auto extraObj = JsonHelper::parseJsonObject(instance.extra);
+            auto wlIt = extraObj.find("whitelist");
+            if (wlIt != extraObj.end()) {
+                instance.whitelist = JsonHelper::jsonArrayToVector(wlIt->second);
+            }
+        }
+        
+        auto existing = db.getDomainInstance(id);
+        if (existing) {
+            if (instance.domainPubKey.empty()) instance.domainPubKey = existing->domainPubKey;
+            if (instance.name.empty()) instance.name = existing->name;
+            if (instance.status.empty()) instance.status = existing->status;
+        }
+        
+        db.saveDomainInstance(instance);
+        return;
+    }
+    
+    if (entityType == "visible_user") {
+        auto getField = [&payload](const std::string& key) -> std::string {
+            auto it = payload.find(key);
+            return it != payload.end() ? it->second : "";
+        };
+        std::string publicKey = getField("publicKey");
+        if (publicKey.empty()) publicKey = getField("pubKey");
+        std::string account = getField("account");
+        if (publicKey.empty() || account.empty()) return;
+        
+        auto domain = db.getDomain(publicKey);
+        if (!domain) return;
+        
+        if (op == "delete") {
+            auto& users = domain->visibleUsers;
+            users.erase(std::remove_if(users.begin(), users.end(),
+                [&account](const VisibleUser& u) { return u.account == account; }), users.end());
+        } else {
+            bool found = false;
+            for (auto& u : domain->visibleUsers) {
+                if (u.account == account) {
+                    u.name = getField("name");
+                    if (u.name.empty()) u.name = account;
+                    found = true;
+                    break;
+                }
+            }
+            if (!found) {
+                VisibleUser vu;
+                vu.publicKey = publicKey;
+                vu.account = account;
+                vu.name = getField("name");
+                if (vu.name.empty()) vu.name = account;
+                domain->visibleUsers.push_back(vu);
+            }
+        }
+        db.updateDomain(publicKey, *domain);
+        return;
+    }
+    
+    if (entityType == "export_audit") {
+        std::string id = entityId;
+        if (id.empty()) {
+            auto it = payload.find("id");
+            if (it != payload.end()) id = it->second;
+        }
+        if (id.empty()) return;
+        
+        auto getField = [&payload](const std::string& key) -> std::string {
+            auto it = payload.find(key);
+            return it != payload.end() ? it->second : "";
+        };
+        
+        ExporAudit audit;
+        audit.id = id;
+        audit.instanceId = getField("instanceId");
+        audit.publicKey = getField("publicKey");
+        if (audit.publicKey.empty()) audit.publicKey = getField("pubKey");
+        audit.applicant = getField("applicant");
+        audit.status = getField("status");
+        audit.applyTime = getField("applyTime");
+        audit.reason = getField("reason");
+        
+        std::string fileCountStr = getField("fileCount");
+        if (!fileCountStr.empty()) {
+            try { audit.fileCount = std::stoi(fileCountStr); } catch (...) {}
+        }
+        std::string totalSizeStr = getField("totalFileSize");
+        if (!totalSizeStr.empty()) {
+            try { audit.totalFileSize = std::stoll(totalSizeStr); } catch (...) {}
+        }
+        
+        std::string filePathsStr = getField("filePaths");
+        if (!filePathsStr.empty()) {
+            audit.filePaths = JsonHelper::jsonArrayToVector(filePathsStr);
+        }
+        
+        auto existing = db.getExporAudit(id);
+        if (existing) {
+            db.updateExporAuditStatus(id, audit.status);
+        } else {
+            db.createExporAudit(audit);
+        }
+        return;
+    }
+    
+    if (entityType == "message") {
+        std::string id = entityId;
+        if (id.empty()) {
+            auto it = payload.find("id");
+            if (it != payload.end()) id = it->second;
+        }
+        if (id.empty()) return;
+        
+        if (op == "delete") {
+            db.deleteMessage(id);
+            return;
+        }
+        
+        auto getField = [&payload](const std::string& key) -> std::string {
+            auto it = payload.find(key);
+            return it != payload.end() ? it->second : "";
+        };
+        
+        Message msg;
+        msg.id = id;
+        msg.recipient = getField("recipient");
+        msg.content = getField("content");
+        msg.type = getField("type");
+        msg.time = getField("time");
+        std::string readStr = getField("read");
+        msg.read = (readStr == "1" || readStr == "true");
+        
+        auto existing = db.getMessage(id);
+        if (!existing) {
+            db.addMessage(msg);
+        } else if (!existing->read && msg.read) {
+            db.markMessageAsRead(id);
+        }
+        return;
+    }
+}
+
+void triggerSync(const std::string& username) {
+    auto& api = ApiClient::Client::instance();
+    if (!api.enabled()) {
+        return;
+    }
+    
+    auto& syncMgr = SyncManager::getInstance();
+    syncMgr.setAccount(username);
+    syncMgr.setApplyChangeCallback(applyRemoteChange);
+    
+    if (syncMgr.startSync()) {
+        Output::printInfo("数据同步完成");
     }
 }
 

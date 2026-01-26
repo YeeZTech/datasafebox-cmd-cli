@@ -15,6 +15,9 @@ namespace AuthCommands {
     bool isLoggedIn();
     std::string getCurrentUser();
     
+    // Sync helpers
+    void triggerSync(const std::string& username);
+    
     void printHelp();
     void printActionHelp(const std::string& action);
 }
