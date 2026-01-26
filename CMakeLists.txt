@@ -85,6 +85,7 @@ set(SOURCES
     src/cli/AuditCommands.cpp
     src/cli/MessageCommands.cpp
     src/net/ApiClient.cpp
+    src/net/SyncManager.cpp
     src/utils/TablePrinter.cpp
     src/utils/Utils.cpp
     src/utils/JsonHelper.cpp
@@ -101,6 +102,7 @@ set(HEADERS
     src/cli/AuditCommands.h
     src/cli/MessageCommands.h
     src/net/ApiClient.h
+    src/net/SyncManager.h
     src/utils/TablePrinter.h
     src/utils/Utils.h
     src/utils/JsonHelper.h

@@ -3,8 +3,11 @@
 #include "../db/Database.h"
 #include "../utils/TablePrinter.h"
 #include "../utils/Utils.h"
+#include "../utils/JsonHelper.h"
 #include "../net/ApiClient.h"
+#include "../net/SyncManager.h"
 #include <iostream>
+#include <sstream>
 
 namespace MessageCommands {
 
@@ -144,10 +147,15 @@ int show(const CommandOptions& options) {
     // Mark as read after viewing
     if (!message->read) {
         db.markMessageAsRead(messageId);
-        auto& api = ApiClient::Client::instance();
-        if (api.enabled() && !api.updateMessageRead(messageId, 1)) {
-            Output::printWarning("后端同步失败: 标记消息已读");
-        }
+        
+        std::string currentUser = AuthCommands::getCurrentUser();
+        auto& syncMgr = SyncManager::getInstance();
+        syncMgr.setAccount(currentUser);
+        
+        std::stringstream payload;
+        payload << "{\"id\":\"" << JsonHelper::escapeJsonString(messageId) << "\",\"read\":1}";
+        syncMgr.enqueueMutation("message", messageId, "upsert", payload.str());
+        syncMgr.startSync();
     }
     
     return 0;
@@ -183,10 +191,14 @@ int read(const CommandOptions& options) {
         return 1;
     }
 
-    auto& api = ApiClient::Client::instance();
-    if (api.enabled() && !api.updateMessageRead(messageId, 1)) {
-        Output::printWarning("后端同步失败: 标记消息已读");
-    }
+    std::string currentUser = AuthCommands::getCurrentUser();
+    auto& syncMgr = SyncManager::getInstance();
+    syncMgr.setAccount(currentUser);
+    
+    std::stringstream payload;
+    payload << "{\"id\":\"" << JsonHelper::escapeJsonString(messageId) << "\",\"read\":1}";
+    syncMgr.enqueueMutation("message", messageId, "upsert", payload.str());
+    syncMgr.startSync();
     
     std::cout << std::endl;
     Output::printSuccess("消息 \"" + messageId + "\" 已标记为已读。");
@@ -205,16 +217,17 @@ int readAll(const CommandOptions& options) {
     auto messages = db.getMessages(currentUser, "all");
     int count = db.markAllMessagesAsRead(currentUser);
 
-    auto& api = ApiClient::Client::instance();
-    if (api.enabled()) {
-        for (const auto& msg : messages) {
-            if (!msg.read) {
-                if (!api.updateMessageRead(msg.id, 1)) {
-                    Output::printWarning("后端同步失败: 标记消息已读 " + msg.id);
-                }
-            }
+    auto& syncMgr = SyncManager::getInstance();
+    syncMgr.setAccount(currentUser);
+    
+    for (const auto& msg : messages) {
+        if (!msg.read) {
+            std::stringstream payload;
+            payload << "{\"id\":\"" << JsonHelper::escapeJsonString(msg.id) << "\",\"read\":1}";
+            syncMgr.enqueueMutation("message", msg.id, "upsert", payload.str());
         }
     }
+    syncMgr.startSync();
     
     std::cout << std::endl;
     Output::printSuccess("已将所有消息标记为已读。(共 " + std::to_string(count) + " 条)");

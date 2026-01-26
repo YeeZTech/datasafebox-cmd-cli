@@ -5,7 +5,9 @@
 #include "../utils/Utils.h"
 #include "../utils/JsonHelper.h"
 #include "../net/ApiClient.h"
+#include "../net/SyncManager.h"
 #include <iostream>
+#include <sstream>
 
 namespace AuditCommands {
 
@@ -239,10 +241,14 @@ int auditInstance(const CommandOptions& options) {
         return 1;
     }
 
-    auto& api = ApiClient::Client::instance();
-    if (api.enabled() && !api.updateDomainInstance(instance->id, {{"status", newStatus}})) {
-        Output::printWarning("后端同步失败: 实例审核状态");
-    }
+    // Enqueue mutation to outbox
+    auto& syncMgr = SyncManager::getInstance();
+    syncMgr.setAccount(currentUser);
+    
+    std::stringstream instPayload;
+    instPayload << "{\"id\":\"" << JsonHelper::escapeJsonString(instance->id)
+                << "\",\"status\":\"" << JsonHelper::escapeJsonString(newStatus) << "\"}";
+    syncMgr.enqueueMutation("domain_instance", instance->id, "upsert", instPayload.str());
     
     // Send notification to applicant
     Message msg;
@@ -271,9 +277,16 @@ int auditInstance(const CommandOptions& options) {
     }
     
     db.addMessage(msg);
-    if (api.enabled() && !api.upsertMessage(msg)) {
-        Output::printWarning("后端同步失败: 实例审核通知");
-    }
+    
+    std::stringstream msgPayload;
+    msgPayload << "{\"id\":\"" << JsonHelper::escapeJsonString(msg.id)
+               << "\",\"recipient\":\"" << JsonHelper::escapeJsonString(msg.recipient)
+               << "\",\"content\":\"" << JsonHelper::escapeJsonString(msg.content)
+               << "\",\"type\":\"" << JsonHelper::escapeJsonString(msg.type)
+               << "\",\"time\":\"" << JsonHelper::escapeJsonString(msg.time)
+               << "\",\"read\":0}";
+    syncMgr.enqueueMutation("message", msg.id, "upsert", msgPayload.str());
+    syncMgr.startSync();
     
     return 0;
 }
@@ -389,10 +402,14 @@ int auditExport(const CommandOptions& options) {
         return 1;
     }
 
-    auto& api = ApiClient::Client::instance();
-    if (api.enabled() && !api.updateExportAuditStatus(exportId, newStatus)) {
-        Output::printWarning("后端同步失败: 导出审核状态");
-    }
+    // Enqueue mutation to outbox
+    auto& syncMgr = SyncManager::getInstance();
+    syncMgr.setAccount(currentUser);
+    
+    std::stringstream auditPayload;
+    auditPayload << "{\"id\":\"" << JsonHelper::escapeJsonString(exportId)
+                 << "\",\"status\":\"" << JsonHelper::escapeJsonString(newStatus) << "\"}";
+    syncMgr.enqueueMutation("export_audit", exportId, "upsert", auditPayload.str());
     
     // Send notification to applicant
     Message msg;
@@ -421,9 +438,16 @@ int auditExport(const CommandOptions& options) {
     }
     
     db.addMessage(msg);
-    if (api.enabled() && !api.upsertMessage(msg)) {
-        Output::printWarning("后端同步失败: 导出审核通知");
-    }
+    
+    std::stringstream msgPayload;
+    msgPayload << "{\"id\":\"" << JsonHelper::escapeJsonString(msg.id)
+               << "\",\"recipient\":\"" << JsonHelper::escapeJsonString(msg.recipient)
+               << "\",\"content\":\"" << JsonHelper::escapeJsonString(msg.content)
+               << "\",\"type\":\"" << JsonHelper::escapeJsonString(msg.type)
+               << "\",\"time\":\"" << JsonHelper::escapeJsonString(msg.time)
+               << "\",\"read\":0}";
+    syncMgr.enqueueMutation("message", msg.id, "upsert", msgPayload.str());
+    syncMgr.startSync();
     
     return 0;
 }

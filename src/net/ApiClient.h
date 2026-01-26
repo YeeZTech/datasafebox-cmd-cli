@@ -31,6 +31,34 @@ public:
 
     bool upsertMessage(const Message& message);
     bool updateMessageRead(const std::string& id, int read);
+    
+    // Sync API methods
+    struct SyncSessionResult {
+        bool ok;
+        std::string sessionToken;
+        std::string error;
+    };
+    
+    struct SyncPushResult {
+        bool ok;
+        std::string error;
+        std::vector<std::map<std::string, std::string>> results;
+        int64_t latestSeq;
+    };
+    
+    struct SyncPullResult {
+        bool ok;
+        std::string error;
+        std::vector<std::map<std::string, std::string>> changes;
+        int64_t latestSeq;
+    };
+    
+    SyncSessionResult createSyncSession(const std::string& account, const std::string& deviceId);
+    SyncPushResult syncPush(const std::string& account, const std::string& deviceId,
+                            const std::string& sessionToken,
+                            const std::vector<SyncOutboxEntry>& mutations);
+    SyncPullResult syncPull(const std::string& account, const std::string& deviceId,
+                            const std::string& sessionToken, int64_t sinceSeq, int limit = 500);
 
 private:
     Client();

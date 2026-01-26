@@ -164,6 +164,35 @@ static std::string extractJsonArray(const std::string& json, const std::string& 
     return "[]";
 }
 
+// Extract a nested JSON object starting at position
+static std::string extractNestedObject(const std::string& json, size_t start) {
+    if (start >= json.length() || json[start] != '{') return "{}";
+    int depth = 0;
+    size_t end = start;
+    bool inString = false;
+    bool escape = false;
+    while (end < json.length()) {
+        char c = json[end];
+        if (escape) {
+            escape = false;
+        } else if (c == '\\') {
+            escape = true;
+        } else if (c == '"') {
+            inString = !inString;
+        } else if (!inString) {
+            if (c == '{') depth++;
+            else if (c == '}') {
+                depth--;
+                if (depth == 0) {
+                    return json.substr(start, end - start + 1);
+                }
+            }
+        }
+        ++end;
+    }
+    return "{}";
+}
+
 std::map<std::string, std::string> parseJsonObject(const std::string& json) {
     std::map<std::string, std::string> result;
     if (json.empty() || json[0] != '{') return result;
@@ -225,6 +254,28 @@ std::map<std::string, std::string> parseJsonObject(const std::string& json) {
                 ++i;
             }
             result[key] = value;
+        }
+    }
+    return result;
+}
+
+std::vector<std::map<std::string, std::string>> parseJsonArray(const std::string& json) {
+    std::vector<std::map<std::string, std::string>> result;
+    if (json.empty() || json[0] != '[') return result;
+    
+    size_t i = 1;
+    while (i < json.length()) {
+        // Skip whitespace and commas
+        while (i < json.length() && (json[i] == ' ' || json[i] == '\t' || json[i] == '\n' || json[i] == ',')) ++i;
+        if (i >= json.length() || json[i] == ']') break;
+        
+        // Look for object start
+        if (json[i] == '{') {
+            std::string objStr = extractNestedObject(json, i);
+            result.push_back(parseJsonObject(objStr));
+            i += objStr.length();
+        } else {
+            ++i;
         }
     }
     return result;

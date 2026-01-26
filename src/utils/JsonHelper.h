@@ -19,6 +19,9 @@ namespace JsonHelper {
     // Parse simple JSON object to map
     std::map<std::string, std::string> parseJsonObject(const std::string& json);
     
+    // Parse JSON array of objects
+    std::vector<std::map<std::string, std::string>> parseJsonArray(const std::string& json);
+    
     // Generate timestamp
     std::string generateTimestamp();
     std::string generateId(const std::string& prefix = "");

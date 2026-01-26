@@ -4,7 +4,9 @@
 #include <fstream>
 #include <sstream>
 #include <ctime>
+#include <chrono>
 #include <algorithm>
+#include <cstdlib>
 
 Database& Database::getInstance() {
     static Database instance;
@@ -88,13 +90,15 @@ bool Database::initTables() {
             public_key TEXT NOT NULL UNIQUE,
             private_key TEXT,
             created_at TEXT,
-            updated_at TEXT
+            updated_at TEXT,
+            version INTEGER DEFAULT 0
         );
 
         CREATE TABLE IF NOT EXISTS visible_user(
             public_key TEXT NOT NULL,
             account TEXT NOT NULL,
             name TEXT,
+            version INTEGER DEFAULT 0,
             PRIMARY KEY (public_key, account)
         );
 
@@ -108,7 +112,8 @@ bool Database::initTables() {
             status TEXT NOT NULL,
             apply_time TEXT NOT NULL,
             reason TEXT,
-            file_paths TEXT
+            file_paths TEXT,
+            version INTEGER DEFAULT 0
         );
 
         CREATE TABLE IF NOT EXISTS domain_instance(
@@ -124,7 +129,8 @@ bool Database::initTables() {
             volumn_size INTEGER,
             auth_file TEXT,
             acl TEXT,
-            extra TEXT
+            extra TEXT,
+            version INTEGER DEFAULT 0
         );
         
         CREATE TABLE IF NOT EXISTS users(
@@ -141,11 +147,41 @@ bool Database::initTables() {
             type TEXT DEFAULT 'info',
             time TEXT NOT NULL,
             read INTEGER DEFAULT 0,
-            created_at TEXT DEFAULT CURRENT_TIMESTAMP
+            created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+            version INTEGER DEFAULT 0
+        );
+        
+        CREATE TABLE IF NOT EXISTS sync_state(
+            key TEXT PRIMARY KEY,
+            value TEXT
+        );
+        
+        CREATE TABLE IF NOT EXISTS sync_object_version(
+            entity_type TEXT NOT NULL,
+            entity_id TEXT NOT NULL,
+            version INTEGER NOT NULL DEFAULT 0,
+            updated_at TEXT,
+            PRIMARY KEY (entity_type, entity_id)
+        );
+        
+        CREATE TABLE IF NOT EXISTS sync_outbox(
+            mutation_id TEXT PRIMARY KEY,
+            account TEXT,
+            device_id TEXT,
+            entity_type TEXT,
+            entity_id TEXT,
+            op TEXT,
+            payload TEXT,
+            base_version INTEGER,
+            created_at TEXT,
+            status TEXT
         );
     )";
 
-    return executeSQL(createTables);
+    bool ok = executeSQL(createTables);
+    if (!ok) return false;
+    
+    return true;
 }
 
 // User operations
@@ -1026,4 +1062,190 @@ std::vector<ExporAudit> Database::getPendingExportsForCreator(const std::string&
 
     sqlite3_finalize(stmt);
     return requests;
+}
+
+// Sync state operations
+std::string Database::getSyncState(const std::string& key) {
+    if (!m_isOpen || key.empty()) return "";
+    
+    std::string sql = "SELECT value FROM sync_state WHERE key = '" + escapeString(key) + "'";
+    
+    sqlite3_stmt* stmt;
+    if (sqlite3_prepare_v2(m_db, sql.c_str(), -1, &stmt, nullptr) != SQLITE_OK) {
+        return "";
+    }
+    
+    std::string value;
+    if (sqlite3_step(stmt) == SQLITE_ROW) {
+        const char* val = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 0));
+        value = val ? val : "";
+    }
+    
+    sqlite3_finalize(stmt);
+    return value;
+}
+
+bool Database::setSyncState(const std::string& key, const std::string& value) {
+    if (!m_isOpen || key.empty()) return false;
+    
+    std::string sql = "INSERT OR REPLACE INTO sync_state (key, value) VALUES ('" +
+                      escapeString(key) + "', '" + escapeString(value) + "')";
+    return executeSQL(sql);
+}
+
+std::string Database::getDeviceId() {
+    std::string stored = getSyncState("device_id");
+    if (!stored.empty()) {
+        return stored;
+    }
+    
+    // Generate new device ID
+    auto now = std::chrono::system_clock::now();
+    auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(now.time_since_epoch()).count();
+    std::string id = "DEV_" + std::to_string(ms) + "_" + std::to_string(rand() % 1000000);
+    setSyncState("device_id", id);
+    return id;
+}
+
+int64_t Database::getLastSyncSeq(const std::string& account) {
+    if (account.empty()) return 0;
+    std::string key = "last_seq_" + account;
+    std::string val = getSyncState(key);
+    if (val.empty()) return 0;
+    try {
+        return std::stoll(val);
+    } catch (...) {
+        return 0;
+    }
+}
+
+bool Database::setLastSyncSeq(const std::string& account, int64_t seq) {
+    if (account.empty()) return false;
+    std::string key = "last_seq_" + account;
+    return setSyncState(key, std::to_string(seq));
+}
+
+// Object version operations
+int64_t Database::getObjectVersion(const std::string& entityType, const std::string& entityId) {
+    if (!m_isOpen || entityType.empty() || entityId.empty()) return 0;
+    
+    std::string sql = "SELECT version FROM sync_object_version WHERE entity_type = '" +
+                      escapeString(entityType) + "' AND entity_id = '" + escapeString(entityId) + "'";
+    
+    sqlite3_stmt* stmt;
+    if (sqlite3_prepare_v2(m_db, sql.c_str(), -1, &stmt, nullptr) != SQLITE_OK) {
+        return 0;
+    }
+    
+    int64_t version = 0;
+    if (sqlite3_step(stmt) == SQLITE_ROW) {
+        version = sqlite3_column_int64(stmt, 0);
+    }
+    
+    sqlite3_finalize(stmt);
+    return version;
+}
+
+bool Database::setObjectVersion(const std::string& entityType, const std::string& entityId, int64_t version) {
+    if (!m_isOpen || entityType.empty() || entityId.empty()) return false;
+    
+    std::string sql = "INSERT OR REPLACE INTO sync_object_version (entity_type, entity_id, version, updated_at) VALUES ('" +
+                      escapeString(entityType) + "', '" + escapeString(entityId) + "', " +
+                      std::to_string(version) + ", datetime('now'))";
+    return executeSQL(sql);
+}
+
+// Outbox operations
+std::string Database::enqueueMutation(const std::string& account, const std::string& entityType,
+                                      const std::string& entityId, const std::string& op,
+                                      const std::string& payload) {
+    if (!m_isOpen || account.empty() || entityType.empty() || entityId.empty()) {
+        return "";
+    }
+    
+    // Generate mutation ID
+    auto now = std::chrono::system_clock::now();
+    auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(now.time_since_epoch()).count();
+    std::string mutationId = "m_" + std::to_string(ms) + "_" + std::to_string(rand() % 100000000);
+    
+    std::string deviceId = getDeviceId();
+    int64_t baseVersion = getObjectVersion(entityType, entityId);
+    int64_t nextVersion = baseVersion + 1;
+    
+    // Update local object version
+    if (op == "delete") {
+        setObjectVersion(entityType, entityId, 0);
+    } else {
+        setObjectVersion(entityType, entityId, nextVersion);
+    }
+    
+    std::string sql = "INSERT OR REPLACE INTO sync_outbox (mutation_id, account, device_id, entity_type, "
+                      "entity_id, op, payload, base_version, created_at, status) VALUES ('" +
+                      escapeString(mutationId) + "', '" + escapeString(account) + "', '" +
+                      escapeString(deviceId) + "', '" + escapeString(entityType) + "', '" +
+                      escapeString(entityId) + "', '" + escapeString(op.empty() ? "upsert" : op) + "', '" +
+                      escapeString(payload) + "', " + std::to_string(baseVersion) +
+                      ", datetime('now'), 'pending')";
+    
+    if (executeSQL(sql)) {
+        return mutationId;
+    }
+    return "";
+}
+
+std::vector<SyncOutboxEntry> Database::getPendingMutations(const std::string& account, int limit) {
+    std::vector<SyncOutboxEntry> entries;
+    if (!m_isOpen || account.empty()) return entries;
+    
+    std::string sql = "SELECT mutation_id, account, device_id, entity_type, entity_id, op, payload, "
+                      "base_version, created_at, status FROM sync_outbox "
+                      "WHERE account = '" + escapeString(account) + "' AND status = 'pending' "
+                      "ORDER BY created_at ASC LIMIT " + std::to_string(limit);
+    
+    sqlite3_stmt* stmt;
+    if (sqlite3_prepare_v2(m_db, sql.c_str(), -1, &stmt, nullptr) != SQLITE_OK) {
+        return entries;
+    }
+    
+    while (sqlite3_step(stmt) == SQLITE_ROW) {
+        SyncOutboxEntry entry;
+        const char* mutationId = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 0));
+        entry.mutationId = mutationId ? mutationId : "";
+        const char* acc = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 1));
+        entry.account = acc ? acc : "";
+        const char* devId = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 2));
+        entry.deviceId = devId ? devId : "";
+        const char* entType = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 3));
+        entry.entityType = entType ? entType : "";
+        const char* entId = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 4));
+        entry.entityId = entId ? entId : "";
+        const char* opVal = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 5));
+        entry.op = opVal ? opVal : "";
+        const char* payloadVal = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 6));
+        entry.payload = payloadVal ? payloadVal : "";
+        entry.baseVersion = sqlite3_column_int64(stmt, 7);
+        const char* createdAt = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 8));
+        entry.createdAt = createdAt ? createdAt : "";
+        const char* statusVal = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 9));
+        entry.status = statusVal ? statusVal : "";
+        entries.push_back(entry);
+    }
+    
+    sqlite3_finalize(stmt);
+    return entries;
+}
+
+bool Database::removeMutation(const std::string& mutationId) {
+    if (!m_isOpen || mutationId.empty()) return false;
+    
+    std::string sql = "DELETE FROM sync_outbox WHERE mutation_id = '" + escapeString(mutationId) + "'";
+    return executeSQL(sql);
+}
+
+bool Database::markMutationFailed(const std::string& mutationId) {
+    if (!m_isOpen || mutationId.empty()) return false;
+    
+    std::string sql = "UPDATE sync_outbox SET status = 'failed' WHERE mutation_id = '" +
+                      escapeString(mutationId) + "'";
+    return executeSQL(sql);
 }

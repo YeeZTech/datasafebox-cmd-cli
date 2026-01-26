@@ -6,6 +6,7 @@
 #include "../utils/JsonHelper.h"
 #include "../crypto/EncryptUtils.h"
 #include "../net/ApiClient.h"
+#include "../net/SyncManager.h"
 #include <iostream>
 #include <sstream>
 
@@ -131,10 +132,20 @@ int create(const CommandOptions& options) {
         return 1;
     }
 
-    auto& api = ApiClient::Client::instance();
-    if (api.enabled() && !api.createDomainInstance(instance)) {
-        Output::printWarning("后端同步失败: 创建安全域实例");
-    }
+    // Enqueue mutation to outbox
+    auto& syncMgr = SyncManager::getInstance();
+    syncMgr.setAccount(currentUser);
+    
+    std::stringstream instPayload;
+    instPayload << "{\"id\":\"" << JsonHelper::escapeJsonString(instance.id)
+                << "\",\"pubKey\":\"" << JsonHelper::escapeJsonString(instance.domainPubKey)
+                << "\",\"status\":\"" << JsonHelper::escapeJsonString(instance.status)
+                << "\",\"name\":\"" << JsonHelper::escapeJsonString(instance.name)
+                << "\",\"creator\":\"" << JsonHelper::escapeJsonString(instance.creator)
+                << "\",\"diskPartition\":\"" << JsonHelper::escapeJsonString(instance.diskPartition)
+                << "\",\"createdAt\":\"" << JsonHelper::escapeJsonString(instance.createdAt)
+                << "\",\"duration\":\"" << JsonHelper::escapeJsonString(instance.duration) << "\"}";
+    syncMgr.enqueueMutation("domain_instance", instance.id, "upsert", instPayload.str());
     
     // Send notification to domain creator
     if (domainDetail->creator != currentUser) {
@@ -147,10 +158,17 @@ int create(const CommandOptions& options) {
         msg.read = false;
         db.addMessage(msg);
 
-        if (api.enabled() && !api.upsertMessage(msg)) {
-            Output::printWarning("后端同步失败: 发送实例申请通知");
-        }
+        std::stringstream msgPayload;
+        msgPayload << "{\"id\":\"" << JsonHelper::escapeJsonString(msg.id)
+                   << "\",\"recipient\":\"" << JsonHelper::escapeJsonString(msg.recipient)
+                   << "\",\"content\":\"" << JsonHelper::escapeJsonString(msg.content)
+                   << "\",\"type\":\"" << JsonHelper::escapeJsonString(msg.type)
+                   << "\",\"time\":\"" << JsonHelper::escapeJsonString(msg.time)
+                   << "\",\"read\":0}";
+        syncMgr.enqueueMutation("message", msg.id, "upsert", msgPayload.str());
     }
+    
+    syncMgr.startSync();
     
     std::cout << std::endl;
     Output::printSuccess("安全域实例创建成功！实例需等待安全域创建者审核。");
@@ -418,10 +436,15 @@ int start(const CommandOptions& options) {
         return 1;
     }
 
-    auto& api = ApiClient::Client::instance();
-    if (api.enabled() && !api.updateDomainInstance(instance->id, {{"status", "运行中"}})) {
-        Output::printWarning("后端同步失败: 启动实例");
-    }
+    // Enqueue mutation to outbox
+    auto& syncMgr = SyncManager::getInstance();
+    syncMgr.setAccount(currentUser);
+    
+    std::stringstream instPayload;
+    instPayload << "{\"id\":\"" << JsonHelper::escapeJsonString(instance->id)
+                << "\",\"status\":\"运行中\"}";
+    syncMgr.enqueueMutation("domain_instance", instance->id, "upsert", instPayload.str());
+    syncMgr.startSync();
     
     std::string expiryDate = Utils::calculateExpiryDate(Utils::getCurrentTimestamp(), duration);
     
@@ -474,10 +497,14 @@ int deleteInstance(const CommandOptions& options) {
         return 1;
     }
 
-    auto& api = ApiClient::Client::instance();
-    if (api.enabled() && !api.deleteDomainInstance(instance->id)) {
-        Output::printWarning("后端同步失败: 删除实例");
-    }
+    // Enqueue delete mutation to outbox
+    auto& syncMgr = SyncManager::getInstance();
+    syncMgr.setAccount(currentUser);
+    
+    std::stringstream instPayload;
+    instPayload << "{\"id\":\"" << JsonHelper::escapeJsonString(instance->id) << "\"}";
+    syncMgr.enqueueMutation("domain_instance", instance->id, "delete", instPayload.str());
+    syncMgr.startSync();
     
     std::cout << std::endl;
     Output::printSuccess("安全域实例 \"" + instance->name + "\" 已删除。");
@@ -531,11 +558,16 @@ int addWhitelist(const CommandOptions& options) {
         return 1;
     }
 
+    // Enqueue mutation to outbox
+    auto& syncMgr = SyncManager::getInstance();
+    syncMgr.setAccount(currentUser);
+    
     std::string extraJson = "{\"whitelist\":" + JsonHelper::vectorToJsonArray(instance->whitelist) + "}";
-    auto& api = ApiClient::Client::instance();
-    if (api.enabled() && !api.updateDomainInstance(instance->id, {{"extra", extraJson}})) {
-        Output::printWarning("后端同步失败: 更新白名单");
-    }
+    std::stringstream instPayload;
+    instPayload << "{\"id\":\"" << JsonHelper::escapeJsonString(instance->id)
+                << "\",\"extra\":\"" << JsonHelper::escapeJsonString(extraJson) << "\"}";
+    syncMgr.enqueueMutation("domain_instance", instance->id, "upsert", instPayload.str());
+    syncMgr.startSync();
     
     std::cout << std::endl;
     Output::printSuccess("已将应用 \"" + Utils::getFileName(appPath) + "\" 添加到实例 \"" + instance->name + "\" 的白名单。");
@@ -602,11 +634,16 @@ int removeWhitelist(const CommandOptions& options) {
         return 1;
     }
 
+    // Enqueue mutation to outbox
+    auto& syncMgr = SyncManager::getInstance();
+    syncMgr.setAccount(currentUser);
+    
     std::string extraJson = "{\"whitelist\":" + JsonHelper::vectorToJsonArray(instance->whitelist) + "}";
-    auto& api = ApiClient::Client::instance();
-    if (api.enabled() && !api.updateDomainInstance(instance->id, {{"extra", extraJson}})) {
-        Output::printWarning("后端同步失败: 更新白名单");
-    }
+    std::stringstream instPayload;
+    instPayload << "{\"id\":\"" << JsonHelper::escapeJsonString(instance->id)
+                << "\",\"extra\":\"" << JsonHelper::escapeJsonString(extraJson) << "\"}";
+    syncMgr.enqueueMutation("domain_instance", instance->id, "upsert", instPayload.str());
+    syncMgr.startSync();
     
     std::cout << std::endl;
     Output::printSuccess("已将应用 \"" + removedName + "\" 从实例 \"" + instance->name + "\" 的白名单中移除。");
@@ -788,10 +825,23 @@ int exportFile(const CommandOptions& options) {
 
     request.publicKey = instance->domainPubKey;
     request.applicant = instance->creator;
-    auto& api = ApiClient::Client::instance();
-    if (api.enabled() && !api.upsertExportAudit(request)) {
-        Output::printWarning("后端同步失败: 提交导出申请");
-    }
+    
+    // Enqueue mutation to outbox
+    auto& syncMgr = SyncManager::getInstance();
+    syncMgr.setAccount(instance->creator);
+    
+    std::stringstream auditPayload;
+    auditPayload << "{\"id\":\"" << JsonHelper::escapeJsonString(request.id)
+                 << "\",\"instanceId\":\"" << JsonHelper::escapeJsonString(request.instanceId)
+                 << "\",\"publicKey\":\"" << JsonHelper::escapeJsonString(request.publicKey)
+                 << "\",\"applicant\":\"" << JsonHelper::escapeJsonString(request.applicant)
+                 << "\",\"fileCount\":" << request.fileCount
+                 << ",\"totalFileSize\":" << request.totalFileSize
+                 << ",\"status\":\"" << JsonHelper::escapeJsonString(request.status)
+                 << "\",\"applyTime\":\"" << JsonHelper::escapeJsonString(request.applyTime)
+                 << "\",\"reason\":\"" << JsonHelper::escapeJsonString(request.reason)
+                 << "\",\"filePaths\":\"" << JsonHelper::escapeJsonString(JsonHelper::vectorToJsonArray(request.filePaths)) << "\"}";
+    syncMgr.enqueueMutation("export_audit", request.id, "upsert", auditPayload.str());
     
     // Send notification to domain creator
     auto domainDetail = db.getDomain(instance->domainPubKey);
@@ -806,10 +856,17 @@ int exportFile(const CommandOptions& options) {
         msg.read = false;
         db.addMessage(msg);
 
-        if (api.enabled() && !api.upsertMessage(msg)) {
-            Output::printWarning("后端同步失败: 发送导出申请通知");
-        }
+        std::stringstream msgPayload;
+        msgPayload << "{\"id\":\"" << JsonHelper::escapeJsonString(msg.id)
+                   << "\",\"recipient\":\"" << JsonHelper::escapeJsonString(msg.recipient)
+                   << "\",\"content\":\"" << JsonHelper::escapeJsonString(msg.content)
+                   << "\",\"type\":\"" << JsonHelper::escapeJsonString(msg.type)
+                   << "\",\"time\":\"" << JsonHelper::escapeJsonString(msg.time)
+                   << "\",\"read\":0}";
+        syncMgr.enqueueMutation("message", msg.id, "upsert", msgPayload.str());
     }
+    
+    syncMgr.startSync();
     
     std::cout << std::endl;
     Output::printSuccess("文件导出申请已提交！");

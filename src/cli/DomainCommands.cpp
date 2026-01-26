@@ -6,8 +6,10 @@
 #include "../utils/JsonHelper.h"
 #include "../crypto/EncryptUtils.h"
 #include "../net/ApiClient.h"
+#include "../net/SyncManager.h"
 #include <iostream>
 #include <algorithm>
+#include <sstream>
 
 namespace DomainCommands {
 
@@ -126,15 +128,35 @@ int create(const CommandOptions& options) {
         return 1;
     }
 
-    auto& api = ApiClient::Client::instance();
-    if (api.enabled() && !api.createDomain(domain)) {
-        Output::printWarning("后端同步失败: 创建安全域");
+    // Enqueue mutation to outbox for sync
+    auto& syncMgr = SyncManager::getInstance();
+    syncMgr.setAccount(currentUser);
+    
+    // Build domain payload JSON
+    std::stringstream payloadSs;
+    payloadSs << "{\"id\":\"" << JsonHelper::escapeJsonString(domain.id)
+              << "\",\"name\":\"" << JsonHelper::escapeJsonString(domain.name)
+              << "\",\"creator\":\"" << JsonHelper::escapeJsonString(domain.creator)
+              << "\",\"status\":\"" << JsonHelper::escapeJsonString(domain.status)
+              << "\",\"payer\":\"" << JsonHelper::escapeJsonString(domain.payer)
+              << "\",\"description\":\"" << JsonHelper::escapeJsonString(domain.description)
+              << "\",\"pubKey\":\"" << JsonHelper::escapeJsonString(domain.publicKey)
+              << "\",\"createdAt\":\"" << JsonHelper::escapeJsonString(domain.createdAt)
+              << "\",\"updatedAt\":\"" << JsonHelper::escapeJsonString(domain.updatedAt) << "\"}";
+    
+    syncMgr.enqueueMutation("domain", pubKey, "upsert", payloadSs.str());
+    
+    // Enqueue visible users mutations
+    for (const auto& vu : domain.visibleUsers) {
+        std::stringstream vuPayload;
+        vuPayload << "{\"publicKey\":\"" << JsonHelper::escapeJsonString(pubKey)
+                  << "\",\"account\":\"" << JsonHelper::escapeJsonString(vu.account)
+                  << "\",\"name\":\"" << JsonHelper::escapeJsonString(vu.name) << "\"}";
+        syncMgr.enqueueMutation("visible_user", pubKey + "_" + vu.account, "upsert", vuPayload.str());
     }
-    if (api.enabled() && !domain.visibleUsers.empty()) {
-        if (!api.syncVisibleUsers(pubKey, domain.visibleUsers)) {
-            Output::printWarning("后端同步失败: 同步可见用户");
-        }
-    }
+    
+    // Try immediate sync
+    syncMgr.startSync();
     
     // Print success message
     std::cout << std::endl;
@@ -422,17 +444,23 @@ int close(const CommandOptions& options) {
         db.updateInstanceStatus(inst.id, "已关闭");
     }
 
-    auto& api = ApiClient::Client::instance();
-    if (api.enabled() && !api.updateDomain(detail->publicKey, {{"status", "已关闭"}})) {
-        Output::printWarning("后端同步失败: 关闭安全域");
+    // Enqueue mutations to outbox
+    auto& syncMgr = SyncManager::getInstance();
+    syncMgr.setAccount(currentUser);
+    
+    std::stringstream domainPayload;
+    domainPayload << "{\"pubKey\":\"" << JsonHelper::escapeJsonString(detail->publicKey)
+                  << "\",\"status\":\"已关闭\",\"updatedAt\":\"" << JsonHelper::escapeJsonString(Utils::getCurrentTimestamp()) << "\"}";
+    syncMgr.enqueueMutation("domain", detail->publicKey, "upsert", domainPayload.str());
+    
+    for (const auto& inst : instances) {
+        std::stringstream instPayload;
+        instPayload << "{\"id\":\"" << JsonHelper::escapeJsonString(inst.id)
+                    << "\",\"status\":\"已关闭\"}";
+        syncMgr.enqueueMutation("domain_instance", inst.id, "upsert", instPayload.str());
     }
-    if (api.enabled()) {
-        for (const auto& inst : instances) {
-            if (!api.updateDomainInstance(inst.id, {{"status", "已关闭"}})) {
-                Output::printWarning("后端同步失败: 关闭实例 " + inst.id);
-            }
-        }
-    }
+    
+    syncMgr.startSync();
     
     std::cout << std::endl;
     Output::printSuccess("安全域 \"" + detail->name + "\" 已关闭。");
@@ -498,10 +526,16 @@ int addUser(const CommandOptions& options) {
         return 1;
     }
 
-    auto& api = ApiClient::Client::instance();
-    if (api.enabled() && !api.syncVisibleUsers(detail->publicKey, detail->visibleUsers)) {
-        Output::printWarning("后端同步失败: 同步可见用户");
-    }
+    // Enqueue mutation to outbox
+    auto& syncMgr = SyncManager::getInstance();
+    syncMgr.setAccount(currentUser);
+    
+    std::stringstream vuPayload;
+    vuPayload << "{\"publicKey\":\"" << JsonHelper::escapeJsonString(detail->publicKey)
+              << "\",\"account\":\"" << JsonHelper::escapeJsonString(user)
+              << "\",\"name\":\"" << JsonHelper::escapeJsonString(user) << "\"}";
+    syncMgr.enqueueMutation("visible_user", detail->publicKey + "_" + user, "upsert", vuPayload.str());
+    syncMgr.startSync();
     
     std::cout << std::endl;
     Output::printSuccess("已将用户 \"" + user + "\" 添加到安全域 \"" + detail->name + "\" 的可见用户列表。");
@@ -574,10 +608,15 @@ int removeUser(const CommandOptions& options) {
         return 1;
     }
 
-    auto& api = ApiClient::Client::instance();
-    if (api.enabled() && !api.syncVisibleUsers(detail->publicKey, detail->visibleUsers)) {
-        Output::printWarning("后端同步失败: 同步可见用户");
-    }
+    // Enqueue delete mutation to outbox
+    auto& syncMgr = SyncManager::getInstance();
+    syncMgr.setAccount(currentUser);
+    
+    std::stringstream vuPayload;
+    vuPayload << "{\"publicKey\":\"" << JsonHelper::escapeJsonString(detail->publicKey)
+              << "\",\"account\":\"" << JsonHelper::escapeJsonString(user) << "\"}";
+    syncMgr.enqueueMutation("visible_user", detail->publicKey + "_" + user, "delete", vuPayload.str());
+    syncMgr.startSync();
     
     std::cout << std::endl;
     Output::printSuccess("已将用户 \"" + user + "\" 从安全域 \"" + detail->name + "\" 的可见用户列表中移除。");
@@ -641,10 +680,16 @@ int update(const CommandOptions& options) {
         return 1;
     }
 
-    auto& api = ApiClient::Client::instance();
-    if (api.enabled() && !api.updateDomain(detail->publicKey, {{"description", desc}})) {
-        Output::printWarning("后端同步失败: 更新安全域");
-    }
+    // Enqueue mutation to outbox
+    auto& syncMgr = SyncManager::getInstance();
+    syncMgr.setAccount(currentUser);
+    
+    std::stringstream payload;
+    payload << "{\"pubKey\":\"" << JsonHelper::escapeJsonString(detail->publicKey)
+            << "\",\"description\":\"" << JsonHelper::escapeJsonString(desc)
+            << "\",\"updatedAt\":\"" << JsonHelper::escapeJsonString(Utils::getCurrentTimestamp()) << "\"}";
+    syncMgr.enqueueMutation("domain", detail->publicKey, "upsert", payload.str());
+    syncMgr.startSync();
     
     std::cout << std::endl;
     Output::printSuccess("安全域 \"" + detail->name + "\" 描述已更新。");

@@ -75,6 +75,26 @@ struct Message {
     bool read;
 };
 
+struct SyncOutboxEntry {
+    std::string mutationId;
+    std::string account;
+    std::string deviceId;
+    std::string entityType;
+    std::string entityId;
+    std::string op;
+    std::string payload;
+    int64_t baseVersion;
+    std::string createdAt;
+    std::string status;
+};
+
+struct SyncObjectVersion {
+    std::string entityType;
+    std::string entityId;
+    int64_t version;
+    std::string updatedAt;
+};
+
 class Database {
 public:
     static Database& getInstance();
@@ -131,6 +151,25 @@ public:
     // Audit operations - get pending items for domain creators
     std::vector<DomainInstance> getPendingInstances(const std::string& creatorUsername);
     std::vector<ExporAudit> getPendingExportsForCreator(const std::string& creatorUsername);
+    
+    // Sync state operations
+    std::string getSyncState(const std::string& key);
+    bool setSyncState(const std::string& key, const std::string& value);
+    std::string getDeviceId();
+    int64_t getLastSyncSeq(const std::string& account);
+    bool setLastSyncSeq(const std::string& account, int64_t seq);
+    
+    // Object version operations
+    int64_t getObjectVersion(const std::string& entityType, const std::string& entityId);
+    bool setObjectVersion(const std::string& entityType, const std::string& entityId, int64_t version);
+    
+    // Outbox operations
+    std::string enqueueMutation(const std::string& account, const std::string& entityType,
+                                const std::string& entityId, const std::string& op,
+                                const std::string& payload);
+    std::vector<SyncOutboxEntry> getPendingMutations(const std::string& account, int limit = 50);
+    bool removeMutation(const std::string& mutationId);
+    bool markMutationFailed(const std::string& mutationId);
 
 private:
     Database();

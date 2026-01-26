@@ -364,4 +364,138 @@ bool Client::updateMessageRead(const std::string& id, int read) {
     return resp.ok;
 }
 
+// Sync API implementations
+Client::SyncSessionResult Client::createSyncSession(const std::string& account, const std::string& deviceId) {
+    SyncSessionResult result;
+    result.ok = false;
+    
+    if (account.empty() || deviceId.empty()) {
+        result.error = "account and deviceId required";
+        return result;
+    }
+    
+    std::stringstream ss;
+    ss << "{\"account\":\"" << JsonHelper::escapeJsonString(account)
+       << "\",\"deviceId\":\"" << JsonHelper::escapeJsonString(deviceId) << "\"}";
+    
+    auto resp = request("POST", "/sync/session", ss.str());
+    if (!resp.ok) {
+        result.error = resp.error.empty() ? "sync session failed" : resp.error;
+        return result;
+    }
+    
+    auto parsed = JsonHelper::parseJsonObject(resp.body);
+    auto dataIt = parsed.find("data");
+    if (dataIt != parsed.end() && !dataIt->second.empty()) {
+        auto dataObj = JsonHelper::parseJsonObject(dataIt->second);
+        auto tokenIt = dataObj.find("sessionToken");
+        if (tokenIt != dataObj.end()) {
+            result.sessionToken = tokenIt->second;
+        }
+    }
+    
+    result.ok = true;
+    return result;
+}
+
+Client::SyncPushResult Client::syncPush(const std::string& account, const std::string& deviceId,
+                                        const std::string& sessionToken,
+                                        const std::vector<SyncOutboxEntry>& mutations) {
+    SyncPushResult result;
+    result.ok = false;
+    result.latestSeq = 0;
+    
+    if (account.empty()) {
+        result.error = "account required";
+        return result;
+    }
+    
+    std::stringstream ss;
+    ss << "{\"account\":\"" << JsonHelper::escapeJsonString(account)
+       << "\",\"deviceId\":\"" << JsonHelper::escapeJsonString(deviceId)
+       << "\",\"sessionToken\":\"" << JsonHelper::escapeJsonString(sessionToken)
+       << "\",\"mutations\":[";
+    
+    for (size_t i = 0; i < mutations.size(); ++i) {
+        const auto& m = mutations[i];
+        if (i > 0) ss << ",";
+        ss << "{\"mutationId\":\"" << JsonHelper::escapeJsonString(m.mutationId)
+           << "\",\"entityType\":\"" << JsonHelper::escapeJsonString(m.entityType)
+           << "\",\"entityId\":\"" << JsonHelper::escapeJsonString(m.entityId)
+           << "\",\"op\":\"" << JsonHelper::escapeJsonString(m.op)
+           << "\",\"baseVersion\":" << m.baseVersion
+           << ",\"payload\":" << (m.payload.empty() ? "{}" : m.payload) << "}";
+    }
+    ss << "]}";
+    
+    auto resp = request("POST", "/sync/push", ss.str());
+    if (!resp.ok) {
+        result.error = resp.error.empty() ? "sync push failed" : resp.error;
+        return result;
+    }
+    
+    auto parsed = JsonHelper::parseJsonObject(resp.body);
+    auto dataIt = parsed.find("data");
+    if (dataIt != parsed.end() && !dataIt->second.empty()) {
+        auto dataObj = JsonHelper::parseJsonObject(dataIt->second);
+        auto seqIt = dataObj.find("latestSeq");
+        if (seqIt != dataObj.end()) {
+            try {
+                result.latestSeq = std::stoll(seqIt->second);
+            } catch (...) {}
+        }
+        auto resultsIt = dataObj.find("results");
+        if (resultsIt != dataObj.end()) {
+            result.results = JsonHelper::parseJsonArray(resultsIt->second);
+        }
+    }
+    
+    result.ok = true;
+    return result;
+}
+
+Client::SyncPullResult Client::syncPull(const std::string& account, const std::string& deviceId,
+                                        const std::string& sessionToken, int64_t sinceSeq, int limit) {
+    SyncPullResult result;
+    result.ok = false;
+    result.latestSeq = 0;
+    
+    if (account.empty()) {
+        result.error = "account required";
+        return result;
+    }
+    
+    std::vector<std::pair<std::string, std::string>> query;
+    query.push_back({"account", account});
+    query.push_back({"deviceId", deviceId});
+    query.push_back({"sessionToken", sessionToken});
+    query.push_back({"sinceSeq", std::to_string(sinceSeq)});
+    query.push_back({"limit", std::to_string(limit)});
+    
+    auto resp = request("GET", "/sync/pull", "", query);
+    if (!resp.ok) {
+        result.error = resp.error.empty() ? "sync pull failed" : resp.error;
+        return result;
+    }
+    
+    auto parsed = JsonHelper::parseJsonObject(resp.body);
+    auto dataIt = parsed.find("data");
+    if (dataIt != parsed.end() && !dataIt->second.empty()) {
+        auto dataObj = JsonHelper::parseJsonObject(dataIt->second);
+        auto seqIt = dataObj.find("latestSeq");
+        if (seqIt != dataObj.end()) {
+            try {
+                result.latestSeq = std::stoll(seqIt->second);
+            } catch (...) {}
+        }
+        auto changesIt = dataObj.find("changes");
+        if (changesIt != dataObj.end()) {
+            result.changes = JsonHelper::parseJsonArray(changesIt->second);
+        }
+    }
+    
+    result.ok = true;
+    return result;
+}
+
 } // namespace ApiClient
