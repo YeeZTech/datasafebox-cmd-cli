@@ -1,4 +1,4 @@
-#include "InstanceCommands.h"
+﻿#include "InstanceCommands.h"
 #include "AuthCommands.h"
 #include "db/Database.h"
 #include "utils/TablePrinter.h"
@@ -407,6 +407,7 @@ int start(const CommandOptions& options) {
             Output::printError("实例尚未审核通过，请等待安全域创建者审核");
         } else if (instance->status == "运行中") {
             Output::printInfo("实例已经在运行中。");
+            return 0;
         } else {
             Output::printError("实例当前状态为 \"" + instance->status + "\"，无法启动");
         }
@@ -458,6 +459,8 @@ int start(const CommandOptions& options) {
     instPayload << "{\"id\":\"" << JsonHelper::escapeJsonString(instance->id)
                 << "\",\"status\":\"运行中\"}";
     syncMgr.enqueueMutation("domain_instance", instance->id, "upsert", instPayload.str());
+
+    syncMgr.startSync();
     
     std::string expiryDate = Utils::calculateExpiryDate(Utils::getCurrentTimestamp(), duration);
     
@@ -523,6 +526,8 @@ int deleteInstance(const CommandOptions& options) {
     std::stringstream instPayload;
     instPayload << "{\"id\":\"" << JsonHelper::escapeJsonString(instance->id) << "\"}";
     syncMgr.enqueueMutation("domain_instance", instance->id, "delete", instPayload.str());
+
+    syncMgr.startSync();
     
     std::cout << std::endl;
     Output::printSuccess("安全域实例 \"" + instance->name + "\" 已删除。");
@@ -591,6 +596,8 @@ int addWhitelist(const CommandOptions& options) {
     instPayload << "{\"id\":\"" << JsonHelper::escapeJsonString(instance->id)
                 << "\",\"extra\":\"" << JsonHelper::escapeJsonString(extraJson) << "\"}";
     syncMgr.enqueueMutation("domain_instance", instance->id, "upsert", instPayload.str());
+
+    syncMgr.startSync();
     
     std::cout << std::endl;
     Output::printSuccess("已将应用 \"" + Utils::getFileName(appPath) + "\" 添加到实例 \"" + instance->name + "\" 的白名单。");
@@ -672,6 +679,8 @@ int removeWhitelist(const CommandOptions& options) {
     instPayload << "{\"id\":\"" << JsonHelper::escapeJsonString(instance->id)
                 << "\",\"extra\":\"" << JsonHelper::escapeJsonString(extraJson) << "\"}";
     syncMgr.enqueueMutation("domain_instance", instance->id, "upsert", instPayload.str());
+
+    syncMgr.startSync();
     
     std::cout << std::endl;
     Output::printSuccess("已将应用 \"" + removedName + "\" 从实例 \"" + instance->name + "\" 的白名单中移除。");
