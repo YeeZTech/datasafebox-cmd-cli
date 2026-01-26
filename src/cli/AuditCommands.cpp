@@ -241,6 +241,12 @@ int auditInstance(const CommandOptions& options) {
         return 1;
     }
 
+    // Direct API call
+    auto& api = ApiClient::Client::instance();
+    if (api.enabled() && !api.updateDomainInstance(instance->id, {{"status", newStatus}})) {
+        Output::printWarning("后端同步失败: 更新实例状态");
+    }
+
     // Enqueue mutation to outbox
     auto& syncMgr = SyncManager::getInstance();
     syncMgr.setAccount(currentUser);
@@ -277,6 +283,9 @@ int auditInstance(const CommandOptions& options) {
     }
     
     db.addMessage(msg);
+    if (api.enabled() && !api.upsertMessage(msg)) {
+        Output::printWarning("后端同步失败: 发送通知消息");
+    }
     
     std::stringstream msgPayload;
     msgPayload << "{\"id\":\"" << JsonHelper::escapeJsonString(msg.id)
@@ -286,7 +295,6 @@ int auditInstance(const CommandOptions& options) {
                << "\",\"time\":\"" << JsonHelper::escapeJsonString(msg.time)
                << "\",\"read\":0}";
     syncMgr.enqueueMutation("message", msg.id, "upsert", msgPayload.str());
-    syncMgr.startSync();
     
     return 0;
 }
@@ -402,6 +410,12 @@ int auditExport(const CommandOptions& options) {
         return 1;
     }
 
+    // Direct API call
+    auto& api = ApiClient::Client::instance();
+    if (api.enabled() && !api.updateExportAuditStatus(exportId, newStatus)) {
+        Output::printWarning("后端同步失败: 更新导出审核状态");
+    }
+
     // Enqueue mutation to outbox
     auto& syncMgr = SyncManager::getInstance();
     syncMgr.setAccount(currentUser);
@@ -438,6 +452,9 @@ int auditExport(const CommandOptions& options) {
     }
     
     db.addMessage(msg);
+    if (api.enabled() && !api.upsertMessage(msg)) {
+        Output::printWarning("后端同步失败: 发送通知消息");
+    }
     
     std::stringstream msgPayload;
     msgPayload << "{\"id\":\"" << JsonHelper::escapeJsonString(msg.id)
@@ -447,7 +464,6 @@ int auditExport(const CommandOptions& options) {
                << "\",\"time\":\"" << JsonHelper::escapeJsonString(msg.time)
                << "\",\"read\":0}";
     syncMgr.enqueueMutation("message", msg.id, "upsert", msgPayload.str());
-    syncMgr.startSync();
     
     return 0;
 }

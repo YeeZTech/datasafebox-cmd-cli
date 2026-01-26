@@ -132,6 +132,12 @@ int create(const CommandOptions& options) {
         return 1;
     }
 
+    // Direct API call
+    auto& api = ApiClient::Client::instance();
+    if (api.enabled() && !api.createDomainInstance(instance)) {
+        Output::printWarning("后端同步失败: 创建安全域实例");
+    }
+
     // Enqueue mutation to outbox
     auto& syncMgr = SyncManager::getInstance();
     syncMgr.setAccount(currentUser);
@@ -157,6 +163,10 @@ int create(const CommandOptions& options) {
         msg.time = createdAt;
         msg.read = false;
         db.addMessage(msg);
+        
+        if (api.enabled() && !api.upsertMessage(msg)) {
+            Output::printWarning("后端同步失败: 发送通知消息");
+        }
 
         std::stringstream msgPayload;
         msgPayload << "{\"id\":\"" << JsonHelper::escapeJsonString(msg.id)
@@ -167,8 +177,6 @@ int create(const CommandOptions& options) {
                    << "\",\"read\":0}";
         syncMgr.enqueueMutation("message", msg.id, "upsert", msgPayload.str());
     }
-    
-    syncMgr.startSync();
     
     std::cout << std::endl;
     Output::printSuccess("安全域实例创建成功！实例需等待安全域创建者审核。");
@@ -436,6 +444,12 @@ int start(const CommandOptions& options) {
         return 1;
     }
 
+    // Direct API call
+    auto& api = ApiClient::Client::instance();
+    if (api.enabled() && !api.updateDomainInstance(instance->id, {{"status", "运行中"}})) {
+        Output::printWarning("后端同步失败: 启动实例");
+    }
+
     // Enqueue mutation to outbox
     auto& syncMgr = SyncManager::getInstance();
     syncMgr.setAccount(currentUser);
@@ -444,7 +458,6 @@ int start(const CommandOptions& options) {
     instPayload << "{\"id\":\"" << JsonHelper::escapeJsonString(instance->id)
                 << "\",\"status\":\"运行中\"}";
     syncMgr.enqueueMutation("domain_instance", instance->id, "upsert", instPayload.str());
-    syncMgr.startSync();
     
     std::string expiryDate = Utils::calculateExpiryDate(Utils::getCurrentTimestamp(), duration);
     
@@ -497,6 +510,12 @@ int deleteInstance(const CommandOptions& options) {
         return 1;
     }
 
+    // Direct API call
+    auto& api = ApiClient::Client::instance();
+    if (api.enabled() && !api.deleteDomainInstance(instance->id)) {
+        Output::printWarning("后端同步失败: 删除实例");
+    }
+
     // Enqueue delete mutation to outbox
     auto& syncMgr = SyncManager::getInstance();
     syncMgr.setAccount(currentUser);
@@ -504,7 +523,6 @@ int deleteInstance(const CommandOptions& options) {
     std::stringstream instPayload;
     instPayload << "{\"id\":\"" << JsonHelper::escapeJsonString(instance->id) << "\"}";
     syncMgr.enqueueMutation("domain_instance", instance->id, "delete", instPayload.str());
-    syncMgr.startSync();
     
     std::cout << std::endl;
     Output::printSuccess("安全域实例 \"" + instance->name + "\" 已删除。");
@@ -558,16 +576,21 @@ int addWhitelist(const CommandOptions& options) {
         return 1;
     }
 
+    // Direct API call
+    auto& api = ApiClient::Client::instance();
+    std::string extraJson = "{\"whitelist\":" + JsonHelper::vectorToJsonArray(instance->whitelist) + "}";
+    if (api.enabled() && !api.updateDomainInstance(instance->id, {{"extra", extraJson}})) {
+        Output::printWarning("后端同步失败: 添加白名单");
+    }
+
     // Enqueue mutation to outbox
     auto& syncMgr = SyncManager::getInstance();
     syncMgr.setAccount(currentUser);
     
-    std::string extraJson = "{\"whitelist\":" + JsonHelper::vectorToJsonArray(instance->whitelist) + "}";
     std::stringstream instPayload;
     instPayload << "{\"id\":\"" << JsonHelper::escapeJsonString(instance->id)
                 << "\",\"extra\":\"" << JsonHelper::escapeJsonString(extraJson) << "\"}";
     syncMgr.enqueueMutation("domain_instance", instance->id, "upsert", instPayload.str());
-    syncMgr.startSync();
     
     std::cout << std::endl;
     Output::printSuccess("已将应用 \"" + Utils::getFileName(appPath) + "\" 添加到实例 \"" + instance->name + "\" 的白名单。");
@@ -634,16 +657,21 @@ int removeWhitelist(const CommandOptions& options) {
         return 1;
     }
 
+    // Direct API call
+    auto& api = ApiClient::Client::instance();
+    std::string extraJson = "{\"whitelist\":" + JsonHelper::vectorToJsonArray(instance->whitelist) + "}";
+    if (api.enabled() && !api.updateDomainInstance(instance->id, {{"extra", extraJson}})) {
+        Output::printWarning("后端同步失败: 移除白名单");
+    }
+
     // Enqueue mutation to outbox
     auto& syncMgr = SyncManager::getInstance();
     syncMgr.setAccount(currentUser);
     
-    std::string extraJson = "{\"whitelist\":" + JsonHelper::vectorToJsonArray(instance->whitelist) + "}";
     std::stringstream instPayload;
     instPayload << "{\"id\":\"" << JsonHelper::escapeJsonString(instance->id)
                 << "\",\"extra\":\"" << JsonHelper::escapeJsonString(extraJson) << "\"}";
     syncMgr.enqueueMutation("domain_instance", instance->id, "upsert", instPayload.str());
-    syncMgr.startSync();
     
     std::cout << std::endl;
     Output::printSuccess("已将应用 \"" + removedName + "\" 从实例 \"" + instance->name + "\" 的白名单中移除。");
@@ -826,6 +854,12 @@ int exportFile(const CommandOptions& options) {
     request.publicKey = instance->domainPubKey;
     request.applicant = instance->creator;
     
+    // Direct API call
+    auto& api = ApiClient::Client::instance();
+    if (api.enabled() && !api.upsertExportAudit(request)) {
+        Output::printWarning("后端同步失败: 创建导出申请");
+    }
+
     // Enqueue mutation to outbox
     auto& syncMgr = SyncManager::getInstance();
     syncMgr.setAccount(instance->creator);
@@ -855,6 +889,10 @@ int exportFile(const CommandOptions& options) {
         msg.time = request.applyTime;
         msg.read = false;
         db.addMessage(msg);
+        
+        if (api.enabled() && !api.upsertMessage(msg)) {
+            Output::printWarning("后端同步失败: 发送通知消息");
+        }
 
         std::stringstream msgPayload;
         msgPayload << "{\"id\":\"" << JsonHelper::escapeJsonString(msg.id)
@@ -865,8 +903,6 @@ int exportFile(const CommandOptions& options) {
                    << "\",\"read\":0}";
         syncMgr.enqueueMutation("message", msg.id, "upsert", msgPayload.str());
     }
-    
-    syncMgr.startSync();
     
     std::cout << std::endl;
     Output::printSuccess("文件导出申请已提交！");
