@@ -177,6 +177,12 @@ std::string getDatabasePath() {
     return getDatabaseDir() + pathSeparator() + hash + ".sqlite";
 }
 
+std::string getDatabaseInfoPath() {
+    std::string dbName = "SecurityDomainsDB";
+    std::string hash = computeMd5Hash(dbName);
+    return getDatabaseDir() + pathSeparator() + hash + ".ini";
+}
+
 bool ensureDirectoryExists(const std::string& path) {
     std::string current;
     char sep = pathSeparator();

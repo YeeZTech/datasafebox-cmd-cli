@@ -17,6 +17,9 @@ namespace DatabasePath {
     // Get the full database file path
     // The database name hash is computed the same way Qt LocalStorage does
     std::string getDatabasePath();
+
+    // Get the LocalStorage metadata (.ini) path next to the sqlite file
+    std::string getDatabaseInfoPath();
     
     // Ensure all directories in path exist
     bool ensureDirectoryExists(const std::string& path);

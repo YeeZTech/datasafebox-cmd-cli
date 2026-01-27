@@ -28,6 +28,24 @@ bool Database::open() {
     if (!DatabasePath::ensureDirectoryExists(dbDir)) {
         return false;
     }
+
+    // Ensure Qt LocalStorage metadata file exists to keep compatibility with Qt client
+    {
+        std::string infoPath = DatabasePath::getDatabaseInfoPath();
+        std::ifstream infoFile(infoPath);
+        if (!infoFile.is_open()) {
+            std::ofstream out(infoPath);
+            if (out.is_open()) {
+                out << "[General]\n";
+                out << "Name=SecurityDomainsDB\n";
+                out << "Version=1.0\n";
+                out << "Description=Security Domains Data Storage\n";
+                out << "EstimatedSize=5242880\n";
+                out << "Driver=QSQLITE\n";
+                out.close();
+            }
+        }
+    }
     
     int rc = sqlite3_open(dbPath.c_str(), &m_db);
     if (rc != SQLITE_OK) {
