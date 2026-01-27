@@ -7,6 +7,7 @@
 #include "crypto/EncryptUtils.h"
 #include "net/ApiClient.h"
 #include "net/SyncManager.h"
+#include <chrono>
 #include <iostream>
 #include <sstream>
 
@@ -846,7 +847,11 @@ int exportFile(const CommandOptions& options) {
     
     // Create export request
     ExporAudit request;
-    request.id = "E" + std::to_string(time(nullptr));
+    {
+        auto now = std::chrono::system_clock::now();
+        auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(now.time_since_epoch()).count();
+        request.id = "E" + std::to_string(ms) + "_" + std::to_string(rand() % 1000000);
+    }
     request.instanceId = instance->id;
     request.fileCount = static_cast<int>(filePaths.size());
     request.totalFileSize = totalSize;
@@ -912,6 +917,8 @@ int exportFile(const CommandOptions& options) {
                    << "\",\"read\":0}";
         syncMgr.enqueueMutation("message", msg.id, "upsert", msgPayload.str());
     }
+
+    syncMgr.startSync();
     
     std::cout << std::endl;
     Output::printSuccess("文件导出申请已提交！");

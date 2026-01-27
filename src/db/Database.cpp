@@ -55,6 +55,8 @@ bool Database::open() {
         }
         return false;
     }
+
+    sqlite3_busy_timeout(m_db, 5000);
     
     m_isOpen = true;
     return initTables();

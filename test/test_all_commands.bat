@@ -18,12 +18,18 @@ set /a RAND_SUFFIX=%RANDOM% %% 9000 + 1000
 set DOMAIN1=TestDomain_%RAND_SUFFIX%_A
 set DOMAIN2=TestDomain_%RAND_SUFFIX%_B
 set INSTANCE1=TestInstance_%RAND_SUFFIX%
+set INSTANCE_AUTH=TestInstance_%RAND_SUFFIX%_AUTH
+set INSTANCE_REJ=TestInstance_%RAND_SUFFIX%_REJ
+set INSTANCE_PEND=TestInstance_%RAND_SUFFIX%_PEND
 set "TEST_FAILED="
 
 echo [INFO] 本次测试使用的名称:
 echo   安全域1: %DOMAIN1%
 echo   安全域2: %DOMAIN2%
 echo   实例: %INSTANCE1%
+echo   实例(保持已授权): %INSTANCE_AUTH%
+echo   实例(保持已拒绝): %INSTANCE_REJ%
+echo   实例(保持待审核): %INSTANCE_PEND%
 echo.
 
 :: 检查 dv.exe 是否存在
@@ -133,6 +139,11 @@ call :run_cmd "%DV% auth login -u alice -p 123456"
 :: alice 创建实例 (需要 bob 审核)
 call :run_cmd "%DV% instance create -d %DOMAIN1% -n %INSTANCE1% --duration 3 --disk E:\"
 
+:: 额外实例：用于覆盖多状态
+call :run_cmd "%DV% instance create -d %DOMAIN1% -n %INSTANCE_AUTH% --duration 3 --disk E:\"
+call :run_cmd "%DV% instance create -d %DOMAIN1% -n %INSTANCE_REJ% --duration 3 --disk E:\"
+call :run_cmd "%DV% instance create -d %DOMAIN1% -n %INSTANCE_PEND% --duration 3 --disk E:\"
+
 :: 查看实例列表
 call :run_cmd "%DV% instance list"
 call :run_cmd "%DV% instance list -d %DOMAIN1%"
@@ -147,11 +158,16 @@ call :section "审核测试 - bob 审核实例申请"
 call :run_cmd "%DV% auth login -u bob -p 123456"
 
 :: 查看待审核列表
-call :run_cmd "%DV% audit list"
-call :run_cmd "%DV% audit list --type instance"
+call :run_cmd "%DV% audit list --domain %DOMAIN1%"
+call :run_cmd "%DV% audit list --type instance --domain %DOMAIN1%"
 
-:: 审核实例 (使用实例名称)
+:: 审核实例：通过/拒绝/保留待审核
 call :run_cmd "%DV% audit instance %INSTANCE1% --action approve"
+call :run_cmd "%DV% audit instance %INSTANCE_AUTH% --action approve"
+call :run_cmd "%DV% audit instance %INSTANCE_REJ% --action reject"
+
+:: 再次查看待审核列表（应保留 %INSTANCE_PEND% 为待审核）
+call :run_cmd "%DV% audit list --type instance --domain %DOMAIN1%"
 
 :: ============================================================
 :: 7. 实例操作测试 - alice 操作实例
@@ -165,8 +181,16 @@ call :run_cmd "%DV% auth login -u alice -p 123456"
 :: 查看实例详情
 call :run_cmd "%DV% instance show %INSTANCE1%"
 
+:: 验证实例多状态（待审核/已授权/已拒绝/运行中）
+call :run_cmd "%DV% instance list -d %DOMAIN1% --status pending"
+call :run_cmd "%DV% instance list -d %DOMAIN1% --status authorized"
+call :run_cmd "%DV% instance list -d %DOMAIN1% --status rejected"
+
 :: 启动实例 (使用 --force 跳过确认)
 call :run_cmd "%DV% instance start %INSTANCE1% --force"
+
+:: 启动后应存在运行中状态
+call :run_cmd "%DV% instance list -d %DOMAIN1% --status running"
 
 :: 添加白名单
 call :run_cmd "%DV% instance add-whitelist %INSTANCE1% -p notepad.exe"
@@ -187,6 +211,12 @@ set TEST_DIR=%~dp0test_files
 set TEST_FILE=%TEST_DIR%\test_document.txt
 set SEALED_FILE=%TEST_DIR%\test_document.txt.sealed
 
+:: 清理历史测试文件，避免生成 test_document (1).txt.sealed 导致解密失败
+if exist "%TEST_DIR%" (
+    del /q "%TEST_DIR%\test_document*.txt" 2>nul
+    del /q "%TEST_DIR%\test_document*.sealed" 2>nul
+)
+
 :: 创建测试目录和文件
 if not exist "%TEST_DIR%" mkdir "%TEST_DIR%"
 echo This is a test document for encryption testing. > "%TEST_FILE%"
@@ -200,8 +230,12 @@ call :run_cmd "%DV% auth login -u bob -p 123456"
 :: 加密文件到安全域
 call :run_cmd "%DV% domain encrypt %DOMAIN1% -f %TEST_FILE%"
 
+:: 更新 SEALED_FILE 为实际生成的文件路径
+set "SEALED_FILE="
+for %%f in ("%TEST_DIR%\test_document*.sealed") do set "SEALED_FILE=%%~ff"
+
 :: 验证加密文件已生成
-if exist "%SEALED_FILE%" (
+if defined SEALED_FILE if exist "%SEALED_FILE%" (
     echo [INFO] 加密文件已生成: %SEALED_FILE%
 ) else (
     echo [WARNING] 加密文件未找到，检查其他可能的路径...
@@ -239,7 +273,86 @@ call :section "文件导出申请测试 - instance export"
 
 :: alice 申请导出文件
 set EXPORT_FILE=E:\plain_document.txt
-call :run_cmd "%DV% instance export %INSTANCE1% -f %EXPORT_FILE% --reason 测试导出功能"
+set "EXPORT_OUT1=%TEST_DIR%\export_approve.txt"
+set "EXPORT_OUT2=%TEST_DIR%\export_reject.txt"
+set "EXPORT_OUT3=%TEST_DIR%\export_pending.txt"
+
+set "EXPORT_ID_APPROVE="
+set "EXPORT_ID_REJECT="
+set "EXPORT_ID_PENDING="
+
+call :run_export "%DV%" "%INSTANCE1%" "%EXPORT_FILE%" "测试导出功能_通过" "%EXPORT_OUT1%"
+if not exist "%EXPORT_OUT1%" (
+    set /a FAILED+=1
+    echo.
+    echo [FAILED] 未生成导出输出文件: %EXPORT_OUT1%
+    echo.
+    echo 测试中止！
+    set "TEST_FAILED=1"
+    goto :show_stats
+)
+for /f "usebackq delims=" %%i in (`powershell -NoProfile -Command "(Select-String -Path '%EXPORT_OUT1%' -Pattern 'E\d+_\d+').Matches.Value"`) do set "EXPORT_ID_APPROVE=%%i"
+if "!EXPORT_ID_APPROVE!"=="" (
+    set /a FAILED+=1
+    echo.
+    echo [FAILED] 未能解析导出申请ID_通过
+    echo.
+    echo 测试中止！
+    set "TEST_FAILED=1"
+    goto :show_stats
+)
+
+powershell -NoProfile -Command "Start-Sleep -Seconds 2" >nul
+
+call :run_export "%DV%" "%INSTANCE1%" "%EXPORT_FILE%" "测试导出功能_拒绝" "%EXPORT_OUT2%"
+if not exist "%EXPORT_OUT2%" (
+    set /a FAILED+=1
+    echo.
+    echo [FAILED] 未生成导出输出文件: %EXPORT_OUT2%
+    echo.
+    echo 测试中止！
+    set "TEST_FAILED=1"
+    goto :show_stats
+)
+for /f "usebackq delims=" %%i in (`powershell -NoProfile -Command "(Select-String -Path '%EXPORT_OUT2%' -Pattern 'E\d+_\d+').Matches.Value"`) do set "EXPORT_ID_REJECT=%%i"
+if "!EXPORT_ID_REJECT!"=="" (
+    set /a FAILED+=1
+    echo.
+    echo [FAILED] 未能解析导出申请ID_拒绝
+    echo.
+    echo 测试中止！
+    set "TEST_FAILED=1"
+    goto :show_stats
+)
+
+powershell -NoProfile -Command "Start-Sleep -Seconds 2" >nul
+
+call :run_export "%DV%" "%INSTANCE1%" "%EXPORT_FILE%" "测试导出功能_保持待审核" "%EXPORT_OUT3%"
+if not exist "%EXPORT_OUT3%" (
+    set /a FAILED+=1
+    echo.
+    echo [FAILED] 未生成导出输出文件: %EXPORT_OUT3%
+    echo.
+    echo 测试中止！
+    set "TEST_FAILED=1"
+    goto :show_stats
+)
+for /f "usebackq delims=" %%i in (`powershell -NoProfile -Command "(Select-String -Path '%EXPORT_OUT3%' -Pattern 'E\d+_\d+').Matches.Value"`) do set "EXPORT_ID_PENDING=%%i"
+if "!EXPORT_ID_PENDING!"=="" (
+    set /a FAILED+=1
+    echo.
+    echo [FAILED] 未能解析导出申请ID_待审核
+    echo.
+    echo 测试中止！
+    set "TEST_FAILED=1"
+    goto :show_stats
+)
+
+echo [INFO] 导出申请ID_通过: !EXPORT_ID_APPROVE!
+echo [INFO] 导出申请ID_拒绝: !EXPORT_ID_REJECT!
+echo [INFO] 导出申请ID_待审核: !EXPORT_ID_PENDING!
+
+call :run_cmd "%DV% instance show %INSTANCE1% --section exports"
 
 :: ============================================================
 :: 11. 导出审核测试 - bob 审核导出申请
@@ -251,27 +364,20 @@ call :section "导出审核测试 - bob 审核"
 call :run_cmd "%DV% auth login -u bob -p 123456"
 
 :: 查看待审核的导出申请
-call :run_cmd "%DV% audit list --type export"
+call :run_cmd "%DV% audit list --type export --domain %DOMAIN1%"
 
-:: 审核导出申请 - 使用 tokens 和 delims 直接提取第2列(申请编号)
-set "EXPORT_ID="
-for /f "tokens=1,2,3,4 delims=|" %%a in ('%DV% audit list --type export 2^>nul') do (
-    set "COL2=%%b"
-    if defined COL2 (
-        for /f "tokens=1" %%x in ("!COL2!") do (
-            set "TRIMMED=%%x"
-            if "!TRIMMED:~0,1!"=="E" (
-                if not defined EXPORT_ID set "EXPORT_ID=!TRIMMED!"
-            )
-        )
-    )
-)
-if defined EXPORT_ID (
-    echo [INFO] 找到导出申请ID: !EXPORT_ID!
-    call :run_cmd "%DV% audit export !EXPORT_ID! --action approve"
-) else (
-    echo [INFO] 未找到待审核的导出申请，跳过导出审核
-)
+:: 审核导出申请：通过/拒绝/保留待审核
+if defined EXPORT_ID_APPROVE call :run_cmd "%DV% audit export !EXPORT_ID_APPROVE! --action approve"
+if defined EXPORT_ID_REJECT call :run_cmd "%DV% audit export !EXPORT_ID_REJECT! --action reject"
+if defined EXPORT_ID_PENDING echo [INFO] 保留导出申请为待审核: !EXPORT_ID_PENDING!
+
+:: 再次查看待审核导出申请（应至少保留 1 条）
+call :run_cmd "%DV% audit list --type export --domain %DOMAIN1%"
+
+:: 验证导出申请多状态（待审核/已授权/已拒绝）
+call :run_cmd "%DV% auth logout"
+call :run_cmd "%DV% auth login -u alice -p 123456"
+call :run_cmd "%DV% instance show %INSTANCE1% --section exports"
 
 :: ============================================================
 :: 12. 消息中心测试
@@ -384,19 +490,26 @@ exit /b
 if defined TEST_FAILED exit /b 1
 set /a TOTAL+=1
 set "CURRENT_CMD=%~1"
+set "CMD_ECHO=!CURRENT_CMD!"
+set "CMD_ECHO=!CMD_ECHO:^=^^!"
+set "CMD_ECHO=!CMD_ECHO:<=^<!"
+set "CMD_ECHO=!CMD_ECHO:>=^>!"
+set "CMD_ECHO=!CMD_ECHO:|=^|!"
+set "CMD_ECHO=!CMD_ECHO:&=^&!"
 echo.
-echo [%TOTAL%] 执行: %CURRENT_CMD%
+echo [%TOTAL%] 执行: !CMD_ECHO!
 echo --------------------------------------------------------
 %~1
-if !errorlevel! NEQ 0 (
+set "ERR=!errorlevel!"
+if !ERR! NEQ 0 (
     set /a FAILED+=1
     echo.
-    echo [FAILED] 命令执行失败: %CURRENT_CMD%
-    echo [ERROR] 错误码: !errorlevel!
+    echo [FAILED] 命令执行失败: !CMD_ECHO!
+    echo [ERROR] 错误码: !ERR!
     echo.
     echo 测试中止！
     set "TEST_FAILED=1"
-    exit /b 1
+    goto :show_stats
 )
 set /a PASSED+=1
 echo [OK] 成功
@@ -408,24 +521,59 @@ exit /b 0
 if defined TEST_FAILED exit /b 1
 set /a TOTAL+=1
 set "CURRENT_CMD=%~1"
+set "CMD_ECHO=!CURRENT_CMD!"
+set "CMD_ECHO=!CMD_ECHO:^=^^!"
+set "CMD_ECHO=!CMD_ECHO:<=^<!"
+set "CMD_ECHO=!CMD_ECHO:>=^>!"
+set "CMD_ECHO=!CMD_ECHO:|=^|!"
+set "CMD_ECHO=!CMD_ECHO:&=^&!"
 echo.
-echo [%TOTAL%] 执行: %CURRENT_CMD%
+echo [%TOTAL%] 执行: !CMD_ECHO!
 echo --------------------------------------------------------
 %~1
-set "ERR=%errorlevel%"
+set "ERR=!errorlevel!"
 set "OK=0"
-if "%ERR%"=="0" set "OK=1"
-if not "%~2"=="" if "%ERR%"=="%~2" set "OK=1"
-if not "%~3"=="" if "%ERR%"=="%~3" set "OK=1"
+if "!ERR!"=="0" set "OK=1"
+if not "%~2"=="" if "!ERR!"=="%~2" set "OK=1"
+if not "%~3"=="" if "!ERR!"=="%~3" set "OK=1"
 if "%OK%"=="0" (
     set /a FAILED+=1
     echo.
-    echo [FAILED] 命令执行失败: %CURRENT_CMD%
-    echo [ERROR] 错误码: %ERR%
+    echo [FAILED] 命令执行失败: !CMD_ECHO!
+    echo [ERROR] 错误码: !ERR!
     echo.
     echo 测试中止！
     set "TEST_FAILED=1"
-    exit /b 1
+    goto :show_stats
+)
+set /a PASSED+=1
+echo [OK] 成功
+exit /b 0
+
+:run_export
+if defined TEST_FAILED exit /b 1
+set /a TOTAL+=1
+set "CURRENT_CMD=%~1 instance export %~2 -f %~3 --reason %~4 > %~5"
+set "CMD_ECHO=!CURRENT_CMD!"
+set "CMD_ECHO=!CMD_ECHO:^=^^!"
+set "CMD_ECHO=!CMD_ECHO:<=^<!"
+set "CMD_ECHO=!CMD_ECHO:>=^>!"
+set "CMD_ECHO=!CMD_ECHO:|=^|!"
+set "CMD_ECHO=!CMD_ECHO:&=^&!"
+echo.
+echo [%TOTAL%] 执行: !CMD_ECHO!
+echo --------------------------------------------------------
+"%~1" instance export %~2 -f "%~3" --reason "%~4" > "%~5"
+set "ERR=!errorlevel!"
+if !ERR! NEQ 0 (
+    set /a FAILED+=1
+    echo.
+    echo [FAILED] 命令执行失败: !CMD_ECHO!
+    echo [ERROR] 错误码: !ERR!
+    echo.
+    echo 测试中止！
+    set "TEST_FAILED=1"
+    goto :show_stats
 )
 set /a PASSED+=1
 echo [OK] 成功
@@ -438,7 +586,13 @@ echo ============================================================
 echo   已执行命令数: %TOTAL%
 echo   成功: %PASSED%
 echo   失败: %FAILED%
-echo   失败命令: %CURRENT_CMD%
+set "CMD_ECHO=%CURRENT_CMD%"
+set "CMD_ECHO=%CMD_ECHO:^=^^%"
+set "CMD_ECHO=%CMD_ECHO:<=^<%"
+set "CMD_ECHO=%CMD_ECHO:>=^>%"
+set "CMD_ECHO=%CMD_ECHO:|=^|%"
+set "CMD_ECHO=%CMD_ECHO:&=^&%"
+echo   失败命令: %CMD_ECHO%
 echo ============================================================
 goto :end
 
