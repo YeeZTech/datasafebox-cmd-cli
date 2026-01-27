@@ -5,6 +5,7 @@
 #include <iomanip>
 #include <random>
 #include <algorithm>
+#include <locale>
 
 namespace JsonHelper {
 
@@ -349,6 +350,8 @@ std::string generateId(const std::string& prefix) {
     static std::uniform_int_distribution<> dis(0, 999999);
     
     std::stringstream ss;
+    // Avoid locale-specific thousands separators in numeric IDs
+    ss.imbue(std::locale::classic());
     if (!prefix.empty()) {
         ss << prefix;
     }

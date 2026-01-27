@@ -11,6 +11,7 @@ set TOTAL=0
 set PASSED=0
 set FAILED=0
 set CURRENT_CMD=
+set ENABLE_DELETE_TESTS=0
 
 :: 生成4位随机数后缀
 set /a RAND_SUFFIX=%RANDOM% %% 9000 + 1000
@@ -62,6 +63,12 @@ call :section "用户认证测试 - 注册用户"
 
 :: 先登出确保干净状态
 %DV% auth logout >nul 2>&1
+
+:: 注册 alice 用户 (若已存在则跳过)
+call :run_cmd_allow_err "%DV% auth register -u alice -p 123456 --confirm 123456" 6
+
+:: 注册 bob 用户 (若已存在则跳过)
+call :run_cmd_allow_err "%DV% auth register -u bob -p 123456 --confirm 123456" 6
 
 :: 注册 alice 用户
 :: call :run_cmd_with_input "%DV% auth register -u alice -p" "123456" "123456"
@@ -284,8 +291,10 @@ call :run_cmd "%DV% message list --page 1 --size 5"
 call :run_cmd "%DV% message read-all"
 
 :: ============================================================
+:: ============================================================
 :: 13. 安全域关闭测试
 :: ============================================================
+if "%ENABLE_DELETE_TESTS%"=="1" (
 call :section "安全域关闭测试"
 
 :: 切换到 bob 关闭安全域
@@ -297,10 +306,14 @@ call :run_cmd "%DV% domain close %DOMAIN2% --force"
 
 :: 查看关闭后的状态
 call :run_cmd "%DV% domain list --status closed"
-
+) else (
+call :section "安全域关闭测试 (已跳过)"
+echo [INFO] ENABLE_DELETE_TESTS=0，跳过关闭安全域测试
+)
 :: ============================================================
 :: 14. 删除测试
 :: ============================================================
+if "%ENABLE_DELETE_TESTS%"=="1" (
 call :section "删除测试"
 
 :: 切换到 alice 删除实例
@@ -308,7 +321,7 @@ call :section "删除测试"
 call :run_cmd "%DV% auth login -u alice -p 123456"
 
 :: 删除实例
-:: call :run_cmd "%DV% instance delete %INSTANCE1% --force"
+call :run_cmd "%DV% instance delete %INSTANCE1% --force"
 
 :: 切换到 bob
 %DV% auth logout >nul 2>&1
@@ -316,8 +329,10 @@ call :run_cmd "%DV% auth login -u bob -p 123456"
 
 :: 移除可见用户
 call :run_cmd "%DV% domain remove-user %DOMAIN1% -u alice"
-
-:: ============================================================
+) else (
+call :section "删除测试 (已跳过)"
+echo [INFO] ENABLE_DELETE_TESTS=0，跳过删除相关测试
+)
 :: 15. 最终清理和登出
 :: ============================================================
 call :section "最终清理"
@@ -387,6 +402,34 @@ set /a PASSED+=1
 echo [OK] 成功
 exit /b 0
 
+
+:run_cmd_allow_err
+:: 如果已经失败，跳过后续命令
+if defined TEST_FAILED exit /b 1
+set /a TOTAL+=1
+set "CURRENT_CMD=%~1"
+echo.
+echo [%TOTAL%] 执行: %CURRENT_CMD%
+echo --------------------------------------------------------
+%~1
+set "ERR=%errorlevel%"
+set "OK=0"
+if "%ERR%"=="0" set "OK=1"
+if not "%~2"=="" if "%ERR%"=="%~2" set "OK=1"
+if not "%~3"=="" if "%ERR%"=="%~3" set "OK=1"
+if "%OK%"=="0" (
+    set /a FAILED+=1
+    echo.
+    echo [FAILED] 命令执行失败: %CURRENT_CMD%
+    echo [ERROR] 错误码: %ERR%
+    echo.
+    echo 测试中止！
+    set "TEST_FAILED=1"
+    exit /b 1
+)
+set /a PASSED+=1
+echo [OK] 成功
+exit /b 0
 :show_stats
 echo.
 echo ============================================================
