@@ -133,6 +133,11 @@ int create(const CommandOptions& options) {
     if (api.enabled() && !api.createDomain(domain)) {
         Output::printWarning("后端同步失败: 创建安全域");
     }
+    if (api.enabled() && !domain.visibleUsers.empty()) {
+        if (!api.syncVisibleUsers(domain.publicKey, domain.visibleUsers)) {
+            Output::printWarning("后端同步失败: 同步可见用户");
+        }
+    }
 
     // Enqueue mutation to outbox for sync
     auto& syncMgr = SyncManager::getInstance();
@@ -151,6 +156,16 @@ int create(const CommandOptions& options) {
               << "\",\"updatedAt\":\"" << JsonHelper::escapeJsonString(domain.updatedAt) << "\"}";
     
     syncMgr.enqueueMutation("domain", pubKey, "upsert", payloadSs.str());
+
+    if (!domain.visibleUsers.empty()) {
+        for (const auto& vu : domain.visibleUsers) {
+            std::stringstream vuPayload;
+            vuPayload << "{\"publicKey\":\"" << JsonHelper::escapeJsonString(pubKey)
+                      << "\",\"account\":\"" << JsonHelper::escapeJsonString(vu.account)
+                      << "\",\"name\":\"" << JsonHelper::escapeJsonString(vu.name.empty() ? vu.account : vu.name) << "\"}";
+            syncMgr.enqueueMutation("visible_user", pubKey + "_" + vu.account, "upsert", vuPayload.str());
+        }
+    }
     
     // Print success message
     std::cout << std::endl;
