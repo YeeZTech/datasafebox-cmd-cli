@@ -6,6 +6,7 @@
 #include <random>
 #include <algorithm>
 #include <locale>
+#include <chrono>
 
 namespace JsonHelper {
 
@@ -328,8 +329,11 @@ std::vector<std::string> parseWhitelistFromExtra(const std::string& extra) {
 }
 
 std::string generateTimestamp() {
-    time_t now = time(nullptr);
-    struct tm* tm_info = localtime(&now);
+    auto now = std::chrono::system_clock::now();
+    auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+                  now.time_since_epoch()) % 1000;
+    time_t sec = std::chrono::system_clock::to_time_t(now);
+    struct tm* tm_info = localtime(&sec);
     
     std::stringstream ss;
     ss << std::setfill('0')
@@ -338,12 +342,15 @@ std::string generateTimestamp() {
        << std::setw(2) << tm_info->tm_mday << " "
        << std::setw(2) << tm_info->tm_hour << ":"
        << std::setw(2) << tm_info->tm_min << ":"
-       << std::setw(2) << tm_info->tm_sec;
+       << std::setw(2) << tm_info->tm_sec << "."
+       << std::setw(3) << ms.count();
     return ss.str();
 }
 
 std::string generateId(const std::string& prefix) {
-    time_t now = time(nullptr);
+    auto now = std::chrono::system_clock::now();
+    auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+                  now.time_since_epoch()).count();
     
     static std::random_device rd;
     static std::mt19937 gen(rd());
@@ -355,7 +362,7 @@ std::string generateId(const std::string& prefix) {
     if (!prefix.empty()) {
         ss << prefix;
     }
-    ss << now << "_" << std::setfill('0') << std::setw(6) << dis(gen);
+    ss << ms << "_" << std::setfill('0') << std::setw(6) << dis(gen);
     return ss.str();
 }
 

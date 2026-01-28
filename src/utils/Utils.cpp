@@ -97,8 +97,11 @@ std::string payerToDisplay(const std::string& payer) {
 }
 
 std::string getCurrentTimestamp() {
-    time_t now = time(nullptr);
-    struct tm* tm_info = localtime(&now);
+    auto now = std::chrono::system_clock::now();
+    auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+                  now.time_since_epoch()) % 1000;
+    time_t sec = std::chrono::system_clock::to_time_t(now);
+    struct tm* tm_info = localtime(&sec);
     
     std::stringstream ss;
     ss.imbue(std::locale::classic()); // avoid locale thousands separators
@@ -108,7 +111,8 @@ std::string getCurrentTimestamp() {
        << std::setw(2) << tm_info->tm_mday << " "
        << std::setw(2) << tm_info->tm_hour << ":"
        << std::setw(2) << tm_info->tm_min << ":"
-       << std::setw(2) << tm_info->tm_sec;
+       << std::setw(2) << tm_info->tm_sec << "."
+       << std::setw(3) << ms.count();
     return ss.str();
 }
 

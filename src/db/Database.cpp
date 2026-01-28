@@ -329,7 +329,8 @@ bool Database::updateDomain(const std::string& identifier, const Domain& domain)
                       "', payer = '" + escapeString(domain.payer) +
                       "', description = '" + escapeString(domain.description) +
                       "', private_key = '" + escapeString(domain.privateKey) +
-                      "', updated_at = datetime('now') WHERE public_key = '" + escapeString(existing->publicKey) + "'";
+                      "', updated_at = strftime('%Y-%m-%d %H:%M:%f','now') WHERE public_key = '" +
+                      escapeString(existing->publicKey) + "'";
 
     bool ok = executeSQL(sql);
     if (!ok) {
@@ -550,7 +551,9 @@ bool Database::updateDomainStatus(const std::string& identifier, const std::stri
         return false;
     }
 
-    std::string sql = "UPDATE domain SET status = '" + escapeString(status) + "', updated_at = datetime('now') WHERE public_key = '" + escapeString(domain->publicKey) + "'";
+    std::string sql = "UPDATE domain SET status = '" + escapeString(status) +
+                      "', updated_at = strftime('%Y-%m-%d %H:%M:%f','now') WHERE public_key = '" +
+                      escapeString(domain->publicKey) + "'";
     return executeSQL(sql);
 }
 
@@ -1171,7 +1174,7 @@ bool Database::setObjectVersion(const std::string& entityType, const std::string
     
     std::string sql = "INSERT OR REPLACE INTO sync_object_version (entity_type, entity_id, version, updated_at) VALUES ('" +
                       escapeString(entityType) + "', '" + escapeString(entityId) + "', " +
-                      std::to_string(version) + ", datetime('now'))";
+                      std::to_string(version) + ", strftime('%Y-%m-%d %H:%M:%f','now'))";
     return executeSQL(sql);
 }
 
@@ -1205,7 +1208,7 @@ std::string Database::enqueueMutation(const std::string& account, const std::str
                       escapeString(deviceId) + "', '" + escapeString(entityType) + "', '" +
                       escapeString(entityId) + "', '" + escapeString(op.empty() ? "upsert" : op) + "', '" +
                       escapeString(payload) + "', " + std::to_string(baseVersion) +
-                      ", datetime('now'), 'pending')";
+                      ", strftime('%Y-%m-%d %H:%M:%f','now'), 'pending')";
     
     if (executeSQL(sql)) {
         return mutationId;
