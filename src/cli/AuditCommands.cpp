@@ -244,7 +244,7 @@ int auditInstance(const CommandOptions& options) {
     // Direct API call
     auto& api = ApiClient::Client::instance();
     if (api.enabled() && !api.updateDomainInstance(instance->id, {{"status", newStatus}})) {
-        Output::printWarning("后端同步失败: 更新实例状态");
+        Output::printWarning("调用后端接口失败: 更新实例状态");
     }
 
     // Enqueue mutation to outbox
@@ -284,7 +284,7 @@ int auditInstance(const CommandOptions& options) {
     
     db.addMessage(msg);
     if (api.enabled() && !api.upsertMessage(msg)) {
-        Output::printWarning("后端同步失败: 发送通知消息");
+        Output::printWarning("调用后端接口失败: 发送通知消息");
     }
     
     std::stringstream msgPayload;
@@ -413,7 +413,7 @@ int auditExport(const CommandOptions& options) {
     // Direct API call
     auto& api = ApiClient::Client::instance();
     if (api.enabled() && !api.updateExportAuditStatus(exportId, newStatus)) {
-        Output::printWarning("后端同步失败: 更新导出审核状态");
+        Output::printWarning("调用后端接口失败: 更新导出审核状态");
     }
 
     // Enqueue mutation to outbox
@@ -453,7 +453,7 @@ int auditExport(const CommandOptions& options) {
     
     db.addMessage(msg);
     if (api.enabled() && !api.upsertMessage(msg)) {
-        Output::printWarning("后端同步失败: 发送通知消息");
+        Output::printWarning("调用后端接口失败: 发送通知消息");
     }
     
     std::stringstream msgPayload;

@@ -151,7 +151,7 @@ int show(const CommandOptions& options) {
         // Direct API call
         auto& api = ApiClient::Client::instance();
         if (api.enabled() && !api.updateMessageRead(messageId, 1)) {
-            Output::printWarning("后端同步失败: 标记消息已读");
+            Output::printWarning("调用后端接口失败: 标记消息已读");
         }
         
         std::string currentUser = AuthCommands::getCurrentUser();
@@ -199,7 +199,7 @@ int read(const CommandOptions& options) {
     // Direct API call
     auto& api = ApiClient::Client::instance();
     if (api.enabled() && !api.updateMessageRead(messageId, 1)) {
-        Output::printWarning("后端同步失败: 标记消息已读");
+        Output::printWarning("调用后端接口失败: 标记消息已读");
     }
 
     std::string currentUser = AuthCommands::getCurrentUser();
@@ -233,7 +233,7 @@ int readAll(const CommandOptions& options) {
         for (const auto& msg : messages) {
             if (!msg.read) {
                 if (!api.updateMessageRead(msg.id, 1)) {
-                    Output::printWarning("后端同步失败: 标记消息已读 " + msg.id);
+                    Output::printWarning("调用后端接口失败: 标记消息已读 " + msg.id);
                 }
             }
         }

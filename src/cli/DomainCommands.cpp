@@ -131,11 +131,11 @@ int create(const CommandOptions& options) {
     // Direct API call (like Qt client)
     auto& api = ApiClient::Client::instance();
     if (api.enabled() && !api.createDomain(domain)) {
-        Output::printWarning("后端同步失败: 创建安全域");
+        Output::printWarning("调用后端接口失败: 创建安全域");
     }
     if (api.enabled() && !domain.visibleUsers.empty()) {
         if (!api.syncVisibleUsers(domain.publicKey, domain.visibleUsers)) {
-            Output::printWarning("后端同步失败: 同步可见用户");
+            Output::printWarning("调用后端接口失败: 同步可见用户");
         }
     }
 
@@ -456,7 +456,7 @@ int close(const CommandOptions& options) {
     // Direct API call
     auto& api = ApiClient::Client::instance();
     if (api.enabled() && !api.updateDomain(detail->publicKey, {{"status", "已关闭"}})) {
-        Output::printWarning("后端同步失败: 关闭安全域");
+        Output::printWarning("调用后端接口失败: 关闭安全域");
     }
 
     // Enqueue mutations to outbox
@@ -535,7 +535,7 @@ int addUser(const CommandOptions& options) {
     // Direct API call
     auto& api = ApiClient::Client::instance();
     if (api.enabled() && !api.syncVisibleUsers(detail->publicKey, detail->visibleUsers)) {
-        Output::printWarning("后端同步失败: 添加可见用户");
+        Output::printWarning("调用后端接口失败: 添加可见用户");
     }
 
     // Enqueue mutation to outbox
@@ -622,7 +622,7 @@ int removeUser(const CommandOptions& options) {
     // Direct API call
     auto& api = ApiClient::Client::instance();
     if (api.enabled() && !api.syncVisibleUsers(detail->publicKey, detail->visibleUsers)) {
-        Output::printWarning("后端同步失败: 移除可见用户");
+        Output::printWarning("调用后端接口失败: 移除可见用户");
     }
 
     // Enqueue delete mutation to outbox
@@ -699,7 +699,7 @@ int update(const CommandOptions& options) {
     // Direct API call
     auto& api = ApiClient::Client::instance();
     if (api.enabled() && !api.updateDomain(detail->publicKey, {{"description", desc}})) {
-        Output::printWarning("后端同步失败: 更新安全域描述");
+        Output::printWarning("调用后端接口失败: 更新安全域描述");
     }
 
     // Enqueue mutation to outbox

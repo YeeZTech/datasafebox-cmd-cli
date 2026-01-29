@@ -136,7 +136,7 @@ int create(const CommandOptions& options) {
     // Direct API call
     auto& api = ApiClient::Client::instance();
     if (api.enabled() && !api.createDomainInstance(instance)) {
-        Output::printWarning("后端同步失败: 创建安全域实例");
+        Output::printWarning("调用后端接口失败: 创建安全域实例");
     }
 
     // Enqueue mutation to outbox
@@ -166,7 +166,7 @@ int create(const CommandOptions& options) {
         db.addMessage(msg);
         
         if (api.enabled() && !api.upsertMessage(msg)) {
-            Output::printWarning("后端同步失败: 发送通知消息");
+            Output::printWarning("调用后端接口失败: 发送通知消息");
         }
 
         std::stringstream msgPayload;
@@ -449,7 +449,7 @@ int start(const CommandOptions& options) {
     // Direct API call
     auto& api = ApiClient::Client::instance();
     if (api.enabled() && !api.updateDomainInstance(instance->id, {{"status", "运行中"}})) {
-        Output::printWarning("后端同步失败: 启动实例");
+        Output::printWarning("调用后端接口失败: 启动实例");
     }
 
     // Enqueue mutation to outbox
@@ -517,7 +517,7 @@ int deleteInstance(const CommandOptions& options) {
     // Direct API call
     auto& api = ApiClient::Client::instance();
     if (api.enabled() && !api.deleteDomainInstance(instance->id)) {
-        Output::printWarning("后端同步失败: 删除实例");
+        Output::printWarning("调用后端接口失败: 删除实例");
     }
 
     // Enqueue delete mutation to outbox
@@ -586,7 +586,7 @@ int addWhitelist(const CommandOptions& options) {
     auto& api = ApiClient::Client::instance();
     std::string extraJson = "{\"whitelist\":" + JsonHelper::vectorToJsonArray(instance->whitelist) + "}";
     if (api.enabled() && !api.updateDomainInstance(instance->id, {{"extra", extraJson}})) {
-        Output::printWarning("后端同步失败: 添加白名单");
+        Output::printWarning("调用后端接口失败: 添加白名单");
     }
 
     // Enqueue mutation to outbox
@@ -669,7 +669,7 @@ int removeWhitelist(const CommandOptions& options) {
     auto& api = ApiClient::Client::instance();
     std::string extraJson = "{\"whitelist\":" + JsonHelper::vectorToJsonArray(instance->whitelist) + "}";
     if (api.enabled() && !api.updateDomainInstance(instance->id, {{"extra", extraJson}})) {
-        Output::printWarning("后端同步失败: 移除白名单");
+        Output::printWarning("调用后端接口失败: 移除白名单");
     }
 
     // Enqueue mutation to outbox
@@ -871,7 +871,7 @@ int exportFile(const CommandOptions& options) {
     // Direct API call
     auto& api = ApiClient::Client::instance();
     if (api.enabled() && !api.upsertExportAudit(request)) {
-        Output::printWarning("后端同步失败: 创建导出申请");
+        Output::printWarning("调用后端接口失败: 创建导出申请");
     }
 
     // Enqueue mutation to outbox
@@ -905,7 +905,7 @@ int exportFile(const CommandOptions& options) {
         db.addMessage(msg);
         
         if (api.enabled() && !api.upsertMessage(msg)) {
-            Output::printWarning("后端同步失败: 发送通知消息");
+            Output::printWarning("调用后端接口失败: 发送通知消息");
         }
 
         std::stringstream msgPayload;
