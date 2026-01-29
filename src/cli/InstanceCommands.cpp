@@ -461,7 +461,9 @@ int start(const CommandOptions& options) {
                 << "\",\"status\":\"运行中\"}";
     syncMgr.enqueueMutation("domain_instance", instance->id, "upsert", instPayload.str());
 
+#if ENABLE_SYNC_API
     syncMgr.startSync();
+#endif
     
     std::string expiryDate = Utils::calculateExpiryDate(Utils::getCurrentTimestamp(), duration);
     
@@ -528,7 +530,9 @@ int deleteInstance(const CommandOptions& options) {
     instPayload << "{\"id\":\"" << JsonHelper::escapeJsonString(instance->id) << "\"}";
     syncMgr.enqueueMutation("domain_instance", instance->id, "delete", instPayload.str());
 
+#if ENABLE_SYNC_API
     syncMgr.startSync();
+#endif
     
     std::cout << std::endl;
     Output::printSuccess("安全域实例 \"" + instance->name + "\" 已删除。");
@@ -598,7 +602,9 @@ int addWhitelist(const CommandOptions& options) {
                 << "\",\"extra\":\"" << JsonHelper::escapeJsonString(extraJson) << "\"}";
     syncMgr.enqueueMutation("domain_instance", instance->id, "upsert", instPayload.str());
 
+#if ENABLE_SYNC_API
     syncMgr.startSync();
+#endif
     
     std::cout << std::endl;
     Output::printSuccess("已将应用 \"" + Utils::getFileName(appPath) + "\" 添加到实例 \"" + instance->name + "\" 的白名单。");
@@ -681,7 +687,9 @@ int removeWhitelist(const CommandOptions& options) {
                 << "\",\"extra\":\"" << JsonHelper::escapeJsonString(extraJson) << "\"}";
     syncMgr.enqueueMutation("domain_instance", instance->id, "upsert", instPayload.str());
 
+#if ENABLE_SYNC_API
     syncMgr.startSync();
+#endif
     
     std::cout << std::endl;
     Output::printSuccess("已将应用 \"" + removedName + "\" 从实例 \"" + instance->name + "\" 的白名单中移除。");
@@ -918,7 +926,9 @@ int exportFile(const CommandOptions& options) {
         syncMgr.enqueueMutation("message", msg.id, "upsert", msgPayload.str());
     }
 
+#if ENABLE_SYNC_API
     syncMgr.startSync();
+#endif
     
     std::cout << std::endl;
     Output::printSuccess("文件导出申请已提交！");

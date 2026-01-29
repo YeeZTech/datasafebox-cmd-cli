@@ -6,7 +6,8 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 # Backend API configuration (compile-time)
 set(DOMAIN_MGR_SERVICE_URL "http://localhost:8080" CACHE STRING "Domain manager service base URL")
-set(ENABLE_BACKEND_API "0" CACHE STRING "Enable backend API calls (1/0)")
+set(ENABLE_BACKEND_API "1" CACHE STRING "Enable backend API calls (1/0)")
+set(ENABLE_SYNC_API "0" CACHE STRING "Enable sync API calls (1/0)")
 
 # Platform detection
 if(WIN32)
@@ -116,6 +117,7 @@ add_executable(${PROJECT_NAME} ${SOURCES} ${HEADERS})
 target_compile_definitions(${PROJECT_NAME} PRIVATE
     DOMAIN_MGR_SERVICE_URL="${DOMAIN_MGR_SERVICE_URL}"
     ENABLE_BACKEND_API=${ENABLE_BACKEND_API}
+    ENABLE_SYNC_API=${ENABLE_SYNC_API}
 )
 
 # Include directories

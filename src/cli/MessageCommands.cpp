@@ -161,6 +161,10 @@ int show(const CommandOptions& options) {
         std::stringstream payload;
         payload << "{\"id\":\"" << JsonHelper::escapeJsonString(messageId) << "\",\"read\":1}";
         syncMgr.enqueueMutation("message", messageId, "upsert", payload.str());
+
+#if ENABLE_SYNC_API
+        syncMgr.startSync();
+#endif
     }
     
     return 0;
@@ -209,6 +213,10 @@ int read(const CommandOptions& options) {
     std::stringstream payload;
     payload << "{\"id\":\"" << JsonHelper::escapeJsonString(messageId) << "\",\"read\":1}";
     syncMgr.enqueueMutation("message", messageId, "upsert", payload.str());
+
+#if ENABLE_SYNC_API
+    syncMgr.startSync();
+#endif
     
     std::cout << std::endl;
     Output::printSuccess("消息 \"" + messageId + "\" 已标记为已读。");
@@ -249,6 +257,10 @@ int readAll(const CommandOptions& options) {
             syncMgr.enqueueMutation("message", msg.id, "upsert", payload.str());
         }
     }
+
+#if ENABLE_SYNC_API
+    syncMgr.startSync();
+#endif
     
     std::cout << std::endl;
     Output::printSuccess("已将所有消息标记为已读。(共 " + std::to_string(count) + " 条)");

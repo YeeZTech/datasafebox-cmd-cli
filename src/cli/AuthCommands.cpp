@@ -533,9 +533,11 @@ void triggerSync(const std::string& username) {
     syncMgr.setAccount(username);
     syncMgr.setApplyChangeCallback(applyRemoteChange);
     
+#if ENABLE_SYNC_API
     if (syncMgr.startSync()) {
         Output::printInfo("数据同步完成");
     }
+#endif
 }
 
 } // namespace AuthCommands
