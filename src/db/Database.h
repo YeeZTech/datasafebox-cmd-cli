@@ -15,6 +15,7 @@ struct User {
     std::string refreshToken;
     std::string userCode;
     std::string userName;
+    std::string casdoorId;
     std::string casdoorName;
     std::string phone;
     std::string email;

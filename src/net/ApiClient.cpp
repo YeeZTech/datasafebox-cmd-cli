@@ -589,6 +589,48 @@ Client::UserInfoResult Client::userInfo(const std::string& token) {
     return result;
 }
 
+Client::UserSearchResult Client::userSearch(const std::string& token, const std::string& userName) {
+    UserSearchResult result;
+    result.ok = false;
+    if (token.empty()) {
+        result.error = "token required";
+        return result;
+    }
+    if (userName.empty()) {
+        result.error = "userName required";
+        return result;
+    }
+
+    std::stringstream ss;
+    ss << "{\"userName\":\"" << JsonHelper::escapeJsonString(userName) << "\"}";
+
+    std::vector<std::pair<std::string, std::string>> headers;
+    headers.push_back({"token", token});
+    auto resp = requestWithHeaders("POST", "/user/search", ss.str(), {}, headers, "application/json");
+    if (!resp.ok) {
+        result.error = resp.error.empty() ? "user search failed" : resp.error;
+        return result;
+    }
+
+    auto parsed = JsonHelper::parseJsonObject(resp.body);
+    auto dataIt = parsed.find("data");
+    if (dataIt != parsed.end() && !dataIt->second.empty()) {
+        auto dataObj = JsonHelper::parseJsonObject(dataIt->second);
+        auto getField = [&dataObj](const std::string& key) -> std::string {
+            auto it = dataObj.find(key);
+            return it != dataObj.end() ? it->second : "";
+        };
+        std::string exist = getField("exist");
+        result.info.exist = (exist == "true" || exist == "1");
+        result.info.userCode = getField("userCode");
+        result.info.casdoorId = getField("casdoorId");
+        result.info.casdoorName = getField("casdoorName");
+    }
+
+    result.ok = true;
+    return result;
+}
+
 bool Client::userLogout(const std::string& token) {
     if (token.empty()) {
         return false;

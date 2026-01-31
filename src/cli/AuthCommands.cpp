@@ -107,9 +107,9 @@ int login(const CommandOptions& options) {
         Output::printWarning("无法保存token信息");
     }
 
+    User profile;
     auto infoResult = api.userInfo(loginResult.token);
     if (infoResult.ok) {
-        User profile;
         profile.userCode = infoResult.info.userCode;
         profile.userName = infoResult.info.userName;
         profile.casdoorName = infoResult.info.casdoorName;
@@ -118,11 +118,24 @@ int login(const CommandOptions& options) {
         profile.avatar = infoResult.info.avatar;
         profile.lastLoginTime = infoResult.info.lastLoginTime;
         profile.isSetPassword = infoResult.info.isSetPassword;
-        if (!db.updateUserInfo(user->id, profile)) {
-            Output::printWarning("无法保存用户信息");
-        }
     } else {
         Output::printWarning("获取用户信息失败: " + infoResult.error);
+    }
+
+    std::string searchName = profile.casdoorName.empty() ? (profile.userName.empty() ? username : profile.userName) : profile.casdoorName;
+    auto searchResult = api.userSearch(loginResult.token, searchName);
+    if (searchResult.ok && searchResult.info.exist) {
+        if (profile.userCode.empty()) profile.userCode = searchResult.info.userCode;
+        profile.casdoorId = searchResult.info.casdoorId;
+        if (!searchResult.info.casdoorName.empty()) {
+            profile.casdoorName = searchResult.info.casdoorName;
+        }
+    } else if (!searchResult.ok) {
+        Output::printWarning("用户搜索失败: " + searchResult.error);
+    }
+
+    if (!db.updateUserInfo(user->id, profile)) {
+        Output::printWarning("无法保存用户信息");
     }
 
     // Save session after remote login

@@ -162,6 +162,7 @@ bool Database::initTables() {
             refresh_token TEXT,
             user_code TEXT UNIQUE,
             user_name TEXT,
+            casdoor_id TEXT,
             casdoor_name TEXT,
             phone TEXT,
             email TEXT,
@@ -225,7 +226,7 @@ std::unique_ptr<User> Database::loginUser(const std::string& username, const std
     if (!m_isOpen) return nullptr;
     
     std::string sql = "SELECT id, username, created_at, token, refresh_token, user_code, user_name, "
-                      "casdoor_name, phone, email, avatar, last_login_time, is_set_password FROM users WHERE username = '" +
+                      "casdoor_id, casdoor_name, phone, email, avatar, last_login_time, is_set_password FROM users WHERE username = '" +
                       escapeString(username) + "' AND password = '" + escapeString(password) + "'";
     
     sqlite3_stmt* stmt;
@@ -248,17 +249,19 @@ std::unique_ptr<User> Database::loginUser(const std::string& username, const std
         user->userCode = userCode ? userCode : "";
         const char* userName = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 6));
         user->userName = userName ? userName : "";
-        const char* casdoorName = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 7));
+        const char* casdoorId = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 7));
+        user->casdoorId = casdoorId ? casdoorId : "";
+        const char* casdoorName = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 8));
         user->casdoorName = casdoorName ? casdoorName : "";
-        const char* phone = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 8));
+        const char* phone = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 9));
         user->phone = phone ? phone : "";
-        const char* email = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 9));
+        const char* email = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 10));
         user->email = email ? email : "";
-        const char* avatar = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 10));
+        const char* avatar = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 11));
         user->avatar = avatar ? avatar : "";
-        const char* lastLoginTime = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 11));
+        const char* lastLoginTime = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 12));
         user->lastLoginTime = lastLoginTime ? lastLoginTime : "";
-        user->isSetPassword = sqlite3_column_int(stmt, 12) == 1;
+        user->isSetPassword = sqlite3_column_int(stmt, 13) == 1;
     }
     
     sqlite3_finalize(stmt);
@@ -269,7 +272,7 @@ std::unique_ptr<User> Database::getUserByUsername(const std::string& username) {
     if (!m_isOpen) return nullptr;
 
     std::string sql = "SELECT id, username, created_at, token, refresh_token, user_code, user_name, "
-                      "casdoor_name, phone, email, avatar, last_login_time, is_set_password FROM users WHERE username = '" +
+                      "casdoor_id, casdoor_name, phone, email, avatar, last_login_time, is_set_password FROM users WHERE username = '" +
                       escapeString(username) + "' ORDER BY id DESC LIMIT 1";
 
     sqlite3_stmt* stmt;
@@ -292,17 +295,19 @@ std::unique_ptr<User> Database::getUserByUsername(const std::string& username) {
         user->userCode = userCode ? userCode : "";
         const char* userName = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 6));
         user->userName = userName ? userName : "";
-        const char* casdoorName = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 7));
+        const char* casdoorId = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 7));
+        user->casdoorId = casdoorId ? casdoorId : "";
+        const char* casdoorName = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 8));
         user->casdoorName = casdoorName ? casdoorName : "";
-        const char* phone = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 8));
+        const char* phone = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 9));
         user->phone = phone ? phone : "";
-        const char* email = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 9));
+        const char* email = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 10));
         user->email = email ? email : "";
-        const char* avatar = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 10));
+        const char* avatar = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 11));
         user->avatar = avatar ? avatar : "";
-        const char* lastLoginTime = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 11));
+        const char* lastLoginTime = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 12));
         user->lastLoginTime = lastLoginTime ? lastLoginTime : "";
-        user->isSetPassword = sqlite3_column_int(stmt, 12) == 1;
+        user->isSetPassword = sqlite3_column_int(stmt, 13) == 1;
     }
 
     sqlite3_finalize(stmt);
@@ -342,6 +347,7 @@ bool Database::updateUserInfo(int userId, const User& user) {
 
     std::string sql = "UPDATE users SET user_code = '" + escapeString(user.userCode) +
                       "', user_name = '" + escapeString(user.userName) +
+                      "', casdoor_id = '" + escapeString(user.casdoorId) +
                       "', casdoor_name = '" + escapeString(user.casdoorName) +
                       "', phone = '" + escapeString(user.phone) +
                       "', email = '" + escapeString(user.email) +

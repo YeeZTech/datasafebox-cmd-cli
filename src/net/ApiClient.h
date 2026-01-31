@@ -77,6 +77,19 @@ public:
         std::string error;
     };
 
+    struct UserSearchInfo {
+        bool exist = false;
+        std::string userCode;
+        std::string casdoorId;
+        std::string casdoorName;
+    };
+
+    struct UserSearchResult {
+        bool ok;
+        UserSearchInfo info;
+        std::string error;
+    };
+
     SyncSessionResult createSyncSession(const std::string& account, const std::string& deviceId);
     SyncPushResult syncPush(const std::string& account, const std::string& deviceId,
                             const std::string& sessionToken,
@@ -86,6 +99,7 @@ public:
 
     UserLoginResult userLogin(const std::string& code);
     UserInfoResult userInfo(const std::string& token);
+    UserSearchResult userSearch(const std::string& token, const std::string& userName);
     bool userLogout(const std::string& token);
 
 private:
