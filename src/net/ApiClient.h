@@ -24,6 +24,9 @@ public:
 
     DomainCreateResult createDomain(const Domain& domain, const std::vector<VisibleUser>& users, const std::string& token);
     bool updateDomain(const std::string& pubKey, const std::map<std::string, std::string>& fields);
+    bool disableDomain(const std::string& token, const std::string& domainCode);
+    bool updateDomainVisibleUsers(const std::string& token, const std::string& domainCode,
+                                  const std::vector<VisibleUser>& users);
     bool syncVisibleUsers(const std::string& pubKey, const std::vector<VisibleUser>& users);
 
     bool createDomainInstance(const DomainInstance& instance);

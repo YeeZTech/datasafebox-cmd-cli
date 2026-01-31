@@ -488,16 +488,22 @@ int close(const CommandOptions& options) {
         return 1;
     }
     
-    // Update all instances to closed
-    auto instances = db.getDomainInstances(detail->publicKey);
-    for (const auto& inst : instances) {
-        db.updateInstanceStatus(inst.id, "已关闭");
-    }
-
-    // Direct API call
+    // Direct API call to /domain/disable
     auto& api = ApiClient::Client::instance();
-    if (api.enabled() && !api.updateDomain(detail->publicKey, {{"status", "已关闭"}})) {
-        Output::printWarning("调用后端接口失败: 关闭安全域");
+    if (api.enabled()) {
+        std::string token;
+        auto userInfo = db.getUserByUsername(currentUser);
+        if (userInfo) {
+            token = userInfo->token;
+        }
+        std::string domainCode = detail->domainCode.empty() ? domain->domainCode : detail->domainCode;
+        if (token.empty()) {
+            Output::printWarning("未获取到token，无法调用 /domain/disable");
+        } else if (domainCode.empty()) {
+            Output::printWarning("domainCode为空，无法调用 /domain/disable");
+        } else if (!api.disableDomain(token, domainCode)) {
+            Output::printWarning("调用后端接口失败: 关闭安全域");
+        }
     }
 
     // Enqueue mutations to outbox
@@ -565,11 +571,55 @@ int addUser(const CommandOptions& options) {
         }
     }
     
-    // Add user
+    auto& api = ApiClient::Client::instance();
+    std::string token;
+    if (api.enabled()) {
+        auto currentUserInfo = db.getUserByUsername(currentUser);
+        if (currentUserInfo) {
+            token = currentUserInfo->token;
+        }
+    }
+
+    // Resolve user info from local DB first, then /user/search
     VisibleUser newUser;
     newUser.publicKey = detail->publicKey;
     newUser.account = user;
     newUser.name = user;
+
+    bool foundLocal = false;
+    auto localUser = db.getUserByUsername(user);
+    if (localUser) {
+        newUser.userCode = localUser->userCode;
+        newUser.casdoorId = localUser->casdoorId;
+        newUser.casdoorName = localUser->casdoorName;
+        if (!newUser.casdoorName.empty()) {
+            newUser.name = newUser.casdoorName;
+        }
+        foundLocal = !newUser.userCode.empty() || !newUser.casdoorId.empty() || !newUser.casdoorName.empty();
+    }
+
+    if (!foundLocal) {
+        if (!api.enabled()) {
+            Output::printError("本地未找到用户信息，且后端接口未启用，无法添加可见用户");
+            return 1;
+        }
+        if (token.empty()) {
+            Output::printError("缺少登录token，无法调用 /user/search");
+            return 1;
+        }
+        auto searchResult = api.userSearch(token, user);
+        if (!searchResult.ok || !searchResult.info.exist) {
+            Output::printError("添加可见用户失败，未找到用户: " + user);
+            return 1;
+        }
+        newUser.userCode = searchResult.info.userCode;
+        newUser.casdoorId = searchResult.info.casdoorId;
+        newUser.casdoorName = searchResult.info.casdoorName;
+        if (!newUser.casdoorName.empty()) {
+            newUser.name = newUser.casdoorName;
+        }
+    }
+
     detail->visibleUsers.push_back(newUser);
     
     if (!db.updateDomain(detail->publicKey, *detail)) {
@@ -577,10 +627,16 @@ int addUser(const CommandOptions& options) {
         return 1;
     }
 
-    // Direct API call
-    auto& api = ApiClient::Client::instance();
-    if (api.enabled() && !api.syncVisibleUsers(detail->publicKey, detail->visibleUsers)) {
-        Output::printWarning("调用后端接口失败: 添加可见用户");
+    // Direct API call to /domain/update with full visible users
+    if (api.enabled()) {
+        std::string domainCode = detail->domainCode.empty() ? domain->domainCode : detail->domainCode;
+        if (token.empty()) {
+            Output::printWarning("未获取到token，无法调用 /domain/update");
+        } else if (domainCode.empty()) {
+            Output::printWarning("domainCode为空，无法调用 /domain/update");
+        } else if (!api.updateDomainVisibleUsers(token, domainCode, detail->visibleUsers)) {
+            Output::printWarning("调用后端接口失败: 添加可见用户");
+        }
     }
 
     // Enqueue mutation to outbox
@@ -590,7 +646,10 @@ int addUser(const CommandOptions& options) {
     std::stringstream vuPayload;
     vuPayload << "{\"publicKey\":\"" << JsonHelper::escapeJsonString(detail->publicKey)
               << "\",\"account\":\"" << JsonHelper::escapeJsonString(user)
-              << "\",\"name\":\"" << JsonHelper::escapeJsonString(user) << "\"}";
+              << "\",\"name\":\"" << JsonHelper::escapeJsonString(newUser.name)
+              << "\",\"userCode\":\"" << JsonHelper::escapeJsonString(newUser.userCode)
+              << "\",\"casdoorId\":\"" << JsonHelper::escapeJsonString(newUser.casdoorId)
+              << "\",\"casdoorName\":\"" << JsonHelper::escapeJsonString(newUser.casdoorName) << "\"}";
     syncMgr.enqueueMutation("visible_user", detail->publicKey + "_" + user, "upsert", vuPayload.str());
 
 #if ENABLE_SYNC_API
@@ -668,10 +727,22 @@ int removeUser(const CommandOptions& options) {
         return 1;
     }
 
-    // Direct API call
+    // Direct API call to /domain/update with full visible users
     auto& api = ApiClient::Client::instance();
-    if (api.enabled() && !api.syncVisibleUsers(detail->publicKey, detail->visibleUsers)) {
-        Output::printWarning("调用后端接口失败: 移除可见用户");
+    if (api.enabled()) {
+        std::string token;
+        auto currentUserInfo = db.getUserByUsername(currentUser);
+        if (currentUserInfo) {
+            token = currentUserInfo->token;
+        }
+        std::string domainCode = detail->domainCode.empty() ? domain->domainCode : detail->domainCode;
+        if (token.empty()) {
+            Output::printWarning("未获取到token，无法调用 /domain/update");
+        } else if (domainCode.empty()) {
+            Output::printWarning("domainCode为空，无法调用 /domain/update");
+        } else if (!api.updateDomainVisibleUsers(token, domainCode, detail->visibleUsers)) {
+            Output::printWarning("调用后端接口失败: 移除可见用户");
+        }
     }
 
     // Enqueue delete mutation to outbox

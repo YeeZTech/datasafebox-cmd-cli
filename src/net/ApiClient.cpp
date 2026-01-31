@@ -351,6 +351,46 @@ bool Client::updateDomain(const std::string& pubKey, const std::map<std::string,
     return resp.ok;
 }
 
+bool Client::disableDomain(const std::string& token, const std::string& domainCode) {
+    if (token.empty() || domainCode.empty()) return false;
+
+    std::stringstream ss;
+    ss << "{\"domainCode\":\"" << JsonHelper::escapeJsonString(domainCode) << "\"}";
+
+    std::vector<std::pair<std::string, std::string>> headers;
+    headers.push_back({"token", token});
+    auto resp = requestWithHeaders("POST", "/domain/disable", ss.str(), {}, headers, "application/json");
+    return resp.ok;
+}
+
+bool Client::updateDomainVisibleUsers(const std::string& token, const std::string& domainCode,
+                                      const std::vector<VisibleUser>& users) {
+    if (token.empty() || domainCode.empty()) return false;
+
+    std::stringstream ss;
+    ss << "{";
+    ss << "\"domainCode\":\"" << JsonHelper::escapeJsonString(domainCode) << "\"";
+    if (!users.empty()) {
+        ss << ",\"visibleNames\":[";
+        for (size_t i = 0; i < users.size(); ++i) {
+            if (i > 0) ss << ",";
+            const auto& u = users[i];
+            ss << "{"
+               << "\"userCode\":\"" << JsonHelper::escapeJsonString(u.userCode) << "\","
+               << "\"casdoorId\":\"" << JsonHelper::escapeJsonString(u.casdoorId) << "\","
+               << "\"casdoorName\":\"" << JsonHelper::escapeJsonString(u.casdoorName.empty() ? u.name : u.casdoorName) << "\""
+               << "}";
+        }
+        ss << "]";
+    }
+    ss << "}";
+
+    std::vector<std::pair<std::string, std::string>> headers;
+    headers.push_back({"token", token});
+    auto resp = requestWithHeaders("POST", "/domain/update", ss.str(), {}, headers, "application/json");
+    return resp.ok;
+}
+
 bool Client::syncVisibleUsers(const std::string& pubKey, const std::vector<VisibleUser>& users) {
     if (pubKey.empty()) return false;
     std::stringstream ss;
