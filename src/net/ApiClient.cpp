@@ -4,6 +4,7 @@
 #include <curl/curl.h>
 #include <cctype>
 #include <sstream>
+#include <iomanip>
 
 namespace ApiClient {
 
@@ -163,6 +164,7 @@ std::string Client::buildUrl(const std::string& endpoint,
 
 std::string Client::buildDomainInstanceJson(const DomainInstance& instance) const {
     std::stringstream ss;
+    ss.imbue(std::locale::classic());
     ss << "{";
     bool first = true;
     auto addField = [&](const std::string& key, const std::string& value) {
@@ -202,6 +204,7 @@ std::string Client::buildDomainInstanceJson(const DomainInstance& instance) cons
 
 std::string Client::buildExportAuditJson(const ExporAudit& audit) const {
     std::stringstream ss;
+    ss.imbue(std::locale::classic());
     ss << "{";
     bool first = true;
     auto addField = [&](const std::string& key, const std::string& value) {
@@ -234,6 +237,7 @@ std::string Client::buildExportAuditJson(const ExporAudit& audit) const {
 
 std::string Client::buildMessageJson(const Message& message) const {
     std::stringstream ss;
+    ss.imbue(std::locale::classic());
     ss << "{";
     bool first = true;
     auto addField = [&](const std::string& key, const std::string& value) {
@@ -277,6 +281,7 @@ Client::DomainCreateResult Client::createDomain(const Domain& domain,
     }
 
     std::stringstream ss;
+    ss.imbue(std::locale::classic());
     ss << "{";
     bool first = true;
     auto addField = [&](const std::string& key, const std::string& value) {
@@ -339,6 +344,7 @@ Client::DomainCreateResult Client::createDomain(const Domain& domain,
 bool Client::updateDomain(const std::string& pubKey, const std::map<std::string, std::string>& fields) {
     if (pubKey.empty()) return false;
     std::stringstream ss;
+    ss.imbue(std::locale::classic());
     ss << "{";
     bool first = true;
     for (const auto& kv : fields) {
@@ -355,6 +361,7 @@ bool Client::disableDomain(const std::string& token, const std::string& domainCo
     if (token.empty() || domainCode.empty()) return false;
 
     std::stringstream ss;
+    ss.imbue(std::locale::classic());
     ss << "{\"domainCode\":\"" << JsonHelper::escapeJsonString(domainCode) << "\"}";
 
     std::vector<std::pair<std::string, std::string>> headers;
@@ -368,6 +375,7 @@ bool Client::updateDomainVisibleUsers(const std::string& token, const std::strin
     if (token.empty() || domainCode.empty()) return false;
 
     std::stringstream ss;
+    ss.imbue(std::locale::classic());
     ss << "{";
     ss << "\"domainCode\":\"" << JsonHelper::escapeJsonString(domainCode) << "\"";
     if (!users.empty()) {
@@ -394,6 +402,7 @@ bool Client::updateDomainVisibleUsers(const std::string& token, const std::strin
 bool Client::syncVisibleUsers(const std::string& pubKey, const std::vector<VisibleUser>& users) {
     if (pubKey.empty()) return false;
     std::stringstream ss;
+    ss.imbue(std::locale::classic());
     ss << "[";
     for (size_t i = 0; i < users.size(); ++i) {
         const auto& u = users[i];
@@ -409,8 +418,58 @@ bool Client::syncVisibleUsers(const std::string& pubKey, const std::vector<Visib
     return resp.ok;
 }
 
-bool Client::createDomainInstance(const DomainInstance& instance) {
-    auto resp = request("POST", "/domain-instance", buildDomainInstanceJson(instance));
+bool Client::createDomainInstance(const DomainInstance& instance, const std::vector<InstanceFile>& files,
+                                  const std::string& token, const std::string& domainCode) {
+    if (token.empty() || domainCode.empty()) return false;
+
+    int totalRunTime = 0;
+    if (!instance.duration.empty()) {
+        try {
+            totalRunTime = std::stoi(instance.duration);
+        } catch (...) {
+            totalRunTime = 0;
+        }
+    }
+
+    std::string volumnId = instance.volumnId.empty() ? instance.id : instance.volumnId;
+    long long volumnSizeBytes = instance.volumnSize >= 0 ? instance.volumnSize : 0;
+
+    std::stringstream ss;
+    ss.imbue(std::locale::classic());
+    ss << "{"
+       << "\"domainCode\":\"" << JsonHelper::escapeJsonString(domainCode) << "\","
+       << "\"instanceName\":\"" << JsonHelper::escapeJsonString(instance.name) << "\","
+       << "\"totalRunTime\":" << totalRunTime << ","
+       << "\"volumnId\":\"" << JsonHelper::escapeJsonString(volumnId) << "\","
+       << "\"volumnPath\":\"" << JsonHelper::escapeJsonString(instance.diskPartition) << "\","
+       << "\"volumnSize\":" << volumnSizeBytes;
+
+    if (!files.empty()) {
+        ss << ",\"instanceApplyFileList\":[";
+        for (size_t i = 0; i < files.size(); ++i) {
+            if (i > 0) ss << ",";
+            const auto& f = files[i];
+            double sizeMb = f.fileSize >= 0 ? (static_cast<double>(f.fileSize) / (1024.0 * 1024.0)) : 0.0;
+            std::ostringstream sizeSs;
+            sizeSs.imbue(std::locale::classic());
+            sizeSs.setf(std::ios::fixed);
+            sizeSs << std::setprecision(2) << sizeMb;
+            ss << "{"
+               << "\"fileName\":\"" << JsonHelper::escapeJsonString(f.fileName) << "\","
+               << "\"filePath\":\"" << JsonHelper::escapeJsonString(f.filePath) << "\","
+               << "\"fileHash\":\"" << JsonHelper::escapeJsonString(f.fileHash) << "\","
+               << "\"fileSizeMb\":" << sizeSs.str() << ","
+               << "\"fileSize\":" << f.fileSize
+               << "}";
+        }
+        ss << "]";
+    }
+
+    ss << "}";
+
+    std::vector<std::pair<std::string, std::string>> headers;
+    headers.push_back({"token", token});
+    auto resp = requestWithHeaders("POST", "/instance/create", ss.str(), {}, headers, "application/json");
     return resp.ok;
 }
 
@@ -419,6 +478,7 @@ bool Client::updateDomainInstance(const std::string& id,
                                   const std::map<std::string, long long>& numericFields) {
     if (id.empty()) return false;
     std::stringstream ss;
+    ss.imbue(std::locale::classic());
     ss << "{";
     bool first = true;
     for (const auto& kv : fields) {
@@ -477,6 +537,7 @@ Client::SyncSessionResult Client::createSyncSession(const std::string& account, 
     }
     
     std::stringstream ss;
+    ss.imbue(std::locale::classic());
     ss << "{\"account\":\"" << JsonHelper::escapeJsonString(account)
        << "\",\"deviceId\":\"" << JsonHelper::escapeJsonString(deviceId) << "\"}";
     
@@ -513,6 +574,7 @@ Client::SyncPushResult Client::syncPush(const std::string& account, const std::s
     }
     
     std::stringstream ss;
+    ss.imbue(std::locale::classic());
     ss << "{\"account\":\"" << JsonHelper::escapeJsonString(account)
        << "\",\"deviceId\":\"" << JsonHelper::escapeJsonString(deviceId)
        << "\",\"sessionToken\":\"" << JsonHelper::escapeJsonString(sessionToken)
@@ -609,6 +671,7 @@ Client::UserLoginResult Client::userLogin(const std::string& code) {
     }
 
     std::stringstream ss;
+    ss.imbue(std::locale::classic());
     ss << "{\"code\":\"" << JsonHelper::escapeJsonString(code) << "\"}";
 
     auto resp = request("POST", "/user/login", ss.str());
@@ -689,6 +752,7 @@ Client::UserSearchResult Client::userSearch(const std::string& token, const std:
     }
 
     std::stringstream ss;
+    ss.imbue(std::locale::classic());
     ss << "{\"userName\":\"" << JsonHelper::escapeJsonString(userName) << "\"}";
 
     std::vector<std::pair<std::string, std::string>> headers;

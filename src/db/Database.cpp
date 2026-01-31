@@ -186,6 +186,14 @@ bool Database::initTables() {
             created_at TEXT DEFAULT CURRENT_TIMESTAMP,
             version INTEGER DEFAULT 0
         );
+
+        CREATE TABLE IF NOT EXISTS instance_file(
+            instance_id TEXT NOT NULL,
+            file_name TEXT NOT NULL,
+            file_path TEXT,
+            file_hash TEXT,
+            file_size INTEGER
+        );
         
         CREATE TABLE IF NOT EXISTS sync_state(
             key TEXT PRIMARY KEY,
@@ -1130,6 +1138,27 @@ int Database::getUnreadCount(const std::string& recipient) {
     }
     
     return count;
+}
+
+bool Database::saveInstanceFiles(const std::string& instanceId, const std::vector<InstanceFile>& files) {
+    if (!m_isOpen || instanceId.empty()) return false;
+
+    std::string delSql = "DELETE FROM instance_file WHERE instance_id = '" + escapeString(instanceId) + "'";
+    if (!executeSQL(delSql)) {
+        return false;
+    }
+
+    for (const auto& f : files) {
+        std::string sql = "INSERT INTO instance_file (instance_id, file_name, file_path, file_hash, file_size) VALUES ('" +
+                          escapeString(instanceId) + "', '" + escapeString(f.fileName) + "', '" +
+                          escapeString(f.filePath) + "', '" + escapeString(f.fileHash) + "', " +
+                          std::to_string(f.fileSize) + ")";
+        if (!executeSQL(sql)) {
+            return false;
+        }
+    }
+
+    return true;
 }
 
 // Audit operations

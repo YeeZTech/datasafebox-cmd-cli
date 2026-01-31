@@ -32,6 +32,8 @@ namespace Utils {
     long long getFileSize(const std::string& path);
     std::string getFileName(const std::string& path);
     std::string getFileExtension(const std::string& path);
+    std::string sha256File(const std::string& path);
+    bool getVolumeInfo(const std::string& path, std::string& volumeId, long long& sizeBytes);
     
     // Path utilities
     std::string normalizePath(const std::string& path);

@@ -90,6 +90,14 @@ struct Message {
     bool read;
 };
 
+struct InstanceFile {
+    std::string instanceId;
+    std::string fileName;
+    std::string filePath;
+    std::string fileHash;
+    long long fileSize;
+};
+
 struct SyncOutboxEntry {
     std::string mutationId;
     std::string account;
@@ -165,6 +173,9 @@ public:
     int markAllMessagesAsRead(const std::string& recipient);
     bool deleteMessage(const std::string& messageId);
     int getUnreadCount(const std::string& recipient);
+
+    // Instance file operations
+    bool saveInstanceFiles(const std::string& instanceId, const std::vector<InstanceFile>& files);
     
     // Audit operations - get pending items for domain creators
     std::vector<DomainInstance> getPendingInstances(const std::string& creatorUsername);

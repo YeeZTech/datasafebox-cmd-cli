@@ -7,6 +7,8 @@
 #include <chrono>
 #include <sys/stat.h>
 #include <iostream>
+#include <fstream>
+#include <openssl/sha.h>
 
 #ifdef _WIN32
 #include <windows.h>
@@ -14,9 +16,31 @@
 #else
 #include <unistd.h>
 #include <termios.h>
+#include <sys/statvfs.h>
 #endif
 
 namespace Utils {
+namespace {
+#ifdef _WIN32
+std::wstring utf8ToWide(const std::string& input) {
+    if (input.empty()) return std::wstring();
+    int needed = MultiByteToWideChar(CP_UTF8, 0, input.c_str(), -1, nullptr, 0);
+    if (needed <= 0) return std::wstring();
+    std::wstring output(static_cast<size_t>(needed - 1), L'\0');
+    MultiByteToWideChar(CP_UTF8, 0, input.c_str(), -1, output.data(), needed);
+    return output;
+}
+
+std::string wideToUtf8(const std::wstring& input) {
+    if (input.empty()) return std::string();
+    int needed = WideCharToMultiByte(CP_UTF8, 0, input.c_str(), -1, nullptr, 0, nullptr, nullptr);
+    if (needed <= 0) return std::string();
+    std::string output(static_cast<size_t>(needed - 1), '\0');
+    WideCharToMultiByte(CP_UTF8, 0, input.c_str(), -1, output.data(), needed, nullptr, nullptr);
+    return output;
+}
+#endif
+} // namespace
 
 std::string trim(const std::string& str) {
     size_t start = str.find_first_not_of(" \t\n\r");
@@ -174,6 +198,83 @@ std::string getFileExtension(const std::string& path) {
     size_t pos = filename.find_last_of('.');
     if (pos == std::string::npos) return "";
     return filename.substr(pos + 1);
+}
+
+std::string sha256File(const std::string& path) {
+    std::ifstream file(path, std::ios::binary);
+    if (!file.is_open()) return "";
+
+    SHA256_CTX ctx;
+    SHA256_Init(&ctx);
+
+    char buffer[8192];
+    while (file.good()) {
+        file.read(buffer, sizeof(buffer));
+        std::streamsize count = file.gcount();
+        if (count > 0) {
+            SHA256_Update(&ctx, buffer, static_cast<size_t>(count));
+        }
+    }
+
+    unsigned char hash[SHA256_DIGEST_LENGTH];
+    SHA256_Final(hash, &ctx);
+
+    std::ostringstream oss;
+    oss << std::hex << std::setfill('0');
+    for (int i = 0; i < SHA256_DIGEST_LENGTH; ++i) {
+        oss << std::setw(2) << static_cast<int>(hash[i]);
+    }
+    return oss.str();
+}
+
+bool getVolumeInfo(const std::string& path, std::string& volumeId, long long& sizeBytes) {
+    volumeId.clear();
+    sizeBytes = 0;
+    if (path.empty()) return false;
+
+#ifdef _WIN32
+    std::string normalized = normalizePath(path);
+    if (!normalized.empty() && normalized.back() != '\\') {
+        normalized.push_back('\\');
+    }
+    std::wstring wpath = utf8ToWide(normalized);
+    if (wpath.empty()) return false;
+
+    WCHAR volumeName[MAX_PATH] = {0};
+    if (!GetVolumeNameForVolumeMountPointW(wpath.c_str(), volumeName, MAX_PATH)) {
+        return false;
+    }
+    ULARGE_INTEGER freeBytesAvail = {};
+    ULARGE_INTEGER totalBytes = {};
+    ULARGE_INTEGER totalFree = {};
+    if (!GetDiskFreeSpaceExW(wpath.c_str(), &freeBytesAvail, &totalBytes, &totalFree)) {
+        return false;
+    }
+    std::string vol = wideToUtf8(volumeName);
+    const std::string prefix = "\\\\?\\Volume{";
+    if (vol.rfind(prefix, 0) == 0) {
+        size_t end = vol.find('}');
+        if (end != std::string::npos && end > prefix.size()) {
+            volumeId = vol.substr(prefix.size(), end - prefix.size());
+        } else {
+            volumeId = vol;
+        }
+    } else {
+        volumeId = vol;
+    }
+    sizeBytes = static_cast<long long>(totalBytes.QuadPart);
+    return true;
+#else
+    struct statvfs fs = {};
+    if (statvfs(path.c_str(), &fs) != 0) {
+        return false;
+    }
+    unsigned long long totalBytes = static_cast<unsigned long long>(fs.f_frsize) *
+                                    static_cast<unsigned long long>(fs.f_blocks);
+    volumeId = path;
+    sizeBytes = static_cast<long long>(totalBytes);
+    return true;
+#endif
 }
 
 std::string normalizePath(const std::string& path) {

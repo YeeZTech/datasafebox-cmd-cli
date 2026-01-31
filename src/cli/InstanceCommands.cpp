@@ -110,6 +110,12 @@ int create(const CommandOptions& options) {
     std::string currentUser = AuthCommands::getCurrentUser();
     std::string createdAt = Utils::getCurrentTimestamp();
     std::string instanceId = Utils::generateInstanceId();
+    std::string volumnId;
+    long long volumnSizeBytes = 0;
+    if (!Utils::getVolumeInfo(disk, volumnId, volumnSizeBytes)) {
+        Output::printError("无法获取磁盘分区信息: " + disk);
+        return 2;
+    }
     
     // Create instance detail
     DomainInstance instance;
@@ -121,11 +127,39 @@ int create(const CommandOptions& options) {
     instance.diskPartition = disk;
     instance.createdAt = createdAt;
     instance.duration = durationStr;
-    instance.volumnSize = 0;
+    instance.volumnId = volumnId;
+    instance.volumnSize = volumnSizeBytes;
     
-    // Parse whitelist
+    std::vector<InstanceFile> applyFiles;
     if (!whitelist.empty()) {
-        instance.whitelist = Utils::split(whitelist, ',');
+        auto filePaths = Utils::split(whitelist, ',');
+        for (const auto& rawPath : filePaths) {
+            std::string path = Utils::normalizePath(rawPath);
+            if (!Utils::fileExists(path)) {
+                Output::printError("文件不存在: " + path);
+                return 2;
+            }
+            long long size = Utils::getFileSize(path);
+            if (size < 0) {
+                Output::printError("无法获取文件大小: " + path);
+                return 2;
+            }
+            std::string hash = Utils::sha256File(path);
+            if (hash.empty()) {
+                Output::printError("计算文件hash失败: " + path);
+                return 2;
+            }
+
+            InstanceFile f;
+            f.instanceId = instanceId;
+            f.fileName = Utils::getFileName(path);
+            f.filePath = path;
+            f.fileHash = hash;
+            f.fileSize = size;
+            applyFiles.push_back(f);
+
+            instance.whitelist.push_back(path);
+        }
     }
     
     if (!db.saveDomainInstance(instance)) {
@@ -133,10 +167,30 @@ int create(const CommandOptions& options) {
         return 1;
     }
 
-    // Direct API call
+    if (!applyFiles.empty()) {
+        if (!db.saveInstanceFiles(instance.id, applyFiles)) {
+            Output::printError("保存实例文件列表失败");
+            return 1;
+        }
+    }
+
+    // Direct API call to /instance/create
     auto& api = ApiClient::Client::instance();
-    if (api.enabled() && !api.createDomainInstance(instance)) {
-        Output::printWarning("调用后端接口失败: 创建安全域实例");
+    if (api.enabled()) {
+        std::string token;
+        auto currentUserInfo = db.getUserByUsername(currentUser);
+        if (currentUserInfo) {
+            token = currentUserInfo->token;
+        }
+        std::string domainCode = domainDetail->domainCode.empty() ? domain->domainCode : domainDetail->domainCode;
+        if (domainCode.empty()) {
+            domainCode = domain->publicKey;
+        }
+        if (token.empty()) {
+            Output::printWarning("未获取到token，无法调用 /instance/create");
+        } else if (!api.createDomainInstance(instance, applyFiles, token, domainCode)) {
+            Output::printWarning("调用后端接口失败: 创建安全域实例");
+        }
     }
 
     // Enqueue mutation to outbox
@@ -194,11 +248,11 @@ int create(const CommandOptions& options) {
     };
     Output::printDetailBox("实例详情", items);
     
-    if (!instance.whitelist.empty()) {
-        std::cout << std::endl << "应用白名单:" << std::endl;
-        for (size_t i = 0; i < instance.whitelist.size(); ++i) {
-            std::cout << "  " << (i + 1) << ". " << Utils::getFileName(instance.whitelist[i])
-                      << " (" << instance.whitelist[i] << ")" << std::endl;
+    if (!applyFiles.empty()) {
+        std::cout << std::endl << "申请文件列表:" << std::endl;
+        for (size_t i = 0; i < applyFiles.size(); ++i) {
+            std::cout << "  " << (i + 1) << ". " << applyFiles[i].fileName
+                      << " (" << applyFiles[i].filePath << ")" << std::endl;
         }
     }
     
@@ -973,7 +1027,7 @@ void printHelp() {
     std::cout << "  -n, --name <名称>      实例名称 (必填)" << std::endl;
     std::cout << "  --duration <时长>      实例时长，单位为月 (必填)" << std::endl;
     std::cout << "  --disk <路径>          磁盘分区路径 (必填)" << std::endl;
-    std::cout << "  --whitelist <应用>     应用白名单，逗号分隔" << std::endl;
+    std::cout << "  --whitelist <路径>     申请文件路径列表，逗号分隔" << std::endl;
     std::cout << std::endl;
     std::cout << "list 选项:" << std::endl;
     std::cout << "  -d, --domain <安全域>  筛选指定安全域" << std::endl;
@@ -998,11 +1052,11 @@ void printActionHelp(const std::string& action) {
         std::cout << "  -n, --name <名称>      实例名称 (必填)" << std::endl;
         std::cout << "  --duration <时长>      实例时长，单位为月 (必填)" << std::endl;
         std::cout << "  --disk <路径>          磁盘分区路径 (必填)" << std::endl;
-        std::cout << "  --whitelist <应用>     应用白名单，逗号分隔" << std::endl;
+        std::cout << "  --whitelist <路径>     申请文件路径列表，逗号分隔" << std::endl;
         std::cout << std::endl;
         std::cout << "示例:" << std::endl;
         std::cout << "  dv instance create -d \"研发数据域\" -n \"开发实例1\" --duration 3 --disk /data/safebox" << std::endl;
-        std::cout << "  dv instance create -d \"财务域\" -n \"财务实例\" --duration 6 --disk D:\\safebox --whitelist excel,word" << std::endl;
+        std::cout << "  dv instance create -d \"财务域\" -n \"财务实例\" --duration 6 --disk D:\\safebox --whitelist D:\\files\\a.xlsx,D:\\files\\b.docx" << std::endl;
     } else if (action == "list") {
         std::cout << "查看实例列表 (dv instance list)" << std::endl;
         std::cout << std::endl;

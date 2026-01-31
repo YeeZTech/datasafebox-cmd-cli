@@ -183,7 +183,7 @@ int instanceDetail(const CommandOptions& options) {
         {"实例名称", instance->name},
         {"状态", instance->status},
         {"申请者", instance->creator},
-        {"存储空间", std::to_string(instance->volumnSize) + " GB"},
+        {"存储空间", std::to_string(instance->volumnSize / (1024LL * 1024LL * 1024LL)) + " GB"},
         {"申请时长", instance->duration + "个月"},
         {"申请时间", instance->createdAt}
     };
