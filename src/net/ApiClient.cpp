@@ -52,6 +52,15 @@ Client::ApiResponse Client::request(const std::string& method,
                                     const std::string& endpoint,
                                     const std::string& body,
                                     const std::vector<std::pair<std::string, std::string>>& query) {
+    return requestWithHeaders(method, endpoint, body, query, {}, "application/json");
+}
+
+Client::ApiResponse Client::requestWithHeaders(const std::string& method,
+                                               const std::string& endpoint,
+                                               const std::string& body,
+                                               const std::vector<std::pair<std::string, std::string>>& query,
+                                               const std::vector<std::pair<std::string, std::string>>& extraHeaders,
+                                               const std::string& contentType) {
     ApiResponse resp;
     if (!enabled()) {
         resp.error = "backend disabled";
@@ -71,10 +80,16 @@ Client::ApiResponse Client::request(const std::string& method,
     curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, writeCallback);
     curl_easy_setopt(curl, CURLOPT_WRITEDATA, &resp.body);
 
-    struct curl_slist* headers = nullptr;
-    headers = curl_slist_append(headers, "Accept: application/json");
-    headers = curl_slist_append(headers, "Content-Type: application/json");
-    curl_easy_setopt(curl, CURLOPT_HTTPHEADER, headers);
+    struct curl_slist* curlHeaders = nullptr;
+    curlHeaders = curl_slist_append(curlHeaders, "Accept: application/json");
+    if (!contentType.empty()) {
+        curlHeaders = curl_slist_append(curlHeaders, ("Content-Type: " + contentType).c_str());
+    }
+    for (const auto& header : extraHeaders) {
+        if (header.first.empty()) continue;
+        curlHeaders = curl_slist_append(curlHeaders, (header.first + ": " + header.second).c_str());
+    }
+    curl_easy_setopt(curl, CURLOPT_HTTPHEADER, curlHeaders);
 
     if (method == "POST") {
         curl_easy_setopt(curl, CURLOPT_POST, 1L);
@@ -96,7 +111,7 @@ Client::ApiResponse Client::request(const std::string& method,
 
     curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &resp.httpCode);
 
-    curl_slist_free_all(headers);
+    curl_slist_free_all(curlHeaders);
     curl_easy_cleanup(curl);
 
     resp.ok = isResponseSuccess(resp);
@@ -496,6 +511,93 @@ Client::SyncPullResult Client::syncPull(const std::string& account, const std::s
     
     result.ok = true;
     return result;
+}
+
+Client::UserLoginResult Client::userLogin(const std::string& code) {
+    UserLoginResult result;
+    result.ok = false;
+    if (code.empty()) {
+        result.error = "code required";
+        return result;
+    }
+
+    std::stringstream ss;
+    ss << "{\"code\":\"" << JsonHelper::escapeJsonString(code) << "\"}";
+
+    auto resp = request("POST", "/user/login", ss.str());
+    if (!resp.ok) {
+        result.error = resp.error.empty() ? "user login failed" : resp.error;
+        return result;
+    }
+
+    auto parsed = JsonHelper::parseJsonObject(resp.body);
+    auto dataIt = parsed.find("data");
+    if (dataIt != parsed.end() && !dataIt->second.empty()) {
+        auto dataObj = JsonHelper::parseJsonObject(dataIt->second);
+        auto tokenIt = dataObj.find("token");
+        if (tokenIt != dataObj.end()) {
+            result.token = tokenIt->second;
+        }
+        auto refreshIt = dataObj.find("refreshToken");
+        if (refreshIt != dataObj.end()) {
+            result.refreshToken = refreshIt->second;
+        }
+    }
+
+    result.ok = true;
+    return result;
+}
+
+Client::UserInfoResult Client::userInfo(const std::string& token) {
+    UserInfoResult result;
+    result.ok = false;
+    if (token.empty()) {
+        result.error = "token required";
+        return result;
+    }
+
+    std::vector<std::pair<std::string, std::string>> headers;
+    headers.push_back({"token", token});
+    auto resp = requestWithHeaders("POST", "/user/info", "{}", {}, headers, "application/json");
+    if (!resp.ok) {
+        result.error = resp.error.empty() ? "user info failed" : resp.error;
+        return result;
+    }
+
+    auto parsed = JsonHelper::parseJsonObject(resp.body);
+    auto dataIt = parsed.find("data");
+    if (dataIt != parsed.end() && !dataIt->second.empty()) {
+        auto dataObj = JsonHelper::parseJsonObject(dataIt->second);
+        auto getField = [&dataObj](const std::string& key) -> std::string {
+            auto it = dataObj.find(key);
+            return it != dataObj.end() ? it->second : "";
+        };
+        result.info.userCode = getField("userCode");
+        result.info.userName = getField("userName");
+        result.info.casdoorName = getField("casdoorName");
+        result.info.phone = getField("phone");
+        result.info.email = getField("email");
+        result.info.avatar = getField("avatar");
+        result.info.lastLoginTime = getField("lastLoginTime");
+        std::string isSetPassword = getField("isSetPassword");
+        if (!isSetPassword.empty()) {
+            result.info.isSetPassword = (isSetPassword == "true" || isSetPassword == "1");
+        }
+    }
+
+    result.ok = true;
+    return result;
+}
+
+bool Client::userLogout(const std::string& token) {
+    if (token.empty()) {
+        return false;
+    }
+
+    std::vector<std::pair<std::string, std::string>> headers;
+    headers.push_back({"token", token});
+    auto resp = requestWithHeaders("POST", "/user/logout", "{}", {}, headers, "application/json");
+    return resp.ok;
 }
 
 } // namespace ApiClient

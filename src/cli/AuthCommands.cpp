@@ -77,20 +77,67 @@ int login(const CommandOptions& options) {
         Output::printError("用户名或密码错误");
         return 3;
     }
-    
-    // Save session
+
+    const std::string authUrl =
+        "https://test-sso.dianshudata.com/login/oauth/authorize?client_id=2ca9e76c06266f8be002&response_type=code&redirect_uri=https%3A%2F%2Ftest-account.dianshudata.com%2Fcallback%2F&scope=read&state=https%3A%2F%2Ftest.dianshudata.com%2FcliCallback";
+    std::cout << std::endl;
+    std::cout << "请在浏览器打开以下链接完成登录:" << std::endl;
+    std::cout << authUrl << std::endl;
+
+    std::string authCode = Utils::readPassword("输入授权码: ");
+    if (authCode.empty()) {
+        Output::printError("授权码不能为空");
+        return 2;
+    }
+
+    auto& api = ApiClient::Client::instance();
+    if (!api.enabled()) {
+        Output::printError("后端接口未启用，无法完成授权登录");
+        return 1;
+    }
+
+    auto loginResult = api.userLogin(authCode);
+    if (!loginResult.ok || loginResult.token.empty()) {
+        std::string err = loginResult.error.empty() ? "调用 /user/login 失败" : ("调用 /user/login 失败: " + loginResult.error);
+        Output::printError(err);
+        return 1;
+    }
+
+    if (!db.updateUserTokens(user->id, loginResult.token, loginResult.refreshToken)) {
+        Output::printWarning("无法保存token信息");
+    }
+
+    auto infoResult = api.userInfo(loginResult.token);
+    if (infoResult.ok) {
+        User profile;
+        profile.userCode = infoResult.info.userCode;
+        profile.userName = infoResult.info.userName;
+        profile.casdoorName = infoResult.info.casdoorName;
+        profile.phone = infoResult.info.phone;
+        profile.email = infoResult.info.email;
+        profile.avatar = infoResult.info.avatar;
+        profile.lastLoginTime = infoResult.info.lastLoginTime;
+        profile.isSetPassword = infoResult.info.isSetPassword;
+        if (!db.updateUserInfo(user->id, profile)) {
+            Output::printWarning("无法保存用户信息");
+        }
+    } else {
+        Output::printWarning("获取用户信息失败: " + infoResult.error);
+    }
+
+    // Save session after remote login
     if (!db.saveSession(username)) {
         Output::printWarning("无法保存登录会话");
     }
-    
+
     std::cout << std::endl;
     Output::printSuccess("登录成功！");
     std::cout << "用户名: " << user->username << std::endl;
     std::cout << "登录时间: " << Utils::getCurrentTimestamp() << std::endl;
-    
+
     // Trigger sync after login
     triggerSync(username);
-    
+
     return 0;
 }
 
@@ -142,11 +189,6 @@ int registerUser(const CommandOptions& options) {
         return 1;
     }
     
-    if (db.userExists(username)) {
-        Output::printError("用户名已存在");
-        return 6;
-    }
-    
     if (!db.registerUser(username, password)) {
         Output::printError("注册失败，请重试");
         return 1;
@@ -172,7 +214,18 @@ int logout(const CommandOptions& options) {
         Output::printInfo("当前未登录。");
         return 0;
     }
-    
+
+    auto user = db.getUserByUsername(currentUser);
+    if (user && !user->token.empty()) {
+        auto& api = ApiClient::Client::instance();
+        if (api.enabled()) {
+            if (!api.userLogout(user->token)) {
+                Output::printWarning("调用 /user/logout 失败");
+            }
+        }
+        db.updateUserTokens(user->id, "", "");
+    }
+
     db.clearSession();
     
     std::cout << std::endl;

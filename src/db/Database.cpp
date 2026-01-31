@@ -155,9 +155,20 @@ bool Database::initTables() {
         
         CREATE TABLE IF NOT EXISTS users(
             id INTEGER PRIMARY KEY AUTOINCREMENT,
-            username TEXT NOT NULL UNIQUE,
+            username TEXT NOT NULL,
             password TEXT NOT NULL,
-            created_at TEXT DEFAULT CURRENT_TIMESTAMP
+            created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+            token TEXT,
+            refresh_token TEXT,
+            user_code TEXT UNIQUE,
+            user_name TEXT,
+            casdoor_name TEXT,
+            phone TEXT,
+            email TEXT,
+            avatar TEXT,
+            last_login_time TEXT,
+            is_set_password INTEGER DEFAULT 0,
+            updated_at TEXT
         );
         
         CREATE TABLE IF NOT EXISTS messages(
@@ -198,10 +209,7 @@ bool Database::initTables() {
         );
     )";
 
-    bool ok = executeSQL(createTables);
-    if (!ok) return false;
-    
-    return true;
+    return executeSQL(createTables);
 }
 
 // User operations
@@ -216,7 +224,8 @@ bool Database::registerUser(const std::string& username, const std::string& pass
 std::unique_ptr<User> Database::loginUser(const std::string& username, const std::string& password) {
     if (!m_isOpen) return nullptr;
     
-    std::string sql = "SELECT id, username, created_at FROM users WHERE username = '" +
+    std::string sql = "SELECT id, username, created_at, token, refresh_token, user_code, user_name, "
+                      "casdoor_name, phone, email, avatar, last_login_time, is_set_password FROM users WHERE username = '" +
                       escapeString(username) + "' AND password = '" + escapeString(password) + "'";
     
     sqlite3_stmt* stmt;
@@ -231,8 +240,71 @@ std::unique_ptr<User> Database::loginUser(const std::string& username, const std
         user->username = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 1));
         const char* createdAt = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 2));
         user->createdAt = createdAt ? createdAt : "";
+        const char* token = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 3));
+        user->token = token ? token : "";
+        const char* refreshToken = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 4));
+        user->refreshToken = refreshToken ? refreshToken : "";
+        const char* userCode = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 5));
+        user->userCode = userCode ? userCode : "";
+        const char* userName = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 6));
+        user->userName = userName ? userName : "";
+        const char* casdoorName = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 7));
+        user->casdoorName = casdoorName ? casdoorName : "";
+        const char* phone = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 8));
+        user->phone = phone ? phone : "";
+        const char* email = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 9));
+        user->email = email ? email : "";
+        const char* avatar = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 10));
+        user->avatar = avatar ? avatar : "";
+        const char* lastLoginTime = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 11));
+        user->lastLoginTime = lastLoginTime ? lastLoginTime : "";
+        user->isSetPassword = sqlite3_column_int(stmt, 12) == 1;
     }
     
+    sqlite3_finalize(stmt);
+    return user;
+}
+
+std::unique_ptr<User> Database::getUserByUsername(const std::string& username) {
+    if (!m_isOpen) return nullptr;
+
+    std::string sql = "SELECT id, username, created_at, token, refresh_token, user_code, user_name, "
+                      "casdoor_name, phone, email, avatar, last_login_time, is_set_password FROM users WHERE username = '" +
+                      escapeString(username) + "' ORDER BY id DESC LIMIT 1";
+
+    sqlite3_stmt* stmt;
+    if (sqlite3_prepare_v2(m_db, sql.c_str(), -1, &stmt, nullptr) != SQLITE_OK) {
+        return nullptr;
+    }
+
+    std::unique_ptr<User> user;
+    if (sqlite3_step(stmt) == SQLITE_ROW) {
+        user = std::make_unique<User>();
+        user->id = sqlite3_column_int(stmt, 0);
+        user->username = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 1));
+        const char* createdAt = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 2));
+        user->createdAt = createdAt ? createdAt : "";
+        const char* token = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 3));
+        user->token = token ? token : "";
+        const char* refreshToken = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 4));
+        user->refreshToken = refreshToken ? refreshToken : "";
+        const char* userCode = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 5));
+        user->userCode = userCode ? userCode : "";
+        const char* userName = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 6));
+        user->userName = userName ? userName : "";
+        const char* casdoorName = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 7));
+        user->casdoorName = casdoorName ? casdoorName : "";
+        const char* phone = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 8));
+        user->phone = phone ? phone : "";
+        const char* email = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 9));
+        user->email = email ? email : "";
+        const char* avatar = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 10));
+        user->avatar = avatar ? avatar : "";
+        const char* lastLoginTime = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 11));
+        user->lastLoginTime = lastLoginTime ? lastLoginTime : "";
+        user->isSetPassword = sqlite3_column_int(stmt, 12) == 1;
+    }
+
     sqlite3_finalize(stmt);
     return user;
 }
@@ -251,6 +323,34 @@ bool Database::userExists(const std::string& username) {
     bool exists = (sqlite3_step(stmt) == SQLITE_ROW);
     sqlite3_finalize(stmt);
     return exists;
+}
+
+bool Database::updateUserTokens(int userId,
+                                const std::string& token,
+                                const std::string& refreshToken) {
+    if (!m_isOpen || userId <= 0) return false;
+
+    std::string sql = "UPDATE users SET token = '" + escapeString(token) +
+                      "', refresh_token = '" + escapeString(refreshToken) +
+                      "', updated_at = strftime('%Y-%m-%d %H:%M:%f','now') WHERE id = " +
+                      std::to_string(userId);
+    return executeSQL(sql);
+}
+
+bool Database::updateUserInfo(int userId, const User& user) {
+    if (!m_isOpen || userId <= 0) return false;
+
+    std::string sql = "UPDATE users SET user_code = '" + escapeString(user.userCode) +
+                      "', user_name = '" + escapeString(user.userName) +
+                      "', casdoor_name = '" + escapeString(user.casdoorName) +
+                      "', phone = '" + escapeString(user.phone) +
+                      "', email = '" + escapeString(user.email) +
+                      "', avatar = '" + escapeString(user.avatar) +
+                      "', last_login_time = '" + escapeString(user.lastLoginTime) +
+                      "', is_set_password = " + std::string(user.isSetPassword ? "1" : "0") +
+                      ", updated_at = strftime('%Y-%m-%d %H:%M:%f','now') WHERE id = " +
+                      std::to_string(userId);
+    return executeSQL(sql);
 }
 
 // Session management

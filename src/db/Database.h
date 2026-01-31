@@ -11,6 +11,16 @@ struct User {
     int id;
     std::string username;
     std::string createdAt;
+    std::string token;
+    std::string refreshToken;
+    std::string userCode;
+    std::string userName;
+    std::string casdoorName;
+    std::string phone;
+    std::string email;
+    std::string avatar;
+    std::string lastLoginTime;
+    bool isSetPassword = false;
 };
 
 struct ExporAudit {
@@ -109,7 +119,10 @@ public:
     // User operations
     bool registerUser(const std::string& username, const std::string& password);
     std::unique_ptr<User> loginUser(const std::string& username, const std::string& password);
+    std::unique_ptr<User> getUserByUsername(const std::string& username);
     bool userExists(const std::string& username);
+    bool updateUserTokens(int userId, const std::string& token, const std::string& refreshToken);
+    bool updateUserInfo(int userId, const User& user);
     
     // Session management
     bool saveSession(const std::string& username);

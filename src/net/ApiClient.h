@@ -52,13 +52,41 @@ public:
         std::vector<std::map<std::string, std::string>> changes;
         int64_t latestSeq;
     };
-    
+
+    struct UserLoginResult {
+        bool ok;
+        std::string token;
+        std::string refreshToken;
+        std::string error;
+    };
+
+    struct UserInfo {
+        std::string userCode;
+        std::string userName;
+        std::string casdoorName;
+        std::string phone;
+        std::string email;
+        std::string avatar;
+        std::string lastLoginTime;
+        bool isSetPassword = false;
+    };
+
+    struct UserInfoResult {
+        bool ok;
+        UserInfo info;
+        std::string error;
+    };
+
     SyncSessionResult createSyncSession(const std::string& account, const std::string& deviceId);
     SyncPushResult syncPush(const std::string& account, const std::string& deviceId,
                             const std::string& sessionToken,
                             const std::vector<SyncOutboxEntry>& mutations);
     SyncPullResult syncPull(const std::string& account, const std::string& deviceId,
                             const std::string& sessionToken, int64_t sinceSeq, int limit = 500);
+
+    UserLoginResult userLogin(const std::string& code);
+    UserInfoResult userInfo(const std::string& token);
+    bool userLogout(const std::string& token);
 
 private:
     Client();
@@ -74,6 +102,12 @@ private:
                         const std::string& endpoint,
                         const std::string& body = "",
                         const std::vector<std::pair<std::string, std::string>>& query = {});
+    ApiResponse requestWithHeaders(const std::string& method,
+                                   const std::string& endpoint,
+                                   const std::string& body,
+                                   const std::vector<std::pair<std::string, std::string>>& query,
+                                   const std::vector<std::pair<std::string, std::string>>& headers,
+                                   const std::string& contentType);
     bool isResponseSuccess(const ApiResponse& response) const;
     std::string buildUrl(const std::string& endpoint,
                          const std::vector<std::pair<std::string, std::string>>& query,
