@@ -1372,3 +1372,110 @@ bool Database::markMutationFailed(const std::string& mutationId) {
                       escapeString(mutationId) + "'";
     return executeSQL(sql);
 }
+
+namespace {
+bool isSafeIdentifier(const std::string& name) {
+    if (name.empty()) return false;
+    auto isAlpha = [](char c) { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z'); };
+    auto isDigit = [](char c) { return (c >= '0' && c <= '9'); };
+    if (!(isAlpha(name.front()) || name.front() == '_')) return false;
+    for (char c : name) {
+        if (!(isAlpha(c) || isDigit(c) || c == '_')) return false;
+    }
+    return true;
+}
+
+std::string columnValueAsString(sqlite3_stmt* stmt, int index) {
+    int type = sqlite3_column_type(stmt, index);
+    switch (type) {
+        case SQLITE_NULL:
+            return "NULL";
+        case SQLITE_INTEGER: {
+            sqlite3_int64 v = sqlite3_column_int64(stmt, index);
+            return std::to_string(static_cast<long long>(v));
+        }
+        case SQLITE_FLOAT: {
+            double v = sqlite3_column_double(stmt, index);
+            std::ostringstream oss;
+            oss << v;
+            return oss.str();
+        }
+        case SQLITE_BLOB: {
+            int bytes = sqlite3_column_bytes(stmt, index);
+            return "<BLOB " + std::to_string(bytes) + " bytes>";
+        }
+        case SQLITE_TEXT:
+        default: {
+            const unsigned char* text = sqlite3_column_text(stmt, index);
+            return text ? reinterpret_cast<const char*>(text) : "";
+        }
+    }
+}
+} // namespace
+
+bool Database::getTableData(const std::string& table,
+                            std::vector<std::string>& columns,
+                            std::vector<std::vector<std::string>>& rows) {
+    if (!m_isOpen || !isSafeIdentifier(table)) return false;
+
+    columns.clear();
+    rows.clear();
+
+    std::string pragmaSql = "PRAGMA table_info(" + table + ")";
+    sqlite3_stmt* pragmaStmt;
+    if (sqlite3_prepare_v2(m_db, pragmaSql.c_str(), -1, &pragmaStmt, nullptr) != SQLITE_OK) {
+        return false;
+    }
+
+    while (sqlite3_step(pragmaStmt) == SQLITE_ROW) {
+        const unsigned char* name = sqlite3_column_text(pragmaStmt, 1);
+        if (name) {
+            columns.emplace_back(reinterpret_cast<const char*>(name));
+        }
+    }
+    sqlite3_finalize(pragmaStmt);
+
+    if (columns.empty()) {
+        return false;
+    }
+
+    std::string sql = "SELECT * FROM " + table;
+    sqlite3_stmt* stmt;
+    if (sqlite3_prepare_v2(m_db, sql.c_str(), -1, &stmt, nullptr) != SQLITE_OK) {
+        return false;
+    }
+
+    int colCount = sqlite3_column_count(stmt);
+    while (sqlite3_step(stmt) == SQLITE_ROW) {
+        std::vector<std::string> row;
+        row.reserve(colCount);
+        for (int i = 0; i < colCount; ++i) {
+            row.push_back(columnValueAsString(stmt, i));
+        }
+        rows.push_back(std::move(row));
+    }
+
+    sqlite3_finalize(stmt);
+    return true;
+}
+
+bool Database::listTables(std::vector<std::string>& tables) {
+    if (!m_isOpen) return false;
+    tables.clear();
+
+    const char* sql = "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name";
+    sqlite3_stmt* stmt;
+    if (sqlite3_prepare_v2(m_db, sql, -1, &stmt, nullptr) != SQLITE_OK) {
+        return false;
+    }
+
+    while (sqlite3_step(stmt) == SQLITE_ROW) {
+        const unsigned char* name = sqlite3_column_text(stmt, 0);
+        if (name) {
+            tables.emplace_back(reinterpret_cast<const char*>(name));
+        }
+    }
+
+    sqlite3_finalize(stmt);
+    return true;
+}

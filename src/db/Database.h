@@ -184,6 +184,12 @@ public:
     bool removeMutation(const std::string& mutationId);
     bool markMutationFailed(const std::string& mutationId);
 
+    // Debug utilities
+    bool getTableData(const std::string& table,
+                      std::vector<std::string>& columns,
+                      std::vector<std::vector<std::string>>& rows);
+    bool listTables(std::vector<std::string>& tables);
+
 private:
     Database();
     ~Database();

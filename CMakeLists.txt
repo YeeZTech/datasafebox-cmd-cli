@@ -85,6 +85,7 @@ set(SOURCES
     src/cli/InstanceCommands.cpp
     src/cli/AuditCommands.cpp
     src/cli/MessageCommands.cpp
+    src/cli/DbCommands.cpp
     src/net/ApiClient.cpp
     src/net/SyncManager.cpp
     src/utils/TablePrinter.cpp
@@ -102,6 +103,7 @@ set(HEADERS
     src/cli/InstanceCommands.h
     src/cli/AuditCommands.h
     src/cli/MessageCommands.h
+    src/cli/DbCommands.h
     src/net/ApiClient.h
     src/net/SyncManager.h
     src/utils/TablePrinter.h

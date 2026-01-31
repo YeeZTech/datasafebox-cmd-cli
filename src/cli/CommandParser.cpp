@@ -4,6 +4,7 @@
 #include "InstanceCommands.h"
 #include "AuditCommands.h"
 #include "MessageCommands.h"
+#include "DbCommands.h"
 #include "utils/TablePrinter.h"
 #include <iostream>
 
@@ -122,6 +123,8 @@ int CommandParser::execute() {
         return AuditCommands::execute(m_action, m_options);
     } else if (m_commandGroup == "message") {
         return MessageCommands::execute(m_action, m_options);
+    } else if (m_commandGroup == "db") {
+        return DbCommands::execute(m_action, m_options);
     } else {
         Output::printError("未知命令组: " + m_commandGroup);
         printHelp();
@@ -140,6 +143,7 @@ void CommandParser::printHelp() const {
     std::cout << "  instance  安全域实例管理" << std::endl;
     std::cout << "  audit     审核相关" << std::endl;
     std::cout << "  message   消息中心" << std::endl;
+    std::cout << "  db        数据库调试" << std::endl;
     std::cout << std::endl;
     std::cout << "全局选项:" << std::endl;
     std::cout << "  -h, --help      显示帮助信息" << std::endl;
