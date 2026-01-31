@@ -111,16 +111,54 @@ int create(const CommandOptions& options) {
     domain.createdAt = createdAt;
     domain.updatedAt = createdAt;
     
-    // Parse visible users
+    auto& api = ApiClient::Client::instance();
+    std::string token;
+    if (api.enabled()) {
+        auto currentUserInfo = db.getUserByUsername(currentUser);
+        if (currentUserInfo) {
+            token = currentUserInfo->token;
+        }
+    }
+
+    // Parse visible users and enrich via /user/search
     if (!users.empty()) {
         auto userList = Utils::split(users, ',');
+        if (api.enabled() && token.empty()) {
+            Output::printError("缺少登录token，无法通过 /user/search 查询可见用户");
+            return 1;
+        }
         for (const auto& u : userList) {
             VisibleUser vu;
             vu.publicKey = pubKey;
             vu.account = u;
             vu.name = u;
+            if (api.enabled()) {
+                auto searchResult = api.userSearch(token, u);
+                if (!searchResult.ok || !searchResult.info.exist) {
+                    Output::printError("用户搜索失败或用户不存在: " + u);
+                    return 1;
+                }
+                vu.userCode = searchResult.info.userCode;
+                vu.casdoorId = searchResult.info.casdoorId;
+                vu.casdoorName = searchResult.info.casdoorName;
+                if (!vu.casdoorName.empty()) {
+                    vu.name = vu.casdoorName;
+                }
+            }
             domain.visibleUsers.push_back(vu);
         }
+    }
+
+    // Direct API call to create domain
+    if (api.enabled() && !token.empty()) {
+        auto createResult = api.createDomain(domain, domain.visibleUsers, token);
+        if (!createResult.ok) {
+            Output::printWarning("调用后端接口失败: 创建安全域");
+        } else if (!createResult.domainCode.empty()) {
+            domain.domainCode = createResult.domainCode;
+        }
+    } else if (api.enabled() && token.empty()) {
+        Output::printWarning("未获取到token，跳过后端创建安全域接口");
     }
 
     if (!db.addDomain(domain)) {
@@ -128,11 +166,6 @@ int create(const CommandOptions& options) {
         return 1;
     }
 
-    // Direct API call (like Qt client)
-    auto& api = ApiClient::Client::instance();
-    if (api.enabled() && !api.createDomain(domain)) {
-        Output::printWarning("调用后端接口失败: 创建安全域");
-    }
     if (api.enabled() && !domain.visibleUsers.empty()) {
         if (!api.syncVisibleUsers(domain.publicKey, domain.visibleUsers)) {
             Output::printWarning("调用后端接口失败: 同步可见用户");
@@ -146,6 +179,7 @@ int create(const CommandOptions& options) {
     // Build domain payload JSON
     std::stringstream payloadSs;
     payloadSs << "{\"id\":\"" << JsonHelper::escapeJsonString(domain.id)
+              << "\",\"domainCode\":\"" << JsonHelper::escapeJsonString(domain.domainCode)
               << "\",\"name\":\"" << JsonHelper::escapeJsonString(domain.name)
               << "\",\"creator\":\"" << JsonHelper::escapeJsonString(domain.creator)
               << "\",\"status\":\"" << JsonHelper::escapeJsonString(domain.status)
@@ -162,7 +196,10 @@ int create(const CommandOptions& options) {
             std::stringstream vuPayload;
             vuPayload << "{\"publicKey\":\"" << JsonHelper::escapeJsonString(pubKey)
                       << "\",\"account\":\"" << JsonHelper::escapeJsonString(vu.account)
-                      << "\",\"name\":\"" << JsonHelper::escapeJsonString(vu.name.empty() ? vu.account : vu.name) << "\"}";
+                      << "\",\"name\":\"" << JsonHelper::escapeJsonString(vu.name.empty() ? vu.account : vu.name)
+                      << "\",\"userCode\":\"" << JsonHelper::escapeJsonString(vu.userCode)
+                      << "\",\"casdoorId\":\"" << JsonHelper::escapeJsonString(vu.casdoorId)
+                      << "\",\"casdoorName\":\"" << JsonHelper::escapeJsonString(vu.casdoorName) << "\"}";
             syncMgr.enqueueMutation("visible_user", pubKey + "_" + vu.account, "upsert", vuPayload.str());
         }
     }

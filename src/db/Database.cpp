@@ -102,6 +102,7 @@ bool Database::initTables() {
     const char* createTables = R"(
         CREATE TABLE IF NOT EXISTS domain(
             id TEXT PRIMARY KEY,
+            domain_code TEXT,
             name TEXT,
             creator TEXT,
             status TEXT,
@@ -118,6 +119,9 @@ bool Database::initTables() {
             public_key TEXT NOT NULL,
             account TEXT NOT NULL,
             name TEXT,
+            user_code TEXT,
+            casdoor_id TEXT,
+            casdoor_name TEXT,
             version INTEGER DEFAULT 0,
             PRIMARY KEY (public_key, account)
         );
@@ -394,8 +398,8 @@ bool Database::clearSession() {
 bool Database::addDomain(const Domain& domain) {
     if (!m_isOpen) return false;
     
-    std::string sql = "INSERT OR REPLACE INTO domain (id, name, creator, status, payer, description, public_key, private_key, created_at, updated_at) VALUES ('" +
-                      escapeString(domain.id) + "', '" + escapeString(domain.name) + "', '" +
+    std::string sql = "INSERT OR REPLACE INTO domain (id, domain_code, name, creator, status, payer, description, public_key, private_key, created_at, updated_at) VALUES ('" +
+                      escapeString(domain.id) + "', '" + escapeString(domain.domainCode) + "', '" + escapeString(domain.name) + "', '" +
                       escapeString(domain.creator) + "', '" + escapeString(domain.status) + "', '" +
                       escapeString(domain.payer) + "', '" + escapeString(domain.description) + "', '" +
                       escapeString(domain.publicKey) + "', '" + escapeString(domain.privateKey) + "', '" +
@@ -413,8 +417,9 @@ bool Database::addDomain(const Domain& domain) {
         if (vu.account.empty()) {
             continue;
         }
-        std::string insVu = "INSERT OR REPLACE INTO visible_user (public_key, account, name) VALUES ('" +
-                            escapeString(domain.publicKey) + "', '" + escapeString(vu.account) + "', '" + escapeString(vu.name) + "')";
+        std::string insVu = "INSERT OR REPLACE INTO visible_user (public_key, account, name, user_code, casdoor_id, casdoor_name) VALUES ('" +
+                            escapeString(domain.publicKey) + "', '" + escapeString(vu.account) + "', '" + escapeString(vu.name) + "', '" +
+                            escapeString(vu.userCode) + "', '" + escapeString(vu.casdoorId) + "', '" + escapeString(vu.casdoorName) + "')";
         executeSQL(insVu);
     }
 
@@ -429,7 +434,8 @@ bool Database::updateDomain(const std::string& identifier, const Domain& domain)
         return false;
     }
 
-    std::string sql = "UPDATE domain SET name = '" + escapeString(domain.name) +
+    std::string sql = "UPDATE domain SET domain_code = '" + escapeString(domain.domainCode) +
+                      "', name = '" + escapeString(domain.name) +
                       "', creator = '" + escapeString(domain.creator) +
                       "', status = '" + escapeString(domain.status) +
                       "', payer = '" + escapeString(domain.payer) +
@@ -450,8 +456,9 @@ bool Database::updateDomain(const std::string& identifier, const Domain& domain)
         if (vu.account.empty()) {
             continue;
         }
-        std::string insVu = "INSERT OR REPLACE INTO visible_user (public_key, account, name) VALUES ('" +
-                            escapeString(existing->publicKey) + "', '" + escapeString(vu.account) + "', '" + escapeString(vu.name) + "')";
+        std::string insVu = "INSERT OR REPLACE INTO visible_user (public_key, account, name, user_code, casdoor_id, casdoor_name) VALUES ('" +
+                            escapeString(existing->publicKey) + "', '" + escapeString(vu.account) + "', '" + escapeString(vu.name) + "', '" +
+                            escapeString(vu.userCode) + "', '" + escapeString(vu.casdoorId) + "', '" + escapeString(vu.casdoorName) + "')";
         executeSQL(insVu);
     }
 
@@ -481,7 +488,7 @@ std::vector<Domain> Database::getDomains(const std::string& statusFilter) {
     std::vector<Domain> domains;
     if (!m_isOpen) return domains;
     
-    std::string sql = "SELECT id, name, creator, status, payer, description, public_key, private_key, created_at, updated_at FROM domain";
+    std::string sql = "SELECT id, domain_code, name, creator, status, payer, description, public_key, private_key, created_at, updated_at FROM domain";
     if (!statusFilter.empty()) {
         sql += " WHERE status = '" + escapeString(statusFilter) + "'";
     }
@@ -496,37 +503,45 @@ std::vector<Domain> Database::getDomains(const std::string& statusFilter) {
         Domain domain;
         const char* id = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 0));
         domain.id = id ? id : "";
-        const char* name = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 1));
+        const char* domainCode = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 1));
+        domain.domainCode = domainCode ? domainCode : "";
+        const char* name = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 2));
         domain.name = name ? name : "";
-        const char* creator = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 2));
+        const char* creator = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 3));
         domain.creator = creator ? creator : "";
-        const char* status = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 3));
+        const char* status = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 4));
         domain.status = status ? status : "";
-        const char* payer = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 4));
+        const char* payer = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 5));
         domain.payer = payer ? payer : "";
-        const char* description = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 5));
+        const char* description = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 6));
         domain.description = description ? description : "";
-        const char* pubKey = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 6));
+        const char* pubKey = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 7));
         domain.publicKey = pubKey ? pubKey : "";
-        const char* privateKey = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 7));
+        const char* privateKey = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 8));
         domain.privateKey = privateKey ? privateKey : "";
-        const char* createdAt = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 8));
+        const char* createdAt = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 9));
         domain.createdAt = createdAt ? createdAt : "";
-        const char* updatedAt = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 9));
+        const char* updatedAt = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 10));
         domain.updatedAt = updatedAt ? updatedAt : "";
 
         if (!domain.publicKey.empty()) {
-            std::string vuSql = "SELECT account, name FROM visible_user WHERE public_key = '" + escapeString(domain.publicKey) + "'";
+            std::string vuSql = "SELECT account, name, user_code, casdoor_id, casdoor_name FROM visible_user WHERE public_key = '" + escapeString(domain.publicKey) + "'";
             sqlite3_stmt* vuStmt;
             if (sqlite3_prepare_v2(m_db, vuSql.c_str(), -1, &vuStmt, nullptr) == SQLITE_OK) {
                 while (sqlite3_step(vuStmt) == SQLITE_ROW) {
                     const char* acc = reinterpret_cast<const char*>(sqlite3_column_text(vuStmt, 0));
                     const char* nm = reinterpret_cast<const char*>(sqlite3_column_text(vuStmt, 1));
+                    const char* userCode = reinterpret_cast<const char*>(sqlite3_column_text(vuStmt, 2));
+                    const char* casdoorId = reinterpret_cast<const char*>(sqlite3_column_text(vuStmt, 3));
+                    const char* casdoorName = reinterpret_cast<const char*>(sqlite3_column_text(vuStmt, 4));
                     if (acc) {
                         VisibleUser u;
                         u.publicKey = domain.publicKey;
                         u.account = acc;
                         u.name = nm ? nm : acc;
+                        u.userCode = userCode ? userCode : "";
+                        u.casdoorId = casdoorId ? casdoorId : "";
+                        u.casdoorName = casdoorName ? casdoorName : "";
                         domain.visibleUsers.push_back(u);
                     }
                 }
@@ -544,8 +559,8 @@ std::vector<Domain> Database::getDomains(const std::string& statusFilter) {
 std::unique_ptr<Domain> Database::findDomainByIdentifier(const std::string& identifier) {
     if (!m_isOpen) return nullptr;
     
-    std::string sql = "SELECT id, name, creator, status, payer, description, public_key, private_key, created_at, updated_at FROM domain "
-                      "WHERE public_key = '" + escapeString(identifier) + "' OR id = '" + escapeString(identifier) + "' OR name = '" + escapeString(identifier) + "' LIMIT 1";
+    std::string sql = "SELECT id, domain_code, name, creator, status, payer, description, public_key, private_key, created_at, updated_at FROM domain "
+                      "WHERE public_key = '" + escapeString(identifier) + "' OR domain_code = '" + escapeString(identifier) + "' OR id = '" + escapeString(identifier) + "' OR name = '" + escapeString(identifier) + "' LIMIT 1";
     
     sqlite3_stmt* stmt;
     if (sqlite3_prepare_v2(m_db, sql.c_str(), -1, &stmt, nullptr) != SQLITE_OK) {
@@ -557,23 +572,25 @@ std::unique_ptr<Domain> Database::findDomainByIdentifier(const std::string& iden
         domain = std::make_unique<Domain>();
         const char* id = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 0));
         domain->id = id ? id : "";
-        const char* name = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 1));
+        const char* domainCode = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 1));
+        domain->domainCode = domainCode ? domainCode : "";
+        const char* name = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 2));
         domain->name = name ? name : "";
-        const char* creator = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 2));
+        const char* creator = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 3));
         domain->creator = creator ? creator : "";
-        const char* status = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 3));
+        const char* status = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 4));
         domain->status = status ? status : "";
-        const char* payer = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 4));
+        const char* payer = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 5));
         domain->payer = payer ? payer : "";
-        const char* description = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 5));
+        const char* description = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 6));
         domain->description = description ? description : "";
-        const char* pubKey = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 6));
+        const char* pubKey = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 7));
         domain->publicKey = pubKey ? pubKey : "";
-        const char* privateKey = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 7));
+        const char* privateKey = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 8));
         domain->privateKey = privateKey ? privateKey : "";
-        const char* createdAt = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 8));
+        const char* createdAt = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 9));
         domain->createdAt = createdAt ? createdAt : "";
-        const char* updatedAt = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 9));
+        const char* updatedAt = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 10));
         domain->updatedAt = updatedAt ? updatedAt : "";
     }
     
@@ -591,17 +608,23 @@ std::unique_ptr<Domain> Database::getDomain(const std::string& identifier) {
 
     // Load visible users
     {
-        std::string vuSql = "SELECT account, name FROM visible_user WHERE public_key = '" + escapeString(pubKey) + "'";
+        std::string vuSql = "SELECT account, name, user_code, casdoor_id, casdoor_name FROM visible_user WHERE public_key = '" + escapeString(pubKey) + "'";
         sqlite3_stmt* vuStmt;
         if (sqlite3_prepare_v2(m_db, vuSql.c_str(), -1, &vuStmt, nullptr) == SQLITE_OK) {
             while (sqlite3_step(vuStmt) == SQLITE_ROW) {
                 const char* acc = reinterpret_cast<const char*>(sqlite3_column_text(vuStmt, 0));
                 const char* nm = reinterpret_cast<const char*>(sqlite3_column_text(vuStmt, 1));
+                const char* userCode = reinterpret_cast<const char*>(sqlite3_column_text(vuStmt, 2));
+                const char* casdoorId = reinterpret_cast<const char*>(sqlite3_column_text(vuStmt, 3));
+                const char* casdoorName = reinterpret_cast<const char*>(sqlite3_column_text(vuStmt, 4));
                 if (acc) {
                     VisibleUser u;
                     u.publicKey = pubKey;
                     u.account = acc;
                     u.name = nm ? nm : acc;
+                    u.userCode = userCode ? userCode : "";
+                    u.casdoorId = casdoorId ? casdoorId : "";
+                    u.casdoorName = casdoorName ? casdoorName : "";
                     domain->visibleUsers.push_back(u);
                 }
             }

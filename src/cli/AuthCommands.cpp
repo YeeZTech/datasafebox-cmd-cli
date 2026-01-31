@@ -384,6 +384,7 @@ void applyRemoteChange(const std::string& entityType,
             return it != payload.end() ? it->second : "";
         };
         domain.id = getField("id");
+        domain.domainCode = getField("domainCode");
         domain.name = getField("name");
         domain.creator = getField("creator");
         domain.status = getField("status");
@@ -489,6 +490,9 @@ void applyRemoteChange(const std::string& entityType,
                 if (u.account == account) {
                     u.name = getField("name");
                     if (u.name.empty()) u.name = account;
+                    u.userCode = getField("userCode");
+                    u.casdoorId = getField("casdoorId");
+                    u.casdoorName = getField("casdoorName");
                     found = true;
                     break;
                 }
@@ -499,6 +503,9 @@ void applyRemoteChange(const std::string& entityType,
                 vu.account = account;
                 vu.name = getField("name");
                 if (vu.name.empty()) vu.name = account;
+                vu.userCode = getField("userCode");
+                vu.casdoorId = getField("casdoorId");
+                vu.casdoorName = getField("casdoorName");
                 domain->visibleUsers.push_back(vu);
             }
         }

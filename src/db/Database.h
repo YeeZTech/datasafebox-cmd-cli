@@ -59,10 +59,14 @@ struct VisibleUser {
     std::string publicKey;
     std::string account;
     std::string name;
+    std::string userCode;
+    std::string casdoorId;
+    std::string casdoorName;
 };
 
 struct Domain {
     std::string id;
+    std::string domainCode;
     std::string name;
     std::string creator;
     std::string status;

@@ -16,7 +16,13 @@ public:
     bool enabled() const;
     const std::string& baseUrl() const;
 
-    bool createDomain(const Domain& domain);
+    struct DomainCreateResult {
+        bool ok;
+        std::string error;
+        std::string domainCode;
+    };
+
+    DomainCreateResult createDomain(const Domain& domain, const std::vector<VisibleUser>& users, const std::string& token);
     bool updateDomain(const std::string& pubKey, const std::map<std::string, std::string>& fields);
     bool syncVisibleUsers(const std::string& pubKey, const std::vector<VisibleUser>& users);
 
@@ -126,7 +132,6 @@ private:
     std::string buildUrl(const std::string& endpoint,
                          const std::vector<std::pair<std::string, std::string>>& query,
                          void* curlHandle) const;
-    std::string buildDomainJson(const Domain& domain) const;
     std::string buildDomainInstanceJson(const DomainInstance& instance) const;
     std::string buildExportAuditJson(const ExporAudit& audit) const;
     std::string buildMessageJson(const Message& message) const;

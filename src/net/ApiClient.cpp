@@ -161,37 +161,11 @@ std::string Client::buildUrl(const std::string& endpoint,
     return url;
 }
 
-std::string Client::buildDomainJson(const Domain& domain) const {
-    std::stringstream ss;
-    ss << "{";
-    bool first = true;
-    auto addField = [&](const std::string& key, const std::string& value) {
-        if (value.empty()) return;
-        if (!first) ss << ",";
-        ss << "\"" << key << "\":\"" << JsonHelper::escapeJsonString(value) << "\"";
-        first = false;
-    };
-
-    addField("id", domain.id);
-    addField("pubKey", domain.publicKey);
-    addField("name", domain.name);
-    addField("creator", domain.creator);
-    addField("status", domain.status);
-    addField("payer", domain.payer);
-    addField("description", domain.description);
-    addField("createdAt", domain.createdAt);
-    addField("updatedAt", domain.updatedAt);
-
-    ss << "}";
-    return ss.str();
-}
-
 std::string Client::buildDomainInstanceJson(const DomainInstance& instance) const {
     std::stringstream ss;
     ss << "{";
     bool first = true;
     auto addField = [&](const std::string& key, const std::string& value) {
-        if (value.empty()) return;
         if (!first) ss << ",";
         ss << "\"" << key << "\":\"" << JsonHelper::escapeJsonString(value) << "\"";
         first = false;
@@ -284,9 +258,82 @@ std::string Client::buildMessageJson(const Message& message) const {
     return ss.str();
 }
 
-bool Client::createDomain(const Domain& domain) {
-    auto resp = request("POST", "/domain", buildDomainJson(domain));
-    return resp.ok;
+Client::DomainCreateResult Client::createDomain(const Domain& domain,
+                                                const std::vector<VisibleUser>& users,
+                                                const std::string& token) {
+    DomainCreateResult result;
+    result.ok = false;
+
+    if (token.empty()) {
+        result.error = "token required";
+        return result;
+    }
+
+    int payType = 0;
+    if (domain.payer == "创建者") {
+        payType = 1;
+    } else if (domain.payer == "使用者") {
+        payType = 2;
+    }
+
+    std::stringstream ss;
+    ss << "{";
+    bool first = true;
+    auto addField = [&](const std::string& key, const std::string& value) {
+        if (value.empty()) return;
+        if (!first) ss << ",";
+        ss << "\"" << key << "\":\"" << JsonHelper::escapeJsonString(value) << "\"";
+        first = false;
+    };
+    auto addNumber = [&](const std::string& key, long long value) {
+        if (!first) ss << ",";
+        ss << "\"" << key << "\":" << value;
+        first = false;
+    };
+
+    addField("domainName", domain.name);
+    addField("domainPubKey", domain.publicKey);
+    addField("domainPriKey", "");
+    addField("remarks", domain.description);
+    addNumber("payType", payType);
+
+    if (!users.empty()) {
+        if (!first) ss << ",";
+        ss << "\"visibleNames\":[";
+        for (size_t i = 0; i < users.size(); ++i) {
+            if (i > 0) ss << ",";
+            ss << "{"
+               << "\"userCode\":\"" << JsonHelper::escapeJsonString(users[i].userCode) << "\","
+               << "\"casdoorId\":\"" << JsonHelper::escapeJsonString(users[i].casdoorId) << "\","
+               << "\"casdoorName\":\"" << JsonHelper::escapeJsonString(users[i].casdoorName) << "\""
+               << "}";
+        }
+        ss << "]";
+        first = false;
+    }
+
+    ss << "}";
+
+    std::vector<std::pair<std::string, std::string>> headers;
+    headers.push_back({"token", token});
+    auto resp = requestWithHeaders("POST", "/domain/create", ss.str(), {}, headers, "application/json");
+    if (!resp.ok) {
+        result.error = resp.error.empty() ? "domain create failed" : resp.error;
+        return result;
+    }
+
+    auto parsed = JsonHelper::parseJsonObject(resp.body);
+    auto dataIt = parsed.find("data");
+    if (dataIt != parsed.end() && !dataIt->second.empty()) {
+        auto dataObj = JsonHelper::parseJsonObject(dataIt->second);
+        auto codeIt = dataObj.find("domainCode");
+        if (codeIt != dataObj.end()) {
+            result.domainCode = codeIt->second;
+        }
+    }
+
+    result.ok = true;
+    return result;
 }
 
 bool Client::updateDomain(const std::string& pubKey, const std::map<std::string, std::string>& fields) {
