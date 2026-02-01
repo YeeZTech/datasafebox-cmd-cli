@@ -216,6 +216,8 @@ std::string Client::buildExportAuditJson(const ExporAudit& audit) const {
     };
 
     addField("id", audit.id);
+    addField("applyCode", audit.applyCode);
+    addNumber("applyType", audit.applyType);
     addField("instanceId", audit.instanceId);
     addField("publicKey", audit.publicKey);
     addField("applicant", audit.applicant);
@@ -225,7 +227,7 @@ std::string Client::buildExportAuditJson(const ExporAudit& audit) const {
     addField("applyTime", audit.applyTime);
     addField("reason", audit.reason);
 
-    std::string filePathsJson = JsonHelper::vectorToJsonArray(audit.filePaths);
+    std::string filePathsJson = JsonHelper::fileItemsToJsonArray(audit.fileItems);
     addField("filePaths", filePathsJson);
 
     ss << "}";
@@ -415,7 +417,7 @@ bool Client::syncVisibleUsers(const std::string& pubKey, const std::vector<Visib
     return resp.ok;
 }
 
-Client::InstanceCreateResult Client::createDomainInstance(const DomainInstance& instance, const std::vector<InstanceFile>& files,
+Client::InstanceCreateResult Client::createDomainInstance(const DomainInstance& instance, const std::vector<Client::ApplyFile>& files,
                                                           const std::string& token, const std::string& domainCode) {
     InstanceCreateResult result;
     result.ok = false;
@@ -495,7 +497,7 @@ Client::InstanceCreateResult Client::createDomainInstance(const DomainInstance& 
 
 Client::InstanceApplyCreateResult Client::createInstanceApply(int applyType, const std::string& applyReason,
                                                               const std::string& instanceCode,
-                                                              const std::vector<InstanceFile>& files,
+                                                              const std::vector<Client::ApplyFile>& files,
                                                               const std::string& token) {
     InstanceApplyCreateResult result;
     result.ok = false;

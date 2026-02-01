@@ -27,6 +27,13 @@ public:
         std::string error;
         std::string instanceCode;
     };
+
+    struct ApplyFile {
+        std::string fileName;
+        std::string filePath;
+        std::string fileHash;
+        long long fileSize = 0;
+    };
     
     struct InstanceApplyCreateResult {
         bool ok;
@@ -41,11 +48,11 @@ public:
                                   const std::vector<VisibleUser>& users);
     bool syncVisibleUsers(const std::string& pubKey, const std::vector<VisibleUser>& users);
 
-    InstanceCreateResult createDomainInstance(const DomainInstance& instance, const std::vector<InstanceFile>& files,
+    InstanceCreateResult createDomainInstance(const DomainInstance& instance, const std::vector<ApplyFile>& files,
                                               const std::string& token, const std::string& domainCode);
     InstanceApplyCreateResult createInstanceApply(int applyType, const std::string& applyReason,
                                                   const std::string& instanceCode,
-                                                  const std::vector<InstanceFile>& files,
+                                                  const std::vector<ApplyFile>& files,
                                                   const std::string& token);
     bool updateDomainInstance(const std::string& id,
                               const std::map<std::string, std::string>& fields,

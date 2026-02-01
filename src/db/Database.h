@@ -24,8 +24,17 @@ struct User {
     bool isSetPassword = false;
 };
 
+struct ExportFileItem {
+    std::string fileName;
+    std::string filePath;
+    std::string fileHash;
+    long long fileSize = 0;
+};
+
 struct ExporAudit {
     std::string id;
+    std::string applyCode;
+    int applyType = 0;
     std::string instanceId;
     std::string publicKey;
     std::string applicant;
@@ -34,7 +43,7 @@ struct ExporAudit {
     std::string status;
     std::string applyTime;
     std::string reason;
-    std::vector<std::string> filePaths;
+    std::vector<ExportFileItem> fileItems;
 };
 
 struct DomainInstance {
@@ -91,14 +100,6 @@ struct Message {
     bool read;
 };
 
-struct InstanceFile {
-    std::string instanceId;
-    std::string fileName;
-    std::string filePath;
-    std::string fileHash;
-    long long fileSize;
-    int fileType = 0;
-};
 
 struct SyncOutboxEntry {
     std::string mutationId;
@@ -176,10 +177,6 @@ public:
     bool deleteMessage(const std::string& messageId);
     int getUnreadCount(const std::string& recipient);
 
-    // Instance file operations
-    std::vector<InstanceFile> getInstanceFiles(const std::string& instanceId, int fileType = 0);
-    bool saveInstanceFiles(const std::string& instanceId, const std::vector<InstanceFile>& files);
-    
     // Audit operations - get pending items for domain creators
     std::vector<DomainInstance> getPendingInstances(const std::string& creatorUsername);
     std::vector<ExporAudit> getPendingExportsForCreator(const std::string& creatorUsername);

@@ -347,6 +347,52 @@ std::string generateTimestamp() {
     return ss.str();
 }
 
+std::string fileItemsToJsonArray(const std::vector<ExportFileItem>& items) {
+    std::stringstream ss;
+    ss.imbue(std::locale::classic());
+    ss << "[";
+    for (size_t i = 0; i < items.size(); ++i) {
+        if (i > 0) ss << ",";
+        const auto& f = items[i];
+        ss << "{"
+           << "\"file_name\":\"" << escapeJsonString(f.fileName) << "\","
+           << "\"file_path\":\"" << escapeJsonString(f.filePath) << "\","
+           << "\"file_hash\":\"" << escapeJsonString(f.fileHash) << "\","
+           << "\"file_size\":" << f.fileSize
+           << "}";
+    }
+    ss << "]";
+    return ss.str();
+}
+
+std::vector<ExportFileItem> jsonArrayToFileItems(const std::string& json) {
+    std::vector<ExportFileItem> items;
+    auto objs = parseJsonArray(json);
+    for (const auto& obj : objs) {
+        ExportFileItem item;
+        auto pick = [&obj](const std::string& key, const std::string& alt) -> std::string {
+            auto it = obj.find(key);
+            if (it != obj.end()) return it->second;
+            if (!alt.empty()) {
+                it = obj.find(alt);
+                if (it != obj.end()) return it->second;
+            }
+            return "";
+        };
+        item.fileName = pick("file_name", "fileName");
+        item.filePath = pick("file_path", "filePath");
+        item.fileHash = pick("file_hash", "fileHash");
+        std::string sizeStr = pick("file_size", "fileSize");
+        if (!sizeStr.empty()) {
+            try { item.fileSize = std::stoll(sizeStr); } catch (...) {}
+        }
+        if (!item.filePath.empty()) {
+            items.push_back(item);
+        }
+    }
+    return items;
+}
+
 std::string generateId(const std::string& prefix) {
     auto now = std::chrono::system_clock::now();
     auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(

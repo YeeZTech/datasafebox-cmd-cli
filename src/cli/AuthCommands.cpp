@@ -448,12 +448,14 @@ void applyRemoteChange(const std::string& entityType,
             try { instance.volumnSize = std::stoll(volumnSizeStr); } catch (...) {}
         }
         
-        // Parse whitelist from extra if present
-        if (!instance.extra.empty()) {
-            auto extraObj = JsonHelper::parseJsonObject(instance.extra);
-            auto wlIt = extraObj.find("whitelist");
-            if (wlIt != extraObj.end()) {
-                instance.whitelist = JsonHelper::jsonArrayToVector(wlIt->second);
+        // Parse whitelist from acl if present
+        if (!instance.acl.empty()) {
+            auto items = JsonHelper::parseJsonArray(instance.acl);
+            for (const auto& item : items) {
+                auto it = item.find("file_path");
+                if (it != item.end() && !it->second.empty()) {
+                    instance.whitelist.push_back(it->second);
+                }
             }
         }
         
@@ -529,6 +531,11 @@ void applyRemoteChange(const std::string& entityType,
         
         ExporAudit audit;
         audit.id = id;
+        audit.applyCode = getField("applyCode");
+        std::string applyTypeStr = getField("applyType");
+        if (!applyTypeStr.empty()) {
+            try { audit.applyType = std::stoi(applyTypeStr); } catch (...) {}
+        }
         audit.instanceId = getField("instanceId");
         audit.publicKey = getField("publicKey");
         if (audit.publicKey.empty()) audit.publicKey = getField("pubKey");
@@ -548,7 +555,7 @@ void applyRemoteChange(const std::string& entityType,
         
         std::string filePathsStr = getField("filePaths");
         if (!filePathsStr.empty()) {
-            audit.filePaths = JsonHelper::jsonArrayToVector(filePathsStr);
+            audit.fileItems = JsonHelper::jsonArrayToFileItems(filePathsStr);
         }
         
         auto existing = db.getExporAudit(id);

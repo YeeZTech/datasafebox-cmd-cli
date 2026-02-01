@@ -359,8 +359,9 @@ int exportDetail(const CommandOptions& options) {
     Output::printDetailBox("申请详情", items);
     
     std::cout << std::endl << "申请导出的文件:" << std::endl;
-    for (size_t i = 0; i < request->filePaths.size(); ++i) {
-        std::cout << "  " << (i + 1) << ". " << request->filePaths[i] << std::endl;
+    for (size_t i = 0; i < request->fileItems.size(); ++i) {
+        std::cout << "  " << (i + 1) << ". " << request->fileItems[i].fileName
+                  << " (" << request->fileItems[i].filePath << ")" << std::endl;
     }
     
     return 0;

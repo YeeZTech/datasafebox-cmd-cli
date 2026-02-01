@@ -9,7 +9,60 @@
 #include "net/SyncManager.h"
 #include <chrono>
 #include <iostream>
+#include <locale>
 #include <sstream>
+
+namespace {
+std::string buildAclJson(const std::vector<ApiClient::Client::ApplyFile>& files) {
+    std::stringstream ss;
+    ss.imbue(std::locale::classic());
+    ss << "[";
+    for (size_t i = 0; i < files.size(); ++i) {
+        if (i > 0) ss << ",";
+        const auto& f = files[i];
+        ss << "{"
+           << "\"file_name\":\"" << JsonHelper::escapeJsonString(f.fileName) << "\","
+           << "\"file_path\":\"" << JsonHelper::escapeJsonString(f.filePath) << "\","
+           << "\"file_hash\":\"" << JsonHelper::escapeJsonString(f.fileHash) << "\","
+           << "\"file_size\":" << f.fileSize
+           << "}";
+    }
+    ss << "]";
+    return ss.str();
+}
+
+std::vector<ApiClient::Client::ApplyFile> parseAclFiles(const std::string& aclJson) {
+    std::vector<ApiClient::Client::ApplyFile> files;
+    if (aclJson.empty()) return files;
+    auto items = JsonHelper::parseJsonArray(aclJson);
+    for (const auto& item : items) {
+        ApiClient::Client::ApplyFile f;
+        auto itName = item.find("file_name");
+        if (itName != item.end()) f.fileName = itName->second;
+        auto itPath = item.find("file_path");
+        if (itPath != item.end()) f.filePath = itPath->second;
+        auto itHash = item.find("file_hash");
+        if (itHash != item.end()) f.fileHash = itHash->second;
+        auto itSize = item.find("file_size");
+        if (itSize != item.end() && !itSize->second.empty()) {
+            try { f.fileSize = std::stoll(itSize->second); } catch (...) {}
+        }
+        if (!f.filePath.empty()) {
+            files.push_back(f);
+        }
+    }
+    return files;
+}
+
+void updateWhitelistFromAcl(DomainInstance& instance, const std::vector<ApiClient::Client::ApplyFile>& files) {
+    instance.whitelist.clear();
+    for (const auto& f : files) {
+        if (!f.filePath.empty()) {
+            instance.whitelist.push_back(f.filePath);
+        }
+    }
+}
+} // namespace
 
 namespace InstanceCommands {
 
@@ -130,7 +183,7 @@ int create(const CommandOptions& options) {
     instance.volumnId = volumnId;
     instance.volumnSize = volumnSizeBytes;
     
-    std::vector<InstanceFile> applyFiles;
+    std::vector<ApiClient::Client::ApplyFile> applyFiles;
     if (!whitelist.empty()) {
         auto filePaths = Utils::split(whitelist, ',');
         for (const auto& rawPath : filePaths) {
@@ -150,27 +203,21 @@ int create(const CommandOptions& options) {
                 return 2;
             }
 
-            InstanceFile f;
-            f.instanceId = instanceId;
+            ApiClient::Client::ApplyFile f;
             f.fileName = Utils::getFileName(path);
             f.filePath = path;
             f.fileHash = hash;
             f.fileSize = size;
-            f.fileType = 1;
             applyFiles.push_back(f);
         }
     }
+
+    instance.acl = buildAclJson(applyFiles);
+    updateWhitelistFromAcl(instance, applyFiles);
     
     if (!db.saveDomainInstance(instance)) {
         Output::printError("创建安全域实例失败");
         return 1;
-    }
-
-    if (!applyFiles.empty()) {
-        if (!db.saveInstanceFiles(instance.id, applyFiles)) {
-            Output::printError("保存实例文件列表失败");
-            return 1;
-        }
     }
 
     // Direct API call to /instance/create
@@ -648,7 +695,7 @@ int addWhitelist(const CommandOptions& options) {
         return 2;
     }
     
-    auto existingFiles = db.getInstanceFiles(instance->id, 1);
+    auto existingFiles = parseAclFiles(instance->acl);
     for (const auto& f : existingFiles) {
         if (f.filePath == normalizedPath) {
             Output::printError("应用 \"" + Utils::getFileName(appPath) + "\" 已在白名单中");
@@ -656,15 +703,15 @@ int addWhitelist(const CommandOptions& options) {
         }
     }
     
-    InstanceFile applyFile;
-    applyFile.instanceId = instance->id;
+    ApiClient::Client::ApplyFile applyFile;
     applyFile.fileName = Utils::getFileName(normalizedPath);
     applyFile.filePath = normalizedPath;
     applyFile.fileHash = hash;
     applyFile.fileSize = size;
-    applyFile.fileType = 1;
     existingFiles.push_back(applyFile);
-    if (!db.saveInstanceFiles(instance->id, existingFiles)) {
+    instance->acl = buildAclJson(existingFiles);
+    updateWhitelistFromAcl(*instance, existingFiles);
+    if (!db.saveDomainInstance(*instance)) {
         Output::printError("保存白名单失败");
         return 1;
     }
@@ -685,6 +732,27 @@ int addWhitelist(const CommandOptions& options) {
             auto applyResult = api.createInstanceApply(1, applyReason, instanceCode, {applyFile}, token);
             if (!applyResult.ok) {
                 Output::printWarning("调用后端接口失败: 添加白名单申请");
+            } else if (!applyResult.applyCode.empty()) {
+                ExporAudit audit;
+                auto now = std::chrono::system_clock::now();
+                auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(now.time_since_epoch()).count();
+                audit.id = "E" + std::to_string(ms);
+                audit.applyCode = applyResult.applyCode;
+                audit.applyType = 1;
+                audit.instanceId = instance->id;
+                audit.publicKey = instance->domainPubKey;
+                audit.applicant = currentUser;
+                audit.fileCount = 1;
+                audit.totalFileSize = size;
+                audit.status = "待审核";
+                audit.applyTime = Utils::getCurrentTimestamp();
+                audit.reason = applyReason;
+                audit.fileItems = {ExportFileItem{applyFile.fileName, applyFile.filePath, applyFile.fileHash, applyFile.fileSize}};
+                if (!db.createExporAudit(audit)) {
+                    Output::printWarning("写入申请记录失败");
+                }
+            } else {
+                Output::printWarning("后端未返回applyCode，无法写入申请记录");
             }
         }
     }
@@ -732,10 +800,10 @@ int removeWhitelist(const CommandOptions& options) {
         return 4;
     }
     
-    auto existingFiles = db.getInstanceFiles(instance->id, 1);
+    auto existingFiles = parseAclFiles(instance->acl);
     bool removed = false;
     std::string removedName;
-    std::vector<InstanceFile> remaining;
+    std::vector<ApiClient::Client::ApplyFile> remaining;
     remaining.reserve(existingFiles.size());
     for (const auto& f : existingFiles) {
         if (!removed && (f.filePath == appPath || Utils::getFileName(f.filePath) == appPath)) {
@@ -749,7 +817,9 @@ int removeWhitelist(const CommandOptions& options) {
         Output::printError("应用 \"" + appPath + "\" 不在白名单中");
         return 5;
     }
-    if (!db.saveInstanceFiles(instance->id, remaining)) {
+    instance->acl = buildAclJson(remaining);
+    updateWhitelistFromAcl(*instance, remaining);
+    if (!db.saveDomainInstance(*instance)) {
         Output::printError("移除白名单失败");
         return 1;
     }
@@ -909,11 +979,31 @@ int exportFile(const CommandOptions& options) {
         return 2;
     }
     
-    // Calculate total file size
+    std::vector<ExportFileItem> fileItems;
+    fileItems.reserve(filePaths.size());
     long long totalSize = 0;
     for (const auto& path : filePaths) {
+        if (!Utils::fileExists(path)) {
+            Output::printError("文件不存在: " + path);
+            return 9;
+        }
         long long size = Utils::getFileSize(path);
-        if (size > 0) totalSize += size;
+        if (size < 0) {
+            Output::printError("无法获取文件大小: " + path);
+            return 2;
+        }
+        std::string hash = Utils::sha256File(path);
+        if (hash.empty()) {
+            Output::printError("计算文件hash失败: " + path);
+            return 2;
+        }
+        ExportFileItem item;
+        item.fileName = Utils::getFileName(path);
+        item.filePath = path;
+        item.fileHash = hash;
+        item.fileSize = size;
+        fileItems.push_back(item);
+        totalSize += size;
     }
     
     // Create export request
@@ -923,13 +1013,15 @@ int exportFile(const CommandOptions& options) {
         auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(now.time_since_epoch()).count();
         request.id = "E" + std::to_string(ms) + "_" + std::to_string(rand() % 1000000);
     }
+    request.applyCode = request.id;
+    request.applyType = 2;
     request.instanceId = instance->id;
-    request.fileCount = static_cast<int>(filePaths.size());
+    request.fileCount = static_cast<int>(fileItems.size());
     request.totalFileSize = totalSize;
     request.status = "待审核";
     request.applyTime = Utils::getCurrentTimestamp();
     request.reason = reason;
-    request.filePaths = filePaths;
+    request.fileItems = fileItems;
     
     if (!db.createExporAudit(request)) {
         Output::printError("创建导出申请失败");
@@ -951,6 +1043,8 @@ int exportFile(const CommandOptions& options) {
     
     std::stringstream auditPayload;
     auditPayload << "{\"id\":\"" << JsonHelper::escapeJsonString(request.id)
+                 << "\",\"applyCode\":\"" << JsonHelper::escapeJsonString(request.applyCode)
+                 << "\",\"applyType\":" << request.applyType
                  << "\",\"instanceId\":\"" << JsonHelper::escapeJsonString(request.instanceId)
                  << "\",\"publicKey\":\"" << JsonHelper::escapeJsonString(request.publicKey)
                  << "\",\"applicant\":\"" << JsonHelper::escapeJsonString(request.applicant)
@@ -959,7 +1053,7 @@ int exportFile(const CommandOptions& options) {
                  << ",\"status\":\"" << JsonHelper::escapeJsonString(request.status)
                  << "\",\"applyTime\":\"" << JsonHelper::escapeJsonString(request.applyTime)
                  << "\",\"reason\":\"" << JsonHelper::escapeJsonString(request.reason)
-                 << "\",\"filePaths\":\"" << JsonHelper::escapeJsonString(JsonHelper::vectorToJsonArray(request.filePaths)) << "\"}";
+                 << "\",\"filePaths\":\"" << JsonHelper::escapeJsonString(JsonHelper::fileItemsToJsonArray(request.fileItems)) << "\"}";
     syncMgr.enqueueMutation("export_audit", request.id, "upsert", auditPayload.str());
     
     // Send notification to domain creator
@@ -969,7 +1063,7 @@ int exportFile(const CommandOptions& options) {
         msg.id = JsonHelper::generateId("msg_");
         msg.recipient = domainDetail->creator;
         msg.content = "用户\"" + instance->creator + "\"申请从实例\"" + instance->name + "\"导出" + 
-                      std::to_string(filePaths.size()) + "个文件，请审核";
+                      std::to_string(fileItems.size()) + "个文件，请审核";
         msg.type = "info";
         msg.time = request.applyTime;
         msg.read = false;
@@ -1008,8 +1102,8 @@ int exportFile(const CommandOptions& options) {
     Output::printDetailBox("导出申请详情", items);
     
     std::cout << std::endl << "申请导出的文件:" << std::endl;
-    for (size_t i = 0; i < filePaths.size(); ++i) {
-        std::cout << "  " << (i + 1) << ". " << Utils::getFileName(filePaths[i]) << std::endl;
+    for (size_t i = 0; i < fileItems.size(); ++i) {
+        std::cout << "  " << (i + 1) << ". " << fileItems[i].fileName << std::endl;
     }
     
     std::cout << std::endl << "请等待安全域创建者审核。" << std::endl;

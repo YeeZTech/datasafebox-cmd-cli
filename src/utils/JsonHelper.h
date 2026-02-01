@@ -6,9 +6,14 @@
 #include <map>
 #include <memory>
 
+#include "db/Database.h"
+
 namespace JsonHelper {
     std::string vectorToJsonArray(const std::vector<std::string>& vec);
     std::vector<std::string> jsonArrayToVector(const std::string& json);
+
+    std::string fileItemsToJsonArray(const std::vector<ExportFileItem>& items);
+    std::vector<ExportFileItem> jsonArrayToFileItems(const std::string& json);
     
     std::vector<std::string> parseWhitelistFromExtra(const std::string& extra);
     

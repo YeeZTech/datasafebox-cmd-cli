@@ -128,6 +128,8 @@ bool Database::initTables() {
 
         CREATE TABLE IF NOT EXISTS export_audit(
             id TEXT PRIMARY KEY,
+            apply_code TEXT,
+            apply_type INTEGER,
             instance_id TEXT NOT NULL,
             public_key TEXT NOT NULL,
             applicant TEXT,
@@ -188,15 +190,6 @@ bool Database::initTables() {
             version INTEGER DEFAULT 0
         );
 
-        CREATE TABLE IF NOT EXISTS instance_file(
-            instance_id TEXT NOT NULL,
-            file_name TEXT NOT NULL,
-            file_path TEXT,
-            file_hash TEXT,
-            file_size INTEGER,
-            file_type INTEGER NOT NULL
-        );
-        
         CREATE TABLE IF NOT EXISTS sync_state(
             key TEXT PRIMARY KEY,
             value TEXT
@@ -647,7 +640,7 @@ std::unique_ptr<Domain> Database::getDomain(const std::string& identifier) {
 
     // Load export audits
     {
-        std::string sql = "SELECT id, instance_id, public_key, applicant, file_count, total_file_size, status, apply_time, reason, file_paths "
+        std::string sql = "SELECT id, apply_code, apply_type, instance_id, public_key, applicant, file_count, total_file_size, status, apply_time, reason, file_paths "
                           "FROM export_audit WHERE public_key = '" + escapeString(pubKey) + "' ORDER BY apply_time DESC";
         sqlite3_stmt* stmt;
         if (sqlite3_prepare_v2(m_db, sql.c_str(), -1, &stmt, nullptr) == SQLITE_OK) {
@@ -655,23 +648,26 @@ std::unique_ptr<Domain> Database::getDomain(const std::string& identifier) {
                 ExporAudit audit;
                 const char* id = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 0));
                 audit.id = id ? id : "";
-                const char* instId = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 1));
+                const char* applyCode = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 1));
+                audit.applyCode = applyCode ? applyCode : "";
+                audit.applyType = sqlite3_column_int(stmt, 2);
+                const char* instId = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 3));
                 audit.instanceId = instId ? instId : "";
-                const char* pk = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 2));
+                const char* pk = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 4));
                 audit.publicKey = pk ? pk : "";
-                const char* applicant = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 3));
+                const char* applicant = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 5));
                 audit.applicant = applicant ? applicant : "";
-                audit.fileCount = sqlite3_column_int(stmt, 4);
-                audit.totalFileSize = sqlite3_column_int64(stmt, 5);
-                const char* status = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 6));
+                audit.fileCount = sqlite3_column_int(stmt, 6);
+                audit.totalFileSize = sqlite3_column_int64(stmt, 7);
+                const char* status = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 8));
                 audit.status = status ? status : "";
-                const char* applyTime = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 7));
+                const char* applyTime = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 9));
                 audit.applyTime = applyTime ? applyTime : "";
-                const char* reason = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 8));
+                const char* reason = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 10));
                 audit.reason = reason ? reason : "";
-                const char* filePaths = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 9));
+                const char* filePaths = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 11));
                 if (filePaths) {
-                    audit.filePaths = JsonHelper::jsonArrayToVector(filePaths);
+                    audit.fileItems = JsonHelper::jsonArrayToFileItems(filePaths);
                 }
                 domain->exporAudits.push_back(audit);
             }
@@ -760,16 +756,14 @@ std::unique_ptr<DomainInstance> Database::getDomainInstance(const std::string& i
         detail->extra = extra ? extra : "";
 
         detail->whitelist.clear();
-        auto files = getInstanceFiles(detail->id, 1);
-        if (!files.empty()) {
-            for (const auto& f : files) {
-                if (!f.filePath.empty()) {
-                    detail->whitelist.push_back(f.filePath);
+        if (!detail->acl.empty()) {
+            auto items = JsonHelper::parseJsonArray(detail->acl);
+            for (const auto& item : items) {
+                auto it = item.find("file_path");
+                if (it != item.end() && !it->second.empty()) {
+                    detail->whitelist.push_back(it->second);
                 }
             }
-        } else {
-            // Fallback to extra JSON if present
-            detail->whitelist = JsonHelper::parseWhitelistFromExtra(detail->extra);
         }
         
         detail->exportAudits = getExporAudits(detail->id);
@@ -838,15 +832,14 @@ std::vector<DomainInstance> Database::getDomainInstances(const std::string& doma
         detail.extra = extra ? extra : "";
 
         detail.whitelist.clear();
-        auto files = getInstanceFiles(detail.id, 1);
-        if (!files.empty()) {
-            for (const auto& f : files) {
-                if (!f.filePath.empty()) {
-                    detail.whitelist.push_back(f.filePath);
+        if (!detail.acl.empty()) {
+            auto items = JsonHelper::parseJsonArray(detail.acl);
+            for (const auto& item : items) {
+                auto it = item.find("file_path");
+                if (it != item.end() && !it->second.empty()) {
+                    detail.whitelist.push_back(it->second);
                 }
             }
-        } else if (!detail.extra.empty()) {
-            detail.whitelist = JsonHelper::parseWhitelistFromExtra(detail.extra);
         }
         
         instances.push_back(detail);
@@ -877,41 +870,6 @@ bool Database::deleteInstance(const std::string& identifier) {
     return executeSQL(sql1) && executeSQL(sql3);
 }
 
-std::vector<InstanceFile> Database::getInstanceFiles(const std::string& instanceId, int fileType) {
-    std::vector<InstanceFile> files;
-    if (!m_isOpen || instanceId.empty()) return files;
-
-    std::string sql = "SELECT instance_id, file_name, file_path, file_hash, file_size, file_type FROM instance_file "
-                      "WHERE instance_id = '" + escapeString(instanceId) + "'";
-    if (fileType > 0) {
-        sql += " AND file_type = " + std::to_string(fileType);
-    }
-    sql += " ORDER BY file_name";
-
-    sqlite3_stmt* stmt;
-    if (sqlite3_prepare_v2(m_db, sql.c_str(), -1, &stmt, nullptr) != SQLITE_OK) {
-        return files;
-    }
-
-    while (sqlite3_step(stmt) == SQLITE_ROW) {
-        InstanceFile f;
-        const char* instId = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 0));
-        f.instanceId = instId ? instId : "";
-        const char* name = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 1));
-        f.fileName = name ? name : "";
-        const char* path = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 2));
-        f.filePath = path ? path : "";
-        const char* hash = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 3));
-        f.fileHash = hash ? hash : "";
-        f.fileSize = sqlite3_column_int64(stmt, 4);
-        f.fileType = sqlite3_column_int(stmt, 5);
-        files.push_back(f);
-    }
-
-    sqlite3_finalize(stmt);
-    return files;
-}
-
 // Export request operations
 bool Database::createExporAudit(const ExporAudit& audit) {
     if (!m_isOpen) return false;
@@ -931,11 +889,12 @@ bool Database::createExporAudit(const ExporAudit& audit) {
         }
     }
     
-    std::string filePathsJson = JsonHelper::vectorToJsonArray(audit.filePaths);
+    std::string filePathsJson = JsonHelper::fileItemsToJsonArray(audit.fileItems);
     
-    std::string sql = "INSERT OR REPLACE INTO export_audit (id, instance_id, public_key, applicant, file_count, total_file_size, status, "
+    std::string sql = "INSERT OR REPLACE INTO export_audit (id, apply_code, apply_type, instance_id, public_key, applicant, file_count, total_file_size, status, "
                       "apply_time, reason, file_paths) VALUES ('" +
-                      escapeString(audit.id) + "', '" + escapeString(audit.instanceId) + "', '" +
+                      escapeString(audit.id) + "', '" + escapeString(audit.applyCode) + "', " +
+                      std::to_string(audit.applyType) + ", '" + escapeString(audit.instanceId) + "', '" +
                       escapeString(publicKeyVal) + "', '" + escapeString(applicantVal) + "', " +
                       std::to_string(audit.fileCount) + ", " + std::to_string(audit.totalFileSize) + ", '" +
                       escapeString(audit.status) + "', '" + escapeString(audit.applyTime) + "', '" +
@@ -946,7 +905,7 @@ bool Database::createExporAudit(const ExporAudit& audit) {
 std::unique_ptr<ExporAudit> Database::getExporAudit(const std::string& auditId) {
     if (!m_isOpen) return nullptr;
     
-    std::string sql = "SELECT id, instance_id, public_key, applicant, file_count, total_file_size, status, apply_time, reason, file_paths "
+    std::string sql = "SELECT id, apply_code, apply_type, instance_id, public_key, applicant, file_count, total_file_size, status, apply_time, reason, file_paths "
                       "FROM export_audit WHERE id = '" + escapeString(auditId) + "'";
     
     sqlite3_stmt* stmt;
@@ -958,22 +917,25 @@ std::unique_ptr<ExporAudit> Database::getExporAudit(const std::string& auditId) 
     if (sqlite3_step(stmt) == SQLITE_ROW) {
         request = std::make_unique<ExporAudit>();
         request->id = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 0));
-        request->instanceId = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 1));
-        const char* pk = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 2));
+        const char* applyCode = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 1));
+        request->applyCode = applyCode ? applyCode : "";
+        request->applyType = sqlite3_column_int(stmt, 2);
+        request->instanceId = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 3));
+        const char* pk = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 4));
         request->publicKey = pk ? pk : "";
-        const char* applicant = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 3));
+        const char* applicant = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 5));
         request->applicant = applicant ? applicant : "";
-        request->fileCount = sqlite3_column_int(stmt, 4);
-        request->totalFileSize = sqlite3_column_int64(stmt, 5);
-        const char* status = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 6));
+        request->fileCount = sqlite3_column_int(stmt, 6);
+        request->totalFileSize = sqlite3_column_int64(stmt, 7);
+        const char* status = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 8));
         request->status = status ? status : "";
-        const char* applyTime = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 7));
+        const char* applyTime = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 9));
         request->applyTime = applyTime ? applyTime : "";
-        const char* reason = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 8));
+        const char* reason = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 10));
         request->reason = reason ? reason : "";
-        const char* filePaths = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 9));
+        const char* filePaths = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 11));
         if (filePaths) {
-            request->filePaths = JsonHelper::jsonArrayToVector(filePaths);
+            request->fileItems = JsonHelper::jsonArrayToFileItems(filePaths);
         }
     }
     
@@ -985,7 +947,7 @@ std::vector<ExporAudit> Database::getExporAudits(const std::string& instanceId) 
     std::vector<ExporAudit> requests;
     if (!m_isOpen) return requests;
     
-    std::string sql = "SELECT id, instance_id, public_key, applicant, file_count, total_file_size, status, apply_time, reason, file_paths "
+    std::string sql = "SELECT id, apply_code, apply_type, instance_id, public_key, applicant, file_count, total_file_size, status, apply_time, reason, file_paths "
                       "FROM export_audit";
     if (!instanceId.empty()) {
         sql += " WHERE instance_id = '" + escapeString(instanceId) + "'";
@@ -1000,22 +962,25 @@ std::vector<ExporAudit> Database::getExporAudits(const std::string& instanceId) 
     while (sqlite3_step(stmt) == SQLITE_ROW) {
         ExporAudit request;
         request.id = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 0));
-        request.instanceId = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 1));
-        const char* pk = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 2));
+        const char* applyCode = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 1));
+        request.applyCode = applyCode ? applyCode : "";
+        request.applyType = sqlite3_column_int(stmt, 2);
+        request.instanceId = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 3));
+        const char* pk = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 4));
         request.publicKey = pk ? pk : "";
-        const char* applicant = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 3));
+        const char* applicant = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 5));
         request.applicant = applicant ? applicant : "";
-        request.fileCount = sqlite3_column_int(stmt, 4);
-        request.totalFileSize = sqlite3_column_int64(stmt, 5);
-        const char* status = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 6));
+        request.fileCount = sqlite3_column_int(stmt, 6);
+        request.totalFileSize = sqlite3_column_int64(stmt, 7);
+        const char* status = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 8));
         request.status = status ? status : "";
-        const char* applyTime = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 7));
+        const char* applyTime = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 9));
         request.applyTime = applyTime ? applyTime : "";
-        const char* reason = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 8));
+        const char* reason = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 10));
         request.reason = reason ? reason : "";
-        const char* filePaths = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 9));
+        const char* filePaths = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 11));
         if (filePaths) {
-            request.filePaths = JsonHelper::jsonArrayToVector(filePaths);
+            request.fileItems = JsonHelper::jsonArrayToFileItems(filePaths);
         }
         requests.push_back(request);
     }
@@ -1036,7 +1001,7 @@ std::vector<ExporAudit> Database::getPendingExporAudits(const std::string& domai
     std::vector<ExporAudit> requests;
     if (!m_isOpen) return requests;
     
-    std::string sql = "SELECT id, instance_id, public_key, applicant, file_count, total_file_size, status, apply_time, reason, file_paths "
+    std::string sql = "SELECT id, apply_code, apply_type, instance_id, public_key, applicant, file_count, total_file_size, status, apply_time, reason, file_paths "
                       "FROM export_audit WHERE status = '待审核'";
     if (!domainPubKey.empty()) {
         sql += " AND public_key = '" + escapeString(domainPubKey) + "'";
@@ -1051,22 +1016,25 @@ std::vector<ExporAudit> Database::getPendingExporAudits(const std::string& domai
     while (sqlite3_step(stmt) == SQLITE_ROW) {
         ExporAudit request;
         request.id = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 0));
-        request.instanceId = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 1));
-        const char* pk = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 2));
+        const char* applyCode = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 1));
+        request.applyCode = applyCode ? applyCode : "";
+        request.applyType = sqlite3_column_int(stmt, 2);
+        request.instanceId = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 3));
+        const char* pk = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 4));
         request.publicKey = pk ? pk : "";
-        const char* applicant = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 3));
+        const char* applicant = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 5));
         request.applicant = applicant ? applicant : "";
-        request.fileCount = sqlite3_column_int(stmt, 4);
-        request.totalFileSize = sqlite3_column_int64(stmt, 5);
-        const char* status = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 6));
+        request.fileCount = sqlite3_column_int(stmt, 6);
+        request.totalFileSize = sqlite3_column_int64(stmt, 7);
+        const char* status = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 8));
         request.status = status ? status : "";
-        const char* applyTime = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 7));
+        const char* applyTime = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 9));
         request.applyTime = applyTime ? applyTime : "";
-        const char* reason = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 8));
+        const char* reason = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 10));
         request.reason = reason ? reason : "";
-        const char* filePaths = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 9));
+        const char* filePaths = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 11));
         if (filePaths) {
-            request.filePaths = JsonHelper::jsonArrayToVector(filePaths);
+            request.fileItems = JsonHelper::jsonArrayToFileItems(filePaths);
         }
         requests.push_back(request);
     }
@@ -1202,34 +1170,6 @@ int Database::getUnreadCount(const std::string& recipient) {
     return count;
 }
 
-bool Database::saveInstanceFiles(const std::string& instanceId, const std::vector<InstanceFile>& files) {
-    if (!m_isOpen || instanceId.empty()) return false;
-    if (files.empty()) return true;
-
-    std::string typeClause;
-    for (const auto& f : files) {
-        if (!typeClause.empty()) typeClause += ",";
-        typeClause += std::to_string(f.fileType);
-    }
-    std::string delSql = "DELETE FROM instance_file WHERE instance_id = '" + escapeString(instanceId) +
-                         "' AND file_type IN (" + typeClause + ")";
-    if (!executeSQL(delSql)) {
-        return false;
-    }
-
-    for (const auto& f : files) {
-        std::string sql = "INSERT INTO instance_file (instance_id, file_name, file_path, file_hash, file_size, file_type) VALUES ('" +
-                          escapeString(instanceId) + "', '" + escapeString(f.fileName) + "', '" +
-                          escapeString(f.filePath) + "', '" + escapeString(f.fileHash) + "', " +
-                          std::to_string(f.fileSize) + ", " + std::to_string(f.fileType) + ")";
-        if (!executeSQL(sql)) {
-            return false;
-        }
-    }
-
-    return true;
-}
-
 // Audit operations
 std::vector<DomainInstance> Database::getPendingInstances(const std::string& creatorUsername) {
     std::vector<DomainInstance> instances;
@@ -1276,7 +1216,7 @@ std::vector<ExporAudit> Database::getPendingExportsForCreator(const std::string&
     std::vector<ExporAudit> requests;
     if (!m_isOpen) return requests;
 
-    std::string sql = "SELECT e.id, e.instance_id, e.public_key, e.applicant, e.file_count, e.total_file_size, e.status, e.apply_time, e.reason, e.file_paths "
+    std::string sql = "SELECT e.id, e.apply_code, e.apply_type, e.instance_id, e.public_key, e.applicant, e.file_count, e.total_file_size, e.status, e.apply_time, e.reason, e.file_paths "
                       "FROM export_audit e JOIN domain d ON e.public_key = d.public_key "
                       "WHERE e.status = '待审核' AND d.creator = '" + escapeString(creatorUsername) + "' ORDER BY e.apply_time DESC";
 
@@ -1289,23 +1229,26 @@ std::vector<ExporAudit> Database::getPendingExportsForCreator(const std::string&
         ExporAudit audit;
         const char* id = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 0));
         audit.id = id ? id : "";
-        const char* instId = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 1));
+        const char* applyCode = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 1));
+        audit.applyCode = applyCode ? applyCode : "";
+        audit.applyType = sqlite3_column_int(stmt, 2);
+        const char* instId = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 3));
         audit.instanceId = instId ? instId : "";
-        const char* pk = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 2));
+        const char* pk = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 4));
         audit.publicKey = pk ? pk : "";
-        const char* applicant = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 3));
+        const char* applicant = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 5));
         audit.applicant = applicant ? applicant : "";
-        audit.fileCount = sqlite3_column_int(stmt, 4);
-        audit.totalFileSize = sqlite3_column_int64(stmt, 5);
-        const char* status = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 6));
+        audit.fileCount = sqlite3_column_int(stmt, 6);
+        audit.totalFileSize = sqlite3_column_int64(stmt, 7);
+        const char* status = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 8));
         audit.status = status ? status : "";
-        const char* applyTime = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 7));
+        const char* applyTime = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 9));
         audit.applyTime = applyTime ? applyTime : "";
-        const char* reason = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 8));
+        const char* reason = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 10));
         audit.reason = reason ? reason : "";
-        const char* filePaths = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 9));
+        const char* filePaths = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 11));
         if (filePaths) {
-            audit.filePaths = JsonHelper::jsonArrayToVector(filePaths);
+            audit.fileItems = JsonHelper::jsonArrayToFileItems(filePaths);
         }
         requests.push_back(audit);
     }
