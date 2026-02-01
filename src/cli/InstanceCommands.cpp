@@ -603,6 +603,7 @@ int deleteInstance(const CommandOptions& options) {
 int addWhitelist(const CommandOptions& options) {
     std::string identifier = options.getPositionalArg(0);
     std::string appPath = options.getOption("p", options.getOption("path"));
+    std::string reason = options.getOption("reason", "");
     
     if (identifier.empty()) {
         Output::printError("请提供实例名称或ID");
@@ -630,51 +631,71 @@ int addWhitelist(const CommandOptions& options) {
         Output::printError("只有实例创建者才能修改白名单");
         return 4;
     }
+
+    std::string normalizedPath = Utils::normalizePath(appPath);
+    if (!Utils::fileExists(normalizedPath)) {
+        Output::printError("文件不存在: " + normalizedPath);
+        return 2;
+    }
+    long long size = Utils::getFileSize(normalizedPath);
+    if (size < 0) {
+        Output::printError("无法获取文件大小: " + normalizedPath);
+        return 2;
+    }
+    std::string hash = Utils::sha256File(normalizedPath);
+    if (hash.empty()) {
+        Output::printError("计算文件hash失败: " + normalizedPath);
+        return 2;
+    }
     
-    // Check if already in whitelist
-    for (const auto& path : instance->whitelist) {
-        if (path == appPath) {
+    auto existingFiles = db.getInstanceFiles(instance->id, 1);
+    for (const auto& f : existingFiles) {
+        if (f.filePath == normalizedPath) {
             Output::printError("应用 \"" + Utils::getFileName(appPath) + "\" 已在白名单中");
             return 6;
         }
     }
     
-    instance->whitelist.push_back(appPath);
-
-    std::string extraJson = "{\"whitelist\":" + JsonHelper::vectorToJsonArray(instance->whitelist) + "}";
-    instance->extra = extraJson;
-    
-    if (!db.saveDomainInstance(*instance)) {
-        Output::printError("添加白名单失败");
+    InstanceFile applyFile;
+    applyFile.instanceId = instance->id;
+    applyFile.fileName = Utils::getFileName(normalizedPath);
+    applyFile.filePath = normalizedPath;
+    applyFile.fileHash = hash;
+    applyFile.fileSize = size;
+    applyFile.fileType = 1;
+    existingFiles.push_back(applyFile);
+    if (!db.saveInstanceFiles(instance->id, existingFiles)) {
+        Output::printError("保存白名单失败");
         return 1;
     }
 
     // Direct API call
     auto& api = ApiClient::Client::instance();
-    if (api.enabled() && !api.updateDomainInstance(instance->id, {{"extra", extraJson}})) {
-        Output::printWarning("调用后端接口失败: 添加白名单");
+    if (api.enabled()) {
+        std::string token;
+        auto currentUserInfo = db.getUserByUsername(currentUser);
+        if (currentUserInfo) {
+            token = currentUserInfo->token;
+        }
+        std::string applyReason = reason.empty() ? "申请白名单" : reason;
+        std::string instanceCode = instance->instanceCode.empty() ? instance->id : instance->instanceCode;
+        if (token.empty()) {
+            Output::printWarning("未获取到token，无法调用 /instanceApply/create");
+        } else {
+            auto applyResult = api.createInstanceApply(1, applyReason, instanceCode, {applyFile}, token);
+            if (!applyResult.ok) {
+                Output::printWarning("调用后端接口失败: 添加白名单申请");
+            }
+        }
     }
 
-    // Enqueue mutation to outbox
-    auto& syncMgr = SyncManager::getInstance();
-    syncMgr.setAccount(currentUser);
-    
-    std::stringstream instPayload;
-    instPayload << "{\"id\":\"" << JsonHelper::escapeJsonString(instance->id)
-                << "\",\"extra\":\"" << JsonHelper::escapeJsonString(extraJson) << "\"}";
-    syncMgr.enqueueMutation("domain_instance", instance->id, "upsert", instPayload.str());
-
-#if ENABLE_SYNC_API
-    syncMgr.startSync();
-#endif
-    
     std::cout << std::endl;
     Output::printSuccess("已将应用 \"" + Utils::getFileName(appPath) + "\" 添加到实例 \"" + instance->name + "\" 的白名单。");
     
     std::cout << std::endl << "当前应用白名单:" << std::endl;
-    for (size_t i = 0; i < instance->whitelist.size(); ++i) {
-        std::cout << "  " << (i + 1) << ". " << Utils::getFileName(instance->whitelist[i])
-                  << " (" << instance->whitelist[i] << ")" << std::endl;
+    for (size_t i = 0; i < existingFiles.size(); ++i) {
+        std::cout << "  " << (i + 1) << ". " << Utils::getFileName(existingFiles[i].filePath)
+                  << " (" << existingFiles[i].filePath << ")" << std::endl;
     }
     
     return 0;
@@ -711,59 +732,38 @@ int removeWhitelist(const CommandOptions& options) {
         return 4;
     }
     
-    // Find and remove from whitelist
-    bool found = false;
+    auto existingFiles = db.getInstanceFiles(instance->id, 1);
+    bool removed = false;
     std::string removedName;
-    for (auto it = instance->whitelist.begin(); it != instance->whitelist.end(); ++it) {
-        if (*it == appPath || Utils::getFileName(*it) == appPath) {
-            removedName = Utils::getFileName(*it);
-            instance->whitelist.erase(it);
-            found = true;
-            break;
+    std::vector<InstanceFile> remaining;
+    remaining.reserve(existingFiles.size());
+    for (const auto& f : existingFiles) {
+        if (!removed && (f.filePath == appPath || Utils::getFileName(f.filePath) == appPath)) {
+            removed = true;
+            removedName = Utils::getFileName(f.filePath);
+            continue;
         }
+        remaining.push_back(f);
     }
-    
-    if (!found) {
+    if (!removed) {
         Output::printError("应用 \"" + appPath + "\" 不在白名单中");
         return 5;
     }
-    
-    std::string extraJson = "{\"whitelist\":" + JsonHelper::vectorToJsonArray(instance->whitelist) + "}";
-    instance->extra = extraJson;
-    if (!db.saveDomainInstance(*instance)) {
+    if (!db.saveInstanceFiles(instance->id, remaining)) {
         Output::printError("移除白名单失败");
         return 1;
     }
 
-    // Direct API call
-    auto& api = ApiClient::Client::instance();
-    if (api.enabled() && !api.updateDomainInstance(instance->id, {{"extra", extraJson}})) {
-        Output::printWarning("调用后端接口失败: 移除白名单");
-    }
-
-    // Enqueue mutation to outbox
-    auto& syncMgr = SyncManager::getInstance();
-    syncMgr.setAccount(currentUser);
-    
-    std::stringstream instPayload;
-    instPayload << "{\"id\":\"" << JsonHelper::escapeJsonString(instance->id)
-                << "\",\"extra\":\"" << JsonHelper::escapeJsonString(extraJson) << "\"}";
-    syncMgr.enqueueMutation("domain_instance", instance->id, "upsert", instPayload.str());
-
-#if ENABLE_SYNC_API
-    syncMgr.startSync();
-#endif
-    
     std::cout << std::endl;
     Output::printSuccess("已将应用 \"" + removedName + "\" 从实例 \"" + instance->name + "\" 的白名单中移除。");
     
     std::cout << std::endl << "当前应用白名单:" << std::endl;
-    if (instance->whitelist.empty()) {
+    if (remaining.empty()) {
         std::cout << "  (无)" << std::endl;
     } else {
-        for (size_t i = 0; i < instance->whitelist.size(); ++i) {
-            std::cout << "  " << (i + 1) << ". " << Utils::getFileName(instance->whitelist[i])
-                      << " (" << instance->whitelist[i] << ")" << std::endl;
+        for (size_t i = 0; i < remaining.size(); ++i) {
+            std::cout << "  " << (i + 1) << ". " << Utils::getFileName(remaining[i].filePath)
+                      << " (" << remaining[i].filePath << ")" << std::endl;
         }
     }
     
@@ -1113,20 +1113,21 @@ void printActionHelp(const std::string& action) {
         std::cout << "用法: dv instance add-whitelist <实例名称或ID> [选项]" << std::endl;
         std::cout << std::endl;
         std::cout << "选项:" << std::endl;
-        std::cout << "  --app <应用名称>  要添加的应用名称 (必填)" << std::endl;
+        std::cout << "  -p, --path <路径>  要添加的应用程序路径 (必填)" << std::endl;
+        std::cout << "  --reason <原因>    申请原因 (可选)" << std::endl;
         std::cout << std::endl;
         std::cout << "示例:" << std::endl;
-        std::cout << "  dv instance add-whitelist \"开发实例1\" --app excel" << std::endl;
+        std::cout << "  dv instance add-whitelist \"开发实例1\" --path \"C:\\\\Program Files\\\\App\\\\app.exe\"" << std::endl;
     } else if (action == "remove-whitelist") {
         std::cout << "移除应用白名单 (dv instance remove-whitelist)" << std::endl;
         std::cout << std::endl;
         std::cout << "用法: dv instance remove-whitelist <实例名称或ID> [选项]" << std::endl;
         std::cout << std::endl;
         std::cout << "选项:" << std::endl;
-        std::cout << "  --app <应用名称>  要移除的应用名称 (必填)" << std::endl;
+        std::cout << "  -p, --path <路径>  要移除的应用程序路径或名称 (必填)" << std::endl;
         std::cout << std::endl;
         std::cout << "示例:" << std::endl;
-        std::cout << "  dv instance remove-whitelist \"开发实例1\" --app excel" << std::endl;
+        std::cout << "  dv instance remove-whitelist \"开发实例1\" --path \"C:\\\\Program Files\\\\App\\\\app.exe\"" << std::endl;
     } else if (action == "import") {
         std::cout << "导入文件至实例 (dv instance import)" << std::endl;
         std::cout << std::endl;

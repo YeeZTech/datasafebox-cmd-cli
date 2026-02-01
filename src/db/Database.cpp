@@ -758,9 +758,19 @@ std::unique_ptr<DomainInstance> Database::getDomainInstance(const std::string& i
         detail->acl = acl ? acl : "";
         const char* extra = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 13));
         detail->extra = extra ? extra : "";
-        
-        // Parse whitelist from extra JSON
-        detail->whitelist = JsonHelper::parseWhitelistFromExtra(detail->extra);
+
+        detail->whitelist.clear();
+        auto files = getInstanceFiles(detail->id, 1);
+        if (!files.empty()) {
+            for (const auto& f : files) {
+                if (!f.filePath.empty()) {
+                    detail->whitelist.push_back(f.filePath);
+                }
+            }
+        } else {
+            // Fallback to extra JSON if present
+            detail->whitelist = JsonHelper::parseWhitelistFromExtra(detail->extra);
+        }
         
         detail->exportAudits = getExporAudits(detail->id);
     }
@@ -826,6 +836,18 @@ std::vector<DomainInstance> Database::getDomainInstances(const std::string& doma
         detail.acl = acl ? acl : "";
         const char* extra = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 13));
         detail.extra = extra ? extra : "";
+
+        detail.whitelist.clear();
+        auto files = getInstanceFiles(detail.id, 1);
+        if (!files.empty()) {
+            for (const auto& f : files) {
+                if (!f.filePath.empty()) {
+                    detail.whitelist.push_back(f.filePath);
+                }
+            }
+        } else if (!detail.extra.empty()) {
+            detail.whitelist = JsonHelper::parseWhitelistFromExtra(detail.extra);
+        }
         
         instances.push_back(detail);
     }
@@ -853,6 +875,41 @@ bool Database::deleteInstance(const std::string& identifier) {
     std::string sql3 = "DELETE FROM export_audit WHERE instance_id = '" + escapeString(detail->id) + "'";
     
     return executeSQL(sql1) && executeSQL(sql3);
+}
+
+std::vector<InstanceFile> Database::getInstanceFiles(const std::string& instanceId, int fileType) {
+    std::vector<InstanceFile> files;
+    if (!m_isOpen || instanceId.empty()) return files;
+
+    std::string sql = "SELECT instance_id, file_name, file_path, file_hash, file_size, file_type FROM instance_file "
+                      "WHERE instance_id = '" + escapeString(instanceId) + "'";
+    if (fileType > 0) {
+        sql += " AND file_type = " + std::to_string(fileType);
+    }
+    sql += " ORDER BY file_name";
+
+    sqlite3_stmt* stmt;
+    if (sqlite3_prepare_v2(m_db, sql.c_str(), -1, &stmt, nullptr) != SQLITE_OK) {
+        return files;
+    }
+
+    while (sqlite3_step(stmt) == SQLITE_ROW) {
+        InstanceFile f;
+        const char* instId = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 0));
+        f.instanceId = instId ? instId : "";
+        const char* name = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 1));
+        f.fileName = name ? name : "";
+        const char* path = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 2));
+        f.filePath = path ? path : "";
+        const char* hash = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 3));
+        f.fileHash = hash ? hash : "";
+        f.fileSize = sqlite3_column_int64(stmt, 4);
+        f.fileType = sqlite3_column_int(stmt, 5);
+        files.push_back(f);
+    }
+
+    sqlite3_finalize(stmt);
+    return files;
 }
 
 // Export request operations

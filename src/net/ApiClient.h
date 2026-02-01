@@ -27,6 +27,12 @@ public:
         std::string error;
         std::string instanceCode;
     };
+    
+    struct InstanceApplyCreateResult {
+        bool ok;
+        std::string error;
+        std::string applyCode;
+    };
 
     DomainCreateResult createDomain(const Domain& domain, const std::vector<VisibleUser>& users, const std::string& token);
     bool updateDomain(const std::string& pubKey, const std::map<std::string, std::string>& fields);
@@ -37,6 +43,10 @@ public:
 
     InstanceCreateResult createDomainInstance(const DomainInstance& instance, const std::vector<InstanceFile>& files,
                                               const std::string& token, const std::string& domainCode);
+    InstanceApplyCreateResult createInstanceApply(int applyType, const std::string& applyReason,
+                                                  const std::string& instanceCode,
+                                                  const std::vector<InstanceFile>& files,
+                                                  const std::string& token);
     bool updateDomainInstance(const std::string& id,
                               const std::map<std::string, std::string>& fields,
                               const std::map<std::string, long long>& numericFields = {});

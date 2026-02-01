@@ -177,6 +177,7 @@ public:
     int getUnreadCount(const std::string& recipient);
 
     // Instance file operations
+    std::vector<InstanceFile> getInstanceFiles(const std::string& instanceId, int fileType = 0);
     bool saveInstanceFiles(const std::string& instanceId, const std::vector<InstanceFile>& files);
     
     // Audit operations - get pending items for domain creators

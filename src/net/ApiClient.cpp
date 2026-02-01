@@ -493,6 +493,70 @@ Client::InstanceCreateResult Client::createDomainInstance(const DomainInstance& 
     return result;
 }
 
+Client::InstanceApplyCreateResult Client::createInstanceApply(int applyType, const std::string& applyReason,
+                                                              const std::string& instanceCode,
+                                                              const std::vector<InstanceFile>& files,
+                                                              const std::string& token) {
+    InstanceApplyCreateResult result;
+    result.ok = false;
+    if (token.empty() || instanceCode.empty()) {
+        result.error = "token/instanceCode required";
+        return result;
+    }
+
+    std::stringstream ss;
+    ss.imbue(std::locale::classic());
+    ss << "{"
+       << "\"applyType\":" << applyType << ","
+       << "\"applyReason\":\"" << JsonHelper::escapeJsonString(applyReason) << "\","
+       << "\"instanceCode\":\"" << JsonHelper::escapeJsonString(instanceCode) << "\"";
+
+    if (!files.empty()) {
+        ss << ",\"instanceApplyFileList\":[";
+        for (size_t i = 0; i < files.size(); ++i) {
+            if (i > 0) ss << ",";
+            const auto& f = files[i];
+            double sizeMb = f.fileSize >= 0 ? (static_cast<double>(f.fileSize) / (1024.0 * 1024.0)) : 0.0;
+            std::ostringstream sizeSs;
+            sizeSs.imbue(std::locale::classic());
+            sizeSs.setf(std::ios::fixed);
+            sizeSs << std::setprecision(2) << sizeMb;
+            ss << "{"
+               << "\"fileName\":\"" << JsonHelper::escapeJsonString(f.fileName) << "\","
+               << "\"filePath\":\"" << JsonHelper::escapeJsonString(f.filePath) << "\","
+               << "\"fileHash\":\"" << JsonHelper::escapeJsonString(f.fileHash) << "\","
+               << "\"fileSizeMb\":" << sizeSs.str()
+               << "}";
+        }
+        ss << "]";
+    }
+
+    ss << "}";
+
+    std::vector<std::pair<std::string, std::string>> headers;
+    headers.push_back({"token", token});
+    auto resp = requestWithHeaders("POST", "/instanceApply/create", ss.str(), {}, headers, "application/json");
+    if (!resp.ok) {
+        result.error = resp.error.empty() ? "instance apply create failed" : resp.error;
+        return result;
+    }
+
+    if (!resp.body.empty()) {
+        auto parsed = JsonHelper::parseJsonObject(resp.body);
+        auto dataIt = parsed.find("data");
+        if (dataIt != parsed.end() && !dataIt->second.empty()) {
+            auto dataObj = JsonHelper::parseJsonObject(dataIt->second);
+            auto codeIt = dataObj.find("applyCode");
+            if (codeIt != dataObj.end()) {
+                result.applyCode = codeIt->second;
+            }
+        }
+    }
+
+    result.ok = true;
+    return result;
+}
+
 bool Client::updateDomainInstance(const std::string& id,
                                   const std::map<std::string, std::string>& fields,
                                   const std::map<std::string, long long>& numericFields) {
