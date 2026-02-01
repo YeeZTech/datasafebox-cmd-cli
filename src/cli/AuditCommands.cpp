@@ -243,8 +243,19 @@ int auditInstance(const CommandOptions& options) {
 
     // Direct API call
     auto& api = ApiClient::Client::instance();
-    if (api.enabled() && !api.updateDomainInstance(instance->id, {{"status", newStatus}})) {
-        Output::printWarning("调用后端接口失败: 更新实例状态");
+    if (api.enabled()) {
+        std::string token;
+        auto currentUserInfo = db.getUserByUsername(currentUser);
+        if (currentUserInfo) {
+            token = currentUserInfo->token;
+        }
+        std::string instanceCode = instance->instanceCode.empty() ? instance->id : instance->instanceCode;
+        int isApproved = (action == "approve") ? 1 : 2;
+        if (token.empty()) {
+            Output::printWarning("未获取到token，无法调用 /instance/approve");
+        } else if (!api.approveInstance(token, instanceCode, isApproved)) {
+            Output::printWarning("调用后端接口失败: 审核实例");
+        }
     }
 
     // Enqueue mutation to outbox

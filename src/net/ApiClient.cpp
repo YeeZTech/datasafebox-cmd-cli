@@ -586,6 +586,20 @@ bool Client::deleteDomainInstance(const std::string& id) {
     return resp.ok;
 }
 
+bool Client::approveInstance(const std::string& token, const std::string& instanceCode, int isApproved) {
+    if (token.empty() || instanceCode.empty()) return false;
+
+    std::stringstream ss;
+    ss.imbue(std::locale::classic());
+    ss << "{\"instanceCode\":\"" << JsonHelper::escapeJsonString(instanceCode)
+       << "\",\"isApproved\":" << isApproved << "}";
+
+    std::vector<std::pair<std::string, std::string>> headers;
+    headers.push_back({"token", token});
+    auto resp = requestWithHeaders("POST", "/instance/approve", ss.str(), {}, headers, "application/json");
+    return resp.ok;
+}
+
 bool Client::upsertExportAudit(const ExporAudit& audit) {
     auto resp = request("POST", "/export-audit", buildExportAuditJson(audit));
     return resp.ok;
