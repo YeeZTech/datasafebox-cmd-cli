@@ -166,6 +166,7 @@ public:
     std::unique_ptr<ExporAudit> getExporAudit(const std::string& auditId);
     std::vector<ExporAudit> getExporAudits(const std::string& instanceId = "");
     bool updateExporAuditStatus(const std::string& auditId, const std::string& status);
+    bool updateExporAuditApplyInfo(const std::string& auditId, const std::string& applyCode, int applyType);
     std::vector<ExporAudit> getPendingExporAudits(const std::string& domainPubKey = "");
     
     // Message operations

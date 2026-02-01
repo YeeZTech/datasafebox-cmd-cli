@@ -424,8 +424,30 @@ int auditExport(const CommandOptions& options) {
 
     // Direct API call
     auto& api = ApiClient::Client::instance();
-    if (api.enabled() && !api.updateExportAuditStatus(exportId, newStatus)) {
-        Output::printWarning("调用后端接口失败: 更新导出审核状态");
+    if (api.enabled()) {
+        std::string token;
+        auto currentUserInfo = db.getUserByUsername(currentUser);
+        if (currentUserInfo) {
+            token = currentUserInfo->token;
+        }
+        std::string applyCode = request->applyCode.empty() ? exportId : request->applyCode;
+        std::string fileCode;
+        if (!request->fileItems.empty()) {
+            if (!request->fileItems[0].fileHash.empty()) {
+                fileCode = request->fileItems[0].fileHash;
+            } else if (!request->fileItems[0].fileName.empty()) {
+                fileCode = request->fileItems[0].fileName;
+            }
+        }
+        if (fileCode.empty()) {
+            fileCode = exportId;
+        }
+        int isApproved = (action == "approve") ? 1 : 2;
+        if (token.empty()) {
+            Output::printWarning("未获取到token，无法调用 /instanceApply/approve");
+        } else if (!api.approveInstanceApply(token, applyCode, fileCode, isApproved, "", "")) {
+            Output::printWarning("调用后端接口失败: 审核导出申请");
+        }
     }
 
     // Enqueue mutation to outbox

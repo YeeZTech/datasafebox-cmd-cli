@@ -59,6 +59,10 @@ public:
                               const std::map<std::string, long long>& numericFields = {});
     bool deleteDomainInstance(const std::string& id);
     bool approveInstance(const std::string& token, const std::string& instanceCode, int isApproved);
+    bool approveInstanceApply(const std::string& token, const std::string& applyCode,
+                              const std::string& fileCode, int isApproved,
+                              const std::string& approveSign,
+                              const std::string& rejectReason);
 
     bool upsertExportAudit(const ExporAudit& audit);
     bool updateExportAuditStatus(const std::string& id, const std::string& status);

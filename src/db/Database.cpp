@@ -997,6 +997,15 @@ bool Database::updateExporAuditStatus(const std::string& auditId, const std::str
     return executeSQL(sql);
 }
 
+bool Database::updateExporAuditApplyInfo(const std::string& auditId, const std::string& applyCode, int applyType) {
+    if (!m_isOpen) return false;
+
+    std::string sql = "UPDATE export_audit SET apply_code = '" + escapeString(applyCode) +
+                      "', apply_type = " + std::to_string(applyType) +
+                      " WHERE id = '" + escapeString(auditId) + "'";
+    return executeSQL(sql);
+}
+
 std::vector<ExporAudit> Database::getPendingExporAudits(const std::string& domainPubKey) {
     std::vector<ExporAudit> requests;
     if (!m_isOpen) return requests;

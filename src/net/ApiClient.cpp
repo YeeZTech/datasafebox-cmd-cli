@@ -602,6 +602,32 @@ bool Client::approveInstance(const std::string& token, const std::string& instan
     return resp.ok;
 }
 
+bool Client::approveInstanceApply(const std::string& token, const std::string& applyCode,
+                                  const std::string& fileCode, int isApproved,
+                                  const std::string& approveSign,
+                                  const std::string& rejectReason) {
+    if (token.empty() || applyCode.empty()) return false;
+
+    std::stringstream ss;
+    ss.imbue(std::locale::classic());
+    ss << "{"
+       << "\"applyCode\":\"" << JsonHelper::escapeJsonString(applyCode) << "\","
+       << "\"fileCode\":\"" << JsonHelper::escapeJsonString(fileCode) << "\","
+       << "\"isApproved\":" << isApproved;
+    if (!approveSign.empty()) {
+        ss << ",\"approveSign\":\"" << JsonHelper::escapeJsonString(approveSign) << "\"";
+    }
+    if (!rejectReason.empty()) {
+        ss << ",\"rejectReason\":\"" << JsonHelper::escapeJsonString(rejectReason) << "\"";
+    }
+    ss << "}";
+
+    std::vector<std::pair<std::string, std::string>> headers;
+    headers.push_back({"token", token});
+    auto resp = requestWithHeaders("POST", "/instanceApply/approve", ss.str(), {}, headers, "application/json");
+    return resp.ok;
+}
+
 bool Client::upsertExportAudit(const ExporAudit& audit) {
     auto resp = request("POST", "/export-audit", buildExportAuditJson(audit));
     return resp.ok;

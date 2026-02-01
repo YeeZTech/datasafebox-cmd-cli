@@ -1031,10 +1031,37 @@ int exportFile(const CommandOptions& options) {
     request.publicKey = instance->domainPubKey;
     request.applicant = instance->creator;
     
-    // Direct API call
+    // Direct API call to /instanceApply/create (applyType=2)
     auto& api = ApiClient::Client::instance();
-    if (api.enabled() && !api.upsertExportAudit(request)) {
-        Output::printWarning("调用后端接口失败: 创建导出申请");
+    if (api.enabled()) {
+        std::string token;
+        auto currentUserInfo = db.getUserByUsername(instance->creator);
+        if (currentUserInfo) {
+            token = currentUserInfo->token;
+        }
+        std::string instanceCode = instance->instanceCode.empty() ? instance->id : instance->instanceCode;
+        std::vector<ApiClient::Client::ApplyFile> applyFiles;
+        applyFiles.reserve(fileItems.size());
+        for (const auto& item : fileItems) {
+            ApiClient::Client::ApplyFile f;
+            f.fileName = item.fileName;
+            f.filePath = item.filePath;
+            f.fileHash = item.fileHash;
+            f.fileSize = item.fileSize;
+            applyFiles.push_back(f);
+        }
+        if (token.empty()) {
+            Output::printWarning("未获取到token，无法调用 /instanceApply/create");
+        } else {
+            auto applyResult = api.createInstanceApply(2, reason, instanceCode, applyFiles, token);
+            if (!applyResult.ok) {
+                Output::printWarning("调用后端接口失败: 创建导出申请");
+            } else if (!applyResult.applyCode.empty()) {
+                request.applyCode = applyResult.applyCode;
+                request.applyType = 2;
+                db.updateExporAuditApplyInfo(request.id, request.applyCode, request.applyType);
+            }
+        }
     }
 
     // Enqueue mutation to outbox
