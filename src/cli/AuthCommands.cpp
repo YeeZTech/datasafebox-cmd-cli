@@ -431,6 +431,7 @@ void applyRemoteChange(const std::string& entityType,
         };
         instance.domainPubKey = getField("pubKey");
         if (instance.domainPubKey.empty()) instance.domainPubKey = getField("publicKey");
+        instance.instanceCode = getField("instanceCode");
         instance.name = getField("name");
         instance.creator = getField("creator");
         instance.status = getField("status");

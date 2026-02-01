@@ -142,6 +142,7 @@ bool Database::initTables() {
 
         CREATE TABLE IF NOT EXISTS domain_instance(
             id TEXT PRIMARY KEY,
+            instance_code TEXT,
             domain_pub_key TEXT,
             status TEXT,
             name TEXT,
@@ -192,7 +193,8 @@ bool Database::initTables() {
             file_name TEXT NOT NULL,
             file_path TEXT,
             file_hash TEXT,
-            file_size INTEGER
+            file_size INTEGER,
+            file_type INTEGER NOT NULL
         );
         
         CREATE TABLE IF NOT EXISTS sync_state(
@@ -697,15 +699,14 @@ bool Database::updateDomainStatus(const std::string& identifier, const std::stri
 // Instance operations
 bool Database::saveDomainInstance(const DomainInstance& detail) {
     if (!m_isOpen) return false;
-    
-    std::string whitelistJson = JsonHelper::vectorToJsonArray(detail.whitelist);
-    // Always update whitelist in extra JSON
-    std::string extraJson = "{\"whitelist\":" + whitelistJson + "}";
-    
+
+    std::string extraJson = detail.extra;
+
     std::string sql = "INSERT OR REPLACE INTO domain_instance "
-                      "(id, domain_pub_key, status, name, creator, disk_partition, created_at, duration, "
+                      "(id, instance_code, domain_pub_key, status, name, creator, disk_partition, created_at, duration, "
                       "volumn_id, volumn_size, auth_file, acl, extra) VALUES ('" +
-                      escapeString(detail.id) + "', '" + escapeString(detail.domainPubKey) + "', '" +
+                      escapeString(detail.id) + "', '" + escapeString(detail.instanceCode) + "', '" +
+                      escapeString(detail.domainPubKey) + "', '" +
                       escapeString(detail.status) + "', '" + escapeString(detail.name) + "', '" +
                       escapeString(detail.creator) + "', '" + escapeString(detail.diskPartition) + "', '" +
                       escapeString(detail.createdAt) + "', '" + escapeString(detail.duration) + "', '" +
@@ -719,7 +720,7 @@ bool Database::saveDomainInstance(const DomainInstance& detail) {
 std::unique_ptr<DomainInstance> Database::getDomainInstance(const std::string& identifier) {
     if (!m_isOpen) return nullptr;
     
-    std::string sql = "SELECT id, domain_pub_key, status, name, creator, disk_partition, created_at, "
+    std::string sql = "SELECT id, instance_code, domain_pub_key, status, name, creator, disk_partition, created_at, "
                       "duration, volumn_id, volumn_size, auth_file, acl, extra FROM domain_instance "
                       "WHERE id = '" + escapeString(identifier) + "' OR name = '" + escapeString(identifier) + "' ORDER BY created_at DESC LIMIT 1";
     
@@ -732,28 +733,30 @@ std::unique_ptr<DomainInstance> Database::getDomainInstance(const std::string& i
     if (sqlite3_step(stmt) == SQLITE_ROW) {
         detail = std::make_unique<DomainInstance>();
         detail->id = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 0));
-        const char* pubKey = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 1));
+        const char* instanceCode = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 1));
+        detail->instanceCode = instanceCode ? instanceCode : "";
+        const char* pubKey = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 2));
         detail->domainPubKey = pubKey ? pubKey : "";
-        const char* status = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 2));
+        const char* status = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 3));
         detail->status = status ? status : "";
-        const char* name = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 3));
+        const char* name = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 4));
         detail->name = name ? name : "";
-        const char* creator = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 4));
+        const char* creator = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 5));
         detail->creator = creator ? creator : "";
-        const char* diskPartition = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 5));
+        const char* diskPartition = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 6));
         detail->diskPartition = diskPartition ? diskPartition : "";
-        const char* createdAt = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 6));
+        const char* createdAt = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 7));
         detail->createdAt = createdAt ? createdAt : "";
-        const char* duration = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 7));
+        const char* duration = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 8));
         detail->duration = duration ? duration : "";
-        const char* volumnId = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 8));
+        const char* volumnId = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 9));
         detail->volumnId = volumnId ? volumnId : "";
-        detail->volumnSize = sqlite3_column_int64(stmt, 9);
-        const char* authFile = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 10));
+        detail->volumnSize = sqlite3_column_int64(stmt, 10);
+        const char* authFile = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 11));
         detail->authFile = authFile ? authFile : "";
-        const char* acl = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 11));
+        const char* acl = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 12));
         detail->acl = acl ? acl : "";
-        const char* extra = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 12));
+        const char* extra = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 13));
         detail->extra = extra ? extra : "";
         
         // Parse whitelist from extra JSON
@@ -770,7 +773,7 @@ std::vector<DomainInstance> Database::getDomainInstances(const std::string& doma
     std::vector<DomainInstance> instances;
     if (!m_isOpen) return instances;
     
-    std::string sql = "SELECT id, domain_pub_key, status, name, creator, disk_partition, created_at, "
+    std::string sql = "SELECT id, instance_code, domain_pub_key, status, name, creator, disk_partition, created_at, "
                       "duration, volumn_id, volumn_size, auth_file, acl, extra FROM domain_instance";
     
     std::vector<std::string> conditions;
@@ -798,28 +801,30 @@ std::vector<DomainInstance> Database::getDomainInstances(const std::string& doma
     while (sqlite3_step(stmt) == SQLITE_ROW) {
         DomainInstance detail;
         detail.id = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 0));
-        const char* pubKey = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 1));
+        const char* instanceCode = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 1));
+        detail.instanceCode = instanceCode ? instanceCode : "";
+        const char* pubKey = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 2));
         detail.domainPubKey = pubKey ? pubKey : "";
-        const char* status = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 2));
+        const char* status = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 3));
         detail.status = status ? status : "";
-        const char* name = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 3));
+        const char* name = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 4));
         detail.name = name ? name : "";
-        const char* creator = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 4));
+        const char* creator = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 5));
         detail.creator = creator ? creator : "";
-        const char* diskPartition = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 5));
+        const char* diskPartition = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 6));
         detail.diskPartition = diskPartition ? diskPartition : "";
-        const char* createdAt = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 6));
+        const char* createdAt = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 7));
         detail.createdAt = createdAt ? createdAt : "";
-        const char* duration = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 7));
+        const char* duration = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 8));
         detail.duration = duration ? duration : "";
-        const char* volumnId = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 8));
+        const char* volumnId = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 9));
         detail.volumnId = volumnId ? volumnId : "";
-        detail.volumnSize = sqlite3_column_int64(stmt, 9);
-        const char* authFile = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 10));
+        detail.volumnSize = sqlite3_column_int64(stmt, 10);
+        const char* authFile = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 11));
         detail.authFile = authFile ? authFile : "";
-        const char* acl = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 11));
+        const char* acl = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 12));
         detail.acl = acl ? acl : "";
-        const char* extra = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 12));
+        const char* extra = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 13));
         detail.extra = extra ? extra : "";
         
         instances.push_back(detail);
@@ -1142,17 +1147,24 @@ int Database::getUnreadCount(const std::string& recipient) {
 
 bool Database::saveInstanceFiles(const std::string& instanceId, const std::vector<InstanceFile>& files) {
     if (!m_isOpen || instanceId.empty()) return false;
+    if (files.empty()) return true;
 
-    std::string delSql = "DELETE FROM instance_file WHERE instance_id = '" + escapeString(instanceId) + "'";
+    std::string typeClause;
+    for (const auto& f : files) {
+        if (!typeClause.empty()) typeClause += ",";
+        typeClause += std::to_string(f.fileType);
+    }
+    std::string delSql = "DELETE FROM instance_file WHERE instance_id = '" + escapeString(instanceId) +
+                         "' AND file_type IN (" + typeClause + ")";
     if (!executeSQL(delSql)) {
         return false;
     }
 
     for (const auto& f : files) {
-        std::string sql = "INSERT INTO instance_file (instance_id, file_name, file_path, file_hash, file_size) VALUES ('" +
+        std::string sql = "INSERT INTO instance_file (instance_id, file_name, file_path, file_hash, file_size, file_type) VALUES ('" +
                           escapeString(instanceId) + "', '" + escapeString(f.fileName) + "', '" +
                           escapeString(f.filePath) + "', '" + escapeString(f.fileHash) + "', " +
-                          std::to_string(f.fileSize) + ")";
+                          std::to_string(f.fileSize) + ", " + std::to_string(f.fileType) + ")";
         if (!executeSQL(sql)) {
             return false;
         }

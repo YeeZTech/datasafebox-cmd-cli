@@ -39,6 +39,7 @@ struct ExporAudit {
 
 struct DomainInstance {
     std::string id;
+    std::string instanceCode;
     std::string domainPubKey;
     std::string status;
     std::string name;
@@ -96,6 +97,7 @@ struct InstanceFile {
     std::string filePath;
     std::string fileHash;
     long long fileSize;
+    int fileType = 0;
 };
 
 struct SyncOutboxEntry {

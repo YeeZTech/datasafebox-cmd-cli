@@ -180,6 +180,7 @@ std::string Client::buildDomainInstanceJson(const DomainInstance& instance) cons
     };
 
     addField("id", instance.id);
+    addField("instanceCode", instance.instanceCode);
     addField("pubKey", instance.domainPubKey);
     addField("status", instance.status);
     addField("name", instance.name);
@@ -192,11 +193,7 @@ std::string Client::buildDomainInstanceJson(const DomainInstance& instance) cons
     addField("authFile", instance.authFile);
     addField("acl", instance.acl);
 
-    std::string extra = instance.extra;
-    if (extra.empty() && !instance.whitelist.empty()) {
-        extra = "{\"whitelist\":" + JsonHelper::vectorToJsonArray(instance.whitelist) + "}";
-    }
-    addField("extra", extra);
+    addField("extra", instance.extra);
 
     ss << "}";
     return ss.str();
@@ -418,9 +415,14 @@ bool Client::syncVisibleUsers(const std::string& pubKey, const std::vector<Visib
     return resp.ok;
 }
 
-bool Client::createDomainInstance(const DomainInstance& instance, const std::vector<InstanceFile>& files,
-                                  const std::string& token, const std::string& domainCode) {
-    if (token.empty() || domainCode.empty()) return false;
+Client::InstanceCreateResult Client::createDomainInstance(const DomainInstance& instance, const std::vector<InstanceFile>& files,
+                                                          const std::string& token, const std::string& domainCode) {
+    InstanceCreateResult result;
+    result.ok = false;
+    if (token.empty() || domainCode.empty()) {
+        result.error = "token/domainCode required";
+        return result;
+    }
 
     int totalRunTime = 0;
     if (!instance.duration.empty()) {
@@ -470,7 +472,25 @@ bool Client::createDomainInstance(const DomainInstance& instance, const std::vec
     std::vector<std::pair<std::string, std::string>> headers;
     headers.push_back({"token", token});
     auto resp = requestWithHeaders("POST", "/instance/create", ss.str(), {}, headers, "application/json");
-    return resp.ok;
+    if (!resp.ok) {
+        result.error = resp.error.empty() ? "instance create failed" : resp.error;
+        return result;
+    }
+
+    if (!resp.body.empty()) {
+        auto parsed = JsonHelper::parseJsonObject(resp.body);
+        auto dataIt = parsed.find("data");
+        if (dataIt != parsed.end() && !dataIt->second.empty()) {
+            auto dataObj = JsonHelper::parseJsonObject(dataIt->second);
+            auto codeIt = dataObj.find("instanceCode");
+            if (codeIt != dataObj.end()) {
+                result.instanceCode = codeIt->second;
+            }
+        }
+    }
+
+    result.ok = true;
+    return result;
 }
 
 bool Client::updateDomainInstance(const std::string& id,

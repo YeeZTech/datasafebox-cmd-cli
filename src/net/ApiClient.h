@@ -22,6 +22,12 @@ public:
         std::string domainCode;
     };
 
+    struct InstanceCreateResult {
+        bool ok;
+        std::string error;
+        std::string instanceCode;
+    };
+
     DomainCreateResult createDomain(const Domain& domain, const std::vector<VisibleUser>& users, const std::string& token);
     bool updateDomain(const std::string& pubKey, const std::map<std::string, std::string>& fields);
     bool disableDomain(const std::string& token, const std::string& domainCode);
@@ -29,8 +35,8 @@ public:
                                   const std::vector<VisibleUser>& users);
     bool syncVisibleUsers(const std::string& pubKey, const std::vector<VisibleUser>& users);
 
-    bool createDomainInstance(const DomainInstance& instance, const std::vector<InstanceFile>& files,
-                              const std::string& token, const std::string& domainCode);
+    InstanceCreateResult createDomainInstance(const DomainInstance& instance, const std::vector<InstanceFile>& files,
+                                              const std::string& token, const std::string& domainCode);
     bool updateDomainInstance(const std::string& id,
                               const std::map<std::string, std::string>& fields,
                               const std::map<std::string, long long>& numericFields = {});

@@ -156,9 +156,8 @@ int create(const CommandOptions& options) {
             f.filePath = path;
             f.fileHash = hash;
             f.fileSize = size;
+            f.fileType = 1;
             applyFiles.push_back(f);
-
-            instance.whitelist.push_back(path);
         }
     }
     
@@ -188,8 +187,14 @@ int create(const CommandOptions& options) {
         }
         if (token.empty()) {
             Output::printWarning("未获取到token，无法调用 /instance/create");
-        } else if (!api.createDomainInstance(instance, applyFiles, token, domainCode)) {
-            Output::printWarning("调用后端接口失败: 创建安全域实例");
+        } else {
+            auto createResult = api.createDomainInstance(instance, applyFiles, token, domainCode);
+            if (!createResult.ok) {
+                Output::printWarning("调用后端接口失败: 创建安全域实例");
+            } else if (!createResult.instanceCode.empty()) {
+                instance.instanceCode = createResult.instanceCode;
+                db.saveDomainInstance(instance);
+            }
         }
     }
 
@@ -199,6 +204,7 @@ int create(const CommandOptions& options) {
     
     std::stringstream instPayload;
     instPayload << "{\"id\":\"" << JsonHelper::escapeJsonString(instance.id)
+                << "\",\"instanceCode\":\"" << JsonHelper::escapeJsonString(instance.instanceCode)
                 << "\",\"pubKey\":\"" << JsonHelper::escapeJsonString(instance.domainPubKey)
                 << "\",\"status\":\"" << JsonHelper::escapeJsonString(instance.status)
                 << "\",\"name\":\"" << JsonHelper::escapeJsonString(instance.name)
@@ -634,6 +640,9 @@ int addWhitelist(const CommandOptions& options) {
     }
     
     instance->whitelist.push_back(appPath);
+
+    std::string extraJson = "{\"whitelist\":" + JsonHelper::vectorToJsonArray(instance->whitelist) + "}";
+    instance->extra = extraJson;
     
     if (!db.saveDomainInstance(*instance)) {
         Output::printError("添加白名单失败");
@@ -642,7 +651,6 @@ int addWhitelist(const CommandOptions& options) {
 
     // Direct API call
     auto& api = ApiClient::Client::instance();
-    std::string extraJson = "{\"whitelist\":" + JsonHelper::vectorToJsonArray(instance->whitelist) + "}";
     if (api.enabled() && !api.updateDomainInstance(instance->id, {{"extra", extraJson}})) {
         Output::printWarning("调用后端接口失败: 添加白名单");
     }
@@ -720,6 +728,8 @@ int removeWhitelist(const CommandOptions& options) {
         return 5;
     }
     
+    std::string extraJson = "{\"whitelist\":" + JsonHelper::vectorToJsonArray(instance->whitelist) + "}";
+    instance->extra = extraJson;
     if (!db.saveDomainInstance(*instance)) {
         Output::printError("移除白名单失败");
         return 1;
@@ -727,7 +737,6 @@ int removeWhitelist(const CommandOptions& options) {
 
     // Direct API call
     auto& api = ApiClient::Client::instance();
-    std::string extraJson = "{\"whitelist\":" + JsonHelper::vectorToJsonArray(instance->whitelist) + "}";
     if (api.enabled() && !api.updateDomainInstance(instance->id, {{"extra", extraJson}})) {
         Output::printWarning("调用后端接口失败: 移除白名单");
     }
