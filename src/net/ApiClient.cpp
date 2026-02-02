@@ -488,6 +488,22 @@ Client::InstanceCreateResult Client::createDomainInstance(const DomainInstance& 
             if (codeIt != dataObj.end()) {
                 result.instanceCode = codeIt->second;
             }
+            auto fileListIt = dataObj.find("fileList");
+            if (fileListIt != dataObj.end() && !fileListIt->second.empty()) {
+                auto list = JsonHelper::parseJsonArray(fileListIt->second);
+                for (const auto& item : list) {
+                    ApplyFile f;
+                    auto itCode = item.find("fileCode");
+                    if (itCode != item.end()) f.fileCode = itCode->second;
+                    auto itName = item.find("fileName");
+                    if (itName != item.end()) f.fileName = itName->second;
+                    auto itPath = item.find("filePath");
+                    if (itPath != item.end()) f.filePath = itPath->second;
+                    auto itHash = item.find("fileHash");
+                    if (itHash != item.end()) f.fileHash = itHash->second;
+                    result.fileList.push_back(f);
+                }
+            }
         }
     }
 
@@ -552,6 +568,22 @@ Client::InstanceApplyCreateResult Client::createInstanceApply(int applyType, con
             if (codeIt != dataObj.end()) {
                 result.applyCode = codeIt->second;
             }
+            auto fileListIt = dataObj.find("fileList");
+            if (fileListIt != dataObj.end() && !fileListIt->second.empty()) {
+                auto list = JsonHelper::parseJsonArray(fileListIt->second);
+                for (const auto& item : list) {
+                    ApplyFile f;
+                    auto itCode = item.find("fileCode");
+                    if (itCode != item.end()) f.fileCode = itCode->second;
+                    auto itName = item.find("fileName");
+                    if (itName != item.end()) f.fileName = itName->second;
+                    auto itPath = item.find("filePath");
+                    if (itPath != item.end()) f.filePath = itPath->second;
+                    auto itHash = item.find("fileHash");
+                    if (itHash != item.end()) f.fileHash = itHash->second;
+                    result.fileList.push_back(f);
+                }
+            }
         }
     }
 
@@ -582,9 +614,16 @@ bool Client::updateDomainInstance(const std::string& id,
     return resp.ok;
 }
 
-bool Client::deleteDomainInstance(const std::string& id) {
-    if (id.empty()) return false;
-    auto resp = request("DELETE", "/domain-instance/" + id);
+bool Client::deleteDomainInstance(const std::string& token, const std::string& instanceCode) {
+    if (token.empty() || instanceCode.empty()) return false;
+
+    std::stringstream ss;
+    ss.imbue(std::locale::classic());
+    ss << "{\"instanceCode\":\"" << JsonHelper::escapeJsonString(instanceCode) << "\"}";
+
+    std::vector<std::pair<std::string, std::string>> headers;
+    headers.push_back({"token", token});
+    auto resp = requestWithHeaders("POST", "/instance/delete", ss.str(), {}, headers, "application/json");
     return resp.ok;
 }
 

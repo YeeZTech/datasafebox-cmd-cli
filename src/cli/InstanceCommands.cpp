@@ -21,6 +21,7 @@ std::string buildAclJson(const std::vector<ApiClient::Client::ApplyFile>& files)
         if (i > 0) ss << ",";
         const auto& f = files[i];
         ss << "{"
+           << "\"file_code\":\"" << JsonHelper::escapeJsonString(f.fileCode) << "\","
            << "\"file_name\":\"" << JsonHelper::escapeJsonString(f.fileName) << "\","
            << "\"file_path\":\"" << JsonHelper::escapeJsonString(f.filePath) << "\","
            << "\"file_hash\":\"" << JsonHelper::escapeJsonString(f.fileHash) << "\","
@@ -37,6 +38,8 @@ std::vector<ApiClient::Client::ApplyFile> parseAclFiles(const std::string& aclJs
     auto items = JsonHelper::parseJsonArray(aclJson);
     for (const auto& item : items) {
         ApiClient::Client::ApplyFile f;
+        auto itCode = item.find("file_code");
+        if (itCode != item.end()) f.fileCode = itCode->second;
         auto itName = item.find("file_name");
         if (itName != item.end()) f.fileName = itName->second;
         auto itPath = item.find("file_path");
@@ -238,8 +241,18 @@ int create(const CommandOptions& options) {
             auto createResult = api.createDomainInstance(instance, applyFiles, token, domainCode);
             if (!createResult.ok) {
                 Output::printWarning("调用后端接口失败: 创建安全域实例");
-            } else if (!createResult.instanceCode.empty()) {
-                instance.instanceCode = createResult.instanceCode;
+            } else {
+                if (!createResult.instanceCode.empty()) {
+                    instance.instanceCode = createResult.instanceCode;
+                }
+                if (!createResult.fileList.empty() && !applyFiles.empty()) {
+                    size_t count = std::min(applyFiles.size(), createResult.fileList.size());
+                    for (size_t i = 0; i < count; ++i) {
+                        applyFiles[i].fileCode = createResult.fileList[i].fileCode;
+                    }
+                    instance.acl = buildAclJson(applyFiles);
+                    updateWhitelistFromAcl(instance, applyFiles);
+                }
                 db.saveDomainInstance(instance);
             }
         }
@@ -625,8 +638,18 @@ int deleteInstance(const CommandOptions& options) {
 
     // Direct API call
     auto& api = ApiClient::Client::instance();
-    if (api.enabled() && !api.deleteDomainInstance(instance->id)) {
-        Output::printWarning("调用后端接口失败: 删除实例");
+    if (api.enabled()) {
+        std::string token;
+        auto currentUserInfo = db.getUserByUsername(currentUser);
+        if (currentUserInfo) {
+            token = currentUserInfo->token;
+        }
+        std::string instanceCode = instance->instanceCode.empty() ? instance->id : instance->instanceCode;
+        if (token.empty()) {
+            Output::printWarning("未获取到token，无法调用 /instance/delete");
+        } else if (!api.deleteDomainInstance(token, instanceCode)) {
+            Output::printWarning("调用后端接口失败: 删除实例");
+        }
     }
 
     // Enqueue delete mutation to outbox
@@ -733,6 +756,19 @@ int addWhitelist(const CommandOptions& options) {
             if (!applyResult.ok) {
                 Output::printWarning("调用后端接口失败: 添加白名单申请");
             } else if (!applyResult.applyCode.empty()) {
+                if (!applyResult.fileList.empty()) {
+                    applyFile.fileCode = applyResult.fileList[0].fileCode;
+                    for (auto& f : existingFiles) {
+                        if (f.filePath == applyFile.filePath) {
+                            f.fileCode = applyFile.fileCode;
+                            break;
+                        }
+                    }
+                    instance->acl = buildAclJson(existingFiles);
+                    updateWhitelistFromAcl(*instance, existingFiles);
+                    db.saveDomainInstance(*instance);
+                }
+
                 ExporAudit audit;
                 auto now = std::chrono::system_clock::now();
                 auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(now.time_since_epoch()).count();
@@ -747,7 +783,13 @@ int addWhitelist(const CommandOptions& options) {
                 audit.status = "待审核";
                 audit.applyTime = Utils::getCurrentTimestamp();
                 audit.reason = applyReason;
-                audit.fileItems = {ExportFileItem{applyFile.fileName, applyFile.filePath, applyFile.fileHash, applyFile.fileSize}};
+                ExportFileItem fileItem;
+                fileItem.fileCode = applyFile.fileCode;
+                fileItem.fileName = applyFile.fileName;
+                fileItem.filePath = applyFile.filePath;
+                fileItem.fileHash = applyFile.fileHash;
+                fileItem.fileSize = applyFile.fileSize;
+                audit.fileItems = {fileItem};
                 if (!db.createExporAudit(audit)) {
                     Output::printWarning("写入申请记录失败");
                 }
@@ -1060,6 +1102,14 @@ int exportFile(const CommandOptions& options) {
                 request.applyCode = applyResult.applyCode;
                 request.applyType = 2;
                 db.updateExporAuditApplyInfo(request.id, request.applyCode, request.applyType);
+
+                if (!applyResult.fileList.empty() && !request.fileItems.empty()) {
+                    size_t count = std::min(request.fileItems.size(), applyResult.fileList.size());
+                    for (size_t i = 0; i < count; ++i) {
+                        request.fileItems[i].fileCode = applyResult.fileList[i].fileCode;
+                    }
+                    db.updateExporAuditFileItems(request.id, request.fileItems);
+                }
             }
         }
     }

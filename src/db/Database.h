@@ -25,6 +25,7 @@ struct User {
 };
 
 struct ExportFileItem {
+    std::string fileCode;
     std::string fileName;
     std::string filePath;
     std::string fileHash;
@@ -167,6 +168,7 @@ public:
     std::vector<ExporAudit> getExporAudits(const std::string& instanceId = "");
     bool updateExporAuditStatus(const std::string& auditId, const std::string& status);
     bool updateExporAuditApplyInfo(const std::string& auditId, const std::string& applyCode, int applyType);
+    bool updateExporAuditFileItems(const std::string& auditId, const std::vector<ExportFileItem>& items);
     std::vector<ExporAudit> getPendingExporAudits(const std::string& domainPubKey = "");
     
     // Message operations

@@ -22,23 +22,26 @@ public:
         std::string domainCode;
     };
 
-    struct InstanceCreateResult {
-        bool ok;
-        std::string error;
-        std::string instanceCode;
-    };
-
     struct ApplyFile {
+        std::string fileCode;
         std::string fileName;
         std::string filePath;
         std::string fileHash;
         long long fileSize = 0;
+    };
+
+    struct InstanceCreateResult {
+        bool ok;
+        std::string error;
+        std::string instanceCode;
+        std::vector<ApplyFile> fileList;
     };
     
     struct InstanceApplyCreateResult {
         bool ok;
         std::string error;
         std::string applyCode;
+        std::vector<ApplyFile> fileList;
     };
 
     DomainCreateResult createDomain(const Domain& domain, const std::vector<VisibleUser>& users, const std::string& token);
@@ -57,7 +60,7 @@ public:
     bool updateDomainInstance(const std::string& id,
                               const std::map<std::string, std::string>& fields,
                               const std::map<std::string, long long>& numericFields = {});
-    bool deleteDomainInstance(const std::string& id);
+    bool deleteDomainInstance(const std::string& token, const std::string& instanceCode);
     bool approveInstance(const std::string& token, const std::string& instanceCode, int isApproved);
     bool approveInstanceApply(const std::string& token, const std::string& applyCode,
                               const std::string& fileCode, int isApproved,

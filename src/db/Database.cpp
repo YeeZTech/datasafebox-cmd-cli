@@ -1006,6 +1006,15 @@ bool Database::updateExporAuditApplyInfo(const std::string& auditId, const std::
     return executeSQL(sql);
 }
 
+bool Database::updateExporAuditFileItems(const std::string& auditId, const std::vector<ExportFileItem>& items) {
+    if (!m_isOpen) return false;
+
+    std::string filePathsJson = JsonHelper::fileItemsToJsonArray(items);
+    std::string sql = "UPDATE export_audit SET file_paths = '" + escapeString(filePathsJson) +
+                      "' WHERE id = '" + escapeString(auditId) + "'";
+    return executeSQL(sql);
+}
+
 std::vector<ExporAudit> Database::getPendingExporAudits(const std::string& domainPubKey) {
     std::vector<ExporAudit> requests;
     if (!m_isOpen) return requests;
