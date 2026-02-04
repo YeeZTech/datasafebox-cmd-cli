@@ -150,8 +150,17 @@ int show(const CommandOptions& options) {
         
         // Direct API call
         auto& api = ApiClient::Client::instance();
-        if (api.enabled() && !api.updateMessageRead(messageId, 1)) {
-            Output::printWarning("调用后端接口失败: 标记消息已读");
+        if (api.enabled()) {
+            std::string token;
+            auto currentUserInfo = db.getUserByUsername(AuthCommands::getCurrentUser());
+            if (currentUserInfo) {
+                token = currentUserInfo->token;
+            }
+            if (token.empty() || message->messageCode.empty()) {
+                Output::printWarning("缺少token或messageCode，无法调用 /message/update");
+            } else if (!api.updateMessage(token, message->messageCode, 1, -1)) {
+                Output::printWarning("调用后端接口失败: 标记消息已读");
+            }
         }
         
         std::string currentUser = AuthCommands::getCurrentUser();
@@ -202,8 +211,17 @@ int read(const CommandOptions& options) {
 
     // Direct API call
     auto& api = ApiClient::Client::instance();
-    if (api.enabled() && !api.updateMessageRead(messageId, 1)) {
-        Output::printWarning("调用后端接口失败: 标记消息已读");
+    if (api.enabled()) {
+        std::string token;
+        auto currentUserInfo = db.getUserByUsername(AuthCommands::getCurrentUser());
+        if (currentUserInfo) {
+            token = currentUserInfo->token;
+        }
+        if (token.empty() || message->messageCode.empty()) {
+            Output::printWarning("缺少token或messageCode，无法调用 /message/update");
+        } else if (!api.updateMessage(token, message->messageCode, 1, -1)) {
+            Output::printWarning("调用后端接口失败: 标记消息已读");
+        }
     }
 
     std::string currentUser = AuthCommands::getCurrentUser();
@@ -238,9 +256,16 @@ int readAll(const CommandOptions& options) {
     // Direct API calls
     auto& api = ApiClient::Client::instance();
     if (api.enabled()) {
+        std::string token;
+        auto currentUserInfo = db.getUserByUsername(currentUser);
+        if (currentUserInfo) {
+            token = currentUserInfo->token;
+        }
         for (const auto& msg : messages) {
             if (!msg.read) {
-                if (!api.updateMessageRead(msg.id, 1)) {
+                if (token.empty() || msg.messageCode.empty()) {
+                    Output::printWarning("缺少token或messageCode，无法调用 /message/update " + msg.id);
+                } else if (!api.updateMessage(token, msg.messageCode, 1, -1)) {
                     Output::printWarning("调用后端接口失败: 标记消息已读 " + msg.id);
                 }
             }
@@ -299,6 +324,24 @@ int deleteMessage(const CommandOptions& options) {
     if (!db.deleteMessage(messageId)) {
         Output::printError("删除消息失败");
         return 1;
+    }
+
+    // Direct API call: mark deleted on backend
+    {
+        auto& api = ApiClient::Client::instance();
+        if (api.enabled()) {
+            std::string token;
+            std::string currentUser = AuthCommands::getCurrentUser();
+            auto currentUserInfo = db.getUserByUsername(currentUser);
+            if (currentUserInfo) {
+                token = currentUserInfo->token;
+            }
+            if (token.empty() || message->messageCode.empty()) {
+                Output::printWarning("缺少token或messageCode，无法调用 /message/update");
+            } else if (!api.updateMessage(token, message->messageCode, -1, 1)) {
+                Output::printWarning("调用后端接口失败: 删除消息");
+            }
+        }
     }
     
     std::cout << std::endl;

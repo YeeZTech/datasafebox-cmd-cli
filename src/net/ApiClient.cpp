@@ -234,33 +234,6 @@ std::string Client::buildExportAuditJson(const ExporAudit& audit) const {
     return ss.str();
 }
 
-std::string Client::buildMessageJson(const Message& message) const {
-    std::stringstream ss;
-    ss.imbue(std::locale::classic());
-    ss << "{";
-    bool first = true;
-    auto addField = [&](const std::string& key, const std::string& value) {
-        if (!first) ss << ",";
-        ss << "\"" << key << "\":\"" << JsonHelper::escapeJsonString(value) << "\"";
-        first = false;
-    };
-    auto addNumber = [&](const std::string& key, long long value) {
-        if (!first) ss << ",";
-        ss << "\"" << key << "\":" << value;
-        first = false;
-    };
-
-    addField("id", message.id);
-    addField("recipient", message.recipient);
-    addField("messageCode", message.messageCode);
-    addField("content", message.content);
-    addNumber("type", message.type);
-    addField("time", message.time);
-    addNumber("read", message.read ? 1 : 0);
-
-    ss << "}";
-    return ss.str();
-}
 
 Client::DomainCreateResult Client::createDomain(const Domain& domain,
                                                 const std::vector<VisibleUser>& users,
@@ -680,11 +653,6 @@ bool Client::updateExportAuditStatus(const std::string& id, const std::string& s
     return resp.ok;
 }
 
-bool Client::upsertMessage(const Message& message) {
-    auto resp = request("POST", "/message", buildMessageJson(message));
-    return resp.ok;
-}
-
 Client::AddMessageResult Client::addMessage(int messageType,
                                             const std::string& domainCode,
                                             const std::string& userCode,
@@ -744,10 +712,40 @@ Client::AddMessageResult Client::addMessage(int messageType,
     return result;
 }
 
-bool Client::updateMessageRead(const std::string& id, int read) {
-    if (id.empty()) return false;
-    auto resp = request("PUT", "/message/" + id + "/read", "",
-                        {{"read", std::to_string(read)}});
+bool Client::updateMessage(const std::string& token,
+                           const std::string& messageCode,
+                           int isRead,
+                           int isDeleted) {
+    if (token.empty() || messageCode.empty()) return false;
+    if (isRead < 0 && isDeleted < 0) return false;
+
+    std::stringstream ss;
+    ss.imbue(std::locale::classic());
+    ss << "{";
+    bool first = true;
+    auto addField = [&](const std::string& key, const std::string& value) {
+        if (!first) ss << ",";
+        ss << "\"" << key << "\":\"" << JsonHelper::escapeJsonString(value) << "\"";
+        first = false;
+    };
+    auto addNumber = [&](const std::string& key, long long value) {
+        if (!first) ss << ",";
+        ss << "\"" << key << "\":" << value;
+        first = false;
+    };
+
+    addField("messageCode", messageCode);
+    if (isRead >= 0) {
+        addNumber("isRead", isRead);
+    }
+    if (isDeleted >= 0) {
+        addNumber("isDeleted", isDeleted);
+    }
+    ss << "}";
+
+    std::vector<std::pair<std::string, std::string>> headers;
+    headers.push_back({"token", token});
+    auto resp = requestWithHeaders("POST", "/message/update", ss.str(), {}, headers, "application/json");
     return resp.ok;
 }
 

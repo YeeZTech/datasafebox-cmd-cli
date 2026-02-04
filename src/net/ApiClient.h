@@ -70,7 +70,6 @@ public:
     bool upsertExportAudit(const ExporAudit& audit);
     bool updateExportAuditStatus(const std::string& id, const std::string& status);
 
-    bool upsertMessage(const Message& message);
     struct AddMessageResult {
         bool ok;
         std::string messageCode;
@@ -83,7 +82,12 @@ public:
                                 const std::vector<std::string>& fileCodes,
                                 const std::string& instanceCode,
                                 const std::string& token);
-    bool updateMessageRead(const std::string& id, int read);
+    // POST /message/update: update read/deleted status by messageCode.
+    // Use -1 to omit a field (leave unchanged).
+    bool updateMessage(const std::string& token,
+                       const std::string& messageCode,
+                       int isRead /* 0/1 or -1 */,
+                       int isDeleted /* 0/1 or -1 */);
     
     // Sync API methods
     struct SyncSessionResult {
@@ -181,7 +185,6 @@ private:
                          void* curlHandle) const;
     std::string buildDomainInstanceJson(const DomainInstance& instance) const;
     std::string buildExportAuditJson(const ExporAudit& audit) const;
-    std::string buildMessageJson(const Message& message) const;
 
     std::string m_baseUrl;
     bool m_enabled;
