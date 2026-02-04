@@ -801,7 +801,15 @@ int addWhitelist(const CommandOptions& options) {
                 ExporAudit audit;
                 auto now = std::chrono::system_clock::now();
                 auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(now.time_since_epoch()).count();
-                audit.id = "E" + std::to_string(ms);
+                // Keep ID format consistent: "E" + milliseconds.
+                // Ensure uniqueness without random suffix (monotonic bump if collision).
+                for (;;) {
+                    audit.id = "E" + std::to_string(ms);
+                    if (!db.getExporAudit(audit.id)) {
+                        break;
+                    }
+                    ++ms;
+                }
                 audit.applyCode = applyResult.applyCode;
                 audit.applyType = 1;
                 audit.instanceId = instance->id;
@@ -1141,7 +1149,15 @@ int exportFile(const CommandOptions& options) {
     {
         auto now = std::chrono::system_clock::now();
         auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(now.time_since_epoch()).count();
-        request.id = "E" + std::to_string(ms) + "_" + std::to_string(rand() % 1000000);
+        // Keep ID format consistent: "E" + milliseconds.
+        // Ensure uniqueness without random suffix (monotonic bump if collision).
+        for (;;) {
+            request.id = "E" + std::to_string(ms);
+            if (!db.getExporAudit(request.id)) {
+                break;
+            }
+            ++ms;
+        }
     }
     request.applyCode = request.id;
     request.applyType = 2;

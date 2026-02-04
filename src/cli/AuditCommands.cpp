@@ -273,10 +273,12 @@ int auditInstance(const CommandOptions& options) {
     msg.recipient = instance->creator;
     msg.time = Utils::getCurrentTimestamp();
     msg.read = false;
+    int messageType = 0;
     
     if (action == "approve") {
         msg.content = "您的安全域实例化申请\"" + instance->name + "\"已被\"" + currentUser + "\"审核通过";
-        msg.type = "success";
+        msg.type = 11;
+        messageType = 11;
         
         std::cout << std::endl;
         Output::printSuccess("实例化申请已通过！");
@@ -285,7 +287,8 @@ int auditInstance(const CommandOptions& options) {
         std::cout << "申请者 \"" << instance->creator << "\" 现在可以启动该实例。" << std::endl;
     } else {
         msg.content = "您的安全域实例化申请\"" + instance->name + "\"已被\"" + currentUser + "\"拒绝";
-        msg.type = "warning";
+        msg.type = 12;
+        messageType = 12;
         
         std::cout << std::endl;
         Output::printSuccess("实例化申请已拒绝。");
@@ -293,17 +296,48 @@ int auditInstance(const CommandOptions& options) {
         std::cout << "实例 \"" << instance->name << "\" 状态已更新为: 已拒绝" << std::endl;
     }
     
-    db.addMessage(msg);
-    if (api.enabled() && !api.upsertMessage(msg)) {
-        Output::printWarning("调用后端接口失败: 发送通知消息");
+    // Direct API call: notify applicant
+    if (api.enabled()) {
+        std::string token;
+        auto currentUserInfo = db.getUserByUsername(currentUser);
+        if (currentUserInfo) {
+            token = currentUserInfo->token;
+        }
+
+        std::string recipientUserCode;
+        auto recipientInfo = db.getUserByUsername(instance->creator);
+        if (recipientInfo) {
+            recipientUserCode = recipientInfo->userCode;
+        }
+
+        std::string domainCode;
+        if (domainDetail) {
+            domainCode = domainDetail->domainCode.empty() ? domainDetail->publicKey : domainDetail->domainCode;
+        }
+
+        std::string instanceCode = instance->instanceCode.empty() ? instance->id : instance->instanceCode;
+
+        if (token.empty() || recipientUserCode.empty() || domainCode.empty()) {
+            Output::printWarning("未获取到必要参数，无法调用 /message/add");
+        } else {
+            auto addResult = api.addMessage(messageType, domainCode, recipientUserCode, {}, instanceCode, token);
+            if (!addResult.ok) {
+                Output::printWarning("调用后端接口失败: 发送通知消息");
+            } else {
+                msg.messageCode = addResult.messageCode;
+            }
+        }
     }
+
+    db.addMessage(msg);
     
     std::stringstream msgPayload;
     msgPayload << "{\"id\":\"" << JsonHelper::escapeJsonString(msg.id)
                << "\",\"recipient\":\"" << JsonHelper::escapeJsonString(msg.recipient)
+               << "\",\"messageCode\":\"" << JsonHelper::escapeJsonString(msg.messageCode)
                << "\",\"content\":\"" << JsonHelper::escapeJsonString(msg.content)
-               << "\",\"type\":\"" << JsonHelper::escapeJsonString(msg.type)
-               << "\",\"time\":\"" << JsonHelper::escapeJsonString(msg.time)
+               << "\",\"type\":" << msg.type
+               << ",\"time\":\"" << JsonHelper::escapeJsonString(msg.time)
                << "\",\"read\":0}";
     syncMgr.enqueueMutation("message", msg.id, "upsert", msgPayload.str());
     
@@ -465,37 +499,79 @@ int auditExport(const CommandOptions& options) {
     msg.recipient = instance->creator;
     msg.time = Utils::getCurrentTimestamp();
     msg.read = false;
+    int messageType = 0;
+    bool isWhitelistApply = (request->applyType == 1);
+    std::string applyLabel = isWhitelistApply ? "白名单申请" : "文件导出申请";
     
     if (action == "approve") {
-        msg.content = "您的文件导出申请\"" + exportId + "\"已被\"" + currentUser + "\"审核通过";
-        msg.type = "success";
+        messageType = isWhitelistApply ? 31 : 21;
+        msg.content = "您的" + applyLabel + "\"" + exportId + "\"已被\"" + currentUser + "\"审核通过";
+        msg.type = messageType;
         
         std::cout << std::endl;
-        Output::printSuccess("文件导出申请已通过！");
+        Output::printSuccess(applyLabel + "已通过！");
         std::cout << std::endl;
         std::cout << "申请编号 \"" << exportId << "\" 状态已更新为: 已授权" << std::endl;
-        std::cout << "申请者 \"" << instance->creator << "\" 现在可以导出相关文件。" << std::endl;
+        if (!isWhitelistApply) {
+            std::cout << "申请者 \"" << instance->creator << "\" 现在可以导出相关文件。" << std::endl;
+        }
     } else {
-        msg.content = "您的文件导出申请\"" + exportId + "\"已被\"" + currentUser + "\"拒绝";
-        msg.type = "warning";
+        messageType = isWhitelistApply ? 32 : 22;
+        msg.content = "您的" + applyLabel + "\"" + exportId + "\"已被\"" + currentUser + "\"拒绝";
+        msg.type = messageType;
         
         std::cout << std::endl;
-        Output::printSuccess("文件导出申请已拒绝。");
+        Output::printSuccess(applyLabel + "已拒绝。");
         std::cout << std::endl;
         std::cout << "申请编号 \"" << exportId << "\" 状态已更新为: 已拒绝" << std::endl;
     }
     
-    db.addMessage(msg);
-    if (api.enabled() && !api.upsertMessage(msg)) {
-        Output::printWarning("调用后端接口失败: 发送通知消息");
+    // Notify applicant via /message/add (export approve/reject: 21/22; whitelist approve/reject: 31/32)
+    if (api.enabled()) {
+        std::string token;
+        auto currentUserInfo = db.getUserByUsername(currentUser);
+        if (currentUserInfo) {
+            token = currentUserInfo->token;
+        }
+
+        std::string recipientUserCode;
+        auto recipientInfo = db.getUserByUsername(instance->creator);
+        if (recipientInfo) {
+            recipientUserCode = recipientInfo->userCode;
+        }
+
+        std::string domainCode = domainDetail->domainCode.empty() ? domainDetail->publicKey : domainDetail->domainCode;
+        std::string instanceCode = instance->instanceCode.empty() ? instance->id : instance->instanceCode;
+        std::vector<std::string> fileCodes;
+        for (const auto& item : request->fileItems) {
+            if (!item.fileCode.empty()) {
+                fileCodes.push_back(item.fileCode);
+            }
+        }
+
+        if (token.empty() || recipientUserCode.empty() || domainCode.empty()) {
+            Output::printWarning("未获取到必要参数，无法调用 /message/add");
+        } else if (!isWhitelistApply && fileCodes.empty()) {
+            Output::printWarning("未获取到fileCode，无法调用 /message/add");
+        } else {
+            auto addResult = api.addMessage(messageType, domainCode, recipientUserCode, fileCodes, instanceCode, token);
+            if (!addResult.ok) {
+                Output::printWarning("调用后端接口失败: 发送通知消息");
+            } else {
+                msg.messageCode = addResult.messageCode;
+            }
+        }
     }
+
+    db.addMessage(msg);
     
     std::stringstream msgPayload;
     msgPayload << "{\"id\":\"" << JsonHelper::escapeJsonString(msg.id)
                << "\",\"recipient\":\"" << JsonHelper::escapeJsonString(msg.recipient)
+               << "\",\"messageCode\":\"" << JsonHelper::escapeJsonString(msg.messageCode)
                << "\",\"content\":\"" << JsonHelper::escapeJsonString(msg.content)
-               << "\",\"type\":\"" << JsonHelper::escapeJsonString(msg.type)
-               << "\",\"time\":\"" << JsonHelper::escapeJsonString(msg.time)
+               << "\",\"type\":" << msg.type
+               << ",\"time\":\"" << JsonHelper::escapeJsonString(msg.time)
                << "\",\"read\":0}";
     syncMgr.enqueueMutation("message", msg.id, "upsert", msgPayload.str());
     
