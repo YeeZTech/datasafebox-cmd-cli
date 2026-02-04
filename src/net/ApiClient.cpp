@@ -252,8 +252,9 @@ std::string Client::buildMessageJson(const Message& message) const {
 
     addField("id", message.id);
     addField("recipient", message.recipient);
+    addField("messageCode", message.messageCode);
     addField("content", message.content);
-    addField("type", message.type);
+    addNumber("type", message.type);
     addField("time", message.time);
     addNumber("read", message.read ? 1 : 0);
 
@@ -684,14 +685,17 @@ bool Client::upsertMessage(const Message& message) {
     return resp.ok;
 }
 
-bool Client::addMessage(int messageType,
-                        const std::string& domainCode,
-                        const std::string& userCode,
-                        const std::vector<std::string>& fileCodes,
-                        const std::string& instanceCode,
-                        const std::string& token) {
+Client::AddMessageResult Client::addMessage(int messageType,
+                                            const std::string& domainCode,
+                                            const std::string& userCode,
+                                            const std::vector<std::string>& fileCodes,
+                                            const std::string& instanceCode,
+                                            const std::string& token) {
+    AddMessageResult result;
+    result.ok = false;
     if (token.empty() || domainCode.empty() || userCode.empty()) {
-        return false;
+        result.error = "token/domainCode/userCode required";
+        return result;
     }
 
     std::stringstream ss;
@@ -719,7 +723,25 @@ bool Client::addMessage(int messageType,
     std::vector<std::pair<std::string, std::string>> headers;
     headers.push_back({"token", token});
     auto resp = requestWithHeaders("POST", "/message/add", ss.str(), {}, headers, "application/json");
-    return resp.ok;
+    if (!resp.ok) {
+        result.error = resp.error.empty() ? "message add failed" : resp.error;
+        return result;
+    }
+
+    if (!resp.body.empty()) {
+        auto parsed = JsonHelper::parseJsonObject(resp.body);
+        auto dataIt = parsed.find("data");
+        if (dataIt != parsed.end() && !dataIt->second.empty()) {
+            auto dataObj = JsonHelper::parseJsonObject(dataIt->second);
+            auto codeIt = dataObj.find("messageCode");
+            if (codeIt != dataObj.end()) {
+                result.messageCode = codeIt->second;
+            }
+        }
+    }
+
+    result.ok = true;
+    return result;
 }
 
 bool Client::updateMessageRead(const std::string& id, int read) {

@@ -95,8 +95,9 @@ struct Domain {
 struct Message {
     std::string id;
     std::string recipient;
+    std::string messageCode;
     std::string content;
-    std::string type;
+    int type = 0;
     std::string time;
     bool read;
 };

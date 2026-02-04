@@ -588,8 +588,20 @@ void applyRemoteChange(const std::string& entityType,
         Message msg;
         msg.id = id;
         msg.recipient = getField("recipient");
+        msg.messageCode = getField("messageCode");
         msg.content = getField("content");
-        msg.type = getField("type");
+        {
+            std::string typeStr = getField("type");
+            int typeVal = 0;
+            if (!typeStr.empty()) {
+                try {
+                    typeVal = std::stoi(typeStr);
+                } catch (...) {
+                    typeVal = 0;
+                }
+            }
+            msg.type = typeVal;
+        }
         msg.time = getField("time");
         std::string readStr = getField("read");
         msg.read = (readStr == "1" || readStr == "true");

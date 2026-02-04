@@ -276,15 +276,14 @@ int create(const CommandOptions& options) {
     syncMgr.enqueueMutation("domain_instance", instance.id, "upsert", instPayload.str());
     
     // Send notification to domain creator
-    if (domainDetail->creator != currentUser) {
+    if (domainDetail->creator == currentUser) {
         Message msg;
         msg.id = JsonHelper::generateId("msg_");
         msg.recipient = domainDetail->creator;
         msg.content = "用户\"" + currentUser + "\"申请实例化安全域\"" + domainDetail->name + "\"，请审核";
-        msg.type = "info";
+        msg.type = 1;
         msg.time = createdAt;
         msg.read = false;
-        db.addMessage(msg);
         
         if (api.enabled()) {
             if (token.empty()) {
@@ -298,22 +297,30 @@ int create(const CommandOptions& options) {
                 if (recipientUserCode.empty()) {
                     Output::printWarning("未获取到通知用户user_code，无法调用 /message/add");
                 } else {
-                std::string instanceCode = instance.instanceCode.empty() ? instance.id : instance.instanceCode;
-                if (!api.addMessage(1, domainCode, recipientUserCode, {}, instanceCode, token)) {
-                    Output::printWarning("调用后端接口失败: 发送通知消息");
-                }
+                    std::string instanceCode = instance.instanceCode.empty() ? instance.id : instance.instanceCode;
+                    auto addResult = api.addMessage(1, domainCode, recipientUserCode, {}, instanceCode, token);
+                    if (!addResult.ok) {
+                        Output::printWarning("调用后端接口失败: 发送通知消息");
+                    } else {
+                        msg.messageCode = addResult.messageCode;
+                    }
                 }
             }
         }
 
-        std::stringstream msgPayload;
-        msgPayload << "{\"id\":\"" << JsonHelper::escapeJsonString(msg.id)
-                   << "\",\"recipient\":\"" << JsonHelper::escapeJsonString(msg.recipient)
-                   << "\",\"content\":\"" << JsonHelper::escapeJsonString(msg.content)
-                   << "\",\"type\":\"" << JsonHelper::escapeJsonString(msg.type)
-                   << "\",\"time\":\"" << JsonHelper::escapeJsonString(msg.time)
-                   << "\",\"read\":0}";
-        syncMgr.enqueueMutation("message", msg.id, "upsert", msgPayload.str());
+        if (!msg.content.empty() || !msg.messageCode.empty()) {
+            db.addMessage(msg);
+
+            std::stringstream msgPayload;
+            msgPayload << "{\"id\":\"" << JsonHelper::escapeJsonString(msg.id)
+                       << "\",\"recipient\":\"" << JsonHelper::escapeJsonString(msg.recipient)
+                       << "\",\"messageCode\":\"" << JsonHelper::escapeJsonString(msg.messageCode)
+                       << "\",\"content\":\"" << JsonHelper::escapeJsonString(msg.content)
+                       << "\",\"type\":" << msg.type
+                       << ",\"time\":\"" << JsonHelper::escapeJsonString(msg.time)
+                       << "\",\"read\":0}";
+            syncMgr.enqueueMutation("message", msg.id, "upsert", msgPayload.str());
+        }
     }
     
     std::cout << std::endl;
@@ -822,16 +829,15 @@ int addWhitelist(const CommandOptions& options) {
     }
 
     // Send notification to domain creator
-    if (domainDetail && domainDetail->creator != currentUser) {
+    if (domainDetail && domainDetail->creator == currentUser) {
         Message msg;
         msg.id = JsonHelper::generateId("msg_");
         msg.recipient = domainDetail->creator;
         msg.content = "用户\"" + currentUser + "\"申请将应用\"" + Utils::getFileName(appPath) +
                       "\"加入实例\"" + instance->name + "\"白名单，请审核";
-        msg.type = "info";
+        msg.type = 3;
         msg.time = Utils::getCurrentTimestamp();
         msg.read = false;
-        db.addMessage(msg);
 
         if (api.enabled()) {
             if (token.empty()) {
@@ -845,32 +851,40 @@ int addWhitelist(const CommandOptions& options) {
                 if (recipientUserCode.empty()) {
                     Output::printWarning("未获取到通知用户user_code，无法调用 /message/add");
                 } else {
-                std::vector<std::string> fileCodes;
-                if (!applyFile.fileCode.empty()) {
-                    fileCodes.push_back(applyFile.fileCode);
-                }
-                if (!api.addMessage(3, domainCode, recipientUserCode, fileCodes, instanceCode, token)) {
-                    Output::printWarning("调用后端接口失败: 发送通知消息");
-                }
+                    std::vector<std::string> fileCodes;
+                    if (!applyFile.fileCode.empty()) {
+                        fileCodes.push_back(applyFile.fileCode);
+                    }
+                    auto addResult = api.addMessage(3, domainCode, recipientUserCode, fileCodes, instanceCode, token);
+                    if (!addResult.ok) {
+                        Output::printWarning("调用后端接口失败: 发送通知消息");
+                    } else {
+                        msg.messageCode = addResult.messageCode;
+                    }
                 }
             }
         }
 
-        auto& syncMgr = SyncManager::getInstance();
-        syncMgr.setAccount(currentUser);
+        if (!msg.content.empty() || !msg.messageCode.empty()) {
+            db.addMessage(msg);
 
-        std::stringstream msgPayload;
-        msgPayload << "{\"id\":\"" << JsonHelper::escapeJsonString(msg.id)
-                   << "\",\"recipient\":\"" << JsonHelper::escapeJsonString(msg.recipient)
-                   << "\",\"content\":\"" << JsonHelper::escapeJsonString(msg.content)
-                   << "\",\"type\":\"" << JsonHelper::escapeJsonString(msg.type)
-                   << "\",\"time\":\"" << JsonHelper::escapeJsonString(msg.time)
-                   << "\",\"read\":0}";
-        syncMgr.enqueueMutation("message", msg.id, "upsert", msgPayload.str());
+            auto& syncMgr = SyncManager::getInstance();
+            syncMgr.setAccount(currentUser);
+
+            std::stringstream msgPayload;
+            msgPayload << "{\"id\":\"" << JsonHelper::escapeJsonString(msg.id)
+                       << "\",\"recipient\":\"" << JsonHelper::escapeJsonString(msg.recipient)
+                       << "\",\"messageCode\":\"" << JsonHelper::escapeJsonString(msg.messageCode)
+                       << "\",\"content\":\"" << JsonHelper::escapeJsonString(msg.content)
+                       << "\",\"type\":" << msg.type
+                       << ",\"time\":\"" << JsonHelper::escapeJsonString(msg.time)
+                       << "\",\"read\":0}";
+            syncMgr.enqueueMutation("message", msg.id, "upsert", msgPayload.str());
 
 #if ENABLE_SYNC_API
-        syncMgr.startSync();
+            syncMgr.startSync();
 #endif
+        }
     }
 
     std::cout << std::endl;
@@ -1210,16 +1224,23 @@ int exportFile(const CommandOptions& options) {
     
     // Send notification to domain creator
     auto domainDetail = db.getDomain(instance->domainPubKey);
-    if (domainDetail && domainDetail->creator != instance->creator) {
+    if (domainDetail && domainDetail->creator == instance->creator) {
         Message msg;
         msg.id = JsonHelper::generateId("msg_");
         msg.recipient = domainDetail->creator;
         msg.content = "用户\"" + instance->creator + "\"申请从实例\"" + instance->name + "\"导出" + 
                       std::to_string(fileItems.size()) + "个文件，请审核";
-        msg.type = "info";
+        msg.type = 2;
         msg.time = request.applyTime;
         msg.read = false;
-        db.addMessage(msg);
+        std::string fileDesc = "文件";
+        if (!fileItems.empty()) {
+            if (fileItems.size() == 1) {
+                fileDesc = fileItems[0].fileName;
+            } else {
+                fileDesc = fileItems[0].fileName + "等" + std::to_string(fileItems.size()) + "个文件";
+            }
+        }
         
         if (api.enabled()) {
             if (token.empty()) {
@@ -1245,21 +1266,31 @@ int exportFile(const CommandOptions& options) {
                     }
                     if (fileCodes.empty()) {
                         Output::printWarning("未获取到fileCode，无法调用 /message/add");
-                    } else if (!api.addMessage(2, domainCode, recipientUserCode, fileCodes, instanceCode, token)) {
-                        Output::printWarning("调用后端接口失败: 发送通知消息");
+                    } else {
+                        auto addResult = api.addMessage(2, domainCode, recipientUserCode, fileCodes, instanceCode, token);
+                        if (!addResult.ok) {
+                            Output::printWarning("调用后端接口失败: 发送通知消息");
+                        } else {
+                            msg.messageCode = addResult.messageCode;
+                        }
                     }
                 }
             }
         }
 
-        std::stringstream msgPayload;
-        msgPayload << "{\"id\":\"" << JsonHelper::escapeJsonString(msg.id)
-                   << "\",\"recipient\":\"" << JsonHelper::escapeJsonString(msg.recipient)
-                   << "\",\"content\":\"" << JsonHelper::escapeJsonString(msg.content)
-                   << "\",\"type\":\"" << JsonHelper::escapeJsonString(msg.type)
-                   << "\",\"time\":\"" << JsonHelper::escapeJsonString(msg.time)
-                   << "\",\"read\":0}";
-        syncMgr.enqueueMutation("message", msg.id, "upsert", msgPayload.str());
+        if (!msg.content.empty() || !msg.messageCode.empty()) {
+            db.addMessage(msg);
+
+            std::stringstream msgPayload;
+            msgPayload << "{\"id\":\"" << JsonHelper::escapeJsonString(msg.id)
+                       << "\",\"recipient\":\"" << JsonHelper::escapeJsonString(msg.recipient)
+                       << "\",\"messageCode\":\"" << JsonHelper::escapeJsonString(msg.messageCode)
+                       << "\",\"content\":\"" << JsonHelper::escapeJsonString(msg.content)
+                       << "\",\"type\":" << msg.type
+                       << ",\"time\":\"" << JsonHelper::escapeJsonString(msg.time)
+                       << "\",\"read\":0}";
+            syncMgr.enqueueMutation("message", msg.id, "upsert", msgPayload.str());
+        }
     }
 
 #if ENABLE_SYNC_API

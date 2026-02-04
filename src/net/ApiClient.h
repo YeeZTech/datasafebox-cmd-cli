@@ -71,12 +71,18 @@ public:
     bool updateExportAuditStatus(const std::string& id, const std::string& status);
 
     bool upsertMessage(const Message& message);
-    bool addMessage(int messageType,
-                    const std::string& domainCode,
-                    const std::string& userCode,
-                    const std::vector<std::string>& fileCodes,
-                    const std::string& instanceCode,
-                    const std::string& token);
+    struct AddMessageResult {
+        bool ok;
+        std::string messageCode;
+        std::string error;
+    };
+
+    AddMessageResult addMessage(int messageType,
+                                const std::string& domainCode,
+                                const std::string& userCode,
+                                const std::vector<std::string>& fileCodes,
+                                const std::string& instanceCode,
+                                const std::string& token);
     bool updateMessageRead(const std::string& id, int read);
     
     // Sync API methods
