@@ -590,12 +590,6 @@ int start(const CommandOptions& options) {
         return 1;
     }
 
-    // Direct API call
-    auto& api = ApiClient::Client::instance();
-    if (api.enabled() && !api.updateDomainInstance(instance->id, {{"status", "运行中"}})) {
-        Output::printWarning("调用后端接口失败: 启动实例");
-    }
-
     // Enqueue mutation to outbox
     auto& syncMgr = SyncManager::getInstance();
     syncMgr.setAccount(currentUser);

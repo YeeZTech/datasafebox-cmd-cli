@@ -199,40 +199,6 @@ std::string Client::buildDomainInstanceJson(const DomainInstance& instance) cons
     return ss.str();
 }
 
-std::string Client::buildExportAuditJson(const ExporAudit& audit) const {
-    std::stringstream ss;
-    ss.imbue(std::locale::classic());
-    ss << "{";
-    bool first = true;
-    auto addField = [&](const std::string& key, const std::string& value) {
-        if (!first) ss << ",";
-        ss << "\"" << key << "\":\"" << JsonHelper::escapeJsonString(value) << "\"";
-        first = false;
-    };
-    auto addNumber = [&](const std::string& key, long long value) {
-        if (!first) ss << ",";
-        ss << "\"" << key << "\":" << value;
-        first = false;
-    };
-
-    addField("id", audit.id);
-    addField("applyCode", audit.applyCode);
-    addNumber("applyType", audit.applyType);
-    addField("instanceId", audit.instanceId);
-    addField("publicKey", audit.publicKey);
-    addField("applicant", audit.applicant);
-    addNumber("fileCount", audit.fileCount);
-    addNumber("totalFileSize", audit.totalFileSize);
-    addField("status", audit.status);
-    addField("applyTime", audit.applyTime);
-    addField("reason", audit.reason);
-
-    std::string filePathsJson = JsonHelper::fileItemsToJsonArray(audit.fileItems);
-    addField("filePaths", filePathsJson);
-
-    ss << "}";
-    return ss.str();
-}
 
 
 Client::DomainCreateResult Client::createDomain(const Domain& domain,
@@ -314,22 +280,6 @@ Client::DomainCreateResult Client::createDomain(const Domain& domain,
     return result;
 }
 
-bool Client::updateDomain(const std::string& pubKey, const std::map<std::string, std::string>& fields) {
-    if (pubKey.empty()) return false;
-    std::stringstream ss;
-    ss.imbue(std::locale::classic());
-    ss << "{";
-    bool first = true;
-    for (const auto& kv : fields) {
-        if (!first) ss << ",";
-        ss << "\"" << kv.first << "\":\"" << JsonHelper::escapeJsonString(kv.second) << "\"";
-        first = false;
-    }
-    ss << "}";
-    auto resp = request("PUT", "/domain/" + pubKey, ss.str());
-    return resp.ok;
-}
-
 bool Client::disableDomain(const std::string& token, const std::string& domainCode) {
     if (token.empty() || domainCode.empty()) return false;
 
@@ -369,25 +319,6 @@ bool Client::updateDomainVisibleUsers(const std::string& token, const std::strin
     std::vector<std::pair<std::string, std::string>> headers;
     headers.push_back({"token", token});
     auto resp = requestWithHeaders("POST", "/domain/update", ss.str(), {}, headers, "application/json");
-    return resp.ok;
-}
-
-bool Client::syncVisibleUsers(const std::string& pubKey, const std::vector<VisibleUser>& users) {
-    if (pubKey.empty()) return false;
-    std::stringstream ss;
-    ss.imbue(std::locale::classic());
-    ss << "[";
-    for (size_t i = 0; i < users.size(); ++i) {
-        const auto& u = users[i];
-        if (i > 0) ss << ",";
-        ss << "{"
-           << "\"publicKey\":\"" << JsonHelper::escapeJsonString(pubKey) << "\","
-           << "\"account\":\"" << JsonHelper::escapeJsonString(u.account) << "\","
-           << "\"name\":\"" << JsonHelper::escapeJsonString(u.name.empty() ? u.account : u.name) << "\""
-           << "}";
-    }
-    ss << "]";
-    auto resp = request("PUT", "/visible-user/" + pubKey, ss.str());
     return resp.ok;
 }
 
@@ -565,29 +496,6 @@ Client::InstanceApplyCreateResult Client::createInstanceApply(int applyType, con
     return result;
 }
 
-bool Client::updateDomainInstance(const std::string& id,
-                                  const std::map<std::string, std::string>& fields,
-                                  const std::map<std::string, long long>& numericFields) {
-    if (id.empty()) return false;
-    std::stringstream ss;
-    ss.imbue(std::locale::classic());
-    ss << "{";
-    bool first = true;
-    for (const auto& kv : fields) {
-        if (!first) ss << ",";
-        ss << "\"" << kv.first << "\":\"" << JsonHelper::escapeJsonString(kv.second) << "\"";
-        first = false;
-    }
-    for (const auto& kv : numericFields) {
-        if (!first) ss << ",";
-        ss << "\"" << kv.first << "\":" << kv.second;
-        first = false;
-    }
-    ss << "}";
-    auto resp = request("PUT", "/domain-instance/" + id, ss.str());
-    return resp.ok;
-}
-
 bool Client::deleteDomainInstance(const std::string& token, const std::string& instanceCode) {
     if (token.empty() || instanceCode.empty()) return false;
 
@@ -638,18 +546,6 @@ bool Client::approveInstanceApply(const std::string& token, const std::string& a
     std::vector<std::pair<std::string, std::string>> headers;
     headers.push_back({"token", token});
     auto resp = requestWithHeaders("POST", "/instanceApply/approve", ss.str(), {}, headers, "application/json");
-    return resp.ok;
-}
-
-bool Client::upsertExportAudit(const ExporAudit& audit) {
-    auto resp = request("POST", "/export-audit", buildExportAuditJson(audit));
-    return resp.ok;
-}
-
-bool Client::updateExportAuditStatus(const std::string& id, const std::string& status) {
-    if (id.empty()) return false;
-    auto resp = request("PUT", "/export-audit/" + id + "/status", "",
-                        {{"status", status}});
     return resp.ok;
 }
 

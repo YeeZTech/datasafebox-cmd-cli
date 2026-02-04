@@ -166,12 +166,6 @@ int create(const CommandOptions& options) {
         return 1;
     }
 
-    if (api.enabled() && !domain.visibleUsers.empty()) {
-        if (!api.syncVisibleUsers(domain.publicKey, domain.visibleUsers)) {
-            Output::printWarning("调用后端接口失败: 同步可见用户");
-        }
-    }
-
     // Enqueue mutation to outbox for sync
     auto& syncMgr = SyncManager::getInstance();
     syncMgr.setAccount(currentUser);
@@ -818,12 +812,6 @@ int update(const CommandOptions& options) {
     if (!db.updateDomain(detail->publicKey, *detail)) {
         Output::printError("更新安全域失败");
         return 1;
-    }
-
-    // Direct API call
-    auto& api = ApiClient::Client::instance();
-    if (api.enabled() && !api.updateDomain(detail->publicKey, {{"description", desc}})) {
-        Output::printWarning("调用后端接口失败: 更新安全域描述");
     }
 
     // Enqueue mutation to outbox

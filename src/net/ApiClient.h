@@ -45,11 +45,9 @@ public:
     };
 
     DomainCreateResult createDomain(const Domain& domain, const std::vector<VisibleUser>& users, const std::string& token);
-    bool updateDomain(const std::string& pubKey, const std::map<std::string, std::string>& fields);
     bool disableDomain(const std::string& token, const std::string& domainCode);
     bool updateDomainVisibleUsers(const std::string& token, const std::string& domainCode,
                                   const std::vector<VisibleUser>& users);
-    bool syncVisibleUsers(const std::string& pubKey, const std::vector<VisibleUser>& users);
 
     InstanceCreateResult createDomainInstance(const DomainInstance& instance, const std::vector<ApplyFile>& files,
                                               const std::string& token, const std::string& domainCode);
@@ -57,18 +55,12 @@ public:
                                                   const std::string& instanceCode,
                                                   const std::vector<ApplyFile>& files,
                                                   const std::string& token);
-    bool updateDomainInstance(const std::string& id,
-                              const std::map<std::string, std::string>& fields,
-                              const std::map<std::string, long long>& numericFields = {});
     bool deleteDomainInstance(const std::string& token, const std::string& instanceCode);
     bool approveInstance(const std::string& token, const std::string& instanceCode, int isApproved);
     bool approveInstanceApply(const std::string& token, const std::string& applyCode,
                               const std::string& fileCode, int isApproved,
                               const std::string& approveSign,
                               const std::string& rejectReason);
-
-    bool upsertExportAudit(const ExporAudit& audit);
-    bool updateExportAuditStatus(const std::string& id, const std::string& status);
 
     struct AddMessageResult {
         bool ok;
@@ -184,7 +176,6 @@ private:
                          const std::vector<std::pair<std::string, std::string>>& query,
                          void* curlHandle) const;
     std::string buildDomainInstanceJson(const DomainInstance& instance) const;
-    std::string buildExportAuditJson(const ExporAudit& audit) const;
 
     std::string m_baseUrl;
     bool m_enabled;
