@@ -223,18 +223,19 @@ int create(const CommandOptions& options) {
         return 1;
     }
 
+    std::string token;
+    auto currentUserInfo = db.getUserByUsername(currentUser);
+    if (currentUserInfo) {
+        token = currentUserInfo->token;
+    }
+    std::string domainCode = domainDetail->domainCode.empty() ? domain->domainCode : domainDetail->domainCode;
+    if (domainCode.empty()) {
+        domainCode = domain->publicKey;
+    }
+
     // Direct API call to /instance/create
     auto& api = ApiClient::Client::instance();
     if (api.enabled()) {
-        std::string token;
-        auto currentUserInfo = db.getUserByUsername(currentUser);
-        if (currentUserInfo) {
-            token = currentUserInfo->token;
-        }
-        std::string domainCode = domainDetail->domainCode.empty() ? domain->domainCode : domainDetail->domainCode;
-        if (domainCode.empty()) {
-            domainCode = domain->publicKey;
-        }
         if (token.empty()) {
             Output::printWarning("未获取到token，无法调用 /instance/create");
         } else {
@@ -285,8 +286,24 @@ int create(const CommandOptions& options) {
         msg.read = false;
         db.addMessage(msg);
         
-        if (api.enabled() && !api.upsertMessage(msg)) {
-            Output::printWarning("调用后端接口失败: 发送通知消息");
+        if (api.enabled()) {
+            if (token.empty()) {
+                Output::printWarning("未获取到token，无法调用 /message/add");
+            } else {
+                std::string recipientUserCode;
+                auto recipientInfo = db.getUserByUsername(domainDetail->creator);
+                if (recipientInfo) {
+                    recipientUserCode = recipientInfo->userCode;
+                }
+                if (recipientUserCode.empty()) {
+                    Output::printWarning("未获取到通知用户user_code，无法调用 /message/add");
+                } else {
+                std::string instanceCode = instance.instanceCode.empty() ? instance.id : instance.instanceCode;
+                if (!api.addMessage(1, domainCode, recipientUserCode, {}, instanceCode, token)) {
+                    Output::printWarning("调用后端接口失败: 发送通知消息");
+                }
+                }
+            }
         }
 
         std::stringstream msgPayload;
@@ -739,16 +756,21 @@ int addWhitelist(const CommandOptions& options) {
         return 1;
     }
 
+    std::string token;
+    auto currentUserInfo = db.getUserByUsername(currentUser);
+    if (currentUserInfo) {
+        token = currentUserInfo->token;
+    }
+    std::string applyReason = reason.empty() ? "申请白名单" : reason;
+    std::string instanceCode = instance->instanceCode.empty() ? instance->id : instance->instanceCode;
+    auto domainDetail = db.getDomain(instance->domainPubKey);
+    std::string domainCode = domainDetail
+            ? (domainDetail->domainCode.empty() ? domainDetail->publicKey : domainDetail->domainCode)
+            : instance->domainPubKey;
+
     // Direct API call
     auto& api = ApiClient::Client::instance();
     if (api.enabled()) {
-        std::string token;
-        auto currentUserInfo = db.getUserByUsername(currentUser);
-        if (currentUserInfo) {
-            token = currentUserInfo->token;
-        }
-        std::string applyReason = reason.empty() ? "申请白名单" : reason;
-        std::string instanceCode = instance->instanceCode.empty() ? instance->id : instance->instanceCode;
         if (token.empty()) {
             Output::printWarning("未获取到token，无法调用 /instanceApply/create");
         } else {
@@ -797,6 +819,58 @@ int addWhitelist(const CommandOptions& options) {
                 Output::printWarning("后端未返回applyCode，无法写入申请记录");
             }
         }
+    }
+
+    // Send notification to domain creator
+    if (domainDetail && domainDetail->creator != currentUser) {
+        Message msg;
+        msg.id = JsonHelper::generateId("msg_");
+        msg.recipient = domainDetail->creator;
+        msg.content = "用户\"" + currentUser + "\"申请将应用\"" + Utils::getFileName(appPath) +
+                      "\"加入实例\"" + instance->name + "\"白名单，请审核";
+        msg.type = "info";
+        msg.time = Utils::getCurrentTimestamp();
+        msg.read = false;
+        db.addMessage(msg);
+
+        if (api.enabled()) {
+            if (token.empty()) {
+                Output::printWarning("未获取到token，无法调用 /message/add");
+            } else {
+                std::string recipientUserCode;
+                auto recipientInfo = db.getUserByUsername(domainDetail->creator);
+                if (recipientInfo) {
+                    recipientUserCode = recipientInfo->userCode;
+                }
+                if (recipientUserCode.empty()) {
+                    Output::printWarning("未获取到通知用户user_code，无法调用 /message/add");
+                } else {
+                std::vector<std::string> fileCodes;
+                if (!applyFile.fileCode.empty()) {
+                    fileCodes.push_back(applyFile.fileCode);
+                }
+                if (!api.addMessage(3, domainCode, recipientUserCode, fileCodes, instanceCode, token)) {
+                    Output::printWarning("调用后端接口失败: 发送通知消息");
+                }
+                }
+            }
+        }
+
+        auto& syncMgr = SyncManager::getInstance();
+        syncMgr.setAccount(currentUser);
+
+        std::stringstream msgPayload;
+        msgPayload << "{\"id\":\"" << JsonHelper::escapeJsonString(msg.id)
+                   << "\",\"recipient\":\"" << JsonHelper::escapeJsonString(msg.recipient)
+                   << "\",\"content\":\"" << JsonHelper::escapeJsonString(msg.content)
+                   << "\",\"type\":\"" << JsonHelper::escapeJsonString(msg.type)
+                   << "\",\"time\":\"" << JsonHelper::escapeJsonString(msg.time)
+                   << "\",\"read\":0}";
+        syncMgr.enqueueMutation("message", msg.id, "upsert", msgPayload.str());
+
+#if ENABLE_SYNC_API
+        syncMgr.startSync();
+#endif
     }
 
     std::cout << std::endl;
@@ -1073,14 +1147,15 @@ int exportFile(const CommandOptions& options) {
     request.publicKey = instance->domainPubKey;
     request.applicant = instance->creator;
     
+    std::string token;
+    auto currentUserInfo = db.getUserByUsername(instance->creator);
+    if (currentUserInfo) {
+        token = currentUserInfo->token;
+    }
+
     // Direct API call to /instanceApply/create (applyType=2)
     auto& api = ApiClient::Client::instance();
     if (api.enabled()) {
-        std::string token;
-        auto currentUserInfo = db.getUserByUsername(instance->creator);
-        if (currentUserInfo) {
-            token = currentUserInfo->token;
-        }
         std::string instanceCode = instance->instanceCode.empty() ? instance->id : instance->instanceCode;
         std::vector<ApiClient::Client::ApplyFile> applyFiles;
         applyFiles.reserve(fileItems.size());
@@ -1146,8 +1221,35 @@ int exportFile(const CommandOptions& options) {
         msg.read = false;
         db.addMessage(msg);
         
-        if (api.enabled() && !api.upsertMessage(msg)) {
-            Output::printWarning("调用后端接口失败: 发送通知消息");
+        if (api.enabled()) {
+            if (token.empty()) {
+                Output::printWarning("未获取到token，无法调用 /message/add");
+            } else {
+                std::string recipientUserCode;
+                auto recipientInfo = db.getUserByUsername(domainDetail->creator);
+                if (recipientInfo) {
+                    recipientUserCode = recipientInfo->userCode;
+                }
+                if (recipientUserCode.empty()) {
+                    Output::printWarning("未获取到通知用户user_code，无法调用 /message/add");
+                } else {
+                    std::string domainCode = domainDetail->domainCode.empty()
+                            ? domainDetail->publicKey
+                            : domainDetail->domainCode;
+                    std::string instanceCode = instance->instanceCode.empty() ? instance->id : instance->instanceCode;
+                    std::vector<std::string> fileCodes;
+                    for (const auto& item : request.fileItems) {
+                        if (!item.fileCode.empty()) {
+                            fileCodes.push_back(item.fileCode);
+                        }
+                    }
+                    if (fileCodes.empty()) {
+                        Output::printWarning("未获取到fileCode，无法调用 /message/add");
+                    } else if (!api.addMessage(2, domainCode, recipientUserCode, fileCodes, instanceCode, token)) {
+                        Output::printWarning("调用后端接口失败: 发送通知消息");
+                    }
+                }
+            }
         }
 
         std::stringstream msgPayload;

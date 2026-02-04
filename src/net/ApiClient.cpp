@@ -684,6 +684,44 @@ bool Client::upsertMessage(const Message& message) {
     return resp.ok;
 }
 
+bool Client::addMessage(int messageType,
+                        const std::string& domainCode,
+                        const std::string& userCode,
+                        const std::vector<std::string>& fileCodes,
+                        const std::string& instanceCode,
+                        const std::string& token) {
+    if (token.empty() || domainCode.empty() || userCode.empty()) {
+        return false;
+    }
+
+    std::stringstream ss;
+    ss.imbue(std::locale::classic());
+    ss << "{"
+       << "\"messageType\":" << messageType << ","
+       << "\"domainCode\":\"" << JsonHelper::escapeJsonString(domainCode) << "\","
+       << "\"userCode\":\"" << JsonHelper::escapeJsonString(userCode) << "\"";
+
+    if (!fileCodes.empty()) {
+        ss << ",\"fileCode\":[";
+        for (size_t i = 0; i < fileCodes.size(); ++i) {
+            if (i > 0) ss << ",";
+            ss << "\"" << JsonHelper::escapeJsonString(fileCodes[i]) << "\"";
+        }
+        ss << "]";
+    }
+
+    if (!instanceCode.empty()) {
+        ss << ",\"instanceCode\":\"" << JsonHelper::escapeJsonString(instanceCode) << "\"";
+    }
+
+    ss << "}";
+
+    std::vector<std::pair<std::string, std::string>> headers;
+    headers.push_back({"token", token});
+    auto resp = requestWithHeaders("POST", "/message/add", ss.str(), {}, headers, "application/json");
+    return resp.ok;
+}
+
 bool Client::updateMessageRead(const std::string& id, int read) {
     if (id.empty()) return false;
     auto resp = request("PUT", "/message/" + id + "/read", "",
