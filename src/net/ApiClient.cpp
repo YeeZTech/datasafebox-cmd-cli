@@ -2,6 +2,10 @@
 
 #include "utils/JsonHelper.h"
 #include <curl/curl.h>
+#include <openssl/evp.h>
+#include <algorithm>
+#include <iostream>
+#include <limits>
 #include <cctype>
 #include <sstream>
 #include <iomanip>
@@ -24,6 +28,282 @@ std::string trimSlashes(const std::string& input) {
         out.pop_back();
     }
     return out;
+}
+
+struct SimpleHttpResponse {
+    bool ok = false;
+    long httpCode = 0;
+    std::string body;
+    std::string error;
+};
+
+SimpleHttpResponse simpleRequest(const std::string& method,
+                                 const std::string& url,
+                                 const std::string& body,
+                                 const std::vector<std::pair<std::string, std::string>>& extraHeaders,
+                                 const std::string& contentType) {
+    SimpleHttpResponse resp;
+
+    CURL* curl = curl_easy_init();
+    if (!curl) {
+        resp.error = "curl init failed";
+        return resp;
+    }
+
+    curl_easy_setopt(curl, CURLOPT_URL, url.c_str());
+    curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 1L);
+    curl_easy_setopt(curl, CURLOPT_TIMEOUT, 10L);
+    curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, writeCallback);
+    curl_easy_setopt(curl, CURLOPT_WRITEDATA, &resp.body);
+
+    struct curl_slist* curlHeaders = nullptr;
+    curlHeaders = curl_slist_append(curlHeaders, "Accept: application/json");
+    if (!contentType.empty()) {
+        curlHeaders = curl_slist_append(curlHeaders, ("Content-Type: " + contentType).c_str());
+    }
+    for (const auto& header : extraHeaders) {
+        if (header.first.empty()) continue;
+        curlHeaders = curl_slist_append(curlHeaders, (header.first + ": " + header.second).c_str());
+    }
+    curl_easy_setopt(curl, CURLOPT_HTTPHEADER, curlHeaders);
+
+    if (method == "POST") {
+        curl_easy_setopt(curl, CURLOPT_POST, 1L);
+        curl_easy_setopt(curl, CURLOPT_POSTFIELDS, body.c_str());
+    } else if (method == "PUT") {
+        curl_easy_setopt(curl, CURLOPT_CUSTOMREQUEST, "PUT");
+        if (!body.empty()) {
+            curl_easy_setopt(curl, CURLOPT_POSTFIELDS, body.c_str());
+        }
+    } else {
+        curl_easy_setopt(curl, CURLOPT_CUSTOMREQUEST, method.c_str());
+    }
+
+    CURLcode code = curl_easy_perform(curl);
+    if (code != CURLE_OK) {
+        resp.error = curl_easy_strerror(code);
+    }
+
+    curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &resp.httpCode);
+
+    curl_slist_free_all(curlHeaders);
+    curl_easy_cleanup(curl);
+
+    resp.ok = resp.error.empty() && resp.httpCode >= 200 && resp.httpCode < 300;
+    return resp;
+}
+
+void logOpenBaoUrl(const std::string& url) {
+    std::cerr << "[openbao] url=" << url << std::endl;
+}
+
+bool looksLikeJwt(const std::string& token) {
+    return std::count(token.begin(), token.end(), '.') == 2;
+}
+
+std::string base64EncodeString(const std::string& input) {
+    if (input.empty()) return "";
+    if (input.size() > static_cast<size_t>(std::numeric_limits<int>::max())) {
+        return "";
+    }
+
+    const auto outLen = 4 * ((input.size() + 2) / 3);
+    std::string out;
+    out.resize(outLen);
+
+    int produced = EVP_EncodeBlock(reinterpret_cast<unsigned char*>(&out[0]),
+                                   reinterpret_cast<const unsigned char*>(input.data()),
+                                   static_cast<int>(input.size()));
+    if (produced <= 0) {
+        return "";
+    }
+    out.resize(static_cast<size_t>(produced));
+    return out;
+}
+
+std::string openBaoErrorFromBody(const std::string& body) {
+    if (body.empty()) return "";
+    auto parsed = JsonHelper::parseJsonObject(body);
+    auto it = parsed.find("errors");
+    if (it != parsed.end() && !it->second.empty() && it->second != "[]") {
+        return it->second;
+    }
+    it = parsed.find("error");
+    if (it != parsed.end() && !it->second.empty()) {
+        return it->second;
+    }
+    return "";
+}
+
+struct OpenBaoLoginInfo {
+    std::string clientToken;
+    std::string entityId;
+};
+
+bool openBaoLogin(const std::string& openBaoBaseUrl,
+                  const std::string& jwt,
+                  OpenBaoLoginInfo& out,
+                  std::string& error) {
+    if (openBaoBaseUrl.empty()) {
+        error = "OPENBAO_SERVICE_URL empty";
+        return false;
+    }
+    if (jwt.empty()) {
+        error = "jwt required";
+        return false;
+    }
+
+    std::stringstream ss;
+    ss.imbue(std::locale::classic());
+    ss << "{"
+       << "\"role\":\"casdoor-cli\","
+       << "\"jwt\":\"" << JsonHelper::escapeJsonString(jwt) << "\""
+       << "}";
+
+    const std::string url = openBaoBaseUrl + "/v1/auth/jwt/login";
+    logOpenBaoUrl(url);
+    auto resp = simpleRequest("POST", url, ss.str(), {}, "application/json");
+    if (!resp.ok) {
+        auto err = openBaoErrorFromBody(resp.body);
+        if (!err.empty()) {
+            error = "openbao jwt login failed: " + err;
+        } else if (!resp.error.empty()) {
+            error = "openbao jwt login failed: " + resp.error;
+        } else {
+            error = "openbao jwt login failed (http " + std::to_string(resp.httpCode) + ")";
+        }
+        return false;
+    }
+
+    auto parsed = JsonHelper::parseJsonObject(resp.body);
+    auto authIt = parsed.find("auth");
+    if (authIt == parsed.end() || authIt->second.empty()) {
+        error = "openbao jwt login missing auth";
+        return false;
+    }
+    auto authObj = JsonHelper::parseJsonObject(authIt->second);
+    auto tokenIt = authObj.find("client_token");
+    auto entityIt = authObj.find("entity_id");
+    if (tokenIt == authObj.end() || tokenIt->second.empty()) {
+        error = "openbao jwt login missing client_token";
+        return false;
+    }
+    if (entityIt == authObj.end() || entityIt->second.empty()) {
+        error = "openbao jwt login missing entity_id";
+        return false;
+    }
+    out.clientToken = tokenIt->second;
+    out.entityId = entityIt->second;
+    return true;
+}
+
+bool openBaoEnsureTransitKey(const std::string& openBaoBaseUrl,
+                            const std::string& baoToken,
+                            const std::string& entityId,
+                            std::string& error) {
+    if (openBaoBaseUrl.empty() || baoToken.empty() || entityId.empty()) {
+        error = "openbao baseUrl/token/entityId required";
+        return false;
+    }
+
+    const std::string keyName = "user-" + entityId;
+    const std::string keyUrl = openBaoBaseUrl + "/v1/transit/keys/" + keyName;
+    std::vector<std::pair<std::string, std::string>> headers = {{"X-Vault-Token", baoToken}};
+
+    logOpenBaoUrl(keyUrl);
+    auto readResp = simpleRequest("GET", keyUrl, "", headers, "application/json");
+    if (readResp.ok) {
+        return true;
+    }
+    if (readResp.httpCode != 404) {
+        auto err = openBaoErrorFromBody(readResp.body);
+        if (!err.empty()) {
+            error = "openbao transit key read failed: " + err;
+        } else if (!readResp.error.empty()) {
+            error = "openbao transit key read failed: " + readResp.error;
+        } else {
+            error = "openbao transit key read failed (http " + std::to_string(readResp.httpCode) + ")";
+        }
+        return false;
+    }
+
+    logOpenBaoUrl(keyUrl);
+    auto createResp = simpleRequest("POST", keyUrl, "{}", headers, "application/json");
+    if (createResp.ok) {
+        return true;
+    }
+
+    auto err = openBaoErrorFromBody(createResp.body);
+    if (!err.empty()) {
+        error = "openbao transit key create failed: " + err;
+    } else if (!createResp.error.empty()) {
+        error = "openbao transit key create failed: " + createResp.error;
+    } else {
+        error = "openbao transit key create failed (http " + std::to_string(createResp.httpCode) + ")";
+    }
+    return false;
+}
+
+bool openBaoTransitEncrypt(const std::string& openBaoBaseUrl,
+                           const std::string& baoToken,
+                           const std::string& entityId,
+                           const std::string& plaintext,
+                           std::string& ciphertextOut,
+                           std::string& error) {
+    if (openBaoBaseUrl.empty() || baoToken.empty() || entityId.empty()) {
+        error = "openbao baseUrl/token/entityId required";
+        return false;
+    }
+    if (plaintext.empty()) {
+        error = "plaintext empty";
+        return false;
+    }
+
+    std::string b64 = base64EncodeString(plaintext);
+    if (b64.empty()) {
+        error = "base64 encode failed";
+        return false;
+    }
+
+    const std::string keyName = "user-" + entityId;
+    const std::string encryptUrl = openBaoBaseUrl + "/v1/transit/encrypt/" + keyName;
+    std::vector<std::pair<std::string, std::string>> headers = {{"X-Vault-Token", baoToken}};
+
+    std::stringstream ss;
+    ss.imbue(std::locale::classic());
+    ss << "{"
+       << "\"plaintext\":\"" << b64 << "\""
+       << "}";
+
+    logOpenBaoUrl(encryptUrl);
+    auto resp = simpleRequest("POST", encryptUrl, ss.str(), headers, "application/json");
+    if (!resp.ok) {
+        auto err = openBaoErrorFromBody(resp.body);
+        if (!err.empty()) {
+            error = "openbao transit encrypt failed: " + err;
+        } else if (!resp.error.empty()) {
+            error = "openbao transit encrypt failed: " + resp.error;
+        } else {
+            error = "openbao transit encrypt failed (http " + std::to_string(resp.httpCode) + ")";
+        }
+        return false;
+    }
+
+    auto parsed = JsonHelper::parseJsonObject(resp.body);
+    auto dataIt = parsed.find("data");
+    if (dataIt == parsed.end() || dataIt->second.empty()) {
+        error = "openbao transit encrypt missing data";
+        return false;
+    }
+    auto dataObj = JsonHelper::parseJsonObject(dataIt->second);
+    auto ctIt = dataObj.find("ciphertext");
+    if (ctIt == dataObj.end() || ctIt->second.empty()) {
+        error = "openbao transit encrypt missing ciphertext";
+        return false;
+    }
+
+    ciphertextOut = ctIt->second;
+    return true;
 }
 
 } // namespace
@@ -212,6 +492,52 @@ Client::DomainCreateResult Client::createDomain(const Domain& domain,
         return result;
     }
 
+    if (domain.privateKey.empty()) {
+        result.error = "domain privateKey required";
+        return result;
+    }
+
+    const std::string openBaoBaseUrl = trimSlashes(OPENBAO_SERVICE_URL);
+    if (openBaoBaseUrl.empty()) {
+        result.error = "OPENBAO_SERVICE_URL empty";
+        return result;
+    }
+
+    std::string openBaoJwt;
+    const char* envJwt = std::getenv("DV_OPENBAO_JWT");
+    if (!envJwt || !*envJwt) {
+        envJwt = std::getenv("CASDOOR_ID_TOKEN");
+    }
+    if (envJwt && *envJwt) {
+        openBaoJwt = envJwt;
+    } else {
+        openBaoJwt = token;
+    }
+
+    if (!looksLikeJwt(openBaoJwt)) {
+        result.error =
+            "openbao jwt missing/invalid (expected Casdoor id_token JWT). Set env DV_OPENBAO_JWT (or CASDOOR_ID_TOKEN).";
+        return result;
+    }
+
+    OpenBaoLoginInfo loginInfo;
+    std::string openBaoErr;
+    if (!openBaoLogin(openBaoBaseUrl, openBaoJwt, loginInfo, openBaoErr)) {
+        result.error = openBaoErr.empty() ? "openbao login failed" : openBaoErr;
+        return result;
+    }
+    if (!openBaoEnsureTransitKey(openBaoBaseUrl, loginInfo.clientToken, loginInfo.entityId, openBaoErr)) {
+        result.error = openBaoErr.empty() ? "openbao transit key ensure failed" : openBaoErr;
+        return result;
+    }
+
+    std::string encryptedPriKey;
+    if (!openBaoTransitEncrypt(openBaoBaseUrl, loginInfo.clientToken, loginInfo.entityId,
+                               domain.privateKey, encryptedPriKey, openBaoErr)) {
+        result.error = openBaoErr.empty() ? "openbao transit encrypt failed" : openBaoErr;
+        return result;
+    }
+
     int payType = 0;
     if (domain.payer == "创建者") {
         payType = 1;
@@ -237,7 +563,7 @@ Client::DomainCreateResult Client::createDomain(const Domain& domain,
 
     addField("domainName", domain.name);
     addField("domainPubKey", domain.publicKey);
-    addField("domainPriKey", "");
+    addField("domainPriKey", encryptedPriKey);
     addField("remarks", domain.description);
     addNumber("payType", payType);
 

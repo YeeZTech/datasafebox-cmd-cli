@@ -153,7 +153,8 @@ int create(const CommandOptions& options) {
     if (api.enabled() && !token.empty()) {
         auto createResult = api.createDomain(domain, domain.visibleUsers, token);
         if (!createResult.ok) {
-            Output::printWarning("调用后端接口失败: 创建安全域");
+            std::string err = createResult.error.empty() ? "" : (": " + createResult.error);
+            Output::printWarning("调用后端接口失败: 创建安全域" + err);
         } else if (!createResult.domainCode.empty()) {
             domain.domainCode = createResult.domainCode;
         }

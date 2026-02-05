@@ -9,6 +9,13 @@ set(DOMAIN_MGR_SERVICE_URL "http://localhost:8080" CACHE STRING "Domain manager 
 set(ENABLE_BACKEND_API "1" CACHE STRING "Enable backend API calls (1/0)")
 set(ENABLE_SYNC_API "0" CACHE STRING "Enable sync API calls (1/0)")
 
+# OpenBao configuration (compile-time)
+# Must be provided explicitly (no default) to avoid accidentally sending plaintext keys.
+set(OPENBAO_SERVICE_URL "" CACHE STRING "OpenBao service base URL (e.g. https://bao.example.com or http://127.0.0.1:8200)")
+if(NOT OPENBAO_SERVICE_URL)
+    message(FATAL_ERROR "OPENBAO_SERVICE_URL not set. Please provide -DOPENBAO_SERVICE_URL=... when configuring.")
+endif()
+
 # Platform detection
 if(WIN32)
     add_definitions(-DPLATFORM_WINDOWS)
@@ -118,6 +125,7 @@ add_executable(${PROJECT_NAME} ${SOURCES} ${HEADERS})
 # Backend API compile-time definitions
 target_compile_definitions(${PROJECT_NAME} PRIVATE
     DOMAIN_MGR_SERVICE_URL="${DOMAIN_MGR_SERVICE_URL}"
+    OPENBAO_SERVICE_URL="${OPENBAO_SERVICE_URL}"
     ENABLE_BACKEND_API=${ENABLE_BACKEND_API}
     ENABLE_SYNC_API=${ENABLE_SYNC_API}
 )

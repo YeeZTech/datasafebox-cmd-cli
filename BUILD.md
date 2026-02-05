@@ -56,13 +56,14 @@
 
 ### 2. 配置项目
 
-**必须配置以下三个变量（环境变量或 CMake 变量皆可）：**
+**必须配置以下变量（环境变量或 CMake 变量皆可）：**
 
 | 变量名 | 说明 |
 |-------|------|
 | `YCRYPTO_ROOT_DIR` | YCrypto 根目录 |
 | `OPENSSL_ROOT_DIR` | OpenSSL 根目录 |
 | `SECP256K1_ROOT_DIR` | secp256k1 根目录 |
+| `OPENBAO_SERVICE_URL` | OpenBao 服务地址（用于加密安全域私钥） |
 
 **后端 API 编译期配置（通过 -D 传入）：**
 
@@ -77,6 +78,7 @@ Linux/macOS 示例：
         -DYCRYPTO_ROOT_DIR=/path/to/ycrypto \
         -DOPENSSL_ROOT_DIR=/path/to/openssl \
         -DSECP256K1_ROOT_DIR=/path/to/secp256k1 \
+        -DOPENBAO_SERVICE_URL="http://127.0.0.1:8200" \
         -DDOMAIN_MGR_SERVICE_URL="http://localhost:6888" \
         -DENABLE_BACKEND_API=1
 
@@ -88,6 +90,7 @@ Windows (Visual Studio 2022) 示例：
         -DYCRYPTO_ROOT_DIR=C:/path/to/ycrypto ^
         -DOPENSSL_ROOT_DIR=C:/path/to/openssl ^
         -DSECP256K1_ROOT_DIR=C:/path/to/secp256k1 ^
+        -DOPENBAO_SERVICE_URL="http://127.0.0.1:8200" ^
         -DDOMAIN_MGR_SERVICE_URL="http://localhost:6888" ^
         -DENABLE_BACKEND_API=1
 
@@ -125,7 +128,8 @@ Windows (Visual Studio 2022) 示例：
 
     cmake .. -DYCRYPTO_ROOT_DIR=/path/to/ycrypto \
              -DOPENSSL_ROOT_DIR=/path/to/openssl \
-             -DSECP256K1_ROOT_DIR=/path/to/secp256k1
+             -DSECP256K1_ROOT_DIR=/path/to/secp256k1 \
+             -DOPENBAO_SERVICE_URL="http://127.0.0.1:8200"
 
 ### 2. CMake 找不到 SQLite3
 

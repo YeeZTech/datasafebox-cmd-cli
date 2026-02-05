@@ -130,7 +130,7 @@ token: <casdoor-token>
 |---|---|---:|---|
 | `domainName` | string | 否 | 安全域名称 |
 | `domainPubKey` | string | 否 | 安全域公钥（命令行侧从本地生成/读取） |
-| `domainPriKey` | string | 否 | 命令行当前固定传空字符串 |
+| `domainPriKey` | string | 否 | 安全域私钥的密文（命令行侧使用 OpenBao Transit 加密后传入，例如 `vault:v1:...`） |
 | `remarks` | string | 否 | 描述 |
 | `payType` | int | 是 | 1=创建者承担；2=使用者承担；0=未知（取决于 `Domain.payer`） |
 | `visibleNames` | array | 否 | 可见用户列表（见下） |
@@ -266,4 +266,3 @@ token: <casdoor-token>
 | `isApproved` | int | 是 | 0/1 |
 | `approveSign` | string | 否 |
 | `rejectReason` | string | 否 |
-
