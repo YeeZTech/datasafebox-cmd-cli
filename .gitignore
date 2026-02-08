@@ -1,5 +1,7 @@
 # Build output
 /build/
+/bin/
+/lib/
 /cmake-build-*/
 /CMakeFiles/
 /CMakeCache.txt
