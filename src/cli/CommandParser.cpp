@@ -156,7 +156,7 @@ void CommandParser::printHelp() const {
     std::cout << "使用 'dv <子命令组> --help' 查看子命令详情" << std::endl;
     std::cout << std::endl;
     std::cout << "示例:" << std::endl;
-    std::cout << "  dv auth login -u admin -p password" << std::endl;
+    std::cout << "  dv auth login" << std::endl;
     std::cout << "  dv domain list" << std::endl;
     std::cout << "  dv instance create -d \"研发数据域\" -n \"开发实例1\" --duration 3 --disk /data/safebox" << std::endl;
 }

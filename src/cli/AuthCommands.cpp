@@ -23,8 +23,6 @@ int execute(const std::string& action, const CommandOptions& options) {
     
     if (action == "login") {
         return login(options);
-    } else if (action == "register") {
-        return registerUser(options);
     } else if (action == "logout") {
         return logout(options);
     } else if (action == "whoami") {
@@ -37,45 +35,11 @@ int execute(const std::string& action, const CommandOptions& options) {
 }
 
 int login(const CommandOptions& options) {
-    std::string username = options.getOption("u", options.getOption("username"));
-    std::string password = options.getOption("p", options.getOption("password"));
-    bool passwordProvided = options.hasOption("p") || options.hasOption("password");
-    if (passwordProvided && password == "true") {
-        // "-p" provided without value; treat as not provided so we prompt
-        password.clear();
-    }
-    
-    if (username.empty()) {
-        Output::printError("请提供用户名 (-u 或 --username)");
-        return 2;
-    }
-    std::string existingUser = Database::getInstance().loadSession();
-    if (!existingUser.empty()) {
-        if (existingUser != username) {
-            Output::printError("当前已登录用户 \"" + existingUser + "\"，请先退出再登录其他用户");
-            return 4;
-        }
-        Output::printInfo("用户 \"" + username + "\" 已登录。");
-        return 0;
-    }
-    if (password.empty()) {
-        password = Utils::readPassword("Enter password: ");
-        if (password.empty()) {
-            Output::printError("密码不能为空");
-            return 2;
-        }
-    }
-    
+    (void)options;
     Database& db = Database::getInstance();
     if (!db.open()) {
         Output::printError("无法连接到数据库");
         return 1;
-    }
-    
-    auto user = db.loginUser(username, password);
-    if (!user) {
-        Output::printError("用户名或密码错误");
-        return 3;
     }
 
     const std::string authUrl =
@@ -103,10 +67,6 @@ int login(const CommandOptions& options) {
         return 1;
     }
 
-    if (!db.updateUserTokens(user->id, loginResult.token, loginResult.refreshToken)) {
-        Output::printWarning("无法保存token信息");
-    }
-
     User profile;
     auto infoResult = api.userInfo(loginResult.token);
     if (infoResult.ok) {
@@ -122,7 +82,30 @@ int login(const CommandOptions& options) {
         Output::printWarning("获取用户信息失败: " + infoResult.error);
     }
 
-    std::string searchName = profile.casdoorName.empty() ? (profile.userName.empty() ? username : profile.userName) : profile.casdoorName;
+    std::string username = profile.userName;
+    if (username.empty()) {
+        Output::printError("后端返回 userName 为空，无法完成登录");
+        return 1;
+    }
+
+    if (!db.userExists(username)) {
+        if (!db.registerUser(username, "__oauth__")) {
+            Output::printError("初始化本地用户失败: " + username);
+            return 1;
+        }
+    }
+
+    auto user = db.getUserByUsername(username);
+    if (!user) {
+        Output::printError("获取本地用户失败: " + username);
+        return 1;
+    }
+
+    if (!db.updateUserTokens(user->id, loginResult.token, loginResult.refreshToken)) {
+        Output::printWarning("无法保存token信息");
+    }
+
+    std::string searchName = profile.casdoorName.empty() ? profile.userName : profile.casdoorName;
     auto searchResult = api.userSearch(loginResult.token, searchName);
     if (searchResult.ok && searchResult.info.exist) {
         if (profile.userCode.empty()) profile.userCode = searchResult.info.userCode;
@@ -151,67 +134,6 @@ int login(const CommandOptions& options) {
     // Trigger sync after login
     triggerSync(username);
 
-    return 0;
-}
-
-int registerUser(const CommandOptions& options) {
-    std::string username = options.getOption("u", options.getOption("username"));
-    std::string password = options.getOption("p", options.getOption("password"));
-    std::string confirm = options.getOption("confirm");
-    bool passwordProvided = options.hasOption("p") || options.hasOption("password");
-    bool confirmProvided = options.hasOption("confirm");
-    if (passwordProvided && password == "true") {
-        // "-p" provided without value; treat as not provided so we prompt
-        password.clear();
-    }
-    if (confirmProvided && confirm == "true") {
-        // "--confirm" provided without value; treat as not provided so we prompt
-        confirm.clear();
-    }
-    
-    if (username.empty()) {
-        Output::printError("请提供用户名 (-u 或 --username)");
-        return 2;
-    }
-    if (password.empty()) {
-        password = Utils::readPassword("Enter password: ");
-        if (password.empty()) {
-            Output::printError("密码不能为空");
-            return 2;
-        }
-    }
-    if (confirm.empty()) {
-        confirm = Utils::readPassword("Confirm password: ");
-        if (confirm.empty()) {
-            Output::printError("确认密码不能为空");
-            return 2;
-        }
-    }
-    if (password != confirm) {
-        Output::printError("两次输入的密码不一致");
-        return 2;
-    }
-    if (password.length() < 6) {
-        Output::printError("密码长度至少为6位");
-        return 2;
-    }
-    
-    Database& db = Database::getInstance();
-    if (!db.open()) {
-        Output::printError("无法连接到数据库");
-        return 1;
-    }
-    
-    if (!db.registerUser(username, password)) {
-        Output::printError("注册失败，请重试");
-        return 1;
-    }
-    
-    std::cout << std::endl;
-    Output::printSuccess("注册成功！");
-    std::cout << "用户名: " << username << std::endl;
-    std::cout << "创建时间: " << Utils::getCurrentTimestamp() << std::endl;
-    
     return 0;
 }
 
@@ -287,22 +209,14 @@ void printHelp() {
     std::cout << std::endl;
     std::cout << "操作:" << std::endl;
     std::cout << "  login     用户登录" << std::endl;
-    std::cout << "  register  用户注册" << std::endl;
     std::cout << "  logout    用户登出" << std::endl;
     std::cout << "  whoami    查看当前用户" << std::endl;
     std::cout << std::endl;
     std::cout << "登录选项:" << std::endl;
-    std::cout << "  -u, --username <用户名>  用户名 (必填)" << std::endl;
-    std::cout << "  -p, --password <密码>    密码 (必填)" << std::endl;
-    std::cout << std::endl;
-    std::cout << "注册选项:" << std::endl;
-    std::cout << "  -u, --username <用户名>  用户名 (必填)" << std::endl;
-    std::cout << "  -p, --password <密码>    密码 (必填)" << std::endl;
-    std::cout << "  --confirm <确认密码>     确认密码 (必填)" << std::endl;
+    std::cout << "  无（命令将输出三方登录链接，并要求输入授权码）" << std::endl;
     std::cout << std::endl;
     std::cout << "示例:" << std::endl;
-    std::cout << "  dv auth login -u admin -p" << std::endl;
-    std::cout << "  dv auth register -u newuser -p" << std::endl;
+    std::cout << "  dv auth login" << std::endl;
     std::cout << "  dv auth logout" << std::endl;
     std::cout << "  dv auth whoami" << std::endl;
 }
@@ -311,28 +225,13 @@ void printActionHelp(const std::string& action) {
     if (action == "login") {
         std::cout << "用户登录 (dv auth login)" << std::endl;
         std::cout << std::endl;
-        std::cout << "用法: dv auth login [选项]" << std::endl;
+        std::cout << "用法: dv auth login" << std::endl;
         std::cout << std::endl;
-        std::cout << "选项:" << std::endl;
-        std::cout << "  -u, --username <用户名>  用户名 (必填)" << std::endl;
-        std::cout << "  -p, --password           密码 (交互式输入，不显示)" << std::endl;
-        std::cout << std::endl;
-        std::cout << "示例:" << std::endl;
-        std::cout << "  dv auth login -u admin -p" << std::endl;
-    } else if (action == "register") {
-        std::cout << "用户注册 (dv auth register)" << std::endl;
-        std::cout << std::endl;
-        std::cout << "用法: dv auth register [选项]" << std::endl;
-        std::cout << std::endl;
-        std::cout << "选项:" << std::endl;
-        std::cout << "  -u, --username <用户名>  用户名 (必填)" << std::endl;
-        std::cout << "  -p, --password           密码 (交互式输入，不显示)" << std::endl;
-        std::cout << "  --confirm                确认密码 (交互式输入，不显示)" << std::endl;
-        std::cout << std::endl;
-        std::cout << "注意: 密码长度至少为6位。" << std::endl;
+        std::cout << "说明:" << std::endl;
+        std::cout << "  执行后会输出三方登录链接，请在浏览器登录后将授权码输入命令行。" << std::endl;
         std::cout << std::endl;
         std::cout << "示例:" << std::endl;
-        std::cout << "  dv auth register -u newuser -p" << std::endl;
+        std::cout << "  dv auth login" << std::endl;
     } else if (action == "logout") {
         std::cout << "用户登出 (dv auth logout)" << std::endl;
         std::cout << std::endl;

@@ -7,7 +7,6 @@ namespace AuthCommands {
     int execute(const std::string& action, const CommandOptions& options);
     
     int login(const CommandOptions& options);
-    int registerUser(const CommandOptions& options);
     int logout(const CommandOptions& options);
     int whoami(const CommandOptions& options);
     
