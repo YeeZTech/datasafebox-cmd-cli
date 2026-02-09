@@ -169,7 +169,31 @@ Linux：
     cmake --build . --config Release
 
     # 运行
-    ./dv auth register -u admin -p
-    ./dv auth login -u admin -p
+    ./dv auth login
     ./dv domain create -n "测试安全域" --payer admin
     ./dv domain list
+
+## 打包 DEB（含 bin/lib/include 与依赖库）
+
+已提供一键脚本：`tools/build_deb.sh`。脚本会：
+
+- 编译项目
+- 打包 `bin/`、`lib/`、`include/` 内容
+- 打包运行时依赖共享库（包含 `/usr/local/lib` 下关键依赖和 `ldd` 递归依赖）
+- 生成可安装包：`dist/datasafebox-cmd-cli.deb`
+
+使用方法：
+
+    cd datasafebox-cmd-cli
+    chmod +x tools/build_deb.sh
+    OPENBAO_SERVICE_URL="https://kms.dianshudata.com:8200" \
+    DOMAIN_MGR_SERVICE_URL="http://10.100.100.240:8001/" \
+    ./tools/build_deb.sh
+
+安装：
+
+    sudo dpkg -i dist/datasafebox-cmd-cli.deb
+
+安装后可直接运行：
+
+    dv --version
