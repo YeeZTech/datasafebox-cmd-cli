@@ -9,11 +9,17 @@
 #include <iostream>
 #include <fstream>
 #include <openssl/sha.h>
+#include <cstring>
 
 #ifdef _WIN32
 #include <windows.h>
 #include <conio.h>
 #else
+#include <dirent.h>
+#include <limits.h>
+#if defined(__linux__)
+#include <mntent.h>
+#endif
 #include <unistd.h>
 #include <termios.h>
 #include <sys/statvfs.h>
@@ -39,6 +45,76 @@ std::string wideToUtf8(const std::wstring& input) {
     WideCharToMultiByte(CP_UTF8, 0, input.c_str(), -1, output.data(), needed, nullptr, nullptr);
     return output;
 }
+#endif
+
+#ifndef _WIN32
+bool pathHasMountPrefix(const std::string& path, const std::string& mountPoint) {
+    if (mountPoint.empty()) return false;
+    if (mountPoint == "/") return !path.empty() && path[0] == '/';
+    if (path == mountPoint) return true;
+    if (path.size() <= mountPoint.size()) return false;
+    return path.compare(0, mountPoint.size(), mountPoint) == 0 && path[mountPoint.size()] == '/';
+}
+
+bool resolvePath(const std::string& input, std::string& out) {
+    char resolved[PATH_MAX] = {0};
+    if (!realpath(input.c_str(), resolved)) return false;
+    out = resolved;
+    return true;
+}
+
+#if defined(__linux__)
+bool getMountSourceForPath(const std::string& path, std::string& sourceOut) {
+    FILE* fp = setmntent("/proc/self/mounts", "r");
+    if (!fp) return false;
+
+    std::string bestMount;
+    std::string bestSource;
+    struct mntent* ent = nullptr;
+    while ((ent = getmntent(fp)) != nullptr) {
+        if (!ent->mnt_dir || !ent->mnt_fsname) continue;
+        std::string mountPoint = ent->mnt_dir;
+        if (!pathHasMountPrefix(path, mountPoint)) continue;
+        if (mountPoint.size() > bestMount.size()) {
+            bestMount = mountPoint;
+            bestSource = ent->mnt_fsname;
+        }
+    }
+    endmntent(fp);
+
+    if (bestSource.empty()) return false;
+    sourceOut = bestSource;
+    return true;
+}
+
+std::string uuidFromDevicePath(const std::string& devicePath) {
+    std::string resolvedDevice;
+    if (!resolvePath(devicePath, resolvedDevice)) {
+        resolvedDevice = devicePath;
+    }
+
+    DIR* dir = opendir("/dev/disk/by-uuid");
+    if (!dir) return "";
+
+    std::string foundUuid;
+    struct dirent* ent = nullptr;
+    while ((ent = readdir(dir)) != nullptr) {
+        const char* name = ent->d_name;
+        if (!name || std::strcmp(name, ".") == 0 || std::strcmp(name, "..") == 0) {
+            continue;
+        }
+        std::string linkPath = std::string("/dev/disk/by-uuid/") + name;
+        std::string resolvedLink;
+        if (!resolvePath(linkPath, resolvedLink)) continue;
+        if (resolvedLink == resolvedDevice) {
+            foundUuid = name;
+            break;
+        }
+    }
+    closedir(dir);
+    return foundUuid;
+}
+#endif
 #endif
 } // namespace
 
@@ -265,13 +341,34 @@ bool getVolumeInfo(const std::string& path, std::string& volumeId, long long& si
     sizeBytes = static_cast<long long>(totalBytes.QuadPart);
     return true;
 #else
+    std::string normalized = normalizePath(path);
+    std::string resolvedPath = normalized;
+    (void)resolvePath(normalized, resolvedPath);
+
     struct statvfs fs = {};
-    if (statvfs(path.c_str(), &fs) != 0) {
+    if (statvfs(resolvedPath.c_str(), &fs) != 0) {
         return false;
     }
     unsigned long long totalBytes = static_cast<unsigned long long>(fs.f_frsize) *
                                     static_cast<unsigned long long>(fs.f_blocks);
-    volumeId = path;
+    volumeId = resolvedPath;
+
+#if defined(__linux__)
+    std::string mountSource;
+    if (getMountSourceForPath(resolvedPath, mountSource) && !mountSource.empty()) {
+        // /proc/mounts can directly expose UUID=<uuid>
+        const std::string uuidPrefix = "UUID=";
+        if (mountSource.rfind(uuidPrefix, 0) == 0 && mountSource.size() > uuidPrefix.size()) {
+            volumeId = mountSource.substr(uuidPrefix.size());
+        } else if (mountSource.rfind("/dev/", 0) == 0) {
+            std::string uuid = uuidFromDevicePath(mountSource);
+            volumeId = uuid.empty() ? mountSource : uuid;
+        } else {
+            volumeId = mountSource;
+        }
+    }
+#endif
+
     sizeBytes = static_cast<long long>(totalBytes);
     return true;
 #endif

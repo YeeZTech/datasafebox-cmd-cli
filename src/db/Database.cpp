@@ -850,6 +850,64 @@ std::vector<DomainInstance> Database::getDomainInstances(const std::string& doma
     return instances;
 }
 
+bool Database::isVolumeIdUsed(const std::string& volumnId, bool* queryOk) {
+    if (queryOk) *queryOk = false;
+    if (!m_isOpen || volumnId.empty()) return false;
+
+    const char* sql = "SELECT 1 FROM domain_instance WHERE volumn_id = ? LIMIT 1";
+    sqlite3_stmt* stmt = nullptr;
+    if (sqlite3_prepare_v2(m_db, sql, -1, &stmt, nullptr) != SQLITE_OK) {
+        return false;
+    }
+
+    sqlite3_bind_text(stmt, 1, volumnId.c_str(), -1, SQLITE_TRANSIENT);
+    int rc = sqlite3_step(stmt);
+    bool used = (rc == SQLITE_ROW);
+    if (queryOk) {
+        *queryOk = (rc == SQLITE_ROW || rc == SQLITE_DONE);
+    }
+    sqlite3_finalize(stmt);
+    return used;
+}
+
+std::string Database::getInstanceIdByVolumeId(const std::string& volumnId) {
+    if (!m_isOpen || volumnId.empty()) return "";
+
+    const char* sql = "SELECT id FROM domain_instance WHERE volumn_id = ? ORDER BY created_at DESC LIMIT 1";
+    sqlite3_stmt* stmt = nullptr;
+    if (sqlite3_prepare_v2(m_db, sql, -1, &stmt, nullptr) != SQLITE_OK) {
+        return "";
+    }
+
+    sqlite3_bind_text(stmt, 1, volumnId.c_str(), -1, SQLITE_TRANSIENT);
+    std::string instanceId;
+    if (sqlite3_step(stmt) == SQLITE_ROW) {
+        const char* val = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 0));
+        instanceId = val ? val : "";
+    }
+    sqlite3_finalize(stmt);
+    return instanceId;
+}
+
+std::string Database::getDiskPartitionByVolumeId(const std::string& volumnId) {
+    if (!m_isOpen || volumnId.empty()) return "";
+
+    const char* sql = "SELECT disk_partition FROM domain_instance WHERE volumn_id = ? ORDER BY created_at DESC LIMIT 1";
+    sqlite3_stmt* stmt = nullptr;
+    if (sqlite3_prepare_v2(m_db, sql, -1, &stmt, nullptr) != SQLITE_OK) {
+        return "";
+    }
+
+    sqlite3_bind_text(stmt, 1, volumnId.c_str(), -1, SQLITE_TRANSIENT);
+    std::string diskPartition;
+    if (sqlite3_step(stmt) == SQLITE_ROW) {
+        const char* val = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 0));
+        diskPartition = val ? val : "";
+    }
+    sqlite3_finalize(stmt);
+    return diskPartition;
+}
+
 bool Database::updateInstanceStatus(const std::string& instanceId, const std::string& status) {
     if (!m_isOpen) return false;
     

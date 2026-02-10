@@ -235,11 +235,6 @@ int auditInstance(const CommandOptions& options) {
     }
     
     std::string newStatus = (action == "approve") ? "已授权" : "已拒绝";
-    
-    if (!db.updateInstanceStatus(instance->id, newStatus)) {
-        Output::printError("审核操作失败");
-        return 1;
-    }
 
     // Direct API call
     auto& api = ApiClient::Client::instance();
@@ -252,10 +247,17 @@ int auditInstance(const CommandOptions& options) {
         std::string instanceCode = instance->instanceCode.empty() ? instance->id : instance->instanceCode;
         int isApproved = (action == "approve") ? 1 : 2;
         if (token.empty()) {
-            Output::printWarning("未获取到token，无法调用 /instance/approve");
+            Output::printError("未获取到token，无法调用 /instance/approve");
+            return 1;
         } else if (!api.approveInstance(token, instanceCode, isApproved)) {
-            Output::printWarning("调用后端接口失败: 审核实例");
+            Output::printError("调用后端接口失败: 审核实例");
+            return 1;
         }
+    }
+
+    if (!db.updateInstanceStatus(instance->id, newStatus)) {
+        Output::printError("审核操作失败");
+        return 1;
     }
 
     // Enqueue mutation to outbox

@@ -160,6 +160,9 @@ public:
     bool saveDomainInstance(const DomainInstance& detail);
     std::unique_ptr<DomainInstance> getDomainInstance(const std::string& identifier);
     std::vector<DomainInstance> getDomainInstances(const std::string& domainPubKey = "", const std::string& statusFilter = "");
+    bool isVolumeIdUsed(const std::string& volumnId, bool* queryOk = nullptr);
+    std::string getInstanceIdByVolumeId(const std::string& volumnId);
+    std::string getDiskPartitionByVolumeId(const std::string& volumnId);
     bool updateInstanceStatus(const std::string& instanceId, const std::string& status);
     bool deleteInstance(const std::string& identifier);
     

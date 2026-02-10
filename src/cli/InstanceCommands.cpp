@@ -172,6 +172,23 @@ int create(const CommandOptions& options) {
         Output::printError("无法获取磁盘分区信息: " + disk);
         return 2;
     }
+    bool volumeCheckOk = false;
+    if (db.isVolumeIdUsed(volumnId, &volumeCheckOk)) {
+        std::string occupiedInstanceId = db.getInstanceIdByVolumeId(volumnId);
+        std::string occupiedMount = db.getDiskPartitionByVolumeId(volumnId);
+        if (occupiedInstanceId.empty()) {
+            occupiedInstanceId = "未知";
+        }
+        if (occupiedMount.empty()) {
+            occupiedMount = disk;
+        }
+        Output::printError("设备已被安全域实例 \"" + occupiedInstanceId + "\" 占用，无法创建安全域实例。设备UUID: \"" + volumnId + "\"，挂载点: \"" + occupiedMount + "\"");
+        return 2;
+    }
+    if (!volumeCheckOk) {
+        Output::printError("无法校验设备是否被占用，请稍后重试。");
+        return 1;
+    }
     
     // Create instance detail
     DomainInstance instance;
@@ -719,7 +736,11 @@ int addWhitelist(const CommandOptions& options) {
         Output::printError("只有实例创建者才能修改白名单");
         return 4;
     }
-
+    if (instance->status != "运行中") {
+        Output::printError("实例 \"" + instance->name + "\" 不在运行状态，无法添加白名单");
+        return 7;
+    }
+    
     std::string normalizedPath = Utils::normalizePath(appPath);
     if (!Utils::fileExists(normalizedPath)) {
         Output::printError("文件不存在: " + normalizedPath);
@@ -930,6 +951,10 @@ int removeWhitelist(const CommandOptions& options) {
     if (instance->creator != currentUser) {
         Output::printError("只有实例创建者才能修改白名单");
         return 4;
+    }
+    if (instance->status != "运行中") {
+        Output::printError("实例 \"" + instance->name + "\" 不在运行状态，无法移除白名单");
+        return 7;
     }
     
     auto existingFiles = parseAclFiles(instance->acl);

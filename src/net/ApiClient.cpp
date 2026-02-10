@@ -788,16 +788,11 @@ Client::InstanceApplyCreateResult Client::createInstanceApply(int applyType, con
         for (size_t i = 0; i < files.size(); ++i) {
             if (i > 0) ss << ",";
             const auto& f = files[i];
-            double sizeMb = f.fileSize >= 0 ? (static_cast<double>(f.fileSize) / (1024.0 * 1024.0)) : 0.0;
-            std::ostringstream sizeSs;
-            sizeSs.imbue(std::locale::classic());
-            sizeSs.setf(std::ios::fixed);
-            sizeSs << std::setprecision(2) << sizeMb;
             ss << "{"
                << "\"fileName\":\"" << JsonHelper::escapeJsonString(f.fileName) << "\","
                << "\"filePath\":\"" << JsonHelper::escapeJsonString(f.filePath) << "\","
                << "\"fileHash\":\"" << JsonHelper::escapeJsonString(f.fileHash) << "\","
-               << "\"fileSizeMb\":" << sizeSs.str()
+               << "\"fileSize\":" << f.fileSize
                << "}";
         }
         ss << "]";
