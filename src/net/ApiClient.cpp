@@ -432,7 +432,7 @@ bool Client::isResponseSuccess(const ApiResponse& response) const {
     auto parsed = JsonHelper::parseJsonObject(response.body);
     auto it = parsed.find("resultCode");
     if (it == parsed.end()) {
-        return true;
+        return false;
     }
     return it->second == "200";
 }
@@ -853,6 +853,19 @@ bool Client::deleteDomainInstance(const std::string& token, const std::string& i
     return resp.ok;
 }
 
+bool Client::runDomainInstance(const std::string& token, const std::string& instanceCode) {
+    if (token.empty() || instanceCode.empty()) return false;
+
+    std::stringstream ss;
+    ss.imbue(std::locale::classic());
+    ss << "{\"instanceCode\":\"" << JsonHelper::escapeJsonString(instanceCode) << "\"}";
+
+    std::vector<std::pair<std::string, std::string>> headers;
+    headers.push_back({"token", token});
+    auto resp = requestWithHeaders("POST", "/instance/run", ss.str(), {}, headers, "application/json");
+    return resp.ok;
+}
+
 bool Client::approveInstance(const std::string& token, const std::string& instanceCode, int isApproved) {
     if (token.empty() || instanceCode.empty()) return false;
 
@@ -914,7 +927,7 @@ Client::AddMessageResult Client::addMessage(int messageType,
        << "\"userCode\":\"" << JsonHelper::escapeJsonString(userCode) << "\"";
 
     if (!fileCodes.empty()) {
-        ss << ",\"fileCode\":[";
+        ss << ",\"fileCodes\":[";
         for (size_t i = 0; i < fileCodes.size(); ++i) {
             if (i > 0) ss << ",";
             ss << "\"" << JsonHelper::escapeJsonString(fileCodes[i]) << "\"";

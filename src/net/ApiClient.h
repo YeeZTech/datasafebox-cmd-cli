@@ -56,6 +56,7 @@ public:
                                                   const std::vector<ApplyFile>& files,
                                                   const std::string& token);
     bool deleteDomainInstance(const std::string& token, const std::string& instanceCode);
+    bool runDomainInstance(const std::string& token, const std::string& instanceCode);
     bool approveInstance(const std::string& token, const std::string& instanceCode, int isApproved);
     bool approveInstanceApply(const std::string& token, const std::string& applyCode,
                               const std::string& fileCode, int isApproved,

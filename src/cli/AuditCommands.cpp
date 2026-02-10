@@ -281,21 +281,10 @@ int auditInstance(const CommandOptions& options) {
         msg.content = "您的安全域实例化申请\"" + instance->name + "\"已被\"" + currentUser + "\"审核通过";
         msg.type = 11;
         messageType = 11;
-        
-        std::cout << std::endl;
-        Output::printSuccess("实例化申请已通过！");
-        std::cout << std::endl;
-        std::cout << "实例 \"" << instance->name << "\" 状态已更新为: 已授权" << std::endl;
-        std::cout << "申请者 \"" << instance->creator << "\" 现在可以启动该实例。" << std::endl;
     } else {
         msg.content = "您的安全域实例化申请\"" + instance->name + "\"已被\"" + currentUser + "\"拒绝";
         msg.type = 12;
         messageType = 12;
-        
-        std::cout << std::endl;
-        Output::printSuccess("实例化申请已拒绝。");
-        std::cout << std::endl;
-        std::cout << "实例 \"" << instance->name << "\" 状态已更新为: 已拒绝" << std::endl;
     }
     
     // Direct API call: notify applicant
@@ -320,15 +309,15 @@ int auditInstance(const CommandOptions& options) {
         std::string instanceCode = instance->instanceCode.empty() ? instance->id : instance->instanceCode;
 
         if (token.empty() || recipientUserCode.empty() || domainCode.empty()) {
-            Output::printWarning("未获取到必要参数，无法调用 /message/add");
-        } else {
-            auto addResult = api.addMessage(messageType, domainCode, recipientUserCode, {}, instanceCode, token);
-            if (!addResult.ok) {
-                Output::printWarning("调用后端接口失败: 发送通知消息");
-            } else {
-                msg.messageCode = addResult.messageCode;
-            }
+            Output::printError("未获取到必要参数，无法调用 /message/add");
+            return 1;
         }
+        auto addResult = api.addMessage(messageType, domainCode, recipientUserCode, {}, instanceCode, token);
+        if (!addResult.ok) {
+            Output::printError("调用后端接口失败: 发送通知消息");
+            return 1;
+        }
+        msg.messageCode = addResult.messageCode;
     }
 
     db.addMessage(msg);
@@ -342,6 +331,18 @@ int auditInstance(const CommandOptions& options) {
                << ",\"time\":\"" << JsonHelper::escapeJsonString(msg.time)
                << "\",\"read\":0}";
     syncMgr.enqueueMutation("message", msg.id, "upsert", msgPayload.str());
+
+    std::cout << std::endl;
+    if (action == "approve") {
+        Output::printSuccess("实例化申请已通过！");
+        std::cout << std::endl;
+        std::cout << "实例 \"" << instance->name << "\" 状态已更新为: 已授权" << std::endl;
+        std::cout << "申请者 \"" << instance->creator << "\" 现在可以启动该实例。" << std::endl;
+    } else {
+        Output::printSuccess("实例化申请已拒绝。");
+        std::cout << std::endl;
+        std::cout << "实例 \"" << instance->name << "\" 状态已更新为: 已拒绝" << std::endl;
+    }
     
     return 0;
 }
@@ -453,11 +454,6 @@ int auditExport(const CommandOptions& options) {
     
     std::string newStatus = (action == "approve") ? "已授权" : "已拒绝";
     
-    if (!db.updateExporAuditStatus(exportId, newStatus)) {
-        Output::printError("审核操作失败");
-        return 1;
-    }
-
     // Direct API call
     auto& api = ApiClient::Client::instance();
     if (api.enabled()) {
@@ -469,21 +465,31 @@ int auditExport(const CommandOptions& options) {
         std::string applyCode = request->applyCode.empty() ? exportId : request->applyCode;
         std::string fileCode;
         if (!request->fileItems.empty()) {
-            if (!request->fileItems[0].fileHash.empty()) {
-                fileCode = request->fileItems[0].fileHash;
-            } else if (!request->fileItems[0].fileName.empty()) {
-                fileCode = request->fileItems[0].fileName;
+            for (const auto& item : request->fileItems) {
+                if (!item.fileCode.empty()) {
+                    fileCode = item.fileCode;
+                    break;
+                }
             }
         }
         if (fileCode.empty()) {
-            fileCode = exportId;
+            Output::printError("未获取到后端返回的fileCode，无法调用 /instanceApply/approve");
+            return 1;
         }
         int isApproved = (action == "approve") ? 1 : 2;
         if (token.empty()) {
-            Output::printWarning("未获取到token，无法调用 /instanceApply/approve");
-        } else if (!api.approveInstanceApply(token, applyCode, fileCode, isApproved, "", "")) {
-            Output::printWarning("调用后端接口失败: 审核导出申请");
+            Output::printError("未获取到token，无法调用 /instanceApply/approve");
+            return 1;
         }
+        if (!api.approveInstanceApply(token, applyCode, fileCode, isApproved, "", "")) {
+            Output::printError("调用后端接口失败: 审核导出申请");
+            return 1;
+        }
+    }
+
+    if (!db.updateExporAuditStatus(exportId, newStatus)) {
+        Output::printError("审核操作失败");
+        return 1;
     }
 
     // Enqueue mutation to outbox
@@ -509,23 +515,10 @@ int auditExport(const CommandOptions& options) {
         messageType = isWhitelistApply ? 31 : 21;
         msg.content = "您的" + applyLabel + "\"" + exportId + "\"已被\"" + currentUser + "\"审核通过";
         msg.type = messageType;
-        
-        std::cout << std::endl;
-        Output::printSuccess(applyLabel + "已通过！");
-        std::cout << std::endl;
-        std::cout << "申请编号 \"" << exportId << "\" 状态已更新为: 已授权" << std::endl;
-        if (!isWhitelistApply) {
-            std::cout << "申请者 \"" << instance->creator << "\" 现在可以导出相关文件。" << std::endl;
-        }
     } else {
         messageType = isWhitelistApply ? 32 : 22;
         msg.content = "您的" + applyLabel + "\"" + exportId + "\"已被\"" + currentUser + "\"拒绝";
         msg.type = messageType;
-        
-        std::cout << std::endl;
-        Output::printSuccess(applyLabel + "已拒绝。");
-        std::cout << std::endl;
-        std::cout << "申请编号 \"" << exportId << "\" 状态已更新为: 已拒绝" << std::endl;
     }
     
     // Notify applicant via /message/add (export approve/reject: 21/22; whitelist approve/reject: 31/32)
@@ -552,17 +545,19 @@ int auditExport(const CommandOptions& options) {
         }
 
         if (token.empty() || recipientUserCode.empty() || domainCode.empty()) {
-            Output::printWarning("未获取到必要参数，无法调用 /message/add");
-        } else if (!isWhitelistApply && fileCodes.empty()) {
-            Output::printWarning("未获取到fileCode，无法调用 /message/add");
-        } else {
-            auto addResult = api.addMessage(messageType, domainCode, recipientUserCode, fileCodes, instanceCode, token);
-            if (!addResult.ok) {
-                Output::printWarning("调用后端接口失败: 发送通知消息");
-            } else {
-                msg.messageCode = addResult.messageCode;
-            }
+            Output::printError("未获取到必要参数，无法调用 /message/add");
+            return 1;
         }
+        if (!isWhitelistApply && fileCodes.empty()) {
+            Output::printError("未获取到fileCode，无法调用 /message/add");
+            return 1;
+        }
+        auto addResult = api.addMessage(messageType, domainCode, recipientUserCode, fileCodes, instanceCode, token);
+        if (!addResult.ok) {
+            Output::printError("调用后端接口失败: 发送通知消息");
+            return 1;
+        }
+        msg.messageCode = addResult.messageCode;
     }
 
     db.addMessage(msg);
@@ -576,6 +571,20 @@ int auditExport(const CommandOptions& options) {
                << ",\"time\":\"" << JsonHelper::escapeJsonString(msg.time)
                << "\",\"read\":0}";
     syncMgr.enqueueMutation("message", msg.id, "upsert", msgPayload.str());
+
+    std::cout << std::endl;
+    if (action == "approve") {
+        Output::printSuccess(applyLabel + "已通过！");
+        std::cout << std::endl;
+        std::cout << "申请编号 \"" << exportId << "\" 状态已更新为: 已授权" << std::endl;
+        if (!isWhitelistApply) {
+            std::cout << "申请者 \"" << instance->creator << "\" 现在可以导出相关文件。" << std::endl;
+        }
+    } else {
+        Output::printSuccess(applyLabel + "已拒绝。");
+        std::cout << std::endl;
+        std::cout << "申请编号 \"" << exportId << "\" 状态已更新为: 已拒绝" << std::endl;
+    }
     
     return 0;
 }

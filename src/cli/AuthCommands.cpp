@@ -85,7 +85,8 @@ int login(const CommandOptions& options) {
         profile.lastLoginTime = infoResult.info.lastLoginTime;
         profile.isSetPassword = infoResult.info.isSetPassword;
     } else {
-        Output::printWarning("获取用户信息失败: " + infoResult.error);
+        Output::printError("获取用户信息失败: " + infoResult.error);
+        return 1;
     }
 
     std::string username = profile.userName;
@@ -120,7 +121,8 @@ int login(const CommandOptions& options) {
             profile.casdoorName = searchResult.info.casdoorName;
         }
     } else if (!searchResult.ok) {
-        Output::printWarning("用户搜索失败: " + searchResult.error);
+        Output::printError("用户搜索失败: " + searchResult.error);
+        return 1;
     }
 
     if (!db.updateUserInfo(user->id, profile)) {
@@ -161,7 +163,8 @@ int logout(const CommandOptions& options) {
         auto& api = ApiClient::Client::instance();
         if (api.enabled()) {
             if (!api.userLogout(user->token)) {
-                Output::printWarning("调用 /user/logout 失败");
+                Output::printError("调用 /user/logout 失败");
+                return 1;
             }
         }
         db.updateUserTokens(user->id, "", "");

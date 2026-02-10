@@ -148,16 +148,20 @@ int create(const CommandOptions& options) {
     }
 
     // Direct API call to create domain
-    if (api.enabled() && !token.empty()) {
+    if (api.enabled()) {
+        if (token.empty()) {
+            Output::printError("未获取到token，无法调用 /domain/create");
+            return 1;
+        }
         auto createResult = api.createDomain(domain, domain.visibleUsers, token);
         if (!createResult.ok) {
             std::string err = createResult.error.empty() ? "" : (": " + createResult.error);
-            Output::printWarning("调用后端接口失败: 创建安全域" + err);
-        } else if (!createResult.domainCode.empty()) {
+            Output::printError("调用后端接口失败: 创建安全域" + err);
+            return 1;
+        }
+        if (!createResult.domainCode.empty()) {
             domain.domainCode = createResult.domainCode;
         }
-    } else if (api.enabled() && token.empty()) {
-        Output::printWarning("未获取到token，跳过后端创建安全域接口");
     }
 
     if (!db.addDomain(domain)) {
@@ -475,12 +479,6 @@ int close(const CommandOptions& options) {
         }
     }
     
-    // Update domain status
-    if (!db.updateDomainStatus(detail->publicKey, "已关闭")) {
-        Output::printError("关闭安全域失败");
-        return 1;
-    }
-    
     // Direct API call to /domain/disable
     auto& api = ApiClient::Client::instance();
     if (api.enabled()) {
@@ -491,12 +489,23 @@ int close(const CommandOptions& options) {
         }
         std::string domainCode = detail->domainCode.empty() ? domain->domainCode : detail->domainCode;
         if (token.empty()) {
-            Output::printWarning("未获取到token，无法调用 /domain/disable");
-        } else if (domainCode.empty()) {
-            Output::printWarning("domainCode为空，无法调用 /domain/disable");
-        } else if (!api.disableDomain(token, domainCode)) {
-            Output::printWarning("调用后端接口失败: 关闭安全域");
+            Output::printError("未获取到token，无法调用 /domain/disable");
+            return 1;
         }
+        if (domainCode.empty()) {
+            Output::printError("domainCode为空，无法调用 /domain/disable");
+            return 1;
+        }
+        if (!api.disableDomain(token, domainCode)) {
+            Output::printError("调用后端接口失败: 关闭安全域");
+            return 1;
+        }
+    }
+
+    // Update domain status
+    if (!db.updateDomainStatus(detail->publicKey, "已关闭")) {
+        Output::printError("关闭安全域失败");
+        return 1;
     }
 
     // Enqueue mutations to outbox
@@ -615,21 +624,26 @@ int addUser(const CommandOptions& options) {
 
     detail->visibleUsers.push_back(newUser);
     
-    if (!db.updateDomain(detail->publicKey, *detail)) {
-        Output::printError("添加用户失败");
-        return 1;
-    }
-
     // Direct API call to /domain/update with full visible users
     if (api.enabled()) {
         std::string domainCode = detail->domainCode.empty() ? domain->domainCode : detail->domainCode;
         if (token.empty()) {
-            Output::printWarning("未获取到token，无法调用 /domain/update");
-        } else if (domainCode.empty()) {
-            Output::printWarning("domainCode为空，无法调用 /domain/update");
-        } else if (!api.updateDomainVisibleUsers(token, domainCode, detail->visibleUsers)) {
-            Output::printWarning("调用后端接口失败: 添加可见用户");
+            Output::printError("未获取到token，无法调用 /domain/update");
+            return 1;
         }
+        if (domainCode.empty()) {
+            Output::printError("domainCode为空，无法调用 /domain/update");
+            return 1;
+        }
+        if (!api.updateDomainVisibleUsers(token, domainCode, detail->visibleUsers)) {
+            Output::printError("调用后端接口失败: 添加可见用户");
+            return 1;
+        }
+    }
+
+    if (!db.updateDomain(detail->publicKey, *detail)) {
+        Output::printError("添加用户失败");
+        return 1;
     }
 
     // Enqueue mutation to outbox
@@ -715,11 +729,6 @@ int removeUser(const CommandOptions& options) {
         return 5;
     }
     
-    if (!db.updateDomain(detail->publicKey, *detail)) {
-        Output::printError("移除用户失败");
-        return 1;
-    }
-
     // Direct API call to /domain/update with full visible users
     auto& api = ApiClient::Client::instance();
     if (api.enabled()) {
@@ -730,12 +739,22 @@ int removeUser(const CommandOptions& options) {
         }
         std::string domainCode = detail->domainCode.empty() ? domain->domainCode : detail->domainCode;
         if (token.empty()) {
-            Output::printWarning("未获取到token，无法调用 /domain/update");
-        } else if (domainCode.empty()) {
-            Output::printWarning("domainCode为空，无法调用 /domain/update");
-        } else if (!api.updateDomainVisibleUsers(token, domainCode, detail->visibleUsers)) {
-            Output::printWarning("调用后端接口失败: 移除可见用户");
+            Output::printError("未获取到token，无法调用 /domain/update");
+            return 1;
         }
+        if (domainCode.empty()) {
+            Output::printError("domainCode为空，无法调用 /domain/update");
+            return 1;
+        }
+        if (!api.updateDomainVisibleUsers(token, domainCode, detail->visibleUsers)) {
+            Output::printError("调用后端接口失败: 移除可见用户");
+            return 1;
+        }
+    }
+
+    if (!db.updateDomain(detail->publicKey, *detail)) {
+        Output::printError("移除用户失败");
+        return 1;
     }
 
     // Enqueue delete mutation to outbox
