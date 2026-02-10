@@ -12,7 +12,6 @@ namespace DomainCommands {
     int close(const CommandOptions& options);
     int addUser(const CommandOptions& options);
     int removeUser(const CommandOptions& options);
-    int update(const CommandOptions& options);
     int encrypt(const CommandOptions& options);
     
     void printHelp();

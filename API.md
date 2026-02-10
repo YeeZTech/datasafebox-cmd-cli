@@ -30,7 +30,7 @@
 
 ```json
 {
-  "resultCode": 100,
+  "resultCode": 200,
   "resultDesc": "成功",
   "data": {}
 }
@@ -39,7 +39,7 @@
 命令行客户端的成功判定（`ApiClient::isResponseSuccess`）：
 
 1. HTTP 状态码为 2xx；
-2. 若响应 JSON 中存在 `resultCode` 字段，则要求 `resultCode == 100` 才视为成功；若不存在 `resultCode` 字段，则只要 2xx 就视为成功。
+2. 若响应 JSON 中存在 `resultCode` 字段，则要求 `resultCode == 200` 才视为成功；若不存在 `resultCode` 字段，则只要 2xx 就视为成功。
 
 ### 2.3 鉴权（token Header）
 
@@ -93,7 +93,7 @@ token: <casdoor-token>
 #### 3.1.3 用户搜索
 
 - **Method**：`POST`
-- **Path**：`/user/search`
+- **Path**：`/user/searchUserByName`
 - **请求头**：`token: <token>`
 - **请求体（JSON）**
 

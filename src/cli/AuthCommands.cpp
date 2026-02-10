@@ -42,6 +42,12 @@ int login(const CommandOptions& options) {
         return 1;
     }
 
+    std::string currentUser = db.loadSession();
+    if (!currentUser.empty()) {
+        Output::printInfo("已登录" + currentUser + "，无需重复登录。");
+        return 0;
+    }
+
     const std::string authUrl =
         "https://test-sso.dianshudata.com/login/oauth/authorize?client_id=2ca9e76c06266f8be002&response_type=code&redirect_uri=https%3A%2F%2Ftest-account.dianshudata.com%2Fcallback%2F&scope=read&state=https%3A%2F%2Ftest.dianshudata.com%2FcliCallback";
     std::cout << std::endl;

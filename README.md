@@ -269,24 +269,7 @@ $ dv domain remove-user "研发数据域" -u user2
 当前可见用户: user1, user3
 ```
 
-### 2.7 更新安全域描述
-
-```bash
-dv domain update <名称或公钥> --desc <新描述>
-```
-
-**参数说明：**
-- `<名称或公钥>`：安全域名称或公钥（必填）
-- `--desc`：新的描述内容（必填）
-
-**示例：**
-```bash
-$ dv domain update "研发数据域" --desc "用于存储核心研发敏感数据，仅限授权人员访问"
-
-安全域 "研发数据域" 描述已更新。
-```
-
-### 2.8 加密文件至安全域
+### 2.7 加密文件至安全域
 
 ```bash
 dv domain encrypt <名称或公钥> -f <文件路径> [-o <输出路径>]
@@ -850,7 +833,6 @@ $ dv message delete msg_001
 | `dv domain close` | 关闭安全域 |
 | `dv domain add-user` | 添加可见用户 |
 | `dv domain remove-user` | 移除可见用户 |
-| `dv domain update` | 更新安全域信息 |
 | `dv domain encrypt` | 加密文件至安全域 |
 
 ### 安全域实例相关
@@ -999,4 +981,3 @@ $ dv audit export E170xxxx --action approve
 # 11. 查看消息
 $ dv message list
 ```
-

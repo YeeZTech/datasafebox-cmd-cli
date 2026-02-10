@@ -42,8 +42,6 @@ int execute(const std::string& action, const CommandOptions& options) {
         return addUser(options);
     } else if (action == "remove-user") {
         return removeUser(options);
-    } else if (action == "update") {
-        return update(options);
     } else if (action == "encrypt") {
         return encrypt(options);
     } else {
@@ -120,11 +118,11 @@ int create(const CommandOptions& options) {
         }
     }
 
-    // Parse visible users and enrich via /user/search
+    // Parse visible users and enrich via /user/searchUserByName
     if (!users.empty()) {
         auto userList = Utils::split(users, ',');
         if (api.enabled() && token.empty()) {
-            Output::printError("缺少登录token，无法通过 /user/search 查询可见用户");
+            Output::printError("缺少登录token，无法通过 /user/searchUserByName 查询可见用户");
             return 1;
         }
         for (const auto& u : userList) {
@@ -575,7 +573,7 @@ int addUser(const CommandOptions& options) {
         }
     }
 
-    // Resolve user info from local DB first, then /user/search
+    // Resolve user info from local DB first, then /user/searchUserByName
     VisibleUser newUser;
     newUser.publicKey = detail->publicKey;
     newUser.account = user;
@@ -599,7 +597,7 @@ int addUser(const CommandOptions& options) {
             return 1;
         }
         if (token.empty()) {
-            Output::printError("缺少登录token，无法调用 /user/search");
+            Output::printError("缺少登录token，无法调用 /user/searchUserByName");
             return 1;
         }
         auto searchResult = api.userSearch(token, user);
@@ -770,71 +768,6 @@ int removeUser(const CommandOptions& options) {
     return 0;
 }
 
-int update(const CommandOptions& options) {
-    std::string identifier = options.getPositionalArg(0);
-    std::string desc = options.getOption("desc", options.getOption("description", ""));
-    
-    if (identifier.empty()) {
-        Output::printError("请提供安全域名称或公钥");
-        return 2;
-    }
-    if (desc.empty()) {
-        Output::printError("请提供新的描述内容 (--desc)");
-        return 2;
-    }
-    
-    Database& db = Database::getInstance();
-    if (!db.open()) {
-        Output::printError("无法连接到数据库");
-        return 1;
-    }
-    
-    auto domain = db.findDomainByIdentifier(identifier);
-    if (!domain) {
-        Output::printError("未找到安全域: " + identifier);
-        return 5;
-    }
-    
-    auto detail = db.getDomain(domain->publicKey);
-    if (!detail) {
-        Output::printError("无法获取安全域详情");
-        return 5;
-    }
-    
-    // Check permission
-    std::string currentUser = AuthCommands::getCurrentUser();
-    if (detail->creator != currentUser) {
-        Output::printError("只有安全域创建者才能更新安全域信息");
-        return 4;
-    }
-    
-    detail->description = desc;
-
-    if (!db.updateDomain(detail->publicKey, *detail)) {
-        Output::printError("更新安全域失败");
-        return 1;
-    }
-
-    // Enqueue mutation to outbox
-    auto& syncMgr = SyncManager::getInstance();
-    syncMgr.setAccount(currentUser);
-    
-    std::stringstream payload;
-    payload << "{\"pubKey\":\"" << JsonHelper::escapeJsonString(detail->publicKey)
-            << "\",\"description\":\"" << JsonHelper::escapeJsonString(desc)
-            << "\",\"updatedAt\":\"" << JsonHelper::escapeJsonString(Utils::getCurrentTimestamp()) << "\"}";
-    syncMgr.enqueueMutation("domain", detail->publicKey, "upsert", payload.str());
-
-#if ENABLE_SYNC_API
-    syncMgr.startSync();
-#endif
-    
-    std::cout << std::endl;
-    Output::printSuccess("安全域 \"" + detail->name + "\" 描述已更新。");
-    
-    return 0;
-}
-
 int encrypt(const CommandOptions& options) {
     std::string identifier = options.getPositionalArg(0);
     std::string filePath = options.getOption("f", options.getOption("file"));
@@ -916,7 +849,6 @@ void printHelp() {
     std::cout << "  close       关闭安全域" << std::endl;
     std::cout << "  add-user    添加可见用户" << std::endl;
     std::cout << "  remove-user 移除可见用户" << std::endl;
-    std::cout << "  update      更新安全域信息" << std::endl;
     std::cout << "  encrypt     加密文件至安全域" << std::endl;
     std::cout << std::endl;
     std::cout << "create 选项:" << std::endl;
@@ -1012,16 +944,6 @@ void printActionHelp(const std::string& action) {
         std::cout << std::endl;
         std::cout << "示例:" << std::endl;
         std::cout << "  dv domain remove-user \"研发数据域\" -u alice" << std::endl;
-    } else if (action == "update") {
-        std::cout << "更新安全域信息 (dv domain update)" << std::endl;
-        std::cout << std::endl;
-        std::cout << "用法: dv domain update <安全域名称或公钥> [选项]" << std::endl;
-        std::cout << std::endl;
-        std::cout << "选项:" << std::endl;
-        std::cout << "  --desc <描述>  新的安全域描述 (必填)" << std::endl;
-        std::cout << std::endl;
-        std::cout << "示例:" << std::endl;
-        std::cout << "  dv domain update \"研发数据域\" --desc \"新的描述内容\"" << std::endl;
     } else if (action == "encrypt") {
         std::cout << "加密文件至安全域 (dv domain encrypt)" << std::endl;
         std::cout << std::endl;

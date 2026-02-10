@@ -30,6 +30,20 @@ std::string trimSlashes(const std::string& input) {
     return out;
 }
 
+bool shouldLogBackendResponse(const std::string& endpoint) {
+    std::string path = endpoint;
+    if (path.empty()) {
+        return true;
+    }
+    if (path.front() != '/') {
+        path = "/" + path;
+    }
+    if (path == "/sync" || path.rfind("/sync/", 0) == 0) {
+        return false;
+    }
+    return true;
+}
+
 struct SimpleHttpResponse {
     bool ok = false;
     long httpCode = 0;
@@ -355,6 +369,10 @@ Client::ApiResponse Client::requestWithHeaders(const std::string& method,
     }
 
     std::string url = buildUrl(endpoint, query, curl);
+    if (shouldLogBackendResponse(endpoint)) {
+        std::cout << endpoint << " 请求: "
+                  << (body.empty() ? "{}" : body) << std::endl;
+    }
     curl_easy_setopt(curl, CURLOPT_URL, url.c_str());
     curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 1L);
     curl_easy_setopt(curl, CURLOPT_TIMEOUT, 10L);
@@ -395,6 +413,11 @@ Client::ApiResponse Client::requestWithHeaders(const std::string& method,
     curl_slist_free_all(curlHeaders);
     curl_easy_cleanup(curl);
 
+    if (shouldLogBackendResponse(endpoint)) {
+        std::cout << endpoint << " 返回: "
+                  << (resp.body.empty() ? "{}" : resp.body) << std::endl;
+    }
+
     resp.ok = isResponseSuccess(resp);
     return resp;
 }
@@ -411,7 +434,7 @@ bool Client::isResponseSuccess(const ApiResponse& response) const {
     if (it == parsed.end()) {
         return true;
     }
-    return it->second == "100";
+    return it->second == "200";
 }
 
 std::string Client::buildUrl(const std::string& endpoint,
@@ -1202,7 +1225,7 @@ Client::UserSearchResult Client::userSearch(const std::string& token, const std:
 
     std::vector<std::pair<std::string, std::string>> headers;
     headers.push_back({"token", token});
-    auto resp = requestWithHeaders("POST", "/user/search", ss.str(), {}, headers, "application/json");
+    auto resp = requestWithHeaders("POST", "/user/searchUserByName", ss.str(), {}, headers, "application/json");
     if (!resp.ok) {
         result.error = resp.error.empty() ? "user search failed" : resp.error;
         return result;
