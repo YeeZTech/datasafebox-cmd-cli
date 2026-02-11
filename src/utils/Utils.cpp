@@ -18,7 +18,10 @@
 #include <dirent.h>
 #include <limits.h>
 #if defined(__linux__)
+#include <fcntl.h>
+#include <linux/fs.h>
 #include <mntent.h>
+#include <sys/ioctl.h>
 #endif
 #include <unistd.h>
 #include <termios.h>
@@ -84,6 +87,27 @@ bool getMountSourceForPath(const std::string& path, std::string& sourceOut) {
 
     if (bestSource.empty()) return false;
     sourceOut = bestSource;
+    return true;
+}
+
+bool blockDeviceSizeFromPath(const std::string& devicePath, unsigned long long& sizeOut) {
+    sizeOut = 0;
+    if (devicePath.empty()) return false;
+
+    std::string resolvedDevice;
+    if (!resolvePath(devicePath, resolvedDevice)) {
+        resolvedDevice = devicePath;
+    }
+
+    int fd = open(resolvedDevice.c_str(), O_RDONLY | O_CLOEXEC);
+    if (fd < 0) return false;
+
+    unsigned long long bytes = 0;
+    int rc = ioctl(fd, BLKGETSIZE64, &bytes);
+    close(fd);
+    if (rc != 0 || bytes == 0) return false;
+
+    sizeOut = bytes;
     return true;
 }
 
@@ -356,13 +380,22 @@ bool getVolumeInfo(const std::string& path, std::string& volumeId, long long& si
 #if defined(__linux__)
     std::string mountSource;
     if (getMountSourceForPath(resolvedPath, mountSource) && !mountSource.empty()) {
+        unsigned long long deviceBytes = 0;
         // /proc/mounts can directly expose UUID=<uuid>
         const std::string uuidPrefix = "UUID=";
         if (mountSource.rfind(uuidPrefix, 0) == 0 && mountSource.size() > uuidPrefix.size()) {
-            volumeId = mountSource.substr(uuidPrefix.size());
+            std::string uuid = mountSource.substr(uuidPrefix.size());
+            volumeId = uuid;
+            std::string byUuidPath = "/dev/disk/by-uuid/" + uuid;
+            if (blockDeviceSizeFromPath(byUuidPath, deviceBytes)) {
+                totalBytes = deviceBytes;
+            }
         } else if (mountSource.rfind("/dev/", 0) == 0) {
             std::string uuid = uuidFromDevicePath(mountSource);
             volumeId = uuid.empty() ? mountSource : uuid;
+            if (blockDeviceSizeFromPath(mountSource, deviceBytes)) {
+                totalBytes = deviceBytes;
+            }
         } else {
             volumeId = mountSource;
         }

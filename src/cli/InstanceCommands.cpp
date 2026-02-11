@@ -1129,6 +1129,7 @@ int exportFile(const CommandOptions& options) {
     std::string identifier = options.getPositionalArg(0);
     std::string filesStr = options.getOption("f", options.getOption("files"));
     std::string reason = options.getOption("reason", "");
+    std::string applyReason = reason.empty() ? "无" : reason;
     
     if (identifier.empty()) {
         Output::printError("请提供实例名称或ID");
@@ -1211,7 +1212,7 @@ int exportFile(const CommandOptions& options) {
     request.totalFileSize = totalSize;
     request.status = "待审核";
     request.applyTime = Utils::getCurrentTimestamp();
-    request.reason = reason;
+    request.reason = applyReason;
     request.fileItems = fileItems;
     
     if (!db.createExporAudit(request)) {
@@ -1246,7 +1247,7 @@ int exportFile(const CommandOptions& options) {
             Output::printError("未获取到token，无法调用 /instanceApply/create");
             return 1;
         }
-        auto applyResult = api.createInstanceApply(2, reason, instanceCode, applyFiles, token);
+        auto applyResult = api.createInstanceApply(2, applyReason, instanceCode, applyFiles, token);
         if (!applyResult.ok) {
             Output::printError("调用后端接口失败: 创建导出申请");
             return 1;

@@ -6,6 +6,7 @@
 #include "utils/JsonHelper.h"
 #include "net/ApiClient.h"
 #include "net/SyncManager.h"
+#include <iomanip>
 #include <iostream>
 #include <sstream>
 
@@ -177,13 +178,18 @@ int instanceDetail(const CommandOptions& options) {
     
     std::cout << std::endl;
     std::cout << "安全域实例化申请详情" << std::endl;
+
+    double storageGb = static_cast<double>(instance->volumnSize) / (1024.0 * 1024.0 * 1024.0);
+    std::ostringstream storageSs;
+    storageSs.setf(std::ios::fixed);
+    storageSs << std::setprecision(2) << storageGb << " GB";
     
     std::vector<std::pair<std::string, std::string>> items = {
         {"实例ID", instance->id},
         {"实例名称", instance->name},
         {"状态", instance->status},
         {"申请者", instance->creator},
-        {"存储空间", std::to_string(instance->volumnSize / (1024LL * 1024LL * 1024LL)) + " GB"},
+        {"存储空间", storageSs.str()},
         {"申请时长", instance->duration + "个月"},
         {"申请时间", instance->createdAt}
     };
