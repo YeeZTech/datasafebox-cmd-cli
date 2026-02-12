@@ -423,7 +423,7 @@ int create(const CommandOptions& options) {
     syncMgr.enqueueMutation("domain_instance", instance.id, "upsert", instPayload.str());
     
     // Send notification to domain creator
-    if (domainDetail->creator == currentUser) {
+    if (!domainDetail->creator.empty()) {
         Message msg;
         msg.id = JsonHelper::generateId("msg_");
         msg.recipient = domainDetail->creator;
@@ -1037,7 +1037,7 @@ int addWhitelist(const CommandOptions& options) {
     }
 
     // Send notification to domain creator
-    if (domainDetail && domainDetail->creator == currentUser) {
+    if (domainDetail && !domainDetail->creator.empty()) {
         Message msg;
         msg.id = JsonHelper::generateId("msg_");
         msg.recipient = domainDetail->creator;
@@ -1449,7 +1449,7 @@ int exportFile(const CommandOptions& options) {
     
     // Send notification to domain creator
     auto domainDetail = db.getDomain(instance->domainPubKey);
-    if (domainDetail && domainDetail->creator == instance->creator) {
+    if (domainDetail && !domainDetail->creator.empty()) {
         Message msg;
         msg.id = JsonHelper::generateId("msg_");
         msg.recipient = domainDetail->creator;
