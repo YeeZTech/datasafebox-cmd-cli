@@ -11,8 +11,20 @@
 #include <iostream>
 #include <locale>
 #include <sstream>
+#include <map>
+
+#if defined(PLATFORM_LINUX)
+#include "../../trammel_lkm/trammel_dev.h"
+#include <cerrno>
+#include <cstring>
+#include <fcntl.h>
+#include <sys/ioctl.h>
+#include <unistd.h>
+#endif
 
 namespace {
+const char* kTrammelDomainIdKey = "trammel_domain_id";
+
 std::string buildAclJson(const std::vector<ApiClient::Client::ApplyFile>& files) {
     std::stringstream ss;
     ss.imbue(std::locale::classic());
@@ -65,6 +77,124 @@ void updateWhitelistFromAcl(DomainInstance& instance, const std::vector<ApiClien
         }
     }
 }
+
+std::string buildSimpleJsonObject(const std::map<std::string, std::string>& kv) {
+    std::stringstream ss;
+    ss << "{";
+    bool first = true;
+    for (const auto& item : kv) {
+        if (!first) {
+            ss << ",";
+        }
+        first = false;
+        ss << "\"" << JsonHelper::escapeJsonString(item.first) << "\":"
+           << "\"" << JsonHelper::escapeJsonString(item.second) << "\"";
+    }
+    ss << "}";
+    return ss.str();
+}
+
+int parseTrammelDomainId(const std::string& extra) {
+    if (extra.empty()) {
+        return 0;
+    }
+    auto obj = JsonHelper::parseJsonObject(extra);
+    auto it = obj.find(kTrammelDomainIdKey);
+    if (it == obj.end() || it->second.empty()) {
+        return 0;
+    }
+    try {
+        return std::stoi(it->second);
+    } catch (...) {
+        return 0;
+    }
+}
+
+std::string withTrammelDomainId(const std::string& extra, int domainId) {
+    std::map<std::string, std::string> obj;
+    if (!extra.empty()) {
+        obj = JsonHelper::parseJsonObject(extra);
+    }
+    obj[kTrammelDomainIdKey] = std::to_string(domainId);
+    return buildSimpleJsonObject(obj);
+}
+
+struct TrammelResult {
+    bool ok = false;
+    int domainId = 0;
+    std::string error;
+};
+
+#if defined(PLATFORM_LINUX)
+TrammelResult trammelAddDomain(const std::string& path) {
+    TrammelResult result;
+    if (path.empty()) {
+        result.error = "安全域磁盘路径为空";
+        return result;
+    }
+    if (path.size() >= TRAMMEL_PATH_MAX) {
+        result.error = "安全域磁盘路径过长";
+        return result;
+    }
+
+    int fd = open("/dev/trammel", O_RDONLY | O_CLOEXEC);
+    if (fd < 0) {
+        result.error = "打开 /dev/trammel 失败: " + std::string(std::strerror(errno));
+        return result;
+    }
+
+    struct trammel_ioctl_add_domain req {};
+    req.path_len = static_cast<__u32>(path.size());
+    std::memcpy(req.path, path.data(), path.size());
+
+    int rc = ioctl(fd, TRAMMEL_IOCTL_ADD_DOMAIN, &req);
+    int savedErrno = errno;
+    close(fd);
+    if (rc <= 0) {
+        result.error = "调用 TRAMMEL_IOCTL_ADD_DOMAIN 失败: " + std::string(std::strerror(savedErrno));
+        return result;
+    }
+
+    result.ok = true;
+    result.domainId = rc;
+    return result;
+}
+
+TrammelResult trammelRemoveDomain(int domainId) {
+    TrammelResult result;
+    if (domainId <= 0) {
+        result.error = "内核域ID无效";
+        return result;
+    }
+
+    int fd = open("/dev/trammel", O_RDONLY | O_CLOEXEC);
+    if (fd < 0) {
+        result.error = "打开 /dev/trammel 失败: " + std::string(std::strerror(errno));
+        return result;
+    }
+
+    struct trammel_ioctl_remove_domain req {};
+    req.domain_id = static_cast<__s32>(domainId);
+    int rc = ioctl(fd, TRAMMEL_IOCTL_REMOVE_DOMAIN, &req);
+    int savedErrno = errno;
+    close(fd);
+    if (rc != 0 && savedErrno != ESRCH) {
+        result.error = "调用 TRAMMEL_IOCTL_REMOVE_DOMAIN 失败: " + std::string(std::strerror(savedErrno));
+        return result;
+    }
+
+    result.ok = true;
+    return result;
+}
+#else
+TrammelResult trammelAddDomain(const std::string&) {
+    return TrammelResult{true, 0, ""};
+}
+
+TrammelResult trammelRemoveDomain(int) {
+    return TrammelResult{true, 0, ""};
+}
+#endif
 } // namespace
 
 namespace InstanceCommands {
@@ -601,6 +731,13 @@ int start(const CommandOptions& options) {
         }
     }
 
+    auto trammelAddResult = trammelAddDomain(instance->diskPartition);
+    if (!trammelAddResult.ok) {
+        Output::printError("启动实例失败：内核注册安全域失败。原因: " + trammelAddResult.error);
+        return 1;
+    }
+    int trammelDomainId = trammelAddResult.domainId;
+
     // Direct API call to /instance/run
     auto& api = ApiClient::Client::instance();
     if (api.enabled()) {
@@ -611,17 +748,24 @@ int start(const CommandOptions& options) {
         }
         std::string instanceCode = instance->instanceCode.empty() ? instance->id : instance->instanceCode;
         if (token.empty()) {
+            trammelRemoveDomain(trammelDomainId);
             Output::printError("未获取到token，无法调用 /instance/run");
             return 1;
         }
         if (!api.runDomainInstance(token, instanceCode)) {
+            trammelRemoveDomain(trammelDomainId);
             Output::printError("调用后端接口失败: 启动实例");
             return 1;
         }
     }
     
-    // Update status
-    if (!db.updateInstanceStatus(instance->id, "运行中")) {
+    // Update status and persist kernel domain_id
+    instance->status = "运行中";
+    if (trammelDomainId > 0) {
+        instance->extra = withTrammelDomainId(instance->extra, trammelDomainId);
+    }
+    if (!db.saveDomainInstance(*instance)) {
+        trammelRemoveDomain(trammelDomainId);
         Output::printError("启动实例失败");
         return 1;
     }
@@ -703,6 +847,21 @@ int deleteInstance(const CommandOptions& options) {
             return 1;
         }
     }
+
+    int trammelDomainId = parseTrammelDomainId(instance->extra);
+    if (trammelDomainId > 0) {
+        auto trammelRemoveResult = trammelRemoveDomain(trammelDomainId);
+        if (!trammelRemoveResult.ok) {
+            Output::printError("删除实例失败：内核移除安全域失败。原因: " + trammelRemoveResult.error);
+            return 1;
+        }
+    }
+#if defined(PLATFORM_LINUX)
+    else if (instance->status == "运行中") {
+        Output::printError("删除实例失败：实例处于运行中，但未找到内核domain_id。");
+        return 1;
+    }
+#endif
 
     if (!db.deleteInstance(instance->id)) {
         Output::printError("删除实例失败");
