@@ -10,6 +10,135 @@
 #include <iostream>
 #include <sstream>
 
+#if defined(PLATFORM_LINUX)
+#include "../../trammel_lkm/trammel_dev.h"
+#include <cerrno>
+#include <cstring>
+#include <fcntl.h>
+#include <sys/ioctl.h>
+#include <unistd.h>
+#endif
+
+namespace {
+const char* kTrammelDomainIdKey = "trammel_domain_id";
+
+int parseTrammelDomainId(const std::string& extra) {
+    if (extra.empty()) {
+        return 0;
+    }
+    auto obj = JsonHelper::parseJsonObject(extra);
+    auto it = obj.find(kTrammelDomainIdKey);
+    if (it == obj.end() || it->second.empty()) {
+        return 0;
+    }
+    try {
+        return std::stoi(it->second);
+    } catch (...) {
+        return 0;
+    }
+}
+
+#if defined(PLATFORM_LINUX)
+int hexNibble(char c) {
+    if (c >= '0' && c <= '9') return c - '0';
+    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+    if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+    return -1;
+}
+
+bool parseSha256Hex(const std::string& hex, unsigned char out[TRAMMEL_HASH_LEN]) {
+    if (hex.size() != TRAMMEL_HASH_LEN * 2) {
+        return false;
+    }
+    for (size_t i = 0; i < TRAMMEL_HASH_LEN; ++i) {
+        int hi = hexNibble(hex[i * 2]);
+        int lo = hexNibble(hex[i * 2 + 1]);
+        if (hi < 0 || lo < 0) {
+            return false;
+        }
+        out[i] = static_cast<unsigned char>((hi << 4) | lo);
+    }
+    return true;
+}
+
+bool addProcWhitelistByIoctl(int domainId, const std::string& path,
+                             const std::string& hashHex,
+                             std::string& error) {
+    if (domainId <= 0) {
+        error = "内核domain_id无效";
+        return false;
+    }
+    if (path.empty() || path.size() >= TRAMMEL_PATH_MAX) {
+        error = "白名单路径为空或过长";
+        return false;
+    }
+
+    unsigned char hashBytes[TRAMMEL_HASH_LEN] = {0};
+    if (!parseSha256Hex(hashHex, hashBytes)) {
+        error = "文件hash格式无效";
+        return false;
+    }
+
+    int fd = open("/dev/trammel", O_RDONLY | O_CLOEXEC);
+    if (fd < 0) {
+        error = "打开 /dev/trammel 失败: " + std::string(std::strerror(errno));
+        return false;
+    }
+
+    struct trammel_ioctl_add_proc_whitelist req {};
+    req.domain_id = static_cast<__s32>(domainId);
+    req.path_len = static_cast<__u32>(path.size());
+    std::memcpy(req.path, path.data(), path.size());
+    std::memcpy(req.hash, hashBytes, TRAMMEL_HASH_LEN);
+
+    int rc = ioctl(fd, TRAMMEL_IOCTL_ADD_PROC_WHITELIST, &req);
+    int savedErrno = errno;
+    close(fd);
+    if (rc != 0) {
+        error = "调用 TRAMMEL_IOCTL_ADD_PROC_WHITELIST 失败: " +
+                std::string(std::strerror(savedErrno));
+        return false;
+    }
+    return true;
+}
+
+bool approveWhitelistToKernel(const DomainInstance& instance,
+                              const ExporAudit& request,
+                              std::string& error) {
+    int domainId = parseTrammelDomainId(instance.extra);
+    if (domainId <= 0) {
+        error = "未找到实例关联的内核domain_id，请先确保实例已启动";
+        return false;
+    }
+    if (request.fileItems.empty()) {
+        error = "白名单申请不包含文件项";
+        return false;
+    }
+
+    for (const auto& item : request.fileItems) {
+        if (item.filePath.empty()) {
+            error = "白名单申请包含空路径";
+            return false;
+        }
+        if (item.fileHash.empty()) {
+            error = "白名单申请缺少文件hash: " + item.filePath;
+            return false;
+        }
+        std::string ioctlErr;
+        if (!addProcWhitelistByIoctl(domainId, item.filePath, item.fileHash, ioctlErr)) {
+            error = ioctlErr + "，文件: " + item.filePath;
+            return false;
+        }
+    }
+    return true;
+}
+#else
+bool approveWhitelistToKernel(const DomainInstance&, const ExporAudit&, std::string&) {
+    return true;
+}
+#endif
+} // namespace
+
 namespace AuditCommands {
 
 int execute(const std::string& action, const CommandOptions& options) {
@@ -459,6 +588,15 @@ int auditExport(const CommandOptions& options) {
     }
     
     std::string newStatus = (action == "approve") ? "已授权" : "已拒绝";
+    bool isWhitelistApply = (request->applyType == 1);
+
+    if (action == "approve" && isWhitelistApply) {
+        std::string kernelErr;
+        if (!approveWhitelistToKernel(*instance, *request, kernelErr)) {
+            Output::printError("调用内核进程白名单接口失败: " + kernelErr);
+            return 1;
+        }
+    }
     
     // Direct API call
     auto& api = ApiClient::Client::instance();
@@ -514,7 +652,6 @@ int auditExport(const CommandOptions& options) {
     msg.time = Utils::getCurrentTimestamp();
     msg.read = false;
     int messageType = 0;
-    bool isWhitelistApply = (request->applyType == 1);
     std::string applyLabel = isWhitelistApply ? "白名单申请" : "文件导出申请";
     
     if (action == "approve") {
