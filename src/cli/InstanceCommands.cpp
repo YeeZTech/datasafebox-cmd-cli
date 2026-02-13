@@ -14,7 +14,7 @@
 #include <map>
 
 #if defined(PLATFORM_LINUX)
-#include "../../trammel_lkm/trammel_dev.h"
+#include "trammel_dev.h"
 #include <cerrno>
 #include <cstring>
 #include <fcntl.h>
