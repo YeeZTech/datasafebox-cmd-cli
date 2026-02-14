@@ -135,6 +135,33 @@ std::string base64EncodeString(const std::string& input) {
     return out;
 }
 
+std::string base64DecodeString(const std::string& input) {
+    if (input.empty()) return "";
+    if (input.size() > static_cast<size_t>(std::numeric_limits<int>::max())) {
+        return "";
+    }
+
+    std::string out;
+    out.resize(input.size());
+    int decoded = EVP_DecodeBlock(
+        reinterpret_cast<unsigned char*>(&out[0]),
+        reinterpret_cast<const unsigned char*>(input.data()),
+        static_cast<int>(input.size()));
+    if (decoded < 0) {
+        return "";
+    }
+
+    size_t padding = 0;
+    if (!input.empty() && input.back() == '=') padding++;
+    if (input.size() > 1 && input[input.size() - 2] == '=') padding++;
+    size_t finalLen = static_cast<size_t>(decoded);
+    if (padding <= finalLen) {
+        finalLen -= padding;
+    }
+    out.resize(finalLen);
+    return out;
+}
+
 std::string openBaoErrorFromBody(const std::string& body) {
     if (body.empty()) return "";
     auto parsed = JsonHelper::parseJsonObject(body);
@@ -317,6 +344,69 @@ bool openBaoTransitEncrypt(const std::string& openBaoBaseUrl,
     }
 
     ciphertextOut = ctIt->second;
+    return true;
+}
+
+bool openBaoTransitDecrypt(const std::string& openBaoBaseUrl,
+                           const std::string& baoToken,
+                           const std::string& entityId,
+                           const std::string& ciphertext,
+                           std::string& plaintextOut,
+                           std::string& error) {
+    if (openBaoBaseUrl.empty() || baoToken.empty() || entityId.empty()) {
+        error = "openbao baseUrl/token/entityId required";
+        return false;
+    }
+    if (ciphertext.empty()) {
+        error = "ciphertext empty";
+        return false;
+    }
+
+    const std::string keyName = "user-" + entityId;
+    const std::string decryptUrl = openBaoBaseUrl + "/v1/transit/decrypt/" + keyName;
+    std::vector<std::pair<std::string, std::string>> headers = {{"X-Vault-Token", baoToken}};
+
+    std::stringstream ss;
+    ss.imbue(std::locale::classic());
+    ss << "{"
+       << "\"ciphertext\":\"" << JsonHelper::escapeJsonString(ciphertext) << "\""
+       << "}";
+
+    std::cout << "[openbao] /v1/transit/decrypt 入参: " << ss.str() << std::endl;
+    logOpenBaoUrl(decryptUrl);
+    auto resp = simpleRequest("POST", decryptUrl, ss.str(), headers, "application/json");
+    std::cout << "[openbao] /v1/transit/decrypt 返回: "
+              << (resp.body.empty() ? "{}" : resp.body) << std::endl;
+    if (!resp.ok) {
+        auto err = openBaoErrorFromBody(resp.body);
+        if (!err.empty()) {
+            error = "openbao transit decrypt failed: " + err;
+        } else if (!resp.error.empty()) {
+            error = "openbao transit decrypt failed: " + resp.error;
+        } else {
+            error = "openbao transit decrypt failed (http " + std::to_string(resp.httpCode) + ")";
+        }
+        return false;
+    }
+
+    auto parsed = JsonHelper::parseJsonObject(resp.body);
+    auto dataIt = parsed.find("data");
+    if (dataIt == parsed.end() || dataIt->second.empty()) {
+        error = "openbao transit decrypt missing data";
+        return false;
+    }
+    auto dataObj = JsonHelper::parseJsonObject(dataIt->second);
+    auto ptIt = dataObj.find("plaintext");
+    if (ptIt == dataObj.end() || ptIt->second.empty()) {
+        error = "openbao transit decrypt missing plaintext";
+        return false;
+    }
+
+    plaintextOut = base64DecodeString(ptIt->second);
+    if (plaintextOut.empty()) {
+        error = "openbao transit decrypt base64 decode failed";
+        return false;
+    }
     return true;
 }
 
