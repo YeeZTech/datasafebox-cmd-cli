@@ -719,6 +719,84 @@ Client::DomainCreateResult Client::createDomain(const Domain& domain,
     return result;
 }
 
+Client::DomainListResult Client::listDomains(const std::string& token, int pageNo, int pageSize, int creatorType) {
+    DomainListResult result;
+    result.ok = false;
+    if (token.empty()) {
+        result.error = "token required";
+        return result;
+    }
+
+    std::stringstream ss;
+    ss.imbue(std::locale::classic());
+    ss << "{"
+       << "\"pageSize\":" << pageSize << ","
+       << "\"pageNo\":" << pageNo;
+    if (creatorType > 0) {
+        ss << ",\"creatorType\":" << creatorType;
+    }
+    ss << "}";
+
+    std::vector<std::pair<std::string, std::string>> headers;
+    headers.push_back({"token", token});
+    auto resp = requestWithHeaders("POST", "/domain/list", ss.str(), {}, headers, "application/json");
+    if (!resp.ok) {
+        result.error = resp.error.empty() ? "domain list failed" : resp.error;
+        return result;
+    }
+
+    auto parsed = JsonHelper::parseJsonObject(resp.body);
+    auto dataIt = parsed.find("data");
+    if (dataIt != parsed.end() && !dataIt->second.empty()) {
+        auto arr = JsonHelper::parseJsonArray(dataIt->second);
+        for (const auto& item : arr) {
+            DomainListItem row;
+            auto codeIt = item.find("domainCode");
+            if (codeIt != item.end()) row.domainCode = codeIt->second;
+            auto nameIt = item.find("domainName");
+            if (nameIt != item.end()) row.domainName = nameIt->second;
+            auto statusIt = item.find("domainStatus");
+            if (statusIt != item.end() && !statusIt->second.empty()) {
+                try {
+                    row.domainStatus = std::stoi(statusIt->second);
+                } catch (...) {
+                    row.domainStatus = -1;
+                }
+            }
+            auto auditIt = item.find("auditCount");
+            if (auditIt != item.end() && !auditIt->second.empty()) {
+                try {
+                    row.auditCount = std::stoi(auditIt->second);
+                } catch (...) {
+                    row.auditCount = 0;
+                }
+            }
+            result.domains.push_back(row);
+        }
+    }
+
+    result.ok = true;
+    return result;
+}
+
+bool Client::detailDomain(const std::string& token, const std::string& domainCode, long long version) {
+    if (token.empty() || domainCode.empty()) return false;
+
+    std::stringstream ss;
+    ss.imbue(std::locale::classic());
+    ss << "{"
+       << "\"domainCode\":\"" << JsonHelper::escapeJsonString(domainCode) << "\"";
+    if (version > 0) {
+        ss << ",\"version\":" << version;
+    }
+    ss << "}";
+
+    std::vector<std::pair<std::string, std::string>> headers;
+    headers.push_back({"token", token});
+    auto resp = requestWithHeaders("POST", "/domain/detail", ss.str(), {}, headers, "application/json");
+    return resp.ok;
+}
+
 bool Client::disableDomain(const std::string& token, const std::string& domainCode) {
     if (token.empty() || domainCode.empty()) return false;
 

@@ -248,6 +248,21 @@ int list(const CommandOptions& options) {
     }
     
     std::string currentUser = AuthCommands::getCurrentUser();
+
+    // Probe backend /domain/list for debugging visibility; do not write local DB
+    // and do not change local list display behavior.
+    auto& api = ApiClient::Client::instance();
+    if (api.enabled()) {
+        std::string token;
+        auto userInfo = db.getUserByUsername(currentUser);
+        if (userInfo) {
+            token = userInfo->token;
+        }
+        if (!token.empty()) {
+            (void)api.listDomains(token, 1, -1, 0);
+        }
+    }
+
     auto domains = db.getDomains();
     
     // Filter domains based on user access
@@ -333,6 +348,24 @@ int show(const CommandOptions& options) {
     if (!detail) {
         Output::printError("无法获取安全域详情");
         return 5;
+    }
+
+    // Probe backend /domain/detail for debugging visibility; do not write local DB
+    // and do not change local show display behavior.
+    auto& api = ApiClient::Client::instance();
+    if (api.enabled()) {
+        std::string token;
+        auto userInfo = db.getUserByUsername(AuthCommands::getCurrentUser());
+        if (userInfo) {
+            token = userInfo->token;
+        }
+        std::string domainCode = detail->domainCode.empty() ? domain->domainCode : detail->domainCode;
+        if (domainCode.empty()) {
+            domainCode = domain->publicKey;
+        }
+        if (!token.empty() && !domainCode.empty()) {
+            (void)api.detailDomain(token, domainCode, 1);
+        }
     }
     
     std::cout << std::endl;

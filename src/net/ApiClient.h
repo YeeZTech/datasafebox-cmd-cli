@@ -22,6 +22,19 @@ public:
         std::string domainCode;
     };
 
+    struct DomainListItem {
+        std::string domainCode;
+        std::string domainName;
+        int domainStatus = -1;
+        int auditCount = 0;
+    };
+
+    struct DomainListResult {
+        bool ok;
+        std::string error;
+        std::vector<DomainListItem> domains;
+    };
+
     struct ApplyFile {
         std::string fileCode;
         std::string fileName;
@@ -45,6 +58,8 @@ public:
     };
 
     DomainCreateResult createDomain(const Domain& domain, const std::vector<VisibleUser>& users, const std::string& token);
+    DomainListResult listDomains(const std::string& token, int pageNo = 1, int pageSize = -1, int creatorType = 0);
+    bool detailDomain(const std::string& token, const std::string& domainCode, long long version = 1);
     bool disableDomain(const std::string& token, const std::string& domainCode);
     bool updateDomainVisibleUsers(const std::string& token, const std::string& domainCode,
                                   const std::vector<VisibleUser>& users);
