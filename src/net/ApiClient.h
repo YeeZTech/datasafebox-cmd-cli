@@ -25,6 +25,7 @@ public:
     struct DomainListItem {
         std::string domainCode;
         std::string domainName;
+        std::string domainPubKey;
         int domainStatus = -1;
         int auditCount = 0;
     };

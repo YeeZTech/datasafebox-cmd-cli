@@ -249,8 +249,7 @@ int list(const CommandOptions& options) {
     
     std::string currentUser = AuthCommands::getCurrentUser();
 
-    // Probe backend /domain/list for debugging visibility; do not write local DB
-    // and do not change local list display behavior.
+    // Pull remote domain list, then upsert local cache by domainPubKey if missing.
     auto& api = ApiClient::Client::instance();
     if (api.enabled()) {
         std::string token;
@@ -259,7 +258,48 @@ int list(const CommandOptions& options) {
             token = userInfo->token;
         }
         if (!token.empty()) {
-            (void)api.listDomains(token, 1, -1, 0);
+            auto listResult = api.listDomains(token, 1, -1, 2);
+            if (listResult.ok && !listResult.domains.empty()) {
+                for (const auto& remote : listResult.domains) {
+                    if (remote.domainPubKey.empty()) {
+                        continue;
+                    }
+                    auto existing = db.findDomainByIdentifier(remote.domainPubKey);
+                    if (existing) {
+                        continue;
+                    }
+
+                    Domain domain;
+                    domain.id = Utils::generateDomainId();
+                    domain.domainCode = remote.domainCode;
+                    domain.name = remote.domainName;
+                    domain.creator = "";
+                    if (remote.domainStatus == 1) {
+                        domain.status = "运行中";
+                    } else if (remote.domainStatus == 0) {
+                        domain.status = "已关闭";
+                    } else {
+                        domain.status = "未知";
+                    }
+                    domain.payer = "";
+                    domain.description = "";
+                    domain.publicKey = remote.domainPubKey;
+                    domain.privateKey = "";
+                    domain.createdAt = Utils::getCurrentTimestamp();
+                    domain.updatedAt = domain.createdAt;
+
+                    // Keep current list behavior (creator or visible user can see).
+                    if (!currentUser.empty()) {
+                        VisibleUser vu;
+                        vu.publicKey = domain.publicKey;
+                        vu.account = currentUser;
+                        vu.name = currentUser;
+                        domain.visibleUsers.push_back(vu);
+                    }
+
+                    db.addDomain(domain);
+                }
+            }
         }
     }
 

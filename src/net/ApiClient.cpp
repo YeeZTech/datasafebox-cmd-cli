@@ -755,6 +755,8 @@ Client::DomainListResult Client::listDomains(const std::string& token, int pageN
             if (codeIt != item.end()) row.domainCode = codeIt->second;
             auto nameIt = item.find("domainName");
             if (nameIt != item.end()) row.domainName = nameIt->second;
+            auto pubKeyIt = item.find("domainPubKey");
+            if (pubKeyIt != item.end()) row.domainPubKey = pubKeyIt->second;
             auto statusIt = item.find("domainStatus");
             if (statusIt != item.end() && !statusIt->second.empty()) {
                 try {
