@@ -249,7 +249,8 @@ int list(const CommandOptions& options) {
     
     std::string currentUser = AuthCommands::getCurrentUser();
 
-    // Pull remote domain list, then upsert local cache by domainPubKey if missing.
+    // Pull remote domain list, then upsert local cache by domainPubKey.
+    // Backend returned status should overwrite local status.
     auto& api = ApiClient::Client::instance();
     if (api.enabled()) {
         std::string token;
@@ -264,16 +265,31 @@ int list(const CommandOptions& options) {
                     if (remote.domainPubKey.empty()) {
                         continue;
                     }
-                    auto existing = db.findDomainByIdentifier(remote.domainPubKey);
-                    if (existing) {
-                        continue;
-                    }
 
                     Domain domain;
-                    domain.id = Utils::generateDomainId();
+                    bool hasExisting = false;
+                    auto existingDetail = db.getDomain(remote.domainPubKey);
+                    if (existingDetail) {
+                        domain = *existingDetail;
+                        hasExisting = true;
+                    } else {
+                        auto existing = db.findDomainByIdentifier(remote.domainPubKey);
+                        if (existing) {
+                            domain = *existing;
+                            hasExisting = true;
+                        }
+                    }
+
+                    if (!hasExisting || domain.id.empty()) {
+                        domain.id = Utils::generateDomainId();
+                    }
                     domain.domainCode = remote.domainCode;
-                    domain.name = remote.domainName;
-                    domain.creator = "";
+                    if (!remote.domainName.empty()) {
+                        domain.name = remote.domainName;
+                    }
+                    if (!hasExisting) {
+                        domain.creator = "";
+                    }
                     if (remote.domainStatus == 1) {
                         domain.status = "运行中";
                     } else if (remote.domainStatus == 0) {
@@ -281,15 +297,26 @@ int list(const CommandOptions& options) {
                     } else {
                         domain.status = "未知";
                     }
-                    domain.payer = "";
-                    domain.description = "";
+                    if (!hasExisting) {
+                        domain.payer = "";
+                        domain.description = "";
+                        domain.privateKey = "";
+                    }
                     domain.publicKey = remote.domainPubKey;
-                    domain.privateKey = "";
-                    domain.createdAt = Utils::getCurrentTimestamp();
-                    domain.updatedAt = domain.createdAt;
+                    if (domain.createdAt.empty()) {
+                        domain.createdAt = Utils::getCurrentTimestamp();
+                    }
+                    domain.updatedAt = Utils::getCurrentTimestamp();
 
                     // Keep current list behavior (creator or visible user can see).
-                    if (!currentUser.empty()) {
+                    bool hasCurrentUserVisible = false;
+                    for (const auto& vu : domain.visibleUsers) {
+                        if (vu.account == currentUser) {
+                            hasCurrentUserVisible = true;
+                            break;
+                        }
+                    }
+                    if (!currentUser.empty() && !hasCurrentUserVisible) {
                         VisibleUser vu;
                         vu.publicKey = domain.publicKey;
                         vu.account = currentUser;

@@ -935,6 +935,144 @@ Client::InstanceCreateResult Client::createDomainInstance(const DomainInstance& 
     return result;
 }
 
+Client::InstanceListResult Client::listDomainInstances(const std::string& token, const std::string& domainCode,
+                                                       int pageNo, int pageSize) {
+    InstanceListResult result;
+    result.ok = false;
+    if (token.empty() || domainCode.empty()) {
+        result.error = "token/domainCode required";
+        return result;
+    }
+
+    std::stringstream ss;
+    ss.imbue(std::locale::classic());
+    ss << "{"
+       << "\"pageSize\":" << pageSize << ","
+       << "\"pageNo\":" << pageNo << ","
+       << "\"domainCode\":\"" << JsonHelper::escapeJsonString(domainCode) << "\""
+       << "}";
+
+    std::vector<std::pair<std::string, std::string>> headers;
+    headers.push_back({"token", token});
+    auto resp = requestWithHeaders("POST", "/instance/list", ss.str(), {}, headers, "application/json");
+    if (!resp.ok) {
+        result.error = resp.error.empty() ? "instance list failed" : resp.error;
+        return result;
+    }
+
+    auto parsed = JsonHelper::parseJsonObject(resp.body);
+    auto dataIt = parsed.find("data");
+    if (dataIt != parsed.end() && !dataIt->second.empty()) {
+        auto arr = JsonHelper::parseJsonArray(dataIt->second);
+        for (const auto& item : arr) {
+            InstanceListItem row;
+            auto it = item.find("instanceCode");
+            if (it != item.end()) row.instanceCode = it->second;
+            it = item.find("instanceName");
+            if (it != item.end()) row.instanceName = it->second;
+            it = item.find("instanceUserCode");
+            if (it != item.end()) row.instanceUserCode = it->second;
+            it = item.find("instanceUserName");
+            if (it != item.end()) row.instanceUserName = it->second;
+            it = item.find("instanceUserCasdoorName");
+            if (it != item.end()) row.instanceUserCasdoorName = it->second;
+            it = item.find("instanceStatus");
+            if (it != item.end() && !it->second.empty()) {
+                try {
+                    row.instanceStatus = std::stoi(it->second);
+                } catch (...) {
+                    row.instanceStatus = -1;
+                }
+            }
+            it = item.find("volumnSize");
+            if (it != item.end() && !it->second.empty()) {
+                try {
+                    row.volumnSize = std::stoll(it->second);
+                } catch (...) {
+                    row.volumnSize = 0;
+                }
+            }
+            it = item.find("createTime");
+            if (it != item.end()) row.createTime = it->second;
+
+            result.instances.push_back(row);
+        }
+    }
+
+    result.ok = true;
+    return result;
+}
+
+Client::InstanceDetailResult Client::detailDomainInstance(const std::string& token, const std::string& instanceCode) {
+    InstanceDetailResult result;
+    result.ok = false;
+    if (token.empty() || instanceCode.empty()) {
+        result.error = "token/instanceCode required";
+        return result;
+    }
+
+    std::stringstream ss;
+    ss.imbue(std::locale::classic());
+    ss << "{"
+       << "\"instanceCode\":\"" << JsonHelper::escapeJsonString(instanceCode) << "\""
+       << "}";
+
+    std::vector<std::pair<std::string, std::string>> headers;
+    headers.push_back({"token", token});
+    auto resp = requestWithHeaders("POST", "/instance/detail", ss.str(), {}, headers, "application/json");
+    if (!resp.ok) {
+        result.error = resp.error.empty() ? "instance detail failed" : resp.error;
+        return result;
+    }
+
+    auto parsed = JsonHelper::parseJsonObject(resp.body);
+    auto dataIt = parsed.find("data");
+    if (dataIt != parsed.end() && !dataIt->second.empty()) {
+        auto item = JsonHelper::parseJsonObject(dataIt->second);
+        auto it = item.find("instanceCode");
+        if (it != item.end()) result.instance.instanceCode = it->second;
+        it = item.find("instanceName");
+        if (it != item.end()) result.instance.instanceName = it->second;
+        it = item.find("instanceUserCode");
+        if (it != item.end()) result.instance.instanceUserCode = it->second;
+        it = item.find("instanceUserName");
+        if (it != item.end()) result.instance.instanceUserName = it->second;
+        it = item.find("instanceUserCasdoorName");
+        if (it != item.end()) result.instance.instanceUserCasdoorName = it->second;
+        it = item.find("instanceStatus");
+        if (it != item.end() && !it->second.empty()) {
+            try {
+                result.instance.instanceStatus = std::stoi(it->second);
+            } catch (...) {
+                result.instance.instanceStatus = -1;
+            }
+        }
+        it = item.find("volumnSize");
+        if (it != item.end() && !it->second.empty()) {
+            try {
+                result.instance.volumnSize = std::stoll(it->second);
+            } catch (...) {
+                result.instance.volumnSize = 0;
+            }
+        }
+        it = item.find("createTime");
+        if (it != item.end()) result.instance.createTime = it->second;
+        it = item.find("extra");
+        if (it != item.end()) result.extra = it->second;
+        it = item.find("totalRunTime");
+        if (it != item.end() && !it->second.empty()) {
+            try {
+                result.totalRunTime = std::stoi(it->second);
+            } catch (...) {
+                result.totalRunTime = 0;
+            }
+        }
+    }
+
+    result.ok = true;
+    return result;
+}
+
 Client::InstanceApplyCreateResult Client::createInstanceApply(int applyType, const std::string& applyReason,
                                                               const std::string& instanceCode,
                                                               const std::vector<Client::ApplyFile>& files,

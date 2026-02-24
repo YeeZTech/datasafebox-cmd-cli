@@ -58,6 +58,31 @@ public:
         std::vector<ApplyFile> fileList;
     };
 
+    struct InstanceListItem {
+        std::string instanceCode;
+        std::string instanceName;
+        std::string instanceUserCode;
+        std::string instanceUserName;
+        std::string instanceUserCasdoorName;
+        int instanceStatus = -1;
+        long long volumnSize = 0;
+        std::string createTime;
+    };
+
+    struct InstanceListResult {
+        bool ok;
+        std::string error;
+        std::vector<InstanceListItem> instances;
+    };
+
+    struct InstanceDetailResult {
+        bool ok;
+        std::string error;
+        InstanceListItem instance;
+        std::string extra;
+        int totalRunTime = 0;
+    };
+
     DomainCreateResult createDomain(const Domain& domain, const std::vector<VisibleUser>& users, const std::string& token);
     DomainListResult listDomains(const std::string& token, int pageNo = 1, int pageSize = -1, int creatorType = 0);
     bool detailDomain(const std::string& token, const std::string& domainCode, long long version = 1);
@@ -67,6 +92,9 @@ public:
 
     InstanceCreateResult createDomainInstance(const DomainInstance& instance, const std::vector<ApplyFile>& files,
                                               const std::string& token, const std::string& domainCode);
+    InstanceListResult listDomainInstances(const std::string& token, const std::string& domainCode,
+                                           int pageNo = 1, int pageSize = -1);
+    InstanceDetailResult detailDomainInstance(const std::string& token, const std::string& instanceCode);
     InstanceApplyCreateResult createInstanceApply(int applyType, const std::string& applyReason,
                                                   const std::string& instanceCode,
                                                   const std::vector<ApplyFile>& files,
