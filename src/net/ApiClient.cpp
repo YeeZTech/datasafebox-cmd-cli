@@ -781,8 +781,12 @@ Client::DomainListResult Client::listDomains(const std::string& token, int pageN
     return result;
 }
 
-bool Client::detailDomain(const std::string& token, const std::string& domainCode, long long version) {
-    if (token.empty() || domainCode.empty()) return false;
+Client::DomainDetailResult Client::detailDomainInfo(const std::string& token, const std::string& domainCode, long long version) {
+    DomainDetailResult result;
+    if (token.empty() || domainCode.empty()) {
+        result.error = "token/domainCode required";
+        return result;
+    }
 
     std::stringstream ss;
     ss.imbue(std::locale::classic());
@@ -796,7 +800,52 @@ bool Client::detailDomain(const std::string& token, const std::string& domainCod
     std::vector<std::pair<std::string, std::string>> headers;
     headers.push_back({"token", token});
     auto resp = requestWithHeaders("POST", "/domain/detail", ss.str(), {}, headers, "application/json");
-    return resp.ok;
+    if (!resp.ok) {
+        result.error = resp.error.empty() ? "domain detail failed" : resp.error;
+        return result;
+    }
+
+    auto parsed = JsonHelper::parseJsonObject(resp.body);
+    auto dataIt = parsed.find("data");
+    if (dataIt != parsed.end() && !dataIt->second.empty()) {
+        auto dataObj = JsonHelper::parseJsonObject(dataIt->second);
+        auto it = dataObj.find("domainCode");
+        if (it != dataObj.end()) result.domainCode = it->second;
+        it = dataObj.find("domainName");
+        if (it != dataObj.end()) result.domainName = it->second;
+        it = dataObj.find("domainPubKey");
+        if (it != dataObj.end()) result.domainPubKey = it->second;
+        it = dataObj.find("remarks");
+        if (it != dataObj.end()) result.remarks = it->second;
+        it = dataObj.find("userName");
+        if (it != dataObj.end()) result.userName = it->second;
+        it = dataObj.find("createTime");
+        if (it != dataObj.end()) result.createTime = it->second;
+        it = dataObj.find("domainStatus");
+        if (it != dataObj.end() && !it->second.empty()) {
+            try {
+                result.domainStatus = std::stoi(it->second);
+            } catch (...) {
+                result.domainStatus = -1;
+            }
+        }
+        it = dataObj.find("payType");
+        if (it != dataObj.end() && !it->second.empty()) {
+            try {
+                result.payType = std::stoi(it->second);
+            } catch (...) {
+                result.payType = 0;
+            }
+        }
+    }
+
+    result.ok = true;
+    return result;
+}
+
+bool Client::detailDomain(const std::string& token, const std::string& domainCode, long long version) {
+    auto result = detailDomainInfo(token, domainCode, version);
+    return result.ok;
 }
 
 bool Client::disableDomain(const std::string& token, const std::string& domainCode) {

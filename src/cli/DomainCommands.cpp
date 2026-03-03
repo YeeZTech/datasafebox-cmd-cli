@@ -10,8 +10,17 @@
 #include <iostream>
 #include <algorithm>
 #include <sstream>
+#include <set>
 
 namespace DomainCommands {
+
+namespace {
+std::string payerFromPayType(int payType) {
+    if (payType == 1) return "创建者";
+    if (payType == 2) return "使用者";
+    return "";
+}
+}
 
 int execute(const std::string& action, const CommandOptions& options) {
     if (action.empty()) {
@@ -259,10 +268,17 @@ int list(const CommandOptions& options) {
             token = userInfo->token;
         }
         if (!token.empty()) {
-            auto listResult = api.listDomains(token, 1, -1, 2);
-            if (listResult.ok && !listResult.domains.empty()) {
+            std::set<std::string> syncedDomainPubKeys;
+            for (int creatorType : {1, 2}) {
+                auto listResult = api.listDomains(token, 1, -1, creatorType);
+                if (!listResult.ok || listResult.domains.empty()) {
+                    continue;
+                }
                 for (const auto& remote : listResult.domains) {
                     if (remote.domainPubKey.empty()) {
+                        continue;
+                    }
+                    if (!syncedDomainPubKeys.insert(remote.domainPubKey).second) {
                         continue;
                     }
 
@@ -307,6 +323,42 @@ int list(const CommandOptions& options) {
                         domain.createdAt = Utils::getCurrentTimestamp();
                     }
                     domain.updatedAt = Utils::getCurrentTimestamp();
+
+                    // Fetch detail to backfill fields missing in /domain/list:
+                    // creator(userName), payer(payType), description(remarks).
+                    std::string detailCode = remote.domainCode;
+                    if (detailCode.empty()) {
+                        detailCode = domain.domainCode;
+                    }
+                    if (!detailCode.empty()) {
+                        auto detailResult = api.detailDomainInfo(token, detailCode, 1);
+                        if (detailResult.ok) {
+                            if (!detailResult.domainName.empty()) {
+                                domain.name = detailResult.domainName;
+                            }
+                            if (!detailResult.domainPubKey.empty()) {
+                                domain.publicKey = detailResult.domainPubKey;
+                            }
+                            if (detailResult.domainStatus == 1) {
+                                domain.status = "运行中";
+                            } else if (detailResult.domainStatus == 0) {
+                                domain.status = "已关闭";
+                            }
+                            if (!detailResult.remarks.empty()) {
+                                domain.description = detailResult.remarks;
+                            }
+                            if (!detailResult.userName.empty()) {
+                                domain.creator = detailResult.userName;
+                            }
+                            std::string payer = payerFromPayType(detailResult.payType);
+                            if (!payer.empty()) {
+                                domain.payer = payer;
+                            }
+                            if (!detailResult.createTime.empty()) {
+                                domain.createdAt = detailResult.createTime;
+                            }
+                        }
+                    }
 
                     // Keep current list behavior (creator or visible user can see).
                     bool hasCurrentUserVisible = false;
