@@ -260,21 +260,6 @@ bool syncCreatorDomainsForInstanceList(Database& db,
         }
         domain.updatedAt = Utils::getCurrentTimestamp();
 
-        bool hasCurrentUserVisible = false;
-        for (const auto& vu : domain.visibleUsers) {
-            if (vu.account == currentUser) {
-                hasCurrentUserVisible = true;
-                break;
-            }
-        }
-        if (!currentUser.empty() && !hasCurrentUserVisible) {
-            VisibleUser vu;
-            vu.publicKey = domain.publicKey;
-            vu.account = currentUser;
-            vu.name = currentUser;
-            domain.visibleUsers.push_back(vu);
-        }
-
         if (!db.addDomain(domain)) {
             error = "更新本地安全域缓存失败: " + remote.domainPubKey;
             return false;

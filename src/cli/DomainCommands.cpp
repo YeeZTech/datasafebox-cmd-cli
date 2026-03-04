@@ -360,22 +360,6 @@ int list(const CommandOptions& options) {
                         }
                     }
 
-                    // Keep current list behavior (creator or visible user can see).
-                    bool hasCurrentUserVisible = false;
-                    for (const auto& vu : domain.visibleUsers) {
-                        if (vu.account == currentUser) {
-                            hasCurrentUserVisible = true;
-                            break;
-                        }
-                    }
-                    if (!currentUser.empty() && !hasCurrentUserVisible) {
-                        VisibleUser vu;
-                        vu.publicKey = domain.publicKey;
-                        vu.account = currentUser;
-                        vu.name = currentUser;
-                        domain.visibleUsers.push_back(vu);
-                    }
-
                     db.addDomain(domain);
                 }
             }
