@@ -38,7 +38,8 @@ bool shouldLogBackendResponse(const std::string& endpoint) {
     if (path.front() != '/') {
         path = "/" + path;
     }
-    if (path == "/sync" || path.rfind("/sync/", 0) == 0) {
+    if (path == "/sync" || path.rfind("/sync/", 0) == 0 ||
+        path == "/api/sync" || path.rfind("/api/sync/", 0) == 0) {
         return false;
     }
     return true;
@@ -701,7 +702,7 @@ Client::DomainCreateResult Client::createDomain(const Domain& domain,
 
     std::vector<std::pair<std::string, std::string>> headers;
     headers.push_back({"token", token});
-    auto resp = requestWithHeaders("POST", "/domain/create", ss.str(), {}, headers, "application/json");
+    auto resp = requestWithHeaders("POST", "/api/domain/create", ss.str(), {}, headers, "application/json");
     if (!resp.ok) {
         result.error = resp.error.empty() ? "domain create failed" : resp.error;
         return result;
@@ -741,7 +742,7 @@ Client::DomainListResult Client::listDomains(const std::string& token, int pageN
 
     std::vector<std::pair<std::string, std::string>> headers;
     headers.push_back({"token", token});
-    auto resp = requestWithHeaders("POST", "/domain/list", ss.str(), {}, headers, "application/json");
+    auto resp = requestWithHeaders("POST", "/api/domain/list", ss.str(), {}, headers, "application/json");
     if (!resp.ok) {
         result.error = resp.error.empty() ? "domain list failed" : resp.error;
         return result;
@@ -801,7 +802,7 @@ Client::DomainDetailResult Client::detailDomainInfo(const std::string& token, co
 
     std::vector<std::pair<std::string, std::string>> headers;
     headers.push_back({"token", token});
-    auto resp = requestWithHeaders("POST", "/domain/detail", ss.str(), {}, headers, "application/json");
+    auto resp = requestWithHeaders("POST", "/api/domain/detail", ss.str(), {}, headers, "application/json");
     if (!resp.ok) {
         result.error = resp.error.empty() ? "domain detail failed" : resp.error;
         return result;
@@ -893,7 +894,7 @@ bool Client::disableDomain(const std::string& token, const std::string& domainCo
 
     std::vector<std::pair<std::string, std::string>> headers;
     headers.push_back({"token", token});
-    auto resp = requestWithHeaders("POST", "/domain/disable", ss.str(), {}, headers, "application/json");
+    auto resp = requestWithHeaders("POST", "/api/domain/disable", ss.str(), {}, headers, "application/json");
     return resp.ok;
 }
 
@@ -922,7 +923,7 @@ bool Client::updateDomainVisibleUsers(const std::string& token, const std::strin
 
     std::vector<std::pair<std::string, std::string>> headers;
     headers.push_back({"token", token});
-    auto resp = requestWithHeaders("POST", "/domain/update", ss.str(), {}, headers, "application/json");
+    auto resp = requestWithHeaders("POST", "/api/domain/update", ss.str(), {}, headers, "application/json");
     return resp.ok;
 }
 
@@ -982,7 +983,7 @@ Client::InstanceCreateResult Client::createDomainInstance(const DomainInstance& 
 
     std::vector<std::pair<std::string, std::string>> headers;
     headers.push_back({"token", token});
-    auto resp = requestWithHeaders("POST", "/instance/create", ss.str(), {}, headers, "application/json");
+    auto resp = requestWithHeaders("POST", "/api/instance/create", ss.str(), {}, headers, "application/json");
     if (!resp.ok) {
         result.error = resp.error.empty() ? "instance create failed" : resp.error;
         return result;
@@ -1039,7 +1040,7 @@ Client::InstanceListResult Client::listDomainInstances(const std::string& token,
 
     std::vector<std::pair<std::string, std::string>> headers;
     headers.push_back({"token", token});
-    auto resp = requestWithHeaders("POST", "/instance/list", ss.str(), {}, headers, "application/json");
+    auto resp = requestWithHeaders("POST", "/api/instance/list", ss.str(), {}, headers, "application/json");
     if (!resp.ok) {
         result.error = resp.error.empty() ? "instance list failed" : resp.error;
         return result;
@@ -1104,7 +1105,7 @@ Client::InstanceDetailResult Client::detailDomainInstance(const std::string& tok
 
     std::vector<std::pair<std::string, std::string>> headers;
     headers.push_back({"token", token});
-    auto resp = requestWithHeaders("POST", "/instance/detail", ss.str(), {}, headers, "application/json");
+    auto resp = requestWithHeaders("POST", "/api/instance/detail", ss.str(), {}, headers, "application/json");
     if (!resp.ok) {
         result.error = resp.error.empty() ? "instance detail failed" : resp.error;
         return result;
@@ -1195,7 +1196,7 @@ Client::InstanceApplyCreateResult Client::createInstanceApply(int applyType, con
 
     std::vector<std::pair<std::string, std::string>> headers;
     headers.push_back({"token", token});
-    auto resp = requestWithHeaders("POST", "/instanceApply/create", ss.str(), {}, headers, "application/json");
+    auto resp = requestWithHeaders("POST", "/api/instanceApply/create", ss.str(), {}, headers, "application/json");
     if (!resp.ok) {
         result.error = resp.error.empty() ? "instance apply create failed" : resp.error;
         return result;
@@ -1242,7 +1243,7 @@ bool Client::deleteDomainInstance(const std::string& token, const std::string& i
 
     std::vector<std::pair<std::string, std::string>> headers;
     headers.push_back({"token", token});
-    auto resp = requestWithHeaders("POST", "/instance/delete", ss.str(), {}, headers, "application/json");
+    auto resp = requestWithHeaders("POST", "/api/instance/delete", ss.str(), {}, headers, "application/json");
     return resp.ok;
 }
 
@@ -1255,7 +1256,7 @@ bool Client::runDomainInstance(const std::string& token, const std::string& inst
 
     std::vector<std::pair<std::string, std::string>> headers;
     headers.push_back({"token", token});
-    auto resp = requestWithHeaders("POST", "/instance/run", ss.str(), {}, headers, "application/json");
+    auto resp = requestWithHeaders("POST", "/api/instance/run", ss.str(), {}, headers, "application/json");
     return resp.ok;
 }
 
@@ -1269,7 +1270,7 @@ bool Client::approveInstance(const std::string& token, const std::string& instan
 
     std::vector<std::pair<std::string, std::string>> headers;
     headers.push_back({"token", token});
-    auto resp = requestWithHeaders("POST", "/instance/approve", ss.str(), {}, headers, "application/json");
+    auto resp = requestWithHeaders("POST", "/api/instance/approve", ss.str(), {}, headers, "application/json");
     return resp.ok;
 }
 
@@ -1295,7 +1296,7 @@ bool Client::approveInstanceApply(const std::string& token, const std::string& a
 
     std::vector<std::pair<std::string, std::string>> headers;
     headers.push_back({"token", token});
-    auto resp = requestWithHeaders("POST", "/instanceApply/approve", ss.str(), {}, headers, "application/json");
+    auto resp = requestWithHeaders("POST", "/api/instanceApply/approve", ss.str(), {}, headers, "application/json");
     return resp.ok;
 }
 
@@ -1336,7 +1337,7 @@ Client::AddMessageResult Client::addMessage(int messageType,
 
     std::vector<std::pair<std::string, std::string>> headers;
     headers.push_back({"token", token});
-    auto resp = requestWithHeaders("POST", "/message/add", ss.str(), {}, headers, "application/json");
+    auto resp = requestWithHeaders("POST", "/api/message/add", ss.str(), {}, headers, "application/json");
     if (!resp.ok) {
         result.error = resp.error.empty() ? "message add failed" : resp.error;
         return result;
@@ -1391,7 +1392,7 @@ bool Client::updateMessage(const std::string& token,
 
     std::vector<std::pair<std::string, std::string>> headers;
     headers.push_back({"token", token});
-    auto resp = requestWithHeaders("POST", "/message/update", ss.str(), {}, headers, "application/json");
+    auto resp = requestWithHeaders("POST", "/api/message/update", ss.str(), {}, headers, "application/json");
     return resp.ok;
 }
 
@@ -1410,7 +1411,7 @@ Client::SyncSessionResult Client::createSyncSession(const std::string& account, 
     ss << "{\"account\":\"" << JsonHelper::escapeJsonString(account)
        << "\",\"deviceId\":\"" << JsonHelper::escapeJsonString(deviceId) << "\"}";
     
-    auto resp = request("POST", "/sync/session", ss.str());
+    auto resp = request("POST", "/api/sync/session", ss.str());
     if (!resp.ok) {
         result.error = resp.error.empty() ? "sync session failed" : resp.error;
         return result;
@@ -1461,7 +1462,7 @@ Client::SyncPushResult Client::syncPush(const std::string& account, const std::s
     }
     ss << "]}";
     
-    auto resp = request("POST", "/sync/push", ss.str());
+    auto resp = request("POST", "/api/sync/push", ss.str());
     if (!resp.ok) {
         result.error = resp.error.empty() ? "sync push failed" : resp.error;
         return result;
@@ -1505,7 +1506,7 @@ Client::SyncPullResult Client::syncPull(const std::string& account, const std::s
     query.push_back({"sinceSeq", std::to_string(sinceSeq)});
     query.push_back({"limit", std::to_string(limit)});
     
-    auto resp = request("GET", "/sync/pull", "", query);
+    auto resp = request("GET", "/api/sync/pull", "", query);
     if (!resp.ok) {
         result.error = resp.error.empty() ? "sync pull failed" : resp.error;
         return result;
@@ -1543,7 +1544,7 @@ Client::UserLoginResult Client::userLogin(const std::string& code) {
     ss.imbue(std::locale::classic());
     ss << "{\"code\":\"" << JsonHelper::escapeJsonString(code) << "\"}";
 
-    auto resp = request("POST", "/user/login", ss.str());
+    auto resp = request("POST", "/api/user/login/callback", ss.str());
     if (!resp.ok) {
         result.error = resp.error.empty() ? "user login failed" : resp.error;
         return result;
@@ -1577,7 +1578,7 @@ Client::UserInfoResult Client::userInfo(const std::string& token) {
 
     std::vector<std::pair<std::string, std::string>> headers;
     headers.push_back({"token", token});
-    auto resp = requestWithHeaders("POST", "/user/info", "{}", {}, headers, "application/json");
+    auto resp = requestWithHeaders("POST", "/api/user/info", "{}", {}, headers, "application/json");
     if (!resp.ok) {
         result.error = resp.error.empty() ? "user info failed" : resp.error;
         return result;
@@ -1626,7 +1627,7 @@ Client::UserSearchResult Client::userSearch(const std::string& token, const std:
 
     std::vector<std::pair<std::string, std::string>> headers;
     headers.push_back({"token", token});
-    auto resp = requestWithHeaders("POST", "/user/searchUserByName", ss.str(), {}, headers, "application/json");
+    auto resp = requestWithHeaders("POST", "/api/user/searchUserByName", ss.str(), {}, headers, "application/json");
     if (!resp.ok) {
         result.error = resp.error.empty() ? "user search failed" : resp.error;
         return result;
@@ -1658,7 +1659,7 @@ bool Client::userLogout(const std::string& token) {
 
     std::vector<std::pair<std::string, std::string>> headers;
     headers.push_back({"token", token});
-    auto resp = requestWithHeaders("POST", "/user/logout", "{}", {}, headers, "application/json");
+    auto resp = requestWithHeaders("POST", "/api/user/logout", "{}", {}, headers, "application/json");
     return resp.ok;
 }
 

@@ -127,11 +127,11 @@ int create(const CommandOptions& options) {
         }
     }
 
-    // Parse visible users and enrich via /user/searchUserByName
+    // Parse visible users and enrich via /api/user/searchUserByName
     if (!users.empty()) {
         auto userList = Utils::split(users, ',');
         if (api.enabled() && token.empty()) {
-            Output::printError("缺少登录token，无法通过 /user/searchUserByName 查询可见用户");
+            Output::printError("缺少登录token，无法通过 /api/user/searchUserByName 查询可见用户");
             return 1;
         }
         for (const auto& u : userList) {
@@ -159,7 +159,7 @@ int create(const CommandOptions& options) {
     // Direct API call to create domain
     if (api.enabled()) {
         if (token.empty()) {
-            Output::printError("未获取到token，无法调用 /domain/create");
+            Output::printError("未获取到token，无法调用 /api/domain/create");
             return 1;
         }
         auto createResult = api.createDomain(domain, domain.visibleUsers, token);
@@ -328,7 +328,7 @@ int list(const CommandOptions& options) {
                     }
                     domain.updatedAt = Utils::getCurrentTimestamp();
 
-                    // Fetch detail to backfill fields missing in /domain/list:
+                    // Fetch detail to backfill fields missing in /api/domain/list:
                     // creator(userName), payer(payType), description(remarks).
                     std::string detailCode = remote.domainCode;
                     if (detailCode.empty()) {
@@ -393,7 +393,7 @@ int list(const CommandOptions& options) {
         }
         
         // Check access:
-        // 1) If remote /domain/list was called successfully in this run, trust that
+        // 1) If remote /api/domain/list was called successfully in this run, trust that
         //    returned pubkey set (creatorType=1/2) as the authoritative visible set.
         // 2) Fallback to local creator/visible_user check when remote set is unavailable.
         bool canAccess = false;
@@ -482,7 +482,7 @@ int show(const CommandOptions& options) {
         section = "info";
     }
 
-    // Probe backend /domain/detail and backfill visible users into local sqlite when provided.
+    // Probe backend /api/domain/detail and backfill visible users into local sqlite when provided.
     auto& api = ApiClient::Client::instance();
     if (api.enabled()) {
         std::string token;
@@ -656,7 +656,7 @@ int close(const CommandOptions& options) {
         }
     }
     
-    // Direct API call to /domain/disable
+    // Direct API call to /api/domain/disable
     auto& api = ApiClient::Client::instance();
     if (api.enabled()) {
         std::string token;
@@ -666,11 +666,11 @@ int close(const CommandOptions& options) {
         }
         std::string domainCode = detail->domainCode.empty() ? domain->domainCode : detail->domainCode;
         if (token.empty()) {
-            Output::printError("未获取到token，无法调用 /domain/disable");
+            Output::printError("未获取到token，无法调用 /api/domain/disable");
             return 1;
         }
         if (domainCode.empty()) {
-            Output::printError("domainCode为空，无法调用 /domain/disable");
+            Output::printError("domainCode为空，无法调用 /api/domain/disable");
             return 1;
         }
         if (!api.disableDomain(token, domainCode)) {
@@ -759,7 +759,7 @@ int addUser(const CommandOptions& options) {
         }
     }
 
-    // Resolve user info from local DB first, then /user/searchUserByName
+    // Resolve user info from local DB first, then /api/user/searchUserByName
     VisibleUser newUser;
     newUser.publicKey = detail->publicKey;
     newUser.account = user;
@@ -783,7 +783,7 @@ int addUser(const CommandOptions& options) {
             return 1;
         }
         if (token.empty()) {
-            Output::printError("缺少登录token，无法调用 /user/searchUserByName");
+            Output::printError("缺少登录token，无法调用 /api/user/searchUserByName");
             return 1;
         }
         auto searchResult = api.userSearch(token, user);
@@ -801,15 +801,15 @@ int addUser(const CommandOptions& options) {
 
     detail->visibleUsers.push_back(newUser);
     
-    // Direct API call to /domain/update with full visible users
+    // Direct API call to /api/domain/update with full visible users
     if (api.enabled()) {
         std::string domainCode = detail->domainCode.empty() ? domain->domainCode : detail->domainCode;
         if (token.empty()) {
-            Output::printError("未获取到token，无法调用 /domain/update");
+            Output::printError("未获取到token，无法调用 /api/domain/update");
             return 1;
         }
         if (domainCode.empty()) {
-            Output::printError("domainCode为空，无法调用 /domain/update");
+            Output::printError("domainCode为空，无法调用 /api/domain/update");
             return 1;
         }
         if (!api.updateDomainVisibleUsers(token, domainCode, detail->visibleUsers)) {
@@ -906,7 +906,7 @@ int removeUser(const CommandOptions& options) {
         return 5;
     }
     
-    // Direct API call to /domain/update with full visible users
+    // Direct API call to /api/domain/update with full visible users
     auto& api = ApiClient::Client::instance();
     if (api.enabled()) {
         std::string token;
@@ -916,11 +916,11 @@ int removeUser(const CommandOptions& options) {
         }
         std::string domainCode = detail->domainCode.empty() ? domain->domainCode : detail->domainCode;
         if (token.empty()) {
-            Output::printError("未获取到token，无法调用 /domain/update");
+            Output::printError("未获取到token，无法调用 /api/domain/update");
             return 1;
         }
         if (domainCode.empty()) {
-            Output::printError("domainCode为空，无法调用 /domain/update");
+            Output::printError("domainCode为空，无法调用 /api/domain/update");
             return 1;
         }
         if (!api.updateDomainVisibleUsers(token, domainCode, detail->visibleUsers)) {

@@ -453,7 +453,7 @@ int auditInstance(const CommandOptions& options) {
         std::string instanceCode = instance->instanceCode.empty() ? std::to_string(instance->id) : instance->instanceCode;
         int isApproved = (action == "approve") ? 1 : 2;
         if (token.empty()) {
-            Output::printError("未获取到token，无法调用 /instance/approve");
+            Output::printError("未获取到token，无法调用 /api/instance/approve");
             return 1;
         } else if (!api.approveInstance(token, instanceCode, isApproved)) {
             Output::printError("调用后端接口失败: 审核实例");
@@ -515,7 +515,7 @@ int auditInstance(const CommandOptions& options) {
         std::string instanceCode = instance->instanceCode.empty() ? std::to_string(instance->id) : instance->instanceCode;
 
         if (token.empty() || recipientUserCode.empty() || domainCode.empty()) {
-            Output::printError("未获取到必要参数，无法调用 /message/add");
+            Output::printError("未获取到必要参数，无法调用 /api/message/add");
             return 1;
         }
         auto addResult = api.addMessage(messageType, domainCode, recipientUserCode, {}, instanceCode, token);
@@ -695,12 +695,12 @@ int auditExport(const CommandOptions& options) {
             }
         }
         if (fileCode.empty()) {
-            Output::printError("未获取到后端返回的fileCode，无法调用 /instanceApply/approve");
+            Output::printError("未获取到后端返回的fileCode，无法调用 /api/instanceApply/approve");
             return 1;
         }
         int isApproved = (action == "approve") ? 1 : 2;
         if (token.empty()) {
-            Output::printError("未获取到token，无法调用 /instanceApply/approve");
+            Output::printError("未获取到token，无法调用 /api/instanceApply/approve");
             return 1;
         }
         if (!api.approveInstanceApply(token, applyCode, fileCode, isApproved, "", "")) {
@@ -742,7 +742,7 @@ int auditExport(const CommandOptions& options) {
         msg.type = messageType;
     }
     
-    // Notify applicant via /message/add (export approve/reject: 21/22; whitelist approve/reject: 31/32)
+    // Notify applicant via /api/message/add (export approve/reject: 21/22; whitelist approve/reject: 31/32)
     if (api.enabled()) {
         std::string token;
         auto currentUserInfo = db.getUserByUsername(currentUser);
@@ -766,11 +766,11 @@ int auditExport(const CommandOptions& options) {
         }
 
         if (token.empty() || recipientUserCode.empty() || domainCode.empty()) {
-            Output::printError("未获取到必要参数，无法调用 /message/add");
+            Output::printError("未获取到必要参数，无法调用 /api/message/add");
             return 1;
         }
         if (!isWhitelistApply && fileCodes.empty()) {
-            Output::printError("未获取到fileCode，无法调用 /message/add");
+            Output::printError("未获取到fileCode，无法调用 /api/message/add");
             return 1;
         }
         auto addResult = api.addMessage(messageType, domainCode, recipientUserCode, fileCodes, instanceCode, token);

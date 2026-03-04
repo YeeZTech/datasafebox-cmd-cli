@@ -233,7 +233,7 @@ bool syncCreatorDomainsForInstanceList(Database& db,
     for (int creatorType : {1, 2}) {
         auto listResult = api.listDomains(token, 1, -1, creatorType);
         if (!listResult.ok) {
-            error = "调用 /domain/list 失败(creatorType=" + std::to_string(creatorType) + ")";
+            error = "调用 /api/domain/list 失败(creatorType=" + std::to_string(creatorType) + ")";
             if (!listResult.error.empty()) {
                 error += ": " + listResult.error;
             }
@@ -287,7 +287,7 @@ bool syncCreatorDomainsForInstanceList(Database& db,
             }
             domain.updatedAt = Utils::getCurrentTimestamp();
 
-            // /domain/list only has basic fields; use /domain/detail to enrich.
+            // /api/domain/list only has basic fields; use /api/domain/detail to enrich.
             std::string detailCode = remote.domainCode.empty() ? domain.domainCode : remote.domainCode;
             if (!detailCode.empty()) {
                 auto detailResult = api.detailDomainInfo(token, detailCode, 1);
@@ -380,7 +380,7 @@ bool syncInstancesForCreatorDomains(Database& db,
 
         auto listResult = api.listDomainInstances(token, domain->domainCode, 1, -1);
         if (!listResult.ok) {
-            error = "调用 /instance/list 失败(domainCode=" + domain->domainCode + ")";
+            error = "调用 /api/instance/list 失败(domainCode=" + domain->domainCode + ")";
             if (!listResult.error.empty()) {
                 error += ": " + listResult.error;
             }
@@ -449,7 +449,7 @@ bool syncInstancesForCreatorDomains(Database& db,
                 merged.volumnSize = remote.volumnSize;
             }
 
-            // Enrich each instance by /instance/detail before saving to local sqlite.
+            // Enrich each instance by /api/instance/detail before saving to local sqlite.
             if (!remote.instanceCode.empty()) {
                 auto detailResult = api.detailDomainInstance(token, remote.instanceCode);
                 if (detailResult.ok) {
@@ -674,11 +674,11 @@ int create(const CommandOptions& options) {
         domainCode = domain->publicKey;
     }
 
-    // Direct API call to /instance/create
+    // Direct API call to /api/instance/create
     auto& api = ApiClient::Client::instance();
     if (api.enabled()) {
         if (token.empty()) {
-            Output::printError("未获取到token，无法调用 /instance/create");
+            Output::printError("未获取到token，无法调用 /api/instance/create");
             return 1;
         }
         auto createResult = api.createDomainInstance(instance, applyFiles, token, domainCode);
@@ -728,7 +728,7 @@ int create(const CommandOptions& options) {
         
         if (api.enabled()) {
             if (token.empty()) {
-                Output::printError("未获取到token，无法调用 /message/add");
+                Output::printError("未获取到token，无法调用 /api/message/add");
                 return 1;
             }
             std::string recipientUserCode;
@@ -737,7 +737,7 @@ int create(const CommandOptions& options) {
                 recipientUserCode = recipientInfo->userCode;
             }
             if (recipientUserCode.empty()) {
-                Output::printError("未获取到通知用户user_code，无法调用 /message/add");
+                Output::printError("未获取到通知用户user_code，无法调用 /api/message/add");
                 return 1;
             }
             std::string instanceCode = instance.instanceCode.empty() ? std::to_string(instance.id) : instance.instanceCode;
@@ -834,7 +834,7 @@ int list(const CommandOptions& options) {
             token = currentUserInfo->token;
         }
         if (token.empty()) {
-            Output::printError("未获取到token，无法调用 /domain/list 和 /instance/list");
+            Output::printError("未获取到token，无法调用 /api/domain/list 和 /api/instance/list");
             return 1;
         }
 
@@ -1094,7 +1094,7 @@ int start(const CommandOptions& options) {
     }
     int trammelDomainId = trammelAddResult.domainId;
 
-    // Direct API call to /instance/run
+    // Direct API call to /api/instance/run
     auto& api = ApiClient::Client::instance();
     if (api.enabled()) {
         std::string token;
@@ -1105,7 +1105,7 @@ int start(const CommandOptions& options) {
         std::string instanceCode = instance->instanceCode.empty() ? std::to_string(instance->id) : instance->instanceCode;
         if (token.empty()) {
             trammelRemoveDomain(trammelDomainId);
-            Output::printError("未获取到token，无法调用 /instance/run");
+            Output::printError("未获取到token，无法调用 /api/instance/run");
             return 1;
         }
         if (!api.runDomainInstance(token, instanceCode)) {
@@ -1195,7 +1195,7 @@ int deleteInstance(const CommandOptions& options) {
         }
         std::string instanceCode = instance->instanceCode.empty() ? std::to_string(instance->id) : instance->instanceCode;
         if (token.empty()) {
-            Output::printError("未获取到token，无法调用 /instance/delete");
+            Output::printError("未获取到token，无法调用 /api/instance/delete");
             return 1;
         }
         if (!api.deleteDomainInstance(token, instanceCode)) {
@@ -1327,7 +1327,7 @@ int addWhitelist(const CommandOptions& options) {
     auto& api = ApiClient::Client::instance();
     if (api.enabled()) {
         if (token.empty()) {
-            Output::printError("未获取到token，无法调用 /instanceApply/create");
+            Output::printError("未获取到token，无法调用 /api/instanceApply/create");
             return 1;
         }
         auto applyResult = api.createInstanceApply(1, applyReason, instanceCode, {applyFile}, token);
@@ -1405,7 +1405,7 @@ int addWhitelist(const CommandOptions& options) {
 
         if (api.enabled()) {
             if (token.empty()) {
-                Output::printError("未获取到token，无法调用 /message/add");
+                Output::printError("未获取到token，无法调用 /api/message/add");
                 return 1;
             }
             std::string recipientUserCode;
@@ -1414,7 +1414,7 @@ int addWhitelist(const CommandOptions& options) {
                 recipientUserCode = recipientInfo->userCode;
             }
             if (recipientUserCode.empty()) {
-                Output::printError("未获取到通知用户user_code，无法调用 /message/add");
+                Output::printError("未获取到通知用户user_code，无法调用 /api/message/add");
                 return 1;
             }
             std::vector<std::string> fileCodes;
@@ -1744,7 +1744,7 @@ int exportFile(const CommandOptions& options) {
         token = currentUserInfo->token;
     }
 
-    // Direct API call to /instanceApply/create (applyType=2)
+    // Direct API call to /api/instanceApply/create (applyType=2)
     auto& api = ApiClient::Client::instance();
     if (api.enabled()) {
         std::string instanceCode = instance->instanceCode.empty() ? std::to_string(instance->id) : instance->instanceCode;
@@ -1759,7 +1759,7 @@ int exportFile(const CommandOptions& options) {
             applyFiles.push_back(f);
         }
         if (token.empty()) {
-            Output::printError("未获取到token，无法调用 /instanceApply/create");
+            Output::printError("未获取到token，无法调用 /api/instanceApply/create");
             return 1;
         }
         auto applyResult = api.createInstanceApply(2, applyReason, instanceCode, applyFiles, token);
@@ -1825,7 +1825,7 @@ int exportFile(const CommandOptions& options) {
         
         if (api.enabled()) {
             if (token.empty()) {
-                Output::printError("未获取到token，无法调用 /message/add");
+                Output::printError("未获取到token，无法调用 /api/message/add");
                 return 1;
             }
             std::string recipientUserCode;
@@ -1834,7 +1834,7 @@ int exportFile(const CommandOptions& options) {
                 recipientUserCode = recipientInfo->userCode;
             }
             if (recipientUserCode.empty()) {
-                Output::printError("未获取到通知用户user_code，无法调用 /message/add");
+                Output::printError("未获取到通知用户user_code，无法调用 /api/message/add");
                 return 1;
             }
             std::string domainCode = domainDetail->domainCode.empty()
@@ -1848,7 +1848,7 @@ int exportFile(const CommandOptions& options) {
                 }
             }
             if (fileCodes.empty()) {
-                Output::printError("未获取到fileCode，无法调用 /message/add");
+                Output::printError("未获取到fileCode，无法调用 /api/message/add");
                 return 1;
             }
             auto addResult = api.addMessage(2, domainCode, recipientUserCode, fileCodes, instanceCode, token);

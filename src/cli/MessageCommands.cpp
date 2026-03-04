@@ -156,7 +156,7 @@ int show(const CommandOptions& options) {
                 token = currentUserInfo->token;
             }
             if (token.empty() || message->messageCode.empty()) {
-                Output::printError("缺少token或messageCode，无法调用 /message/update");
+                Output::printError("缺少token或messageCode，无法调用 /api/message/update");
                 return 1;
             }
             if (!api.updateMessage(token, message->messageCode, 1, -1)) {
@@ -220,7 +220,7 @@ int read(const CommandOptions& options) {
             token = currentUserInfo->token;
         }
         if (token.empty() || message->messageCode.empty()) {
-            Output::printError("缺少token或messageCode，无法调用 /message/update");
+            Output::printError("缺少token或messageCode，无法调用 /api/message/update");
             return 1;
         }
         if (!api.updateMessage(token, message->messageCode, 1, -1)) {
@@ -273,7 +273,7 @@ int readAll(const CommandOptions& options) {
         for (const auto& msg : messages) {
             if (!msg.read) {
                 if (token.empty() || msg.messageCode.empty()) {
-                    Output::printError("缺少token或messageCode，无法调用 /message/update " + std::to_string(msg.id));
+                    Output::printError("缺少token或messageCode，无法调用 /api/message/update " + std::to_string(msg.id));
                     return 1;
                 }
                 if (!api.updateMessage(token, msg.messageCode, 1, -1)) {
@@ -346,7 +346,7 @@ int deleteMessage(const CommandOptions& options) {
                 token = currentUserInfo->token;
             }
             if (token.empty() || message->messageCode.empty()) {
-                Output::printError("缺少token或messageCode，无法调用 /message/update");
+                Output::printError("缺少token或messageCode，无法调用 /api/message/update");
                 return 1;
             }
             if (!api.updateMessage(token, message->messageCode, -1, 1)) {

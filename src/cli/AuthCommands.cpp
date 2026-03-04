@@ -68,7 +68,7 @@ int login(const CommandOptions& options) {
 
     auto loginResult = api.userLogin(authCode);
     if (!loginResult.ok || loginResult.token.empty()) {
-        std::string err = loginResult.error.empty() ? "调用 /user/login 失败" : ("调用 /user/login 失败: " + loginResult.error);
+        std::string err = loginResult.error.empty() ? "调用 /api/user/login/callback 失败" : ("调用 /api/user/login/callback 失败: " + loginResult.error);
         Output::printError(err);
         return 1;
     }
@@ -163,7 +163,7 @@ int logout(const CommandOptions& options) {
         auto& api = ApiClient::Client::instance();
         if (api.enabled()) {
             if (!api.userLogout(user->token)) {
-                Output::printError("调用 /user/logout 失败");
+                Output::printError("调用 /api/user/logout 失败");
                 return 1;
             }
         }
