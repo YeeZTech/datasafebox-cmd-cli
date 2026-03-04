@@ -101,7 +101,7 @@ std::string Database::escapeString(const std::string& str) {
 bool Database::initTables() {
     const char* createTables = R"(
         CREATE TABLE IF NOT EXISTS domain(
-            id TEXT PRIMARY KEY,
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
             domain_code TEXT,
             name TEXT,
             creator TEXT,
@@ -116,6 +116,7 @@ bool Database::initTables() {
         );
 
         CREATE TABLE IF NOT EXISTS visible_user(
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
             public_key TEXT NOT NULL,
             account TEXT NOT NULL,
             name TEXT,
@@ -123,11 +124,11 @@ bool Database::initTables() {
             casdoor_id TEXT,
             casdoor_name TEXT,
             version INTEGER DEFAULT 0,
-            PRIMARY KEY (public_key, account)
+            UNIQUE (public_key, account)
         );
 
         CREATE TABLE IF NOT EXISTS export_audit(
-            id TEXT PRIMARY KEY,
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
             apply_code TEXT,
             apply_type INTEGER,
             instance_id TEXT NOT NULL,
@@ -143,7 +144,7 @@ bool Database::initTables() {
         );
 
         CREATE TABLE IF NOT EXISTS domain_instance(
-            id TEXT PRIMARY KEY,
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
             instance_code TEXT,
             domain_pub_key TEXT,
             status TEXT,
@@ -180,7 +181,7 @@ bool Database::initTables() {
         );
         
         CREATE TABLE IF NOT EXISTS messages(
-            id TEXT PRIMARY KEY,
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
             recipient TEXT,
             message_code TEXT,
             content TEXT NOT NULL,
@@ -402,28 +403,42 @@ bool Database::clearSession() {
 bool Database::addDomain(const Domain& domain) {
     if (!m_isOpen) return false;
     
-    std::string sql = "INSERT OR REPLACE INTO domain (id, domain_code, name, creator, status, payer, description, public_key, private_key, created_at, updated_at) VALUES ('" +
-                      escapeString(domain.id) + "', '" + escapeString(domain.domainCode) + "', '" + escapeString(domain.name) + "', '" +
+    std::string sql = "INSERT INTO domain (domain_code, name, creator, status, payer, description, public_key, private_key, created_at, updated_at) VALUES ('" +
+                      escapeString(domain.domainCode) + "', '" + escapeString(domain.name) + "', '" +
                       escapeString(domain.creator) + "', '" + escapeString(domain.status) + "', '" +
                       escapeString(domain.payer) + "', '" + escapeString(domain.description) + "', '" +
                       escapeString(domain.publicKey) + "', '" + escapeString(domain.privateKey) + "', '" +
-                      escapeString(domain.createdAt) + "', '" + escapeString(domain.updatedAt) + "')";
+                      escapeString(domain.createdAt) + "', '" + escapeString(domain.updatedAt) + "') "
+                      "ON CONFLICT(public_key) DO UPDATE SET "
+                      "domain_code=excluded.domain_code, "
+                      "name=excluded.name, "
+                      "creator=excluded.creator, "
+                      "status=excluded.status, "
+                      "payer=excluded.payer, "
+                      "description=excluded.description, "
+                      "private_key=excluded.private_key, "
+                      "created_at=excluded.created_at, "
+                      "updated_at=excluded.updated_at";
 
     bool ok = executeSQL(sql);
     if (!ok) {
         return false;
     }
 
-    std::string delVu = "DELETE FROM visible_user WHERE public_key = '" + escapeString(domain.publicKey) + "'";
-    executeSQL(delVu);
-
+    // Keep existing visible_user rows and update by unique key (public_key, account)
+    // so row ids remain stable across repeated domain sync/list operations.
     for (const auto& vu : domain.visibleUsers) {
         if (vu.account.empty()) {
             continue;
         }
-        std::string insVu = "INSERT OR REPLACE INTO visible_user (public_key, account, name, user_code, casdoor_id, casdoor_name) VALUES ('" +
+        std::string insVu = "INSERT INTO visible_user (public_key, account, name, user_code, casdoor_id, casdoor_name) VALUES ('" +
                             escapeString(domain.publicKey) + "', '" + escapeString(vu.account) + "', '" + escapeString(vu.name) + "', '" +
-                            escapeString(vu.userCode) + "', '" + escapeString(vu.casdoorId) + "', '" + escapeString(vu.casdoorName) + "')";
+                            escapeString(vu.userCode) + "', '" + escapeString(vu.casdoorId) + "', '" + escapeString(vu.casdoorName) + "') "
+                            "ON CONFLICT(public_key, account) DO UPDATE SET "
+                            "name=excluded.name, "
+                            "user_code=excluded.user_code, "
+                            "casdoor_id=excluded.casdoor_id, "
+                            "casdoor_name=excluded.casdoor_name";
         executeSQL(insVu);
     }
 
@@ -505,8 +520,7 @@ std::vector<Domain> Database::getDomains(const std::string& statusFilter) {
     
     while (sqlite3_step(stmt) == SQLITE_ROW) {
         Domain domain;
-        const char* id = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 0));
-        domain.id = id ? id : "";
+        domain.id = sqlite3_column_int64(stmt, 0);
         const char* domainCode = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 1));
         domain.domainCode = domainCode ? domainCode : "";
         const char* name = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 2));
@@ -529,17 +543,18 @@ std::vector<Domain> Database::getDomains(const std::string& statusFilter) {
         domain.updatedAt = updatedAt ? updatedAt : "";
 
         if (!domain.publicKey.empty()) {
-            std::string vuSql = "SELECT account, name, user_code, casdoor_id, casdoor_name FROM visible_user WHERE public_key = '" + escapeString(domain.publicKey) + "'";
+            std::string vuSql = "SELECT id, account, name, user_code, casdoor_id, casdoor_name FROM visible_user WHERE public_key = '" + escapeString(domain.publicKey) + "'";
             sqlite3_stmt* vuStmt;
             if (sqlite3_prepare_v2(m_db, vuSql.c_str(), -1, &vuStmt, nullptr) == SQLITE_OK) {
                 while (sqlite3_step(vuStmt) == SQLITE_ROW) {
-                    const char* acc = reinterpret_cast<const char*>(sqlite3_column_text(vuStmt, 0));
-                    const char* nm = reinterpret_cast<const char*>(sqlite3_column_text(vuStmt, 1));
-                    const char* userCode = reinterpret_cast<const char*>(sqlite3_column_text(vuStmt, 2));
-                    const char* casdoorId = reinterpret_cast<const char*>(sqlite3_column_text(vuStmt, 3));
-                    const char* casdoorName = reinterpret_cast<const char*>(sqlite3_column_text(vuStmt, 4));
+                    const char* acc = reinterpret_cast<const char*>(sqlite3_column_text(vuStmt, 1));
+                    const char* nm = reinterpret_cast<const char*>(sqlite3_column_text(vuStmt, 2));
+                    const char* userCode = reinterpret_cast<const char*>(sqlite3_column_text(vuStmt, 3));
+                    const char* casdoorId = reinterpret_cast<const char*>(sqlite3_column_text(vuStmt, 4));
+                    const char* casdoorName = reinterpret_cast<const char*>(sqlite3_column_text(vuStmt, 5));
                     if (acc) {
                         VisibleUser u;
+                        u.id = sqlite3_column_int64(vuStmt, 0);
                         u.publicKey = domain.publicKey;
                         u.account = acc;
                         u.name = nm ? nm : acc;
@@ -574,8 +589,7 @@ std::unique_ptr<Domain> Database::findDomainByIdentifier(const std::string& iden
     std::unique_ptr<Domain> domain;
     if (sqlite3_step(stmt) == SQLITE_ROW) {
         domain = std::make_unique<Domain>();
-        const char* id = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 0));
-        domain->id = id ? id : "";
+        domain->id = sqlite3_column_int64(stmt, 0);
         const char* domainCode = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 1));
         domain->domainCode = domainCode ? domainCode : "";
         const char* name = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 2));
@@ -612,17 +626,18 @@ std::unique_ptr<Domain> Database::getDomain(const std::string& identifier) {
 
     // Load visible users
     {
-        std::string vuSql = "SELECT account, name, user_code, casdoor_id, casdoor_name FROM visible_user WHERE public_key = '" + escapeString(pubKey) + "'";
+        std::string vuSql = "SELECT id, account, name, user_code, casdoor_id, casdoor_name FROM visible_user WHERE public_key = '" + escapeString(pubKey) + "'";
         sqlite3_stmt* vuStmt;
         if (sqlite3_prepare_v2(m_db, vuSql.c_str(), -1, &vuStmt, nullptr) == SQLITE_OK) {
             while (sqlite3_step(vuStmt) == SQLITE_ROW) {
-                const char* acc = reinterpret_cast<const char*>(sqlite3_column_text(vuStmt, 0));
-                const char* nm = reinterpret_cast<const char*>(sqlite3_column_text(vuStmt, 1));
-                const char* userCode = reinterpret_cast<const char*>(sqlite3_column_text(vuStmt, 2));
-                const char* casdoorId = reinterpret_cast<const char*>(sqlite3_column_text(vuStmt, 3));
-                const char* casdoorName = reinterpret_cast<const char*>(sqlite3_column_text(vuStmt, 4));
+                const char* acc = reinterpret_cast<const char*>(sqlite3_column_text(vuStmt, 1));
+                const char* nm = reinterpret_cast<const char*>(sqlite3_column_text(vuStmt, 2));
+                const char* userCode = reinterpret_cast<const char*>(sqlite3_column_text(vuStmt, 3));
+                const char* casdoorId = reinterpret_cast<const char*>(sqlite3_column_text(vuStmt, 4));
+                const char* casdoorName = reinterpret_cast<const char*>(sqlite3_column_text(vuStmt, 5));
                 if (acc) {
                     VisibleUser u;
+                    u.id = sqlite3_column_int64(vuStmt, 0);
                     u.publicKey = pubKey;
                     u.account = acc;
                     u.name = nm ? nm : acc;
@@ -647,8 +662,7 @@ std::unique_ptr<Domain> Database::getDomain(const std::string& identifier) {
         if (sqlite3_prepare_v2(m_db, sql.c_str(), -1, &stmt, nullptr) == SQLITE_OK) {
             while (sqlite3_step(stmt) == SQLITE_ROW) {
                 ExporAudit audit;
-                const char* id = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 0));
-                audit.id = id ? id : "";
+                audit.id = sqlite3_column_int64(stmt, 0);
                 const char* applyCode = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 1));
                 audit.applyCode = applyCode ? applyCode : "";
                 audit.applyType = sqlite3_column_int(stmt, 2);
@@ -698,18 +712,31 @@ bool Database::saveDomainInstance(const DomainInstance& detail) {
     if (!m_isOpen) return false;
 
     std::string extraJson = detail.extra;
-
-    std::string sql = "INSERT OR REPLACE INTO domain_instance "
-                      "(id, instance_code, domain_pub_key, status, name, creator, disk_partition, created_at, duration, "
-                      "volumn_id, volumn_size, auth_file, acl, extra) VALUES ('" +
-                      escapeString(detail.id) + "', '" + escapeString(detail.instanceCode) + "', '" +
-                      escapeString(detail.domainPubKey) + "', '" +
-                      escapeString(detail.status) + "', '" + escapeString(detail.name) + "', '" +
-                      escapeString(detail.creator) + "', '" + escapeString(detail.diskPartition) + "', '" +
-                      escapeString(detail.createdAt) + "', '" + escapeString(detail.duration) + "', '" +
-                      escapeString(detail.volumnId) + "', " + std::to_string(detail.volumnSize) + ", '" +
-                      escapeString(detail.authFile) + "', '" + escapeString(detail.acl) + "', '" +
-                      escapeString(extraJson) + "')";
+    std::string sql;
+    if (detail.id > 0) {
+        sql = "INSERT OR REPLACE INTO domain_instance "
+              "(id, instance_code, domain_pub_key, status, name, creator, disk_partition, created_at, duration, "
+              "volumn_id, volumn_size, auth_file, acl, extra) VALUES (" +
+              std::to_string(detail.id) + ", '" + escapeString(detail.instanceCode) + "', '" +
+              escapeString(detail.domainPubKey) + "', '" +
+              escapeString(detail.status) + "', '" + escapeString(detail.name) + "', '" +
+              escapeString(detail.creator) + "', '" + escapeString(detail.diskPartition) + "', '" +
+              escapeString(detail.createdAt) + "', '" + escapeString(detail.duration) + "', '" +
+              escapeString(detail.volumnId) + "', " + std::to_string(detail.volumnSize) + ", '" +
+              escapeString(detail.authFile) + "', '" + escapeString(detail.acl) + "', '" +
+              escapeString(extraJson) + "')";
+    } else {
+        sql = "INSERT INTO domain_instance "
+              "(instance_code, domain_pub_key, status, name, creator, disk_partition, created_at, duration, "
+              "volumn_id, volumn_size, auth_file, acl, extra) VALUES ('" +
+              escapeString(detail.instanceCode) + "', '" + escapeString(detail.domainPubKey) + "', '" +
+              escapeString(detail.status) + "', '" + escapeString(detail.name) + "', '" +
+              escapeString(detail.creator) + "', '" + escapeString(detail.diskPartition) + "', '" +
+              escapeString(detail.createdAt) + "', '" + escapeString(detail.duration) + "', '" +
+              escapeString(detail.volumnId) + "', " + std::to_string(detail.volumnSize) + ", '" +
+              escapeString(detail.authFile) + "', '" + escapeString(detail.acl) + "', '" +
+              escapeString(extraJson) + "')";
+    }
     
     return executeSQL(sql);
 }
@@ -719,7 +746,8 @@ std::unique_ptr<DomainInstance> Database::getDomainInstance(const std::string& i
     
     std::string sql = "SELECT id, instance_code, domain_pub_key, status, name, creator, disk_partition, created_at, "
                       "duration, volumn_id, volumn_size, auth_file, acl, extra FROM domain_instance "
-                      "WHERE id = '" + escapeString(identifier) + "' OR name = '" + escapeString(identifier) + "' ORDER BY created_at DESC LIMIT 1";
+                      "WHERE id = '" + escapeString(identifier) + "' OR instance_code = '" + escapeString(identifier) +
+                      "' OR name = '" + escapeString(identifier) + "' ORDER BY created_at DESC LIMIT 1";
     
     sqlite3_stmt* stmt;
     if (sqlite3_prepare_v2(m_db, sql.c_str(), -1, &stmt, nullptr) != SQLITE_OK) {
@@ -729,7 +757,7 @@ std::unique_ptr<DomainInstance> Database::getDomainInstance(const std::string& i
     std::unique_ptr<DomainInstance> detail;
     if (sqlite3_step(stmt) == SQLITE_ROW) {
         detail = std::make_unique<DomainInstance>();
-        detail->id = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 0));
+        detail->id = sqlite3_column_int64(stmt, 0);
         const char* instanceCode = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 1));
         detail->instanceCode = instanceCode ? instanceCode : "";
         const char* pubKey = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 2));
@@ -767,7 +795,7 @@ std::unique_ptr<DomainInstance> Database::getDomainInstance(const std::string& i
             }
         }
         
-        detail->exportAudits = getExporAudits(detail->id);
+        detail->exportAudits = getExporAudits(std::to_string(detail->id));
     }
     
     sqlite3_finalize(stmt);
@@ -805,7 +833,7 @@ std::vector<DomainInstance> Database::getDomainInstances(const std::string& doma
     
     while (sqlite3_step(stmt) == SQLITE_ROW) {
         DomainInstance detail;
-        detail.id = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 0));
+        detail.id = sqlite3_column_int64(stmt, 0);
         const char* instanceCode = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 1));
         detail.instanceCode = instanceCode ? instanceCode : "";
         const char* pubKey = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 2));
@@ -923,8 +951,9 @@ bool Database::deleteInstance(const std::string& identifier) {
     auto detail = getDomainInstance(identifier);
     if (!detail) return false;
     
-    std::string sql1 = "DELETE FROM domain_instance WHERE id = '" + escapeString(detail->id) + "'";
-    std::string sql3 = "DELETE FROM export_audit WHERE instance_id = '" + escapeString(detail->id) + "'";
+    std::string instanceId = std::to_string(detail->id);
+    std::string sql1 = "DELETE FROM domain_instance WHERE id = '" + escapeString(instanceId) + "'";
+    std::string sql3 = "DELETE FROM export_audit WHERE instance_id = '" + escapeString(instanceId) + "'";
     
     return executeSQL(sql1) && executeSQL(sql3);
 }
@@ -950,14 +979,25 @@ bool Database::createExporAudit(const ExporAudit& audit) {
     
     std::string filePathsJson = JsonHelper::fileItemsToJsonArray(audit.fileItems);
     
-    std::string sql = "INSERT OR REPLACE INTO export_audit (id, apply_code, apply_type, instance_id, public_key, applicant, file_count, total_file_size, status, "
-                      "apply_time, reason, file_paths) VALUES ('" +
-                      escapeString(audit.id) + "', '" + escapeString(audit.applyCode) + "', " +
-                      std::to_string(audit.applyType) + ", '" + escapeString(audit.instanceId) + "', '" +
-                      escapeString(publicKeyVal) + "', '" + escapeString(applicantVal) + "', " +
-                      std::to_string(audit.fileCount) + ", " + std::to_string(audit.totalFileSize) + ", '" +
-                      escapeString(audit.status) + "', '" + escapeString(audit.applyTime) + "', '" +
-                      escapeString(audit.reason) + "', '" + escapeString(filePathsJson) + "')";
+    std::string sql;
+    if (audit.id > 0) {
+        sql = "INSERT OR REPLACE INTO export_audit (id, apply_code, apply_type, instance_id, public_key, applicant, file_count, total_file_size, status, "
+              "apply_time, reason, file_paths) VALUES (" +
+              std::to_string(audit.id) + ", '" + escapeString(audit.applyCode) + "', " +
+              std::to_string(audit.applyType) + ", '" + escapeString(audit.instanceId) + "', '" +
+              escapeString(publicKeyVal) + "', '" + escapeString(applicantVal) + "', " +
+              std::to_string(audit.fileCount) + ", " + std::to_string(audit.totalFileSize) + ", '" +
+              escapeString(audit.status) + "', '" + escapeString(audit.applyTime) + "', '" +
+              escapeString(audit.reason) + "', '" + escapeString(filePathsJson) + "')";
+    } else {
+        sql = "INSERT INTO export_audit (apply_code, apply_type, instance_id, public_key, applicant, file_count, total_file_size, status, "
+              "apply_time, reason, file_paths) VALUES ('" +
+              escapeString(audit.applyCode) + "', " + std::to_string(audit.applyType) + ", '" + escapeString(audit.instanceId) + "', '" +
+              escapeString(publicKeyVal) + "', '" + escapeString(applicantVal) + "', " +
+              std::to_string(audit.fileCount) + ", " + std::to_string(audit.totalFileSize) + ", '" +
+              escapeString(audit.status) + "', '" + escapeString(audit.applyTime) + "', '" +
+              escapeString(audit.reason) + "', '" + escapeString(filePathsJson) + "')";
+    }
     return executeSQL(sql);
 }
 
@@ -975,7 +1015,7 @@ std::unique_ptr<ExporAudit> Database::getExporAudit(const std::string& auditId) 
     std::unique_ptr<ExporAudit> request;
     if (sqlite3_step(stmt) == SQLITE_ROW) {
         request = std::make_unique<ExporAudit>();
-        request->id = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 0));
+        request->id = sqlite3_column_int64(stmt, 0);
         const char* applyCode = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 1));
         request->applyCode = applyCode ? applyCode : "";
         request->applyType = sqlite3_column_int(stmt, 2);
@@ -1020,7 +1060,7 @@ std::vector<ExporAudit> Database::getExporAudits(const std::string& instanceId) 
     
     while (sqlite3_step(stmt) == SQLITE_ROW) {
         ExporAudit request;
-        request.id = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 0));
+        request.id = sqlite3_column_int64(stmt, 0);
         const char* applyCode = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 1));
         request.applyCode = applyCode ? applyCode : "";
         request.applyType = sqlite3_column_int(stmt, 2);
@@ -1092,7 +1132,7 @@ std::vector<ExporAudit> Database::getPendingExporAudits(const std::string& domai
     
     while (sqlite3_step(stmt) == SQLITE_ROW) {
         ExporAudit request;
-        request.id = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 0));
+        request.id = sqlite3_column_int64(stmt, 0);
         const char* applyCode = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 1));
         request.applyCode = applyCode ? applyCode : "";
         request.applyType = sqlite3_column_int(stmt, 2);
@@ -1124,11 +1164,19 @@ std::vector<ExporAudit> Database::getPendingExporAudits(const std::string& domai
 bool Database::addMessage(const Message& message) {
     if (!m_isOpen) return false;
     
-    std::string sql = "INSERT INTO messages (id, recipient, message_code, content, type, time, read) VALUES ('" +
-                      escapeString(message.id) + "', '" + escapeString(message.recipient) + "', '" +
-                      escapeString(message.messageCode) + "', '" + escapeString(message.content) + "', " +
-                      std::to_string(message.type) + ", '" + escapeString(message.time) + "', " +
-                      (message.read ? "1" : "0") + ")";
+    std::string sql;
+    if (message.id > 0) {
+        sql = "INSERT INTO messages (id, recipient, message_code, content, type, time, read) VALUES (" +
+              std::to_string(message.id) + ", '" + escapeString(message.recipient) + "', '" +
+              escapeString(message.messageCode) + "', '" + escapeString(message.content) + "', " +
+              std::to_string(message.type) + ", '" + escapeString(message.time) + "', " +
+              (message.read ? "1" : "0") + ")";
+    } else {
+        sql = "INSERT INTO messages (recipient, message_code, content, type, time, read) VALUES ('" +
+              escapeString(message.recipient) + "', '" + escapeString(message.messageCode) + "', '" +
+              escapeString(message.content) + "', " + std::to_string(message.type) + ", '" +
+              escapeString(message.time) + "', " + (message.read ? "1" : "0") + ")";
+    }
     return executeSQL(sql);
 }
 
@@ -1150,7 +1198,7 @@ std::vector<Message> Database::getMessages(const std::string& recipient, const s
     
     while (sqlite3_step(stmt) == SQLITE_ROW) {
         Message msg;
-        msg.id = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 0));
+        msg.id = sqlite3_column_int64(stmt, 0);
         const char* recip = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 1));
         msg.recipient = recip ? recip : "";
         const char* messageCode = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 2));
@@ -1180,7 +1228,7 @@ std::unique_ptr<Message> Database::getMessage(const std::string& messageId) {
     std::unique_ptr<Message> msg;
     if (sqlite3_step(stmt) == SQLITE_ROW) {
         msg = std::make_unique<Message>();
-        msg->id = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 0));
+        msg->id = sqlite3_column_int64(stmt, 0);
         const char* recip = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 1));
         msg->recipient = recip ? recip : "";
         const char* messageCode = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 2));
@@ -1269,7 +1317,7 @@ std::vector<DomainInstance> Database::getPendingInstances(const std::string& cre
         DomainInstance inst;
         {
             const char* id = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 0));
-            inst.id = id ? id : "";
+            inst.id = sqlite3_column_int64(stmt, 0);
         }
         const char* pubKey = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 1));
         inst.domainPubKey = pubKey ? pubKey : "";
@@ -1308,7 +1356,7 @@ std::vector<ExporAudit> Database::getPendingExportsForCreator(const std::string&
     while (sqlite3_step(stmt) == SQLITE_ROW) {
         ExporAudit audit;
         const char* id = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 0));
-        audit.id = id ? id : "";
+        audit.id = sqlite3_column_int64(stmt, 0);
         const char* applyCode = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 1));
         audit.applyCode = applyCode ? applyCode : "";
         audit.applyType = sqlite3_column_int(stmt, 2);

@@ -572,7 +572,9 @@ std::string Client::buildDomainInstanceJson(const DomainInstance& instance) cons
         first = false;
     };
 
-    addField("id", instance.id);
+    if (instance.id > 0) {
+        addField("id", std::to_string(instance.id));
+    }
     addField("instanceCode", instance.instanceCode);
     addField("pubKey", instance.domainPubKey);
     addField("status", instance.status);
@@ -837,6 +839,40 @@ Client::DomainDetailResult Client::detailDomainInfo(const std::string& token, co
                 result.payType = 0;
             }
         }
+        it = dataObj.find("visibleUsers");
+        if (it != dataObj.end() && !it->second.empty()) {
+            auto users = JsonHelper::parseJsonArray(it->second);
+            for (const auto& userObj : users) {
+                VisibleUser user;
+                auto fieldIt = userObj.find("userCode");
+                if (fieldIt != userObj.end()) user.userCode = fieldIt->second;
+                fieldIt = userObj.find("casdoorId");
+                if (fieldIt != userObj.end()) user.casdoorId = fieldIt->second;
+                fieldIt = userObj.find("casdoorName");
+                if (fieldIt != userObj.end()) user.casdoorName = fieldIt->second;
+
+                std::string account;
+                fieldIt = userObj.find("userName");
+                if (fieldIt != userObj.end() && !fieldIt->second.empty()) account = fieldIt->second;
+                if (account.empty()) {
+                    fieldIt = userObj.find("account");
+                    if (fieldIt != userObj.end() && !fieldIt->second.empty()) account = fieldIt->second;
+                }
+                if (account.empty()) {
+                    fieldIt = userObj.find("name");
+                    if (fieldIt != userObj.end() && !fieldIt->second.empty()) account = fieldIt->second;
+                }
+                if (account.empty() && !user.casdoorName.empty()) {
+                    account = user.casdoorName;
+                }
+                if (account.empty()) {
+                    account = user.userCode;
+                }
+                user.account = account;
+                user.name = !user.casdoorName.empty() ? user.casdoorName : account;
+                result.visibleUsers.push_back(user);
+            }
+        }
     }
 
     result.ok = true;
@@ -908,7 +944,7 @@ Client::InstanceCreateResult Client::createDomainInstance(const DomainInstance& 
         }
     }
 
-    std::string volumnId = instance.volumnId.empty() ? instance.id : instance.volumnId;
+    std::string volumnId = instance.volumnId.empty() ? std::to_string(instance.id) : instance.volumnId;
     long long volumnSizeBytes = instance.volumnSize >= 0 ? instance.volumnSize : 0;
 
     std::stringstream ss;

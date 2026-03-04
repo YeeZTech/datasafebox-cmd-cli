@@ -92,7 +92,7 @@ int list(const CommandOptions& options) {
         std::string status = msg.read ? "○" : "●";
         table.addRow({
             std::to_string(i + 1),
-            msg.id,
+            std::to_string(msg.id),
             status,
             msg.content,
             msg.time
@@ -136,7 +136,7 @@ int show(const CommandOptions& options) {
     std::cout << "消息详情" << std::endl;
     
     std::vector<std::pair<std::string, std::string>> items = {
-        {"消息ID", message->id},
+        {"消息ID", std::to_string(message->id)},
         {"状态", message->read ? "已读" : "未读"},
         {"时间", message->time}
     };
@@ -273,11 +273,11 @@ int readAll(const CommandOptions& options) {
         for (const auto& msg : messages) {
             if (!msg.read) {
                 if (token.empty() || msg.messageCode.empty()) {
-                    Output::printError("缺少token或messageCode，无法调用 /message/update " + msg.id);
+                    Output::printError("缺少token或messageCode，无法调用 /message/update " + std::to_string(msg.id));
                     return 1;
                 }
                 if (!api.updateMessage(token, msg.messageCode, 1, -1)) {
-                    Output::printError("调用后端接口失败: 标记消息已读 " + msg.id);
+                    Output::printError("调用后端接口失败: 标记消息已读 " + std::to_string(msg.id));
                     return 1;
                 }
             }
@@ -292,8 +292,8 @@ int readAll(const CommandOptions& options) {
     for (const auto& msg : messages) {
         if (!msg.read) {
             std::stringstream payload;
-            payload << "{\"id\":\"" << JsonHelper::escapeJsonString(msg.id) << "\",\"read\":1}";
-            syncMgr.enqueueMutation("message", msg.id, "upsert", payload.str());
+            payload << "{\"id\":\"" << JsonHelper::escapeJsonString(std::to_string(msg.id)) << "\",\"read\":1}";
+            syncMgr.enqueueMutation("message", std::to_string(msg.id), "upsert", payload.str());
         }
     }
 

@@ -291,7 +291,10 @@ void applyRemoteChange(const std::string& entityType,
             auto it = payload.find(key);
             return it != payload.end() ? it->second : "";
         };
-        domain.id = getField("id");
+        {
+            std::string idStr = getField("id");
+            try { domain.id = idStr.empty() ? 0 : std::stoll(idStr); } catch (...) { domain.id = 0; }
+        }
         domain.domainCode = getField("domainCode");
         domain.name = getField("name");
         domain.creator = getField("creator");
@@ -332,7 +335,7 @@ void applyRemoteChange(const std::string& entityType,
         }
         
         DomainInstance instance;
-        instance.id = id;
+        try { instance.id = id.empty() ? 0 : std::stoll(id); } catch (...) { instance.id = 0; }
         auto getField = [&payload](const std::string& key) -> std::string {
             auto it = payload.find(key);
             return it != payload.end() ? it->second : "";
@@ -438,7 +441,7 @@ void applyRemoteChange(const std::string& entityType,
         };
         
         ExporAudit audit;
-        audit.id = id;
+        try { audit.id = id.empty() ? 0 : std::stoll(id); } catch (...) { audit.id = 0; }
         audit.applyCode = getField("applyCode");
         std::string applyTypeStr = getField("applyType");
         if (!applyTypeStr.empty()) {
@@ -494,7 +497,7 @@ void applyRemoteChange(const std::string& entityType,
         };
         
         Message msg;
-        msg.id = id;
+        try { msg.id = id.empty() ? 0 : std::stoll(id); } catch (...) { msg.id = 0; }
         msg.recipient = getField("recipient");
         msg.messageCode = getField("messageCode");
         msg.content = getField("content");

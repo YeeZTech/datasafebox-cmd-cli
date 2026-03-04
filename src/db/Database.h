@@ -33,7 +33,7 @@ struct ExportFileItem {
 };
 
 struct ExporAudit {
-    std::string id;
+    long long id = 0;
     std::string applyCode;
     int applyType = 0;
     std::string instanceId;
@@ -48,7 +48,7 @@ struct ExporAudit {
 };
 
 struct DomainInstance {
-    std::string id;
+    long long id = 0;
     std::string instanceCode;
     std::string domainPubKey;
     std::string status;
@@ -67,6 +67,7 @@ struct DomainInstance {
 };
 
 struct VisibleUser {
+    long long id = 0;
     std::string publicKey;
     std::string account;
     std::string name;
@@ -76,7 +77,7 @@ struct VisibleUser {
 };
 
 struct Domain {
-    std::string id;
+    long long id = 0;
     std::string domainCode;
     std::string name;
     std::string creator;
@@ -93,7 +94,7 @@ struct Domain {
 };
 
 struct Message {
-    std::string id;
+    long long id = 0;
     std::string recipient;
     std::string messageCode;
     std::string content;

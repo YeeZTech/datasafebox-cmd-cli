@@ -107,7 +107,7 @@ int create(const CommandOptions& options) {
     
     // Create domain
     Domain domain;
-    domain.id = Utils::generateDomainId();
+    domain.id = 0;
     domain.name = name;
     domain.creator = currentUser;
     domain.status = "运行中";
@@ -184,7 +184,7 @@ int create(const CommandOptions& options) {
     
     // Build domain payload JSON
     std::stringstream payloadSs;
-    payloadSs << "{\"id\":\"" << JsonHelper::escapeJsonString(domain.id)
+    payloadSs << "{\"id\":\"" << JsonHelper::escapeJsonString(std::to_string(domain.id))
               << "\",\"domainCode\":\"" << JsonHelper::escapeJsonString(domain.domainCode)
               << "\",\"name\":\"" << JsonHelper::escapeJsonString(domain.name)
               << "\",\"creator\":\"" << JsonHelper::escapeJsonString(domain.creator)
@@ -261,6 +261,8 @@ int list(const CommandOptions& options) {
     // Pull remote domain list, then upsert local cache by domainPubKey.
     // Backend returned status should overwrite local status.
     auto& api = ApiClient::Client::instance();
+    bool hasRemoteAccessibleSet = false;
+    std::set<std::string> remoteAccessiblePubKeys;
     if (api.enabled()) {
         std::string token;
         auto userInfo = db.getUserByUsername(currentUser);
@@ -268,6 +270,7 @@ int list(const CommandOptions& options) {
             token = userInfo->token;
         }
         if (!token.empty()) {
+            hasRemoteAccessibleSet = true;
             std::set<std::string> syncedDomainPubKeys;
             for (int creatorType : {1, 2}) {
                 auto listResult = api.listDomains(token, 1, -1, creatorType);
@@ -278,6 +281,7 @@ int list(const CommandOptions& options) {
                     if (remote.domainPubKey.empty()) {
                         continue;
                     }
+                    remoteAccessiblePubKeys.insert(remote.domainPubKey);
                     if (!syncedDomainPubKeys.insert(remote.domainPubKey).second) {
                         continue;
                     }
@@ -296,8 +300,8 @@ int list(const CommandOptions& options) {
                         }
                     }
 
-                    if (!hasExisting || domain.id.empty()) {
-                        domain.id = Utils::generateDomainId();
+                    if (!hasExisting || domain.id <= 0) {
+                        domain.id = 0;
                     }
                     domain.domainCode = remote.domainCode;
                     if (!remote.domainName.empty()) {
@@ -357,6 +361,18 @@ int list(const CommandOptions& options) {
                             if (!detailResult.createTime.empty()) {
                                 domain.createdAt = detailResult.createTime;
                             }
+                            if (!detailResult.visibleUsers.empty()) {
+                                domain.visibleUsers = detailResult.visibleUsers;
+                                for (auto& vu : domain.visibleUsers) {
+                                    vu.publicKey = domain.publicKey;
+                                    if (vu.account.empty()) {
+                                        vu.account = !vu.name.empty() ? vu.name : vu.casdoorName;
+                                    }
+                                    if (vu.name.empty()) {
+                                        vu.name = !vu.casdoorName.empty() ? vu.casdoorName : vu.account;
+                                    }
+                                }
+                            }
                         }
                     }
 
@@ -376,15 +392,22 @@ int list(const CommandOptions& options) {
             continue;
         }
         
-        // Check access: creator or visible user
+        // Check access:
+        // 1) If remote /domain/list was called successfully in this run, trust that
+        //    returned pubkey set (creatorType=1/2) as the authoritative visible set.
+        // 2) Fallback to local creator/visible_user check when remote set is unavailable.
         bool canAccess = false;
-        if (domain.creator == currentUser) {
-            canAccess = true;
+        if (hasRemoteAccessibleSet) {
+            canAccess = remoteAccessiblePubKeys.find(domain.publicKey) != remoteAccessiblePubKeys.end();
         } else {
-            for (const auto& vu : domain.visibleUsers) {
-                if (vu.account == currentUser) {
-                    canAccess = true;
-                    break;
+            if (domain.creator == currentUser) {
+                canAccess = true;
+            } else {
+                for (const auto& vu : domain.visibleUsers) {
+                    if (vu.account == currentUser) {
+                        canAccess = true;
+                        break;
+                    }
                 }
             }
         }
@@ -429,6 +452,7 @@ int list(const CommandOptions& options) {
 int show(const CommandOptions& options) {
     std::string identifier = options.getPositionalArg(0);
     std::string section = options.getOption("section", "all");
+    std::string currentUser = AuthCommands::getCurrentUser();
     
     if (identifier.empty()) {
         Output::printError("请提供安全域名称或公钥");
@@ -453,8 +477,12 @@ int show(const CommandOptions& options) {
         return 5;
     }
 
-    // Probe backend /domain/detail for debugging visibility; do not write local DB
-    // and do not change local show display behavior.
+    bool isCreator = (detail->creator == currentUser);
+    if (!isCreator) {
+        section = "info";
+    }
+
+    // Probe backend /domain/detail and backfill visible users into local sqlite when provided.
     auto& api = ApiClient::Client::instance();
     if (api.enabled()) {
         std::string token;
@@ -467,7 +495,20 @@ int show(const CommandOptions& options) {
             domainCode = domain->publicKey;
         }
         if (!token.empty() && !domainCode.empty()) {
-            (void)api.detailDomain(token, domainCode, 1);
+            auto detailResult = api.detailDomainInfo(token, domainCode, 1);
+            if (detailResult.ok && !detailResult.visibleUsers.empty()) {
+                detail->visibleUsers = detailResult.visibleUsers;
+                for (auto& vu : detail->visibleUsers) {
+                    vu.publicKey = detail->publicKey;
+                    if (vu.account.empty()) {
+                        vu.account = !vu.name.empty() ? vu.name : vu.casdoorName;
+                    }
+                    if (vu.name.empty()) {
+                        vu.name = !vu.casdoorName.empty() ? vu.casdoorName : vu.account;
+                    }
+                }
+                db.addDomain(*detail);
+            }
         }
     }
     
@@ -492,7 +533,7 @@ int show(const CommandOptions& options) {
         Output::printDetailBox("基本信息", items);
     }
     
-    // Visible users section
+    // Visible users section (creator only)
     if (section == "all" || section == "users") {
         Output::printSectionHeader("可见用户列表");
         std::cout << "(共 " << detail->visibleUsers.size() << " 人)" << std::endl;
@@ -510,7 +551,7 @@ int show(const CommandOptions& options) {
         }
     }
     
-    // Instances section
+    // Instances section (creator only)
     if (section == "all" || section == "instances") {
         auto instances = detail->domainInstances;
         
@@ -527,7 +568,7 @@ int show(const CommandOptions& options) {
                 table.addRow({
                     std::to_string(idx++),
                     inst.name,
-                    inst.id,
+                    std::to_string(inst.id),
                     inst.status,
                     inst.createdAt
                 });
@@ -536,7 +577,7 @@ int show(const CommandOptions& options) {
         }
     }
     
-    // Export requests section
+    // Export requests section (creator only)
     if (section == "all" || section == "exports") {
         auto exports = db.getPendingExporAudits(detail->publicKey);
         
@@ -552,7 +593,7 @@ int show(const CommandOptions& options) {
             for (const auto& exp : exports) {
                 table.addRow({
                     std::to_string(idx++),
-                    exp.id,
+                    std::to_string(exp.id),
                     exp.applicant.empty() ? "-" : exp.applicant,
                     std::to_string(exp.fileCount),
                     exp.status,

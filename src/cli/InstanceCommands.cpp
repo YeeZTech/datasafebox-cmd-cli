@@ -26,6 +26,12 @@
 namespace {
 const char* kTrammelDomainIdKey = "trammel_domain_id";
 
+long long generateNumericId() {
+    auto now = std::chrono::time_point_cast<std::chrono::milliseconds>(
+        std::chrono::system_clock::now());
+    return now.time_since_epoch().count();
+}
+
 std::string buildAclJson(const std::vector<ApiClient::Client::ApplyFile>& files) {
     std::stringstream ss;
     ss.imbue(std::locale::classic());
@@ -239,8 +245,8 @@ bool syncCreatorDomainsForInstanceList(Database& db,
             }
         }
 
-        if (!hasExisting || domain.id.empty()) {
-            domain.id = Utils::generateDomainId();
+        if (!hasExisting || domain.id <= 0) {
+            domain.id = 0;
         }
         domain.publicKey = remote.domainPubKey;
         domain.domainCode = remote.domainCode;
@@ -320,8 +326,8 @@ bool syncInstancesForCreatorDomains(Database& db,
                 merged = *existing;
             }
 
-            if (merged.id.empty()) {
-                merged.id = remote.instanceCode.empty() ? Utils::generateInstanceId() : remote.instanceCode;
+            if (merged.id <= 0) {
+                merged.id = 0;
             }
             if (!remote.instanceCode.empty()) {
                 merged.instanceCode = remote.instanceCode;
@@ -366,7 +372,7 @@ bool refreshUnsyncedLocalInstancesByDetail(Database& db,
     std::set<std::string> refreshedKeys;
 
     for (const auto& inst : localInstances) {
-        std::string dedupKey = inst.name.empty() ? (inst.instanceCode.empty() ? inst.id : inst.instanceCode) : inst.name;
+        std::string dedupKey = inst.name.empty() ? (inst.instanceCode.empty() ? std::to_string(inst.id) : inst.instanceCode) : inst.name;
         if (dedupKey.empty()) {
             continue;
         }
@@ -523,7 +529,7 @@ int create(const CommandOptions& options) {
     
     std::string currentUser = AuthCommands::getCurrentUser();
     std::string createdAt = Utils::getCurrentTimestamp();
-    std::string instanceId = Utils::generateInstanceId();
+    long long instanceId = generateNumericId();
     std::string volumnId;
     long long volumnSizeBytes = 0;
     if (!Utils::getVolumeInfo(disk, volumnId, volumnSizeBytes)) {
@@ -639,7 +645,7 @@ int create(const CommandOptions& options) {
     syncMgr.setAccount(currentUser);
     
     std::stringstream instPayload;
-    instPayload << "{\"id\":\"" << JsonHelper::escapeJsonString(instance.id)
+    instPayload << "{\"id\":\"" << JsonHelper::escapeJsonString(std::to_string(instance.id))
                 << "\",\"instanceCode\":\"" << JsonHelper::escapeJsonString(instance.instanceCode)
                 << "\",\"pubKey\":\"" << JsonHelper::escapeJsonString(instance.domainPubKey)
                 << "\",\"status\":\"" << JsonHelper::escapeJsonString(instance.status)
@@ -648,12 +654,12 @@ int create(const CommandOptions& options) {
                 << "\",\"diskPartition\":\"" << JsonHelper::escapeJsonString(instance.diskPartition)
                 << "\",\"createdAt\":\"" << JsonHelper::escapeJsonString(instance.createdAt)
                 << "\",\"duration\":\"" << JsonHelper::escapeJsonString(instance.duration) << "\"}";
-    syncMgr.enqueueMutation("domain_instance", instance.id, "upsert", instPayload.str());
+    syncMgr.enqueueMutation("domain_instance", std::to_string(instance.id), "upsert", instPayload.str());
     
     // Send notification to domain creator
     if (!domainDetail->creator.empty()) {
         Message msg;
-        msg.id = JsonHelper::generateId("msg_");
+        msg.id = generateNumericId();
         msg.recipient = domainDetail->creator;
         msg.content = "用户\"" + currentUser + "\"申请实例化安全域\"" + domainDetail->name + "\"，请审核";
         msg.type = 1;
@@ -674,7 +680,7 @@ int create(const CommandOptions& options) {
                 Output::printError("未获取到通知用户user_code，无法调用 /message/add");
                 return 1;
             }
-            std::string instanceCode = instance.instanceCode.empty() ? instance.id : instance.instanceCode;
+            std::string instanceCode = instance.instanceCode.empty() ? std::to_string(instance.id) : instance.instanceCode;
             auto addResult = api.addMessage(1, domainCode, recipientUserCode, {}, instanceCode, token);
             if (!addResult.ok) {
                 Output::printError("调用后端接口失败: 发送通知消息");
@@ -687,14 +693,14 @@ int create(const CommandOptions& options) {
             db.addMessage(msg);
 
             std::stringstream msgPayload;
-            msgPayload << "{\"id\":\"" << JsonHelper::escapeJsonString(msg.id)
+            msgPayload << "{\"id\":\"" << JsonHelper::escapeJsonString(std::to_string(msg.id))
                        << "\",\"recipient\":\"" << JsonHelper::escapeJsonString(msg.recipient)
                        << "\",\"messageCode\":\"" << JsonHelper::escapeJsonString(msg.messageCode)
                        << "\",\"content\":\"" << JsonHelper::escapeJsonString(msg.content)
                        << "\",\"type\":" << msg.type
                        << ",\"time\":\"" << JsonHelper::escapeJsonString(msg.time)
                        << "\",\"read\":0}";
-            syncMgr.enqueueMutation("message", msg.id, "upsert", msgPayload.str());
+            syncMgr.enqueueMutation("message", std::to_string(msg.id), "upsert", msgPayload.str());
         }
     }
     
@@ -702,7 +708,7 @@ int create(const CommandOptions& options) {
     Output::printSuccess("安全域实例创建成功！实例需等待安全域创建者审核。");
     
     std::vector<std::pair<std::string, std::string>> items = {
-        {"实例ID", instanceId},
+        {"实例ID", std::to_string(instanceId)},
         {"实例名称", name},
         {"所属安全域", domainDetail->name},
         {"状态", "待审核"},
@@ -829,7 +835,7 @@ int list(const CommandOptions& options) {
             continue;
         }
 
-        std::string dedupKey = inst.name.empty() ? (inst.instanceCode.empty() ? inst.id : inst.instanceCode) : inst.name;
+        std::string dedupKey = inst.name.empty() ? (inst.instanceCode.empty() ? std::to_string(inst.id) : inst.instanceCode) : inst.name;
         if (!dedupKey.empty() && !seenInstanceNames.insert(dedupKey).second) {
             continue;
         }
@@ -855,7 +861,7 @@ int list(const CommandOptions& options) {
         table.addRow({
             std::to_string(index++),
             inst.name,
-            inst.id,
+            std::to_string(inst.id),
             domainName,
             inst.status,
             inst.createdAt
@@ -907,7 +913,7 @@ int show(const CommandOptions& options) {
                                                             std::stoi(instance->duration.empty() ? "0" : instance->duration));
         
         std::vector<std::pair<std::string, std::string>> items = {
-            {"实例ID", instance->id},
+            {"实例ID", std::to_string(instance->id)},
             {"实例名称", instance->name},
             {"所属安全域", domainName},
             {"状态", instance->status},
@@ -940,7 +946,7 @@ int show(const CommandOptions& options) {
     }
     
     if (section == "all" || section == "exports") {
-        auto exports = db.getExporAudits(instance->id);
+        auto exports = db.getExporAudits(std::to_string(instance->id));
         
         Output::printSectionHeader("文件导出申请");
         std::cout << "(共 " << exports.size() << " 个)" << std::endl;
@@ -953,7 +959,7 @@ int show(const CommandOptions& options) {
             for (size_t i = 0; i < exports.size(); ++i) {
                 table.addRow({
                     std::to_string(i + 1),
-                    exports[i].id,
+                    std::to_string(exports[i].id),
                     std::to_string(exports[i].fileCount),
                     Output::formatFileSize(exports[i].totalFileSize),
                     exports[i].status,
@@ -1046,7 +1052,7 @@ int start(const CommandOptions& options) {
         if (currentUserInfo) {
             token = currentUserInfo->token;
         }
-        std::string instanceCode = instance->instanceCode.empty() ? instance->id : instance->instanceCode;
+        std::string instanceCode = instance->instanceCode.empty() ? std::to_string(instance->id) : instance->instanceCode;
         if (token.empty()) {
             trammelRemoveDomain(trammelDomainId);
             Output::printError("未获取到token，无法调用 /instance/run");
@@ -1075,9 +1081,9 @@ int start(const CommandOptions& options) {
     syncMgr.setAccount(currentUser);
     
     std::stringstream instPayload;
-    instPayload << "{\"id\":\"" << JsonHelper::escapeJsonString(instance->id)
+    instPayload << "{\"id\":\"" << JsonHelper::escapeJsonString(std::to_string(instance->id))
                 << "\",\"status\":\"运行中\"}";
-    syncMgr.enqueueMutation("domain_instance", instance->id, "upsert", instPayload.str());
+    syncMgr.enqueueMutation("domain_instance", std::to_string(instance->id), "upsert", instPayload.str());
 
 #if ENABLE_SYNC_API
     syncMgr.startSync();
@@ -1137,7 +1143,7 @@ int deleteInstance(const CommandOptions& options) {
         if (currentUserInfo) {
             token = currentUserInfo->token;
         }
-        std::string instanceCode = instance->instanceCode.empty() ? instance->id : instance->instanceCode;
+        std::string instanceCode = instance->instanceCode.empty() ? std::to_string(instance->id) : instance->instanceCode;
         if (token.empty()) {
             Output::printError("未获取到token，无法调用 /instance/delete");
             return 1;
@@ -1163,7 +1169,7 @@ int deleteInstance(const CommandOptions& options) {
     }
 #endif
 
-    if (!db.deleteInstance(instance->id)) {
+    if (!db.deleteInstance(std::to_string(instance->id))) {
         Output::printError("删除实例失败");
         return 1;
     }
@@ -1173,8 +1179,8 @@ int deleteInstance(const CommandOptions& options) {
     syncMgr.setAccount(currentUser);
     
     std::stringstream instPayload;
-    instPayload << "{\"id\":\"" << JsonHelper::escapeJsonString(instance->id) << "\"}";
-    syncMgr.enqueueMutation("domain_instance", instance->id, "delete", instPayload.str());
+    instPayload << "{\"id\":\"" << JsonHelper::escapeJsonString(std::to_string(instance->id)) << "\"}";
+    syncMgr.enqueueMutation("domain_instance", std::to_string(instance->id), "delete", instPayload.str());
 
 #if ENABLE_SYNC_API
     syncMgr.startSync();
@@ -1261,7 +1267,7 @@ int addWhitelist(const CommandOptions& options) {
         token = currentUserInfo->token;
     }
     std::string applyReason = reason.empty() ? "申请白名单" : reason;
-    std::string instanceCode = instance->instanceCode.empty() ? instance->id : instance->instanceCode;
+    std::string instanceCode = instance->instanceCode.empty() ? std::to_string(instance->id) : instance->instanceCode;
     auto domainDetail = db.getDomain(instance->domainPubKey);
     std::string domainCode = domainDetail
             ? (domainDetail->domainCode.empty() ? domainDetail->publicKey : domainDetail->domainCode)
@@ -1302,15 +1308,15 @@ int addWhitelist(const CommandOptions& options) {
         // Keep ID format consistent: "E" + milliseconds.
         // Ensure uniqueness without random suffix (monotonic bump if collision).
         for (;;) {
-            audit.id = "E" + std::to_string(ms);
-            if (!db.getExporAudit(audit.id)) {
+            audit.id = ms;
+            if (!db.getExporAudit(std::to_string(audit.id))) {
                 break;
             }
             ++ms;
         }
         audit.applyCode = applyResult.applyCode;
         audit.applyType = 1;
-        audit.instanceId = instance->id;
+        audit.instanceId = std::to_string(instance->id);
         audit.publicKey = instance->domainPubKey;
         audit.applicant = currentUser;
         audit.fileCount = 1;
@@ -1339,7 +1345,7 @@ int addWhitelist(const CommandOptions& options) {
     // Send notification to domain creator
     if (domainDetail && !domainDetail->creator.empty()) {
         Message msg;
-        msg.id = JsonHelper::generateId("msg_");
+        msg.id = generateNumericId();
         msg.recipient = domainDetail->creator;
         msg.content = "用户\"" + currentUser + "\"申请将应用\"" + Utils::getFileName(appPath) +
                       "\"加入实例\"" + instance->name + "\"白名单，请审核";
@@ -1380,14 +1386,14 @@ int addWhitelist(const CommandOptions& options) {
             syncMgr.setAccount(currentUser);
 
             std::stringstream msgPayload;
-            msgPayload << "{\"id\":\"" << JsonHelper::escapeJsonString(msg.id)
+            msgPayload << "{\"id\":\"" << JsonHelper::escapeJsonString(std::to_string(msg.id))
                        << "\",\"recipient\":\"" << JsonHelper::escapeJsonString(msg.recipient)
                        << "\",\"messageCode\":\"" << JsonHelper::escapeJsonString(msg.messageCode)
                        << "\",\"content\":\"" << JsonHelper::escapeJsonString(msg.content)
                        << "\",\"type\":" << msg.type
                        << ",\"time\":\"" << JsonHelper::escapeJsonString(msg.time)
                        << "\",\"read\":0}";
-            syncMgr.enqueueMutation("message", msg.id, "upsert", msgPayload.str());
+            syncMgr.enqueueMutation("message", std::to_string(msg.id), "upsert", msgPayload.str());
 
 #if ENABLE_SYNC_API
             syncMgr.startSync();
@@ -1657,16 +1663,16 @@ int exportFile(const CommandOptions& options) {
         // Keep ID format consistent: "E" + milliseconds.
         // Ensure uniqueness without random suffix (monotonic bump if collision).
         for (;;) {
-            request.id = "E" + std::to_string(ms);
-            if (!db.getExporAudit(request.id)) {
+            request.id = ms;
+            if (!db.getExporAudit(std::to_string(request.id))) {
                 break;
             }
             ++ms;
         }
     }
-    request.applyCode = request.id;
+    request.applyCode = std::to_string(request.id);
     request.applyType = 2;
-    request.instanceId = instance->id;
+    request.instanceId = std::to_string(instance->id);
     request.fileCount = static_cast<int>(fileItems.size());
     request.totalFileSize = totalSize;
     request.status = "待审核";
@@ -1691,7 +1697,7 @@ int exportFile(const CommandOptions& options) {
     // Direct API call to /instanceApply/create (applyType=2)
     auto& api = ApiClient::Client::instance();
     if (api.enabled()) {
-        std::string instanceCode = instance->instanceCode.empty() ? instance->id : instance->instanceCode;
+        std::string instanceCode = instance->instanceCode.empty() ? std::to_string(instance->id) : instance->instanceCode;
         std::vector<ApiClient::Client::ApplyFile> applyFiles;
         applyFiles.reserve(fileItems.size());
         for (const auto& item : fileItems) {
@@ -1717,14 +1723,14 @@ int exportFile(const CommandOptions& options) {
         }
         request.applyCode = applyResult.applyCode;
         request.applyType = 2;
-        db.updateExporAuditApplyInfo(request.id, request.applyCode, request.applyType);
+        db.updateExporAuditApplyInfo(std::to_string(request.id), request.applyCode, request.applyType);
 
         if (!applyResult.fileList.empty() && !request.fileItems.empty()) {
             size_t count = std::min(request.fileItems.size(), applyResult.fileList.size());
             for (size_t i = 0; i < count; ++i) {
                 request.fileItems[i].fileCode = applyResult.fileList[i].fileCode;
             }
-            db.updateExporAuditFileItems(request.id, request.fileItems);
+            db.updateExporAuditFileItems(std::to_string(request.id), request.fileItems);
         }
     }
 
@@ -1733,7 +1739,7 @@ int exportFile(const CommandOptions& options) {
     syncMgr.setAccount(instance->creator);
     
     std::stringstream auditPayload;
-    auditPayload << "{\"id\":\"" << JsonHelper::escapeJsonString(request.id)
+    auditPayload << "{\"id\":\"" << JsonHelper::escapeJsonString(std::to_string(request.id))
                  << "\",\"applyCode\":\"" << JsonHelper::escapeJsonString(request.applyCode)
                  << "\",\"applyType\":" << request.applyType
                  << "\",\"instanceId\":\"" << JsonHelper::escapeJsonString(request.instanceId)
@@ -1745,13 +1751,13 @@ int exportFile(const CommandOptions& options) {
                  << "\",\"applyTime\":\"" << JsonHelper::escapeJsonString(request.applyTime)
                  << "\",\"reason\":\"" << JsonHelper::escapeJsonString(request.reason)
                  << "\",\"filePaths\":\"" << JsonHelper::escapeJsonString(JsonHelper::fileItemsToJsonArray(request.fileItems)) << "\"}";
-    syncMgr.enqueueMutation("export_audit", request.id, "upsert", auditPayload.str());
+    syncMgr.enqueueMutation("export_audit", std::to_string(request.id), "upsert", auditPayload.str());
     
     // Send notification to domain creator
     auto domainDetail = db.getDomain(instance->domainPubKey);
     if (domainDetail && !domainDetail->creator.empty()) {
         Message msg;
-        msg.id = JsonHelper::generateId("msg_");
+        msg.id = generateNumericId();
         msg.recipient = domainDetail->creator;
         msg.content = "用户\"" + instance->creator + "\"申请从实例\"" + instance->name + "\"导出" + 
                       std::to_string(fileItems.size()) + "个文件，请审核";
@@ -1784,7 +1790,7 @@ int exportFile(const CommandOptions& options) {
             std::string domainCode = domainDetail->domainCode.empty()
                     ? domainDetail->publicKey
                     : domainDetail->domainCode;
-            std::string instanceCode = instance->instanceCode.empty() ? instance->id : instance->instanceCode;
+            std::string instanceCode = instance->instanceCode.empty() ? std::to_string(instance->id) : instance->instanceCode;
             std::vector<std::string> fileCodes;
             for (const auto& item : request.fileItems) {
                 if (!item.fileCode.empty()) {
@@ -1807,14 +1813,14 @@ int exportFile(const CommandOptions& options) {
             db.addMessage(msg);
 
             std::stringstream msgPayload;
-            msgPayload << "{\"id\":\"" << JsonHelper::escapeJsonString(msg.id)
+            msgPayload << "{\"id\":\"" << JsonHelper::escapeJsonString(std::to_string(msg.id))
                        << "\",\"recipient\":\"" << JsonHelper::escapeJsonString(msg.recipient)
                        << "\",\"messageCode\":\"" << JsonHelper::escapeJsonString(msg.messageCode)
                        << "\",\"content\":\"" << JsonHelper::escapeJsonString(msg.content)
                        << "\",\"type\":" << msg.type
                        << ",\"time\":\"" << JsonHelper::escapeJsonString(msg.time)
                        << "\",\"read\":0}";
-            syncMgr.enqueueMutation("message", msg.id, "upsert", msgPayload.str());
+            syncMgr.enqueueMutation("message", std::to_string(msg.id), "upsert", msgPayload.str());
         }
     }
 
@@ -1826,7 +1832,7 @@ int exportFile(const CommandOptions& options) {
     Output::printSuccess("文件导出申请已提交！");
     
     std::vector<std::pair<std::string, std::string>> items = {
-        {"申请编号", request.id},
+        {"申请编号", std::to_string(request.id)},
         {"实例名称", instance->name},
         {"文件数量", std::to_string(request.fileCount)},
         {"文件大小", Output::formatFileSize(request.totalFileSize)},

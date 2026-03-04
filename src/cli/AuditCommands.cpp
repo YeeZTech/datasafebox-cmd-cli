@@ -6,6 +6,7 @@
 #include "utils/JsonHelper.h"
 #include "net/ApiClient.h"
 #include "net/SyncManager.h"
+#include <chrono>
 #include <iomanip>
 #include <iostream>
 #include <sstream>
@@ -21,6 +22,12 @@
 
 namespace {
 const char* kTrammelDomainIdKey = "trammel_domain_id";
+
+long long generateNumericId() {
+    auto now = std::chrono::time_point_cast<std::chrono::milliseconds>(
+        std::chrono::system_clock::now());
+    return now.time_since_epoch().count();
+}
 
 int parseTrammelDomainId(const std::string& extra) {
     if (extra.empty()) {
@@ -286,7 +293,7 @@ int list(const CommandOptions& options) {
                 table.addRow({
                     std::to_string(idx++),
                     inst.name,
-                    inst.id,
+                    std::to_string(inst.id),
                     inst.creator,
                     inst.duration + "个月",
                     inst.createdAt
@@ -327,7 +334,7 @@ int list(const CommandOptions& options) {
             for (const auto& exp : pendingExports) {
                 table.addRow({
                     std::to_string(idx++),
-                    exp.id,
+                    std::to_string(exp.id),
                     exp.applicant.empty() ? "-" : exp.applicant,
                     std::to_string(exp.fileCount),
                     Output::formatFileSize(exp.totalFileSize),
@@ -378,7 +385,7 @@ int instanceDetail(const CommandOptions& options) {
     storageSs << std::setprecision(2) << storageGb << " GB";
     
     std::vector<std::pair<std::string, std::string>> items = {
-        {"实例ID", instance->id},
+        {"实例ID", std::to_string(instance->id)},
         {"实例名称", instance->name},
         {"状态", instance->status},
         {"申请者", instance->creator},
@@ -443,7 +450,7 @@ int auditInstance(const CommandOptions& options) {
         if (currentUserInfo) {
             token = currentUserInfo->token;
         }
-        std::string instanceCode = instance->instanceCode.empty() ? instance->id : instance->instanceCode;
+        std::string instanceCode = instance->instanceCode.empty() ? std::to_string(instance->id) : instance->instanceCode;
         int isApproved = (action == "approve") ? 1 : 2;
         if (token.empty()) {
             Output::printError("未获取到token，无法调用 /instance/approve");
@@ -454,7 +461,7 @@ int auditInstance(const CommandOptions& options) {
         }
     }
 
-    if (!db.updateInstanceStatus(instance->id, newStatus)) {
+    if (!db.updateInstanceStatus(std::to_string(instance->id), newStatus)) {
         Output::printError("审核操作失败");
         return 1;
     }
@@ -464,13 +471,13 @@ int auditInstance(const CommandOptions& options) {
     syncMgr.setAccount(currentUser);
     
     std::stringstream instPayload;
-    instPayload << "{\"id\":\"" << JsonHelper::escapeJsonString(instance->id)
+    instPayload << "{\"id\":\"" << JsonHelper::escapeJsonString(std::to_string(instance->id))
                 << "\",\"status\":\"" << JsonHelper::escapeJsonString(newStatus) << "\"}";
-    syncMgr.enqueueMutation("domain_instance", instance->id, "upsert", instPayload.str());
+    syncMgr.enqueueMutation("domain_instance", std::to_string(instance->id), "upsert", instPayload.str());
     
     // Send notification to applicant
     Message msg;
-    msg.id = JsonHelper::generateId("msg_");
+    msg.id = generateNumericId();
     msg.recipient = instance->creator;
     msg.time = Utils::getCurrentTimestamp();
     msg.read = false;
@@ -505,7 +512,7 @@ int auditInstance(const CommandOptions& options) {
             domainCode = domainDetail->domainCode.empty() ? domainDetail->publicKey : domainDetail->domainCode;
         }
 
-        std::string instanceCode = instance->instanceCode.empty() ? instance->id : instance->instanceCode;
+        std::string instanceCode = instance->instanceCode.empty() ? std::to_string(instance->id) : instance->instanceCode;
 
         if (token.empty() || recipientUserCode.empty() || domainCode.empty()) {
             Output::printError("未获取到必要参数，无法调用 /message/add");
@@ -522,14 +529,14 @@ int auditInstance(const CommandOptions& options) {
     db.addMessage(msg);
     
     std::stringstream msgPayload;
-    msgPayload << "{\"id\":\"" << JsonHelper::escapeJsonString(msg.id)
+    msgPayload << "{\"id\":\"" << JsonHelper::escapeJsonString(std::to_string(msg.id))
                << "\",\"recipient\":\"" << JsonHelper::escapeJsonString(msg.recipient)
                << "\",\"messageCode\":\"" << JsonHelper::escapeJsonString(msg.messageCode)
                << "\",\"content\":\"" << JsonHelper::escapeJsonString(msg.content)
                << "\",\"type\":" << msg.type
                << ",\"time\":\"" << JsonHelper::escapeJsonString(msg.time)
                << "\",\"read\":0}";
-    syncMgr.enqueueMutation("message", msg.id, "upsert", msgPayload.str());
+    syncMgr.enqueueMutation("message", std::to_string(msg.id), "upsert", msgPayload.str());
 
     std::cout << std::endl;
     if (action == "approve") {
@@ -584,7 +591,7 @@ int exportDetail(const CommandOptions& options) {
     std::cout << "文件导出申请详情" << std::endl;
     
     std::vector<std::pair<std::string, std::string>> items = {
-        {"申请编号", request->id},
+        {"申请编号", std::to_string(request->id)},
         {"状态", request->status},
         {"申请方", request->applicant.empty() ? instance->creator : request->applicant},
         {"申请时间", request->applyTime},
@@ -718,7 +725,7 @@ int auditExport(const CommandOptions& options) {
     
     // Send notification to applicant
     Message msg;
-    msg.id = JsonHelper::generateId("msg_");
+    msg.id = generateNumericId();
     msg.recipient = instance->creator;
     msg.time = Utils::getCurrentTimestamp();
     msg.read = false;
@@ -750,7 +757,7 @@ int auditExport(const CommandOptions& options) {
         }
 
         std::string domainCode = domainDetail->domainCode.empty() ? domainDetail->publicKey : domainDetail->domainCode;
-        std::string instanceCode = instance->instanceCode.empty() ? instance->id : instance->instanceCode;
+        std::string instanceCode = instance->instanceCode.empty() ? std::to_string(instance->id) : instance->instanceCode;
         std::vector<std::string> fileCodes;
         for (const auto& item : request->fileItems) {
             if (!item.fileCode.empty()) {
@@ -777,14 +784,14 @@ int auditExport(const CommandOptions& options) {
     db.addMessage(msg);
     
     std::stringstream msgPayload;
-    msgPayload << "{\"id\":\"" << JsonHelper::escapeJsonString(msg.id)
+    msgPayload << "{\"id\":\"" << JsonHelper::escapeJsonString(std::to_string(msg.id))
                << "\",\"recipient\":\"" << JsonHelper::escapeJsonString(msg.recipient)
                << "\",\"messageCode\":\"" << JsonHelper::escapeJsonString(msg.messageCode)
                << "\",\"content\":\"" << JsonHelper::escapeJsonString(msg.content)
                << "\",\"type\":" << msg.type
                << ",\"time\":\"" << JsonHelper::escapeJsonString(msg.time)
                << "\",\"read\":0}";
-    syncMgr.enqueueMutation("message", msg.id, "upsert", msgPayload.str());
+    syncMgr.enqueueMutation("message", std::to_string(msg.id), "upsert", msgPayload.str());
 
     std::cout << std::endl;
     if (action == "approve") {

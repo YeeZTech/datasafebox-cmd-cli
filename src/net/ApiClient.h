@@ -47,6 +47,7 @@ public:
         std::string userName;
         int payType = 0;
         std::string createTime;
+        std::vector<VisibleUser> visibleUsers;
     };
 
     struct ApplyFile {
