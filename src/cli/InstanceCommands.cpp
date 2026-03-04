@@ -215,93 +215,172 @@ std::string instanceStatusFromBackend(int status) {
     }
 }
 
+std::string payerFromPayType(int payType) {
+    if (payType == 1) return "创建者";
+    if (payType == 2) return "使用者";
+    return "";
+}
+
 bool syncCreatorDomainsForInstanceList(Database& db,
                                        ApiClient::Client& api,
                                        const std::string& currentUser,
                                        const std::string& token,
+                                       std::vector<std::pair<std::string, int>>& syncedDomains,
                                        std::string& error) {
-    auto listResult = api.listDomains(token, 1, -1, 1);
-    if (!listResult.ok) {
-        error = listResult.error.empty() ? "调用 /domain/list 失败" : listResult.error;
-        return false;
-    }
+    syncedDomains.clear();
+    std::map<std::string, int> domainTypeByPubKey;
 
-    for (const auto& remote : listResult.domains) {
-        if (remote.domainPubKey.empty()) {
-            continue;
-        }
-
-        Domain domain;
-        bool hasExisting = false;
-        auto existingDetail = db.getDomain(remote.domainPubKey);
-        if (existingDetail) {
-            domain = *existingDetail;
-            hasExisting = true;
-        } else {
-            auto existing = db.findDomainByIdentifier(remote.domainPubKey);
-            if (existing) {
-                domain = *existing;
-                hasExisting = true;
+    for (int creatorType : {1, 2}) {
+        auto listResult = api.listDomains(token, 1, -1, creatorType);
+        if (!listResult.ok) {
+            error = "调用 /domain/list 失败(creatorType=" + std::to_string(creatorType) + ")";
+            if (!listResult.error.empty()) {
+                error += ": " + listResult.error;
             }
-        }
-
-        if (!hasExisting || domain.id <= 0) {
-            domain.id = 0;
-        }
-        domain.publicKey = remote.domainPubKey;
-        domain.domainCode = remote.domainCode;
-        if (!remote.domainName.empty()) {
-            domain.name = remote.domainName;
-        }
-        domain.creator = currentUser;
-        if (remote.domainStatus == 1) {
-            domain.status = "运行中";
-        } else if (remote.domainStatus == 0) {
-            domain.status = "已关闭";
-        } else if (domain.status.empty()) {
-            domain.status = "未知";
-        }
-        if (domain.createdAt.empty()) {
-            domain.createdAt = Utils::getCurrentTimestamp();
-        }
-        domain.updatedAt = Utils::getCurrentTimestamp();
-
-        if (!db.addDomain(domain)) {
-            error = "更新本地安全域缓存失败: " + remote.domainPubKey;
             return false;
         }
+
+        for (const auto& remote : listResult.domains) {
+            if (remote.domainPubKey.empty()) {
+                continue;
+            }
+
+            auto typeIt = domainTypeByPubKey.find(remote.domainPubKey);
+            if (typeIt == domainTypeByPubKey.end()) {
+                domainTypeByPubKey[remote.domainPubKey] = creatorType;
+            } else if (typeIt->second != 1 && creatorType == 1) {
+                // If a domain appears in both sets, treat it as creator-owned.
+                typeIt->second = 1;
+            }
+
+            Domain domain;
+            bool hasExisting = false;
+            auto existingDetail = db.getDomain(remote.domainPubKey);
+            if (existingDetail) {
+                domain = *existingDetail;
+                hasExisting = true;
+            } else {
+                auto existing = db.findDomainByIdentifier(remote.domainPubKey);
+                if (existing) {
+                    domain = *existing;
+                    hasExisting = true;
+                }
+            }
+
+            if (!hasExisting || domain.id <= 0) {
+                domain.id = 0;
+            }
+            domain.publicKey = remote.domainPubKey;
+            domain.domainCode = remote.domainCode;
+            if (!remote.domainName.empty()) {
+                domain.name = remote.domainName;
+            }
+            if (remote.domainStatus == 1) {
+                domain.status = "运行中";
+            } else if (remote.domainStatus == 0) {
+                domain.status = "已关闭";
+            } else {
+                domain.status = "未知";
+            }
+            if (domain.createdAt.empty()) {
+                domain.createdAt = Utils::getCurrentTimestamp();
+            }
+            domain.updatedAt = Utils::getCurrentTimestamp();
+
+            // /domain/list only has basic fields; use /domain/detail to enrich.
+            std::string detailCode = remote.domainCode.empty() ? domain.domainCode : remote.domainCode;
+            if (!detailCode.empty()) {
+                auto detailResult = api.detailDomainInfo(token, detailCode, 1);
+                if (detailResult.ok) {
+                    if (!detailResult.domainCode.empty()) {
+                        domain.domainCode = detailResult.domainCode;
+                    }
+                    if (!detailResult.domainName.empty()) {
+                        domain.name = detailResult.domainName;
+                    }
+                    if (!detailResult.domainPubKey.empty()) {
+                        domain.publicKey = detailResult.domainPubKey;
+                    }
+                    if (detailResult.domainStatus == 1) {
+                        domain.status = "运行中";
+                    } else if (detailResult.domainStatus == 0) {
+                        domain.status = "已关闭";
+                    }
+                    if (!detailResult.remarks.empty()) {
+                        domain.description = detailResult.remarks;
+                    }
+                    if (!detailResult.userName.empty()) {
+                        domain.creator = detailResult.userName;
+                    } else if (creatorType == 1 && domain.creator.empty()) {
+                        domain.creator = currentUser;
+                    }
+                    std::string payer = payerFromPayType(detailResult.payType);
+                    if (!payer.empty()) {
+                        domain.payer = payer;
+                    }
+                    if (!detailResult.createTime.empty()) {
+                        domain.createdAt = detailResult.createTime;
+                    }
+                    if (!detailResult.visibleUsers.empty()) {
+                        domain.visibleUsers = detailResult.visibleUsers;
+                        for (auto& vu : domain.visibleUsers) {
+                            vu.publicKey = domain.publicKey;
+                            if (vu.account.empty()) {
+                                vu.account = !vu.name.empty() ? vu.name : vu.casdoorName;
+                            }
+                            if (vu.name.empty()) {
+                                vu.name = !vu.casdoorName.empty() ? vu.casdoorName : vu.account;
+                            }
+                        }
+                    }
+                }
+            } else if (creatorType == 1 && domain.creator.empty()) {
+                domain.creator = currentUser;
+            }
+
+            if (!db.addDomain(domain)) {
+                error = "更新本地安全域缓存失败: " + remote.domainPubKey;
+                return false;
+            }
+        }
     }
 
+    for (const auto& item : domainTypeByPubKey) {
+        syncedDomains.push_back(item);
+    }
     return true;
 }
 
 bool syncInstancesForCreatorDomains(Database& db,
                                     ApiClient::Client& api,
-                                    const std::string& currentUser,
                                     const std::string& token,
+                                    const std::string& currentUserCode,
+                                    const std::set<std::string>& currentUserAliases,
+                                    const std::vector<std::pair<std::string, int>>& syncedDomains,
                                     const std::string& filterDomainPubKey,
                                     std::set<std::string>* syncedInstanceKeys,
                                     std::string& error) {
-    auto domains = db.getDomains();
     std::set<std::string> queriedDomainCodes;
 
-    for (const auto& domain : domains) {
-        if (domain.creator.empty() || domain.creator != currentUser) {
-            continue;
-        }
-        if (!filterDomainPubKey.empty() && domain.publicKey != filterDomainPubKey) {
-            continue;
-        }
-        if (domain.domainCode.empty()) {
-            continue;
-        }
-        if (!queriedDomainCodes.insert(domain.domainCode).second) {
+    for (const auto& item : syncedDomains) {
+        const std::string& domainPubKey = item.first;
+        int creatorType = item.second;
+
+        if (!filterDomainPubKey.empty() && domainPubKey != filterDomainPubKey) {
             continue;
         }
 
-        auto listResult = api.listDomainInstances(token, domain.domainCode, 1, -1);
+        auto domain = db.findDomainByIdentifier(domainPubKey);
+        if (!domain || domain->domainCode.empty()) {
+            continue;
+        }
+        if (!queriedDomainCodes.insert(domain->domainCode).second) {
+            continue;
+        }
+
+        auto listResult = api.listDomainInstances(token, domain->domainCode, 1, -1);
         if (!listResult.ok) {
-            error = "调用 /instance/list 失败(domainCode=" + domain.domainCode + ")";
+            error = "调用 /instance/list 失败(domainCode=" + domain->domainCode + ")";
             if (!listResult.error.empty()) {
                 error += ": " + listResult.error;
             }
@@ -309,10 +388,24 @@ bool syncInstancesForCreatorDomains(Database& db,
         }
 
         for (const auto& remote : listResult.instances) {
-            std::string dedupKey = remote.instanceName;
-            if (dedupKey.empty()) {
-                dedupKey = remote.instanceCode;
+            bool keep = true;
+            if (creatorType == 2) {
+                keep = false;
+                if (!currentUserCode.empty() && remote.instanceUserCode == currentUserCode) {
+                    keep = true;
+                } else if (!remote.instanceUserName.empty() &&
+                           currentUserAliases.find(remote.instanceUserName) != currentUserAliases.end()) {
+                    keep = true;
+                } else if (!remote.instanceUserCasdoorName.empty() &&
+                           currentUserAliases.find(remote.instanceUserCasdoorName) != currentUserAliases.end()) {
+                    keep = true;
+                }
             }
+            if (!keep) {
+                continue;
+            }
+
+            std::string dedupKey = remote.instanceCode.empty() ? remote.instanceName : remote.instanceCode;
             if (dedupKey.empty()) {
                 continue;
             }
@@ -324,6 +417,11 @@ bool syncInstancesForCreatorDomains(Database& db,
             auto existing = db.getDomainInstance(dedupKey);
             if (existing) {
                 merged = *existing;
+            } else if (!remote.instanceName.empty()) {
+                auto byName = db.getDomainInstance(remote.instanceName);
+                if (byName) {
+                    merged = *byName;
+                }
             }
 
             if (merged.id <= 0) {
@@ -332,7 +430,7 @@ bool syncInstancesForCreatorDomains(Database& db,
             if (!remote.instanceCode.empty()) {
                 merged.instanceCode = remote.instanceCode;
             }
-            merged.domainPubKey = domain.publicKey;
+            merged.domainPubKey = domainPubKey;
             if (!remote.instanceName.empty()) {
                 merged.name = remote.instanceName;
             }
@@ -351,79 +449,41 @@ bool syncInstancesForCreatorDomains(Database& db,
                 merged.volumnSize = remote.volumnSize;
             }
 
+            // Enrich each instance by /instance/detail before saving to local sqlite.
+            if (!remote.instanceCode.empty()) {
+                auto detailResult = api.detailDomainInstance(token, remote.instanceCode);
+                if (detailResult.ok) {
+                    if (!detailResult.instance.instanceCode.empty()) {
+                        merged.instanceCode = detailResult.instance.instanceCode;
+                    }
+                    if (!detailResult.instance.instanceName.empty()) {
+                        merged.name = detailResult.instance.instanceName;
+                    }
+                    merged.status = instanceStatusFromBackend(detailResult.instance.instanceStatus);
+                    if (!detailResult.instance.instanceUserCasdoorName.empty()) {
+                        merged.creator = detailResult.instance.instanceUserCasdoorName;
+                    } else if (!detailResult.instance.instanceUserName.empty()) {
+                        merged.creator = detailResult.instance.instanceUserName;
+                    }
+                    if (!detailResult.instance.createTime.empty()) {
+                        merged.createdAt = detailResult.instance.createTime;
+                    }
+                    if (detailResult.instance.volumnSize > 0) {
+                        merged.volumnSize = detailResult.instance.volumnSize;
+                    }
+                    if (detailResult.totalRunTime > 0) {
+                        merged.duration = std::to_string(detailResult.totalRunTime);
+                    }
+                    if (!detailResult.extra.empty()) {
+                        merged.extra = detailResult.extra;
+                    }
+                }
+            }
+
             if (!db.saveDomainInstance(merged)) {
                 error = "保存本地实例缓存失败: " + dedupKey;
                 return false;
             }
-        }
-    }
-
-    return true;
-}
-
-bool refreshUnsyncedLocalInstancesByDetail(Database& db,
-                                           ApiClient::Client& api,
-                                           const std::string& token,
-                                           const std::set<std::string>& currentUserAliases,
-                                           const std::string& filterDomainPubKey,
-                                           const std::set<std::string>& syncedInstanceKeys,
-                                           std::string& error) {
-    auto localInstances = db.getDomainInstances(filterDomainPubKey, "");
-    std::set<std::string> refreshedKeys;
-
-    for (const auto& inst : localInstances) {
-        std::string dedupKey = inst.name.empty() ? (inst.instanceCode.empty() ? std::to_string(inst.id) : inst.instanceCode) : inst.name;
-        if (dedupKey.empty()) {
-            continue;
-        }
-        if (syncedInstanceKeys.find(dedupKey) != syncedInstanceKeys.end()) {
-            continue;
-        }
-        if (!refreshedKeys.insert(dedupKey).second) {
-            continue;
-        }
-        if (inst.instanceCode.empty()) {
-            continue;
-        }
-
-        bool isOwnInstance = currentUserAliases.find(inst.creator) != currentUserAliases.end();
-        bool inOwnDomain = false;
-        auto domain = db.findDomainByIdentifier(inst.domainPubKey);
-        if (domain && currentUserAliases.find(domain->creator) != currentUserAliases.end()) {
-            inOwnDomain = true;
-        }
-        if (!isOwnInstance && !inOwnDomain) {
-            continue;
-        }
-
-        auto detailResult = api.detailDomainInstance(token, inst.instanceCode);
-        if (!detailResult.ok) {
-            // Skip hard-fail to preserve list availability when some detail queries fail.
-            continue;
-        }
-
-        DomainInstance merged = inst;
-        if (!detailResult.instance.instanceName.empty()) {
-            merged.name = detailResult.instance.instanceName;
-        }
-        merged.status = instanceStatusFromBackend(detailResult.instance.instanceStatus);
-        if (!detailResult.instance.instanceUserCasdoorName.empty()) {
-            merged.creator = detailResult.instance.instanceUserCasdoorName;
-        } else if (!detailResult.instance.instanceUserName.empty()) {
-            merged.creator = detailResult.instance.instanceUserName;
-        }
-        if (!detailResult.instance.createTime.empty()) {
-            merged.createdAt = detailResult.instance.createTime;
-        }
-        if (detailResult.instance.volumnSize > 0) {
-            merged.volumnSize = detailResult.instance.volumnSize;
-        }
-        if (!detailResult.extra.empty()) {
-            merged.extra = detailResult.extra;
-        }
-        if (!db.saveDomainInstance(merged)) {
-            error = "调用 /instance/detail 后更新本地实例失败: " + dedupKey;
-            return false;
         }
     }
 
@@ -750,11 +810,26 @@ int list(const CommandOptions& options) {
     }
 
     std::string currentUser = AuthCommands::getCurrentUser();
+    auto currentUserInfo = db.getUserByUsername(currentUser);
+    std::string currentUserCode;
+    std::set<std::string> currentUserAliases;
+    if (!currentUser.empty()) {
+        currentUserAliases.insert(currentUser);
+    }
+    if (currentUserInfo) {
+        currentUserCode = currentUserInfo->userCode;
+        if (!currentUserInfo->userName.empty()) {
+            currentUserAliases.insert(currentUserInfo->userName);
+        }
+        if (!currentUserInfo->casdoorName.empty()) {
+            currentUserAliases.insert(currentUserInfo->casdoorName);
+        }
+    }
 
     auto& api = ApiClient::Client::instance();
+    std::string token;
+    std::vector<std::pair<std::string, int>> syncedDomains;
     if (api.enabled()) {
-        std::string token;
-        auto currentUserInfo = db.getUserByUsername(currentUser);
         if (currentUserInfo) {
             token = currentUserInfo->token;
         }
@@ -764,7 +839,7 @@ int list(const CommandOptions& options) {
         }
 
         std::string syncErr;
-        if (!syncCreatorDomainsForInstanceList(db, api, currentUser, token, syncErr)) {
+        if (!syncCreatorDomainsForInstanceList(db, api, currentUser, token, syncedDomains, syncErr)) {
             Output::printError(syncErr);
             return 1;
         }
@@ -780,36 +855,11 @@ int list(const CommandOptions& options) {
         domainPubKey = domain->publicKey;
     }
 
-    std::set<std::string> currentUserAliases;
-    if (!currentUser.empty()) {
-        currentUserAliases.insert(currentUser);
-    }
-    {
-        auto currentUserInfo = db.getUserByUsername(currentUser);
-        if (currentUserInfo) {
-            if (!currentUserInfo->userName.empty()) {
-                currentUserAliases.insert(currentUserInfo->userName);
-            }
-            if (!currentUserInfo->casdoorName.empty()) {
-                currentUserAliases.insert(currentUserInfo->casdoorName);
-            }
-        }
-    }
-
     std::set<std::string> syncedInstanceKeys;
     if (api.enabled()) {
-        std::string token;
-        auto currentUserInfo = db.getUserByUsername(currentUser);
-        if (currentUserInfo) {
-            token = currentUserInfo->token;
-        }
         std::string syncErr;
-        if (!syncInstancesForCreatorDomains(db, api, currentUser, token, domainPubKey, &syncedInstanceKeys, syncErr)) {
-            Output::printError(syncErr);
-            return 1;
-        }
-        if (!refreshUnsyncedLocalInstancesByDetail(db, api, token, currentUserAliases, domainPubKey,
-                                                   syncedInstanceKeys, syncErr)) {
+        if (!syncInstancesForCreatorDomains(db, api, token, currentUserCode, currentUserAliases,
+                                            syncedDomains, domainPubKey, &syncedInstanceKeys, syncErr)) {
             Output::printError(syncErr);
             return 1;
         }
