@@ -1296,65 +1296,6 @@ bool Client::approveInstanceApply(const std::string& token, const std::string& a
     return resp.ok;
 }
 
-Client::AddMessageResult Client::addMessage(int messageType,
-                                            const std::string& domainCode,
-                                            const std::string& userId,
-                                            const std::vector<std::string>& fileCodes,
-                                            const std::string& instanceCode,
-                                            const std::string& token) {
-    AddMessageResult result;
-    result.ok = false;
-    if (token.empty() || domainCode.empty() || userId.empty()) {
-        result.error = "token/domainCode/userId required";
-        return result;
-    }
-
-    std::stringstream ss;
-    ss.imbue(std::locale::classic());
-    ss << "{"
-       << "\"messageType\":" << messageType << ","
-       << "\"domainCode\":\"" << JsonHelper::escapeJsonString(domainCode) << "\","
-       << "\"userId\":" << JsonHelper::escapeJsonString(userId);
-
-    if (!fileCodes.empty()) {
-        ss << ",\"fileCodes\":[";
-        for (size_t i = 0; i < fileCodes.size(); ++i) {
-            if (i > 0) ss << ",";
-            ss << "\"" << JsonHelper::escapeJsonString(fileCodes[i]) << "\"";
-        }
-        ss << "]";
-    }
-
-    if (!instanceCode.empty()) {
-        ss << ",\"instanceCode\":\"" << JsonHelper::escapeJsonString(instanceCode) << "\"";
-    }
-
-    ss << "}";
-
-    std::vector<std::pair<std::string, std::string>> headers;
-    headers.push_back({"token", token});
-    auto resp = requestWithHeaders("POST", "/api/message/add", ss.str(), {}, headers, "application/json");
-    if (!resp.ok) {
-        result.error = resp.error.empty() ? "message add failed" : resp.error;
-        return result;
-    }
-
-    if (!resp.body.empty()) {
-        auto parsed = JsonHelper::parseJsonObject(resp.body);
-        auto dataIt = parsed.find("data");
-        if (dataIt != parsed.end() && !dataIt->second.empty()) {
-            auto dataObj = JsonHelper::parseJsonObject(dataIt->second);
-            auto codeIt = dataObj.find("messageCode");
-            if (codeIt != dataObj.end()) {
-                result.messageCode = codeIt->second;
-            }
-        }
-    }
-
-    result.ok = true;
-    return result;
-}
-
 bool Client::updateMessage(const std::string& token,
                            const std::string& messageCode,
                            int isRead,

@@ -121,18 +121,6 @@ public:
                               const std::string& approveSign,
                               const std::string& rejectReason);
 
-    struct AddMessageResult {
-        bool ok;
-        std::string messageCode;
-        std::string error;
-    };
-
-    AddMessageResult addMessage(int messageType,
-                                const std::string& domainCode,
-                                const std::string& userId,
-                                const std::vector<std::string>& fileCodes,
-                                const std::string& instanceCode,
-                                const std::string& token);
     // POST /message/update: update read/deleted status by messageCode.
     // Use -1 to omit a field (leave unchanged).
     bool updateMessage(const std::string& token,

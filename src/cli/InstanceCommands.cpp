@@ -710,54 +710,6 @@ int create(const CommandOptions& options) {
                 << "\",\"duration\":\"" << JsonHelper::escapeJsonString(instance.duration) << "\"}";
     syncMgr.enqueueMutation("domain_instance", std::to_string(instance.id), "upsert", instPayload.str());
     
-    // Send notification to domain creator
-    if (!domainDetail->creator.empty()) {
-        Message msg;
-        msg.id = generateNumericId();
-        msg.recipient = domainDetail->creator;
-        msg.content = "用户\"" + currentUser + "\"申请实例化安全域\"" + domainDetail->name + "\"，请审核";
-        msg.type = 1;
-        msg.time = createdAt;
-        msg.read = false;
-        
-        if (api.enabled()) {
-            if (token.empty()) {
-                Output::printError("未获取到token，无法调用 /api/message/add");
-                return 1;
-            }
-            std::string recipientUserId;
-            auto recipientInfo = db.getUserByUsername(domainDetail->creator);
-            if (recipientInfo) {
-                recipientUserId = std::to_string(recipientInfo->id);
-            }
-            if (recipientUserId.empty()) {
-                Output::printError("未获取到通知用户userId，无法调用 /api/message/add");
-                return 1;
-            }
-            std::string instanceCode = instance.instanceCode.empty() ? std::to_string(instance.id) : instance.instanceCode;
-            auto addResult = api.addMessage(1, domainCode, recipientUserId, {}, instanceCode, token);
-            if (!addResult.ok) {
-                Output::printError("调用后端接口失败: 发送通知消息");
-                return 1;
-            }
-            msg.messageCode = addResult.messageCode;
-        }
-
-        if (!msg.content.empty() || !msg.messageCode.empty()) {
-            db.addMessage(msg);
-
-            std::stringstream msgPayload;
-            msgPayload << "{\"id\":\"" << JsonHelper::escapeJsonString(std::to_string(msg.id))
-                       << "\",\"recipient\":\"" << JsonHelper::escapeJsonString(msg.recipient)
-                       << "\",\"messageCode\":\"" << JsonHelper::escapeJsonString(msg.messageCode)
-                       << "\",\"content\":\"" << JsonHelper::escapeJsonString(msg.content)
-                       << "\",\"type\":" << msg.type
-                       << ",\"time\":\"" << JsonHelper::escapeJsonString(msg.time)
-                       << "\",\"read\":0}";
-            syncMgr.enqueueMutation("message", std::to_string(msg.id), "upsert", msgPayload.str());
-        }
-    }
-    
     std::cout << std::endl;
     Output::printSuccess("安全域实例创建成功！实例需等待安全域创建者审核。");
     
@@ -1384,65 +1336,6 @@ int addWhitelist(const CommandOptions& options) {
         return 1;
     }
 
-    // Send notification to domain creator
-    if (domainDetail && !domainDetail->creator.empty()) {
-        Message msg;
-        msg.id = generateNumericId();
-        msg.recipient = domainDetail->creator;
-        msg.content = "用户\"" + currentUser + "\"申请将应用\"" + Utils::getFileName(appPath) +
-                      "\"加入实例\"" + instance->name + "\"白名单，请审核";
-        msg.type = 3;
-        msg.time = Utils::getCurrentTimestamp();
-        msg.read = false;
-
-        if (api.enabled()) {
-            if (token.empty()) {
-                Output::printError("未获取到token，无法调用 /api/message/add");
-                return 1;
-            }
-            std::string recipientUserId;
-            auto recipientInfo = db.getUserByUsername(domainDetail->creator);
-            if (recipientInfo) {
-                recipientUserId = std::to_string(recipientInfo->id);
-            }
-            if (recipientUserId.empty()) {
-                Output::printError("未获取到通知用户userId，无法调用 /api/message/add");
-                return 1;
-            }
-            std::vector<std::string> fileCodes;
-            if (!applyFile.fileCode.empty()) {
-                fileCodes.push_back(applyFile.fileCode);
-            }
-            auto addResult = api.addMessage(3, domainCode, recipientUserId, fileCodes, instanceCode, token);
-            if (!addResult.ok) {
-                Output::printError("调用后端接口失败: 发送通知消息");
-                return 1;
-            }
-            msg.messageCode = addResult.messageCode;
-        }
-
-        if (!msg.content.empty() || !msg.messageCode.empty()) {
-            db.addMessage(msg);
-
-            auto& syncMgr = SyncManager::getInstance();
-            syncMgr.setAccount(currentUser);
-
-            std::stringstream msgPayload;
-            msgPayload << "{\"id\":\"" << JsonHelper::escapeJsonString(std::to_string(msg.id))
-                       << "\",\"recipient\":\"" << JsonHelper::escapeJsonString(msg.recipient)
-                       << "\",\"messageCode\":\"" << JsonHelper::escapeJsonString(msg.messageCode)
-                       << "\",\"content\":\"" << JsonHelper::escapeJsonString(msg.content)
-                       << "\",\"type\":" << msg.type
-                       << ",\"time\":\"" << JsonHelper::escapeJsonString(msg.time)
-                       << "\",\"read\":0}";
-            syncMgr.enqueueMutation("message", std::to_string(msg.id), "upsert", msgPayload.str());
-
-#if ENABLE_SYNC_API
-            syncMgr.startSync();
-#endif
-        }
-    }
-
     std::cout << std::endl;
     Output::printSuccess("已将应用 \"" + Utils::getFileName(appPath) + "\" 添加到实例 \"" + instance->name + "\" 的白名单。");
     
@@ -1795,76 +1688,7 @@ int exportFile(const CommandOptions& options) {
                  << "\",\"filePaths\":\"" << JsonHelper::escapeJsonString(JsonHelper::fileItemsToJsonArray(request.fileItems)) << "\"}";
     syncMgr.enqueueMutation("export_audit", std::to_string(request.id), "upsert", auditPayload.str());
     
-    // Send notification to domain creator
     auto domainDetail = db.getDomain(instance->domainPubKey);
-    if (domainDetail && !domainDetail->creator.empty()) {
-        Message msg;
-        msg.id = generateNumericId();
-        msg.recipient = domainDetail->creator;
-        msg.content = "用户\"" + instance->creator + "\"申请从实例\"" + instance->name + "\"导出" + 
-                      std::to_string(fileItems.size()) + "个文件，请审核";
-        msg.type = 2;
-        msg.time = request.applyTime;
-        msg.read = false;
-        std::string fileDesc = "文件";
-        if (!fileItems.empty()) {
-            if (fileItems.size() == 1) {
-                fileDesc = fileItems[0].fileName;
-            } else {
-                fileDesc = fileItems[0].fileName + "等" + std::to_string(fileItems.size()) + "个文件";
-            }
-        }
-        
-        if (api.enabled()) {
-            if (token.empty()) {
-                Output::printError("未获取到token，无法调用 /api/message/add");
-                return 1;
-            }
-            std::string recipientUserId;
-            auto recipientInfo = db.getUserByUsername(domainDetail->creator);
-            if (recipientInfo) {
-                recipientUserId = std::to_string(recipientInfo->id);
-            }
-            if (recipientUserId.empty()) {
-                Output::printError("未获取到通知用户userId，无法调用 /api/message/add");
-                return 1;
-            }
-            std::string domainCode = domainDetail->domainCode.empty()
-                    ? domainDetail->publicKey
-                    : domainDetail->domainCode;
-            std::string instanceCode = instance->instanceCode.empty() ? std::to_string(instance->id) : instance->instanceCode;
-            std::vector<std::string> fileCodes;
-            for (const auto& item : request.fileItems) {
-                if (!item.fileCode.empty()) {
-                    fileCodes.push_back(item.fileCode);
-                }
-            }
-            if (fileCodes.empty()) {
-                Output::printError("未获取到fileCode，无法调用 /api/message/add");
-                return 1;
-            }
-            auto addResult = api.addMessage(2, domainCode, recipientUserId, fileCodes, instanceCode, token);
-            if (!addResult.ok) {
-                Output::printError("调用后端接口失败: 发送通知消息");
-                return 1;
-            }
-            msg.messageCode = addResult.messageCode;
-        }
-
-        if (!msg.content.empty() || !msg.messageCode.empty()) {
-            db.addMessage(msg);
-
-            std::stringstream msgPayload;
-            msgPayload << "{\"id\":\"" << JsonHelper::escapeJsonString(std::to_string(msg.id))
-                       << "\",\"recipient\":\"" << JsonHelper::escapeJsonString(msg.recipient)
-                       << "\",\"messageCode\":\"" << JsonHelper::escapeJsonString(msg.messageCode)
-                       << "\",\"content\":\"" << JsonHelper::escapeJsonString(msg.content)
-                       << "\",\"type\":" << msg.type
-                       << ",\"time\":\"" << JsonHelper::escapeJsonString(msg.time)
-                       << "\",\"read\":0}";
-            syncMgr.enqueueMutation("message", std::to_string(msg.id), "upsert", msgPayload.str());
-        }
-    }
 
 #if ENABLE_SYNC_API
     syncMgr.startSync();

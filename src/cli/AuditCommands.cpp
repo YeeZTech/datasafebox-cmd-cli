@@ -6,7 +6,6 @@
 #include "utils/JsonHelper.h"
 #include "net/ApiClient.h"
 #include "net/SyncManager.h"
-#include <chrono>
 #include <iomanip>
 #include <iostream>
 #include <sstream>
@@ -22,12 +21,6 @@
 
 namespace {
 const char* kTrammelDomainIdKey = "trammel_domain_id";
-
-long long generateNumericId() {
-    auto now = std::chrono::time_point_cast<std::chrono::milliseconds>(
-        std::chrono::system_clock::now());
-    return now.time_since_epoch().count();
-}
 
 int parseTrammelDomainId(const std::string& extra) {
     if (extra.empty()) {
@@ -475,69 +468,6 @@ int auditInstance(const CommandOptions& options) {
                 << "\",\"status\":\"" << JsonHelper::escapeJsonString(newStatus) << "\"}";
     syncMgr.enqueueMutation("domain_instance", std::to_string(instance->id), "upsert", instPayload.str());
     
-    // Send notification to applicant
-    Message msg;
-    msg.id = generateNumericId();
-    msg.recipient = instance->creator;
-    msg.time = Utils::getCurrentTimestamp();
-    msg.read = false;
-    int messageType = 0;
-    
-    if (action == "approve") {
-        msg.content = "您的安全域实例化申请\"" + instance->name + "\"已被\"" + currentUser + "\"审核通过";
-        msg.type = 11;
-        messageType = 11;
-    } else {
-        msg.content = "您的安全域实例化申请\"" + instance->name + "\"已被\"" + currentUser + "\"拒绝";
-        msg.type = 12;
-        messageType = 12;
-    }
-    
-    // Direct API call: notify applicant
-    if (api.enabled()) {
-        std::string token;
-        auto currentUserInfo = db.getUserByUsername(currentUser);
-        if (currentUserInfo) {
-            token = currentUserInfo->token;
-        }
-
-        std::string recipientUserId;
-        auto recipientInfo = db.getUserByUsername(instance->creator);
-        if (recipientInfo) {
-            recipientUserId = std::to_string(recipientInfo->id);
-        }
-
-        std::string domainCode;
-        if (domainDetail) {
-            domainCode = domainDetail->domainCode.empty() ? domainDetail->publicKey : domainDetail->domainCode;
-        }
-
-        std::string instanceCode = instance->instanceCode.empty() ? std::to_string(instance->id) : instance->instanceCode;
-
-        if (token.empty() || recipientUserId.empty() || domainCode.empty()) {
-            Output::printError("未获取到必要参数，无法调用 /api/message/add");
-            return 1;
-        }
-        auto addResult = api.addMessage(messageType, domainCode, recipientUserId, {}, instanceCode, token);
-        if (!addResult.ok) {
-            Output::printError("调用后端接口失败: 发送通知消息");
-            return 1;
-        }
-        msg.messageCode = addResult.messageCode;
-    }
-
-    db.addMessage(msg);
-    
-    std::stringstream msgPayload;
-    msgPayload << "{\"id\":\"" << JsonHelper::escapeJsonString(std::to_string(msg.id))
-               << "\",\"recipient\":\"" << JsonHelper::escapeJsonString(msg.recipient)
-               << "\",\"messageCode\":\"" << JsonHelper::escapeJsonString(msg.messageCode)
-               << "\",\"content\":\"" << JsonHelper::escapeJsonString(msg.content)
-               << "\",\"type\":" << msg.type
-               << ",\"time\":\"" << JsonHelper::escapeJsonString(msg.time)
-               << "\",\"read\":0}";
-    syncMgr.enqueueMutation("message", std::to_string(msg.id), "upsert", msgPayload.str());
-
     std::cout << std::endl;
     if (action == "approve") {
         Output::printSuccess("实例化申请已通过！");
@@ -723,75 +653,7 @@ int auditExport(const CommandOptions& options) {
                  << "\",\"status\":\"" << JsonHelper::escapeJsonString(newStatus) << "\"}";
     syncMgr.enqueueMutation("export_audit", exportId, "upsert", auditPayload.str());
     
-    // Send notification to applicant
-    Message msg;
-    msg.id = generateNumericId();
-    msg.recipient = instance->creator;
-    msg.time = Utils::getCurrentTimestamp();
-    msg.read = false;
-    int messageType = 0;
     std::string applyLabel = isWhitelistApply ? "白名单申请" : "文件导出申请";
-    
-    if (action == "approve") {
-        messageType = isWhitelistApply ? 31 : 21;
-        msg.content = "您的" + applyLabel + "\"" + exportId + "\"已被\"" + currentUser + "\"审核通过";
-        msg.type = messageType;
-    } else {
-        messageType = isWhitelistApply ? 32 : 22;
-        msg.content = "您的" + applyLabel + "\"" + exportId + "\"已被\"" + currentUser + "\"拒绝";
-        msg.type = messageType;
-    }
-    
-    // Notify applicant via /api/message/add (export approve/reject: 21/22; whitelist approve/reject: 31/32)
-    if (api.enabled()) {
-        std::string token;
-        auto currentUserInfo = db.getUserByUsername(currentUser);
-        if (currentUserInfo) {
-            token = currentUserInfo->token;
-        }
-
-        std::string recipientUserId;
-        auto recipientInfo = db.getUserByUsername(instance->creator);
-        if (recipientInfo) {
-            recipientUserId = std::to_string(recipientInfo->id);
-        }
-
-        std::string domainCode = domainDetail->domainCode.empty() ? domainDetail->publicKey : domainDetail->domainCode;
-        std::string instanceCode = instance->instanceCode.empty() ? std::to_string(instance->id) : instance->instanceCode;
-        std::vector<std::string> fileCodes;
-        for (const auto& item : request->fileItems) {
-            if (!item.fileCode.empty()) {
-                fileCodes.push_back(item.fileCode);
-            }
-        }
-
-        if (token.empty() || recipientUserId.empty() || domainCode.empty()) {
-            Output::printError("未获取到必要参数，无法调用 /api/message/add");
-            return 1;
-        }
-        if (!isWhitelistApply && fileCodes.empty()) {
-            Output::printError("未获取到fileCode，无法调用 /api/message/add");
-            return 1;
-        }
-        auto addResult = api.addMessage(messageType, domainCode, recipientUserId, fileCodes, instanceCode, token);
-        if (!addResult.ok) {
-            Output::printError("调用后端接口失败: 发送通知消息");
-            return 1;
-        }
-        msg.messageCode = addResult.messageCode;
-    }
-
-    db.addMessage(msg);
-    
-    std::stringstream msgPayload;
-    msgPayload << "{\"id\":\"" << JsonHelper::escapeJsonString(std::to_string(msg.id))
-               << "\",\"recipient\":\"" << JsonHelper::escapeJsonString(msg.recipient)
-               << "\",\"messageCode\":\"" << JsonHelper::escapeJsonString(msg.messageCode)
-               << "\",\"content\":\"" << JsonHelper::escapeJsonString(msg.content)
-               << "\",\"type\":" << msg.type
-               << ",\"time\":\"" << JsonHelper::escapeJsonString(msg.time)
-               << "\",\"read\":0}";
-    syncMgr.enqueueMutation("message", std::to_string(msg.id), "upsert", msgPayload.str());
 
     std::cout << std::endl;
     if (action == "approve") {
