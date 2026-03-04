@@ -501,10 +501,10 @@ int auditInstance(const CommandOptions& options) {
             token = currentUserInfo->token;
         }
 
-        std::string recipientUserCode;
+        std::string recipientUserId;
         auto recipientInfo = db.getUserByUsername(instance->creator);
         if (recipientInfo) {
-            recipientUserCode = recipientInfo->userCode;
+            recipientUserId = std::to_string(recipientInfo->id);
         }
 
         std::string domainCode;
@@ -514,11 +514,11 @@ int auditInstance(const CommandOptions& options) {
 
         std::string instanceCode = instance->instanceCode.empty() ? std::to_string(instance->id) : instance->instanceCode;
 
-        if (token.empty() || recipientUserCode.empty() || domainCode.empty()) {
+        if (token.empty() || recipientUserId.empty() || domainCode.empty()) {
             Output::printError("未获取到必要参数，无法调用 /api/message/add");
             return 1;
         }
-        auto addResult = api.addMessage(messageType, domainCode, recipientUserCode, {}, instanceCode, token);
+        auto addResult = api.addMessage(messageType, domainCode, recipientUserId, {}, instanceCode, token);
         if (!addResult.ok) {
             Output::printError("调用后端接口失败: 发送通知消息");
             return 1;
@@ -750,10 +750,10 @@ int auditExport(const CommandOptions& options) {
             token = currentUserInfo->token;
         }
 
-        std::string recipientUserCode;
+        std::string recipientUserId;
         auto recipientInfo = db.getUserByUsername(instance->creator);
         if (recipientInfo) {
-            recipientUserCode = recipientInfo->userCode;
+            recipientUserId = std::to_string(recipientInfo->id);
         }
 
         std::string domainCode = domainDetail->domainCode.empty() ? domainDetail->publicKey : domainDetail->domainCode;
@@ -765,7 +765,7 @@ int auditExport(const CommandOptions& options) {
             }
         }
 
-        if (token.empty() || recipientUserCode.empty() || domainCode.empty()) {
+        if (token.empty() || recipientUserId.empty() || domainCode.empty()) {
             Output::printError("未获取到必要参数，无法调用 /api/message/add");
             return 1;
         }
@@ -773,7 +773,7 @@ int auditExport(const CommandOptions& options) {
             Output::printError("未获取到fileCode，无法调用 /api/message/add");
             return 1;
         }
-        auto addResult = api.addMessage(messageType, domainCode, recipientUserCode, fileCodes, instanceCode, token);
+        auto addResult = api.addMessage(messageType, domainCode, recipientUserId, fileCodes, instanceCode, token);
         if (!addResult.ok) {
             Output::printError("调用后端接口失败: 发送通知消息");
             return 1;

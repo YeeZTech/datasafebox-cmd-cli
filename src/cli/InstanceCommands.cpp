@@ -326,10 +326,7 @@ bool syncCreatorDomainsForInstanceList(Database& db,
                         for (auto& vu : domain.visibleUsers) {
                             vu.publicKey = domain.publicKey;
                             if (vu.account.empty()) {
-                                vu.account = !vu.name.empty() ? vu.name : vu.casdoorName;
-                            }
-                            if (vu.name.empty()) {
-                                vu.name = !vu.casdoorName.empty() ? vu.casdoorName : vu.account;
+                                vu.account = vu.authUserName;
                             }
                         }
                     }
@@ -354,7 +351,6 @@ bool syncCreatorDomainsForInstanceList(Database& db,
 bool syncInstancesForCreatorDomains(Database& db,
                                     ApiClient::Client& api,
                                     const std::string& token,
-                                    const std::string& currentUserCode,
                                     const std::set<std::string>& currentUserAliases,
                                     const std::vector<std::pair<std::string, int>>& syncedDomains,
                                     const std::string& filterDomainPubKey,
@@ -391,13 +387,11 @@ bool syncInstancesForCreatorDomains(Database& db,
             bool keep = true;
             if (creatorType == 2) {
                 keep = false;
-                if (!currentUserCode.empty() && remote.instanceUserCode == currentUserCode) {
+                if (!remote.userDisplayName.empty() &&
+                           currentUserAliases.find(remote.userDisplayName) != currentUserAliases.end()) {
                     keep = true;
-                } else if (!remote.instanceUserName.empty() &&
-                           currentUserAliases.find(remote.instanceUserName) != currentUserAliases.end()) {
-                    keep = true;
-                } else if (!remote.instanceUserCasdoorName.empty() &&
-                           currentUserAliases.find(remote.instanceUserCasdoorName) != currentUserAliases.end()) {
+                } else if (!remote.authUserName.empty() &&
+                           currentUserAliases.find(remote.authUserName) != currentUserAliases.end()) {
                     keep = true;
                 }
             }
@@ -435,10 +429,10 @@ bool syncInstancesForCreatorDomains(Database& db,
                 merged.name = remote.instanceName;
             }
             merged.status = instanceStatusFromBackend(remote.instanceStatus);
-            if (!remote.instanceUserCasdoorName.empty()) {
-                merged.creator = remote.instanceUserCasdoorName;
-            } else if (!remote.instanceUserName.empty()) {
-                merged.creator = remote.instanceUserName;
+            if (!remote.authUserName.empty()) {
+                merged.creator = remote.authUserName;
+            } else if (!remote.userDisplayName.empty()) {
+                merged.creator = remote.userDisplayName;
             }
             if (!remote.createTime.empty()) {
                 merged.createdAt = remote.createTime;
@@ -460,10 +454,10 @@ bool syncInstancesForCreatorDomains(Database& db,
                         merged.name = detailResult.instance.instanceName;
                     }
                     merged.status = instanceStatusFromBackend(detailResult.instance.instanceStatus);
-                    if (!detailResult.instance.instanceUserCasdoorName.empty()) {
-                        merged.creator = detailResult.instance.instanceUserCasdoorName;
-                    } else if (!detailResult.instance.instanceUserName.empty()) {
-                        merged.creator = detailResult.instance.instanceUserName;
+                    if (!detailResult.instance.authUserName.empty()) {
+                        merged.creator = detailResult.instance.authUserName;
+                    } else if (!detailResult.instance.userDisplayName.empty()) {
+                        merged.creator = detailResult.instance.userDisplayName;
                     }
                     if (!detailResult.instance.createTime.empty()) {
                         merged.createdAt = detailResult.instance.createTime;
@@ -731,17 +725,17 @@ int create(const CommandOptions& options) {
                 Output::printError("未获取到token，无法调用 /api/message/add");
                 return 1;
             }
-            std::string recipientUserCode;
+            std::string recipientUserId;
             auto recipientInfo = db.getUserByUsername(domainDetail->creator);
             if (recipientInfo) {
-                recipientUserCode = recipientInfo->userCode;
+                recipientUserId = std::to_string(recipientInfo->id);
             }
-            if (recipientUserCode.empty()) {
-                Output::printError("未获取到通知用户user_code，无法调用 /api/message/add");
+            if (recipientUserId.empty()) {
+                Output::printError("未获取到通知用户userId，无法调用 /api/message/add");
                 return 1;
             }
             std::string instanceCode = instance.instanceCode.empty() ? std::to_string(instance.id) : instance.instanceCode;
-            auto addResult = api.addMessage(1, domainCode, recipientUserCode, {}, instanceCode, token);
+            auto addResult = api.addMessage(1, domainCode, recipientUserId, {}, instanceCode, token);
             if (!addResult.ok) {
                 Output::printError("调用后端接口失败: 发送通知消息");
                 return 1;
@@ -811,18 +805,16 @@ int list(const CommandOptions& options) {
 
     std::string currentUser = AuthCommands::getCurrentUser();
     auto currentUserInfo = db.getUserByUsername(currentUser);
-    std::string currentUserCode;
     std::set<std::string> currentUserAliases;
     if (!currentUser.empty()) {
         currentUserAliases.insert(currentUser);
     }
     if (currentUserInfo) {
-        currentUserCode = currentUserInfo->userCode;
-        if (!currentUserInfo->userName.empty()) {
-            currentUserAliases.insert(currentUserInfo->userName);
+        if (!currentUserInfo->username.empty()) {
+            currentUserAliases.insert(currentUserInfo->username);
         }
-        if (!currentUserInfo->casdoorName.empty()) {
-            currentUserAliases.insert(currentUserInfo->casdoorName);
+        if (!currentUserInfo->authUserName.empty()) {
+            currentUserAliases.insert(currentUserInfo->authUserName);
         }
     }
 
@@ -858,7 +850,7 @@ int list(const CommandOptions& options) {
     std::set<std::string> syncedInstanceKeys;
     if (api.enabled()) {
         std::string syncErr;
-        if (!syncInstancesForCreatorDomains(db, api, token, currentUserCode, currentUserAliases,
+        if (!syncInstancesForCreatorDomains(db, api, token, currentUserAliases,
                                             syncedDomains, domainPubKey, &syncedInstanceKeys, syncErr)) {
             Output::printError(syncErr);
             return 1;
@@ -1408,20 +1400,20 @@ int addWhitelist(const CommandOptions& options) {
                 Output::printError("未获取到token，无法调用 /api/message/add");
                 return 1;
             }
-            std::string recipientUserCode;
+            std::string recipientUserId;
             auto recipientInfo = db.getUserByUsername(domainDetail->creator);
             if (recipientInfo) {
-                recipientUserCode = recipientInfo->userCode;
+                recipientUserId = std::to_string(recipientInfo->id);
             }
-            if (recipientUserCode.empty()) {
-                Output::printError("未获取到通知用户user_code，无法调用 /api/message/add");
+            if (recipientUserId.empty()) {
+                Output::printError("未获取到通知用户userId，无法调用 /api/message/add");
                 return 1;
             }
             std::vector<std::string> fileCodes;
             if (!applyFile.fileCode.empty()) {
                 fileCodes.push_back(applyFile.fileCode);
             }
-            auto addResult = api.addMessage(3, domainCode, recipientUserCode, fileCodes, instanceCode, token);
+            auto addResult = api.addMessage(3, domainCode, recipientUserId, fileCodes, instanceCode, token);
             if (!addResult.ok) {
                 Output::printError("调用后端接口失败: 发送通知消息");
                 return 1;
@@ -1828,13 +1820,13 @@ int exportFile(const CommandOptions& options) {
                 Output::printError("未获取到token，无法调用 /api/message/add");
                 return 1;
             }
-            std::string recipientUserCode;
+            std::string recipientUserId;
             auto recipientInfo = db.getUserByUsername(domainDetail->creator);
             if (recipientInfo) {
-                recipientUserCode = recipientInfo->userCode;
+                recipientUserId = std::to_string(recipientInfo->id);
             }
-            if (recipientUserCode.empty()) {
-                Output::printError("未获取到通知用户user_code，无法调用 /api/message/add");
+            if (recipientUserId.empty()) {
+                Output::printError("未获取到通知用户userId，无法调用 /api/message/add");
                 return 1;
             }
             std::string domainCode = domainDetail->domainCode.empty()
@@ -1851,7 +1843,7 @@ int exportFile(const CommandOptions& options) {
                 Output::printError("未获取到fileCode，无法调用 /api/message/add");
                 return 1;
             }
-            auto addResult = api.addMessage(2, domainCode, recipientUserCode, fileCodes, instanceCode, token);
+            auto addResult = api.addMessage(2, domainCode, recipientUserId, fileCodes, instanceCode, token);
             if (!addResult.ok) {
                 Output::printError("调用后端接口失败: 发送通知消息");
                 return 1;

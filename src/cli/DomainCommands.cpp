@@ -138,18 +138,16 @@ int create(const CommandOptions& options) {
             VisibleUser vu;
             vu.publicKey = pubKey;
             vu.account = u;
-            vu.name = u;
             if (api.enabled()) {
                 auto searchResult = api.userSearch(token, u);
                 if (!searchResult.ok || !searchResult.info.exist) {
                     Output::printError("用户搜索失败或用户不存在: " + u);
                     return 1;
                 }
-                vu.userCode = searchResult.info.userCode;
-                vu.casdoorId = searchResult.info.casdoorId;
-                vu.casdoorName = searchResult.info.casdoorName;
-                if (!vu.casdoorName.empty()) {
-                    vu.name = vu.casdoorName;
+                vu.authUserId = searchResult.info.authUserId;
+                vu.authUserName = searchResult.info.authUserName;
+                if (!vu.authUserName.empty()) {
+                    vu.account = vu.authUserName;
                 }
             }
             domain.visibleUsers.push_back(vu);
@@ -202,10 +200,8 @@ int create(const CommandOptions& options) {
             std::stringstream vuPayload;
             vuPayload << "{\"publicKey\":\"" << JsonHelper::escapeJsonString(pubKey)
                       << "\",\"account\":\"" << JsonHelper::escapeJsonString(vu.account)
-                      << "\",\"name\":\"" << JsonHelper::escapeJsonString(vu.name.empty() ? vu.account : vu.name)
-                      << "\",\"userCode\":\"" << JsonHelper::escapeJsonString(vu.userCode)
-                      << "\",\"casdoorId\":\"" << JsonHelper::escapeJsonString(vu.casdoorId)
-                      << "\",\"casdoorName\":\"" << JsonHelper::escapeJsonString(vu.casdoorName) << "\"}";
+                      << "\",\"authUserId\":\"" << JsonHelper::escapeJsonString(vu.authUserId)
+                      << "\",\"authUserName\":\"" << JsonHelper::escapeJsonString(vu.authUserName) << "\"}";
             syncMgr.enqueueMutation("visible_user", pubKey + "_" + vu.account, "upsert", vuPayload.str());
         }
     }
@@ -366,10 +362,7 @@ int list(const CommandOptions& options) {
                                 for (auto& vu : domain.visibleUsers) {
                                     vu.publicKey = domain.publicKey;
                                     if (vu.account.empty()) {
-                                        vu.account = !vu.name.empty() ? vu.name : vu.casdoorName;
-                                    }
-                                    if (vu.name.empty()) {
-                                        vu.name = !vu.casdoorName.empty() ? vu.casdoorName : vu.account;
+                                        vu.account = vu.authUserName;
                                     }
                                 }
                             }
@@ -501,10 +494,7 @@ int show(const CommandOptions& options) {
                 for (auto& vu : detail->visibleUsers) {
                     vu.publicKey = detail->publicKey;
                     if (vu.account.empty()) {
-                        vu.account = !vu.name.empty() ? vu.name : vu.casdoorName;
-                    }
-                    if (vu.name.empty()) {
-                        vu.name = !vu.casdoorName.empty() ? vu.casdoorName : vu.account;
+                        vu.account = vu.authUserName;
                     }
                 }
                 db.addDomain(*detail);
@@ -763,18 +753,16 @@ int addUser(const CommandOptions& options) {
     VisibleUser newUser;
     newUser.publicKey = detail->publicKey;
     newUser.account = user;
-    newUser.name = user;
 
     bool foundLocal = false;
     auto localUser = db.getUserByUsername(user);
     if (localUser) {
-        newUser.userCode = localUser->userCode;
-        newUser.casdoorId = localUser->casdoorId;
-        newUser.casdoorName = localUser->casdoorName;
-        if (!newUser.casdoorName.empty()) {
-            newUser.name = newUser.casdoorName;
+        newUser.authUserId = localUser->authUserId;
+        newUser.authUserName = localUser->authUserName;
+        if (!newUser.authUserName.empty()) {
+            newUser.account = newUser.authUserName;
         }
-        foundLocal = !newUser.userCode.empty() || !newUser.casdoorId.empty() || !newUser.casdoorName.empty();
+        foundLocal = !newUser.authUserId.empty() || !newUser.authUserName.empty();
     }
 
     if (!foundLocal) {
@@ -791,11 +779,10 @@ int addUser(const CommandOptions& options) {
             Output::printError("添加可见用户失败，未找到用户: " + user);
             return 1;
         }
-        newUser.userCode = searchResult.info.userCode;
-        newUser.casdoorId = searchResult.info.casdoorId;
-        newUser.casdoorName = searchResult.info.casdoorName;
-        if (!newUser.casdoorName.empty()) {
-            newUser.name = newUser.casdoorName;
+        newUser.authUserId = searchResult.info.authUserId;
+        newUser.authUserName = searchResult.info.authUserName;
+        if (!newUser.authUserName.empty()) {
+            newUser.account = newUser.authUserName;
         }
     }
 
@@ -829,12 +816,10 @@ int addUser(const CommandOptions& options) {
     
     std::stringstream vuPayload;
     vuPayload << "{\"publicKey\":\"" << JsonHelper::escapeJsonString(detail->publicKey)
-              << "\",\"account\":\"" << JsonHelper::escapeJsonString(user)
-              << "\",\"name\":\"" << JsonHelper::escapeJsonString(newUser.name)
-              << "\",\"userCode\":\"" << JsonHelper::escapeJsonString(newUser.userCode)
-              << "\",\"casdoorId\":\"" << JsonHelper::escapeJsonString(newUser.casdoorId)
-              << "\",\"casdoorName\":\"" << JsonHelper::escapeJsonString(newUser.casdoorName) << "\"}";
-    syncMgr.enqueueMutation("visible_user", detail->publicKey + "_" + user, "upsert", vuPayload.str());
+              << "\",\"account\":\"" << JsonHelper::escapeJsonString(newUser.account)
+              << "\",\"authUserId\":\"" << JsonHelper::escapeJsonString(newUser.authUserId)
+              << "\",\"authUserName\":\"" << JsonHelper::escapeJsonString(newUser.authUserName) << "\"}";
+    syncMgr.enqueueMutation("visible_user", detail->publicKey + "_" + newUser.account, "upsert", vuPayload.str());
 
 #if ENABLE_SYNC_API
     syncMgr.startSync();

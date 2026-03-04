@@ -689,9 +689,8 @@ Client::DomainCreateResult Client::createDomain(const Domain& domain,
         for (size_t i = 0; i < users.size(); ++i) {
             if (i > 0) ss << ",";
             ss << "{"
-               << "\"userCode\":\"" << JsonHelper::escapeJsonString(users[i].userCode) << "\","
-               << "\"casdoorId\":\"" << JsonHelper::escapeJsonString(users[i].casdoorId) << "\","
-               << "\"casdoorName\":\"" << JsonHelper::escapeJsonString(users[i].casdoorName) << "\""
+               << "\"authUserId\":\"" << JsonHelper::escapeJsonString(users[i].authUserId) << "\","
+               << "\"authUserName\":\"" << JsonHelper::escapeJsonString(users[i].authUserName) << "\""
                << "}";
         }
         ss << "]";
@@ -820,8 +819,13 @@ Client::DomainDetailResult Client::detailDomainInfo(const std::string& token, co
         if (it != dataObj.end()) result.domainPubKey = it->second;
         it = dataObj.find("remarks");
         if (it != dataObj.end()) result.remarks = it->second;
-        it = dataObj.find("userName");
-        if (it != dataObj.end()) result.userName = it->second;
+        it = dataObj.find("userDisplayName");
+        if (it != dataObj.end() && !it->second.empty()) {
+            result.userName = it->second;
+        } else {
+            it = dataObj.find("userName");
+            if (it != dataObj.end()) result.userName = it->second;
+        }
         it = dataObj.find("createTime");
         if (it != dataObj.end()) result.createTime = it->second;
         it = dataObj.find("domainStatus");
@@ -845,32 +849,27 @@ Client::DomainDetailResult Client::detailDomainInfo(const std::string& token, co
             auto users = JsonHelper::parseJsonArray(it->second);
             for (const auto& userObj : users) {
                 VisibleUser user;
-                auto fieldIt = userObj.find("userCode");
-                if (fieldIt != userObj.end()) user.userCode = fieldIt->second;
-                fieldIt = userObj.find("casdoorId");
-                if (fieldIt != userObj.end()) user.casdoorId = fieldIt->second;
-                fieldIt = userObj.find("casdoorName");
-                if (fieldIt != userObj.end()) user.casdoorName = fieldIt->second;
+                auto fieldIt = userObj.find("authUserId");
+                if (fieldIt != userObj.end() && !fieldIt->second.empty()) user.authUserId = fieldIt->second;
+                fieldIt = userObj.find("authUserName");
+                if (fieldIt != userObj.end() && !fieldIt->second.empty()) user.authUserName = fieldIt->second;
+                std::string userDisplayName;
+                fieldIt = userObj.find("userDisplayName");
+                if (fieldIt != userObj.end()) userDisplayName = fieldIt->second;
 
                 std::string account;
+                // Account should map to auth user name in latest protocol.
+                if (!user.authUserName.empty()) account = user.authUserName;
+                if (account.empty() && !userDisplayName.empty()) {
+                    account = userDisplayName;
+                }
                 fieldIt = userObj.find("userName");
                 if (fieldIt != userObj.end() && !fieldIt->second.empty()) account = fieldIt->second;
                 if (account.empty()) {
                     fieldIt = userObj.find("account");
                     if (fieldIt != userObj.end() && !fieldIt->second.empty()) account = fieldIt->second;
                 }
-                if (account.empty()) {
-                    fieldIt = userObj.find("name");
-                    if (fieldIt != userObj.end() && !fieldIt->second.empty()) account = fieldIt->second;
-                }
-                if (account.empty() && !user.casdoorName.empty()) {
-                    account = user.casdoorName;
-                }
-                if (account.empty()) {
-                    account = user.userCode;
-                }
                 user.account = account;
-                user.name = !user.casdoorName.empty() ? user.casdoorName : account;
                 result.visibleUsers.push_back(user);
             }
         }
@@ -911,10 +910,11 @@ bool Client::updateDomainVisibleUsers(const std::string& token, const std::strin
         for (size_t i = 0; i < users.size(); ++i) {
             if (i > 0) ss << ",";
             const auto& u = users[i];
+            std::string authUserId = u.authUserId;
+            std::string authUserName = u.authUserName.empty() ? u.account : u.authUserName;
             ss << "{"
-               << "\"userCode\":\"" << JsonHelper::escapeJsonString(u.userCode) << "\","
-               << "\"casdoorId\":\"" << JsonHelper::escapeJsonString(u.casdoorId) << "\","
-               << "\"casdoorName\":\"" << JsonHelper::escapeJsonString(u.casdoorName.empty() ? u.name : u.casdoorName) << "\""
+               << "\"authUserId\":\"" << JsonHelper::escapeJsonString(authUserId) << "\","
+               << "\"authUserName\":\"" << JsonHelper::escapeJsonString(authUserName) << "\""
                << "}";
         }
         ss << "]";
@@ -1056,12 +1056,10 @@ Client::InstanceListResult Client::listDomainInstances(const std::string& token,
             if (it != item.end()) row.instanceCode = it->second;
             it = item.find("instanceName");
             if (it != item.end()) row.instanceName = it->second;
-            it = item.find("instanceUserCode");
-            if (it != item.end()) row.instanceUserCode = it->second;
-            it = item.find("instanceUserName");
-            if (it != item.end()) row.instanceUserName = it->second;
-            it = item.find("instanceUserCasdoorName");
-            if (it != item.end()) row.instanceUserCasdoorName = it->second;
+            it = item.find("userDisplayName");
+            if (it != item.end()) row.userDisplayName = it->second;
+            it = item.find("authUserName");
+            if (it != item.end()) row.authUserName = it->second;
             it = item.find("instanceStatus");
             if (it != item.end() && !it->second.empty()) {
                 try {
@@ -1119,12 +1117,10 @@ Client::InstanceDetailResult Client::detailDomainInstance(const std::string& tok
         if (it != item.end()) result.instance.instanceCode = it->second;
         it = item.find("instanceName");
         if (it != item.end()) result.instance.instanceName = it->second;
-        it = item.find("instanceUserCode");
-        if (it != item.end()) result.instance.instanceUserCode = it->second;
-        it = item.find("instanceUserName");
-        if (it != item.end()) result.instance.instanceUserName = it->second;
-        it = item.find("instanceUserCasdoorName");
-        if (it != item.end()) result.instance.instanceUserCasdoorName = it->second;
+        it = item.find("userDisplayName");
+        if (it != item.end()) result.instance.userDisplayName = it->second;
+        it = item.find("authUserName");
+        if (it != item.end()) result.instance.authUserName = it->second;
         it = item.find("instanceStatus");
         if (it != item.end() && !it->second.empty()) {
             try {
@@ -1302,14 +1298,14 @@ bool Client::approveInstanceApply(const std::string& token, const std::string& a
 
 Client::AddMessageResult Client::addMessage(int messageType,
                                             const std::string& domainCode,
-                                            const std::string& userCode,
+                                            const std::string& userId,
                                             const std::vector<std::string>& fileCodes,
                                             const std::string& instanceCode,
                                             const std::string& token) {
     AddMessageResult result;
     result.ok = false;
-    if (token.empty() || domainCode.empty() || userCode.empty()) {
-        result.error = "token/domainCode/userCode required";
+    if (token.empty() || domainCode.empty() || userId.empty()) {
+        result.error = "token/domainCode/userId required";
         return result;
     }
 
@@ -1318,7 +1314,7 @@ Client::AddMessageResult Client::addMessage(int messageType,
     ss << "{"
        << "\"messageType\":" << messageType << ","
        << "\"domainCode\":\"" << JsonHelper::escapeJsonString(domainCode) << "\","
-       << "\"userCode\":\"" << JsonHelper::escapeJsonString(userCode) << "\"";
+       << "\"userId\":" << JsonHelper::escapeJsonString(userId);
 
     if (!fileCodes.empty()) {
         ss << ",\"fileCodes\":[";
@@ -1592,9 +1588,10 @@ Client::UserInfoResult Client::userInfo(const std::string& token) {
             auto it = dataObj.find(key);
             return it != dataObj.end() ? it->second : "";
         };
-        result.info.userCode = getField("userCode");
+        result.info.authUserId = getField("authUserId");
         result.info.userName = getField("userName");
-        result.info.casdoorName = getField("casdoorName");
+        result.info.authUserName = getField("authUserName");
+        result.info.userDisplayName = getField("userDisplayName");
         result.info.phone = getField("phone");
         result.info.email = getField("email");
         result.info.avatar = getField("avatar");
@@ -1643,9 +1640,9 @@ Client::UserSearchResult Client::userSearch(const std::string& token, const std:
         };
         std::string exist = getField("exist");
         result.info.exist = (exist == "true" || exist == "1");
-        result.info.userCode = getField("userCode");
-        result.info.casdoorId = getField("casdoorId");
-        result.info.casdoorName = getField("casdoorName");
+        result.info.authUserId = getField("authUserId");
+        result.info.authUserName = getField("authUserName");
+        result.info.userDisplayName = getField("userDisplayName");
     }
 
     result.ok = true;

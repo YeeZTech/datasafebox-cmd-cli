@@ -76,9 +76,9 @@ int login(const CommandOptions& options) {
     User profile;
     auto infoResult = api.userInfo(loginResult.token);
     if (infoResult.ok) {
-        profile.userCode = infoResult.info.userCode;
-        profile.userName = infoResult.info.userName;
-        profile.casdoorName = infoResult.info.casdoorName;
+        profile.username = infoResult.info.userName;
+        profile.authUserId = infoResult.info.authUserId;
+        profile.authUserName = infoResult.info.authUserName;
         profile.phone = infoResult.info.phone;
         profile.email = infoResult.info.email;
         profile.avatar = infoResult.info.avatar;
@@ -89,7 +89,7 @@ int login(const CommandOptions& options) {
         return 1;
     }
 
-    std::string username = profile.userName;
+    std::string username = profile.username;
     if (username.empty()) {
         Output::printError("后端返回 userName 为空，无法完成登录");
         return 1;
@@ -112,13 +112,12 @@ int login(const CommandOptions& options) {
         Output::printWarning("无法保存token信息");
     }
 
-    std::string searchName = profile.casdoorName.empty() ? profile.userName : profile.casdoorName;
+    std::string searchName = profile.authUserName.empty() ? profile.username : profile.authUserName;
     auto searchResult = api.userSearch(loginResult.token, searchName);
     if (searchResult.ok && searchResult.info.exist) {
-        if (profile.userCode.empty()) profile.userCode = searchResult.info.userCode;
-        profile.casdoorId = searchResult.info.casdoorId;
-        if (!searchResult.info.casdoorName.empty()) {
-            profile.casdoorName = searchResult.info.casdoorName;
+        if (profile.authUserId.empty()) profile.authUserId = searchResult.info.authUserId;
+        if (!searchResult.info.authUserName.empty()) {
+            profile.authUserName = searchResult.info.authUserName;
         }
     } else if (!searchResult.ok) {
         Output::printError("用户搜索失败: " + searchResult.error);
@@ -402,11 +401,8 @@ void applyRemoteChange(const std::string& entityType,
             bool found = false;
             for (auto& u : domain->visibleUsers) {
                 if (u.account == account) {
-                    u.name = getField("name");
-                    if (u.name.empty()) u.name = account;
-                    u.userCode = getField("userCode");
-                    u.casdoorId = getField("casdoorId");
-                    u.casdoorName = getField("casdoorName");
+                    u.authUserId = getField("authUserId");
+                    u.authUserName = getField("authUserName");
                     found = true;
                     break;
                 }
@@ -415,11 +411,8 @@ void applyRemoteChange(const std::string& entityType,
                 VisibleUser vu;
                 vu.publicKey = publicKey;
                 vu.account = account;
-                vu.name = getField("name");
-                if (vu.name.empty()) vu.name = account;
-                vu.userCode = getField("userCode");
-                vu.casdoorId = getField("casdoorId");
-                vu.casdoorName = getField("casdoorName");
+                vu.authUserId = getField("authUserId");
+                vu.authUserName = getField("authUserName");
                 domain->visibleUsers.push_back(vu);
             }
         }

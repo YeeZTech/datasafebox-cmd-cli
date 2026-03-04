@@ -13,10 +13,8 @@ struct User {
     std::string createdAt;
     std::string token;
     std::string refreshToken;
-    std::string userCode;
-    std::string userName;
-    std::string casdoorId;
-    std::string casdoorName;
+    std::string authUserId;
+    std::string authUserName;
     std::string phone;
     std::string email;
     std::string avatar;
@@ -70,10 +68,8 @@ struct VisibleUser {
     long long id = 0;
     std::string publicKey;
     std::string account;
-    std::string name;
-    std::string userCode;
-    std::string casdoorId;
-    std::string casdoorName;
+    std::string authUserId;
+    std::string authUserName;
 };
 
 struct Domain {

@@ -75,9 +75,8 @@ public:
     struct InstanceListItem {
         std::string instanceCode;
         std::string instanceName;
-        std::string instanceUserCode;
-        std::string instanceUserName;
-        std::string instanceUserCasdoorName;
+        std::string userDisplayName;
+        std::string authUserName;
         int instanceStatus = -1;
         long long volumnSize = 0;
         std::string createTime;
@@ -130,7 +129,7 @@ public:
 
     AddMessageResult addMessage(int messageType,
                                 const std::string& domainCode,
-                                const std::string& userCode,
+                                const std::string& userId,
                                 const std::vector<std::string>& fileCodes,
                                 const std::string& instanceCode,
                                 const std::string& token);
@@ -170,9 +169,10 @@ public:
     };
 
     struct UserInfo {
-        std::string userCode;
+        std::string authUserId;
         std::string userName;
-        std::string casdoorName;
+        std::string authUserName;
+        std::string userDisplayName;
         std::string phone;
         std::string email;
         std::string avatar;
@@ -188,9 +188,9 @@ public:
 
     struct UserSearchInfo {
         bool exist = false;
-        std::string userCode;
-        std::string casdoorId;
-        std::string casdoorName;
+        std::string authUserId;
+        std::string authUserName;
+        std::string userDisplayName;
     };
 
     struct UserSearchResult {
