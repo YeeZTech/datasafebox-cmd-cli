@@ -89,8 +89,10 @@ public:
     };
 
     struct InstanceDetailResult {
-        bool ok;
+        bool ok = false;
         std::string error;
+        int resultCode = 0;
+        std::string resultDesc;
         InstanceListItem instance;
         std::string extra;
         int totalRunTime = 0;

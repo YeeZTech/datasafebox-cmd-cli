@@ -221,6 +221,21 @@ std::string payerFromPayType(int payType) {
     return "";
 }
 
+bool isInstanceMissingOnBackend(const ApiClient::Client::InstanceDetailResult& detailResult) {
+    return !detailResult.ok &&
+           detailResult.resultCode == 400 &&
+           detailResult.resultDesc.find("实例不存在") != std::string::npos;
+}
+
+void deleteStaleLocalInstance(Database& db, const DomainInstance& instance) {
+    const std::string instanceId = std::to_string(instance.id);
+    if (!db.deleteInstance(instanceId)) {
+        std::cerr << "删除本地不存在的实例缓存失败: "
+                  << (instance.instanceCode.empty() ? instanceId : instance.instanceCode)
+                  << std::endl;
+    }
+}
+
 bool syncCreatorDomainsForInstanceList(Database& db,
                                        ApiClient::Client& api,
                                        const std::string& currentUser,
@@ -515,6 +530,9 @@ bool refreshMissingLocalInstancesByDetail(Database& db,
 
         auto detailResult = api.detailDomainInstance(token, local.instanceCode);
         if (!detailResult.ok) {
+            if (isInstanceMissingOnBackend(detailResult)) {
+                deleteStaleLocalInstance(db, local);
+            }
             continue;
         }
 

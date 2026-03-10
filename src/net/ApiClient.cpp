@@ -1089,7 +1089,6 @@ Client::InstanceListResult Client::listDomainInstances(const std::string& token,
 
 Client::InstanceDetailResult Client::detailDomainInstance(const std::string& token, const std::string& instanceCode) {
     InstanceDetailResult result;
-    result.ok = false;
     if (token.empty() || instanceCode.empty()) {
         result.error = "token/instanceCode required";
         return result;
@@ -1104,12 +1103,28 @@ Client::InstanceDetailResult Client::detailDomainInstance(const std::string& tok
     std::vector<std::pair<std::string, std::string>> headers;
     headers.push_back({"token", token});
     auto resp = requestWithHeaders("POST", "/api/instance/detail", ss.str(), {}, headers, "application/json");
+    auto parsed = JsonHelper::parseJsonObject(resp.body);
+    auto codeIt = parsed.find("resultCode");
+    if (codeIt != parsed.end() && !codeIt->second.empty()) {
+        try {
+            result.resultCode = std::stoi(codeIt->second);
+        } catch (...) {
+            result.resultCode = 0;
+        }
+    }
+    auto descIt = parsed.find("resultDesc");
+    if (descIt != parsed.end()) {
+        result.resultDesc = descIt->second;
+    }
     if (!resp.ok) {
-        result.error = resp.error.empty() ? "instance detail failed" : resp.error;
+        if (!result.resultDesc.empty()) {
+            result.error = result.resultDesc;
+        } else {
+            result.error = resp.error.empty() ? "instance detail failed" : resp.error;
+        }
         return result;
     }
 
-    auto parsed = JsonHelper::parseJsonObject(resp.body);
     auto dataIt = parsed.find("data");
     if (dataIt != parsed.end() && !dataIt->second.empty()) {
         auto item = JsonHelper::parseJsonObject(dataIt->second);
