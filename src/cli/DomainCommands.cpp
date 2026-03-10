@@ -553,13 +553,13 @@ int show(const CommandOptions& options) {
             Output::printInfo("暂无安全域实例。");
         } else {
             TablePrinter table;
-            table.setHeaders({"#", "实例名称", "实例ID", "状态", "创建时间"});
+            table.setHeaders({"#", "实例编码", "实例名称", "状态", "创建时间"});
             int idx = 1;
             for (const auto& inst : instances) {
                 table.addRow({
                     std::to_string(idx++),
+                    inst.instanceCode,
                     inst.name,
-                    std::to_string(inst.id),
                     inst.status,
                     inst.createdAt
                 });
@@ -640,7 +640,6 @@ int close(const CommandOptions& options) {
     // Confirm
     if (!force) {
         std::cout << std::endl;
-        Output::printWarning("关闭安全域后，所有相关实例将被停止，加密文件将无法访问。");
         if (!Output::confirm("确认关闭安全域 \"" + detail->name + "\"？", false)) {
             Output::printInfo("操作已取消。");
             return 0;

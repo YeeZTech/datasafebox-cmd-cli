@@ -134,10 +134,10 @@ int list(const CommandOptions& options) {
 }
 
 int show(const CommandOptions& options) {
-    std::string messageId = options.getPositionalArg(0);
+    std::string messageCode = options.getPositionalArg(0);
     
-    if (messageId.empty()) {
-        Output::printError("请提供消息ID");
+    if (messageCode.empty()) {
+        Output::printError("请提供消息编码");
         return 2;
     }
     
@@ -146,10 +146,11 @@ int show(const CommandOptions& options) {
         Output::printError("无法连接到数据库");
         return 1;
     }
-    
-    auto message = db.getMessage(messageId);
+
+    std::string currentUser = AuthCommands::getCurrentUser();
+    auto message = db.getMessageByCode(currentUser, messageCode);
     if (!message) {
-        Output::printError("未找到消息: " + messageId);
+        Output::printError("未找到消息: " + messageCode);
         return 5;
     }
     
@@ -157,14 +158,11 @@ int show(const CommandOptions& options) {
     std::cout << "消息详情" << std::endl;
     
     std::vector<std::pair<std::string, std::string>> items = {
-        {"消息ID", std::to_string(message->id)},
-        {"状态", message->read ? "已读" : "未读"},
+        {"消息编码", message->messageCode},
+        {"内容", message->content},
         {"时间", message->createdAt}
     };
     Output::printDetailBox("消息详情", items);
-    
-    std::cout << std::endl << "内容:" << std::endl;
-    std::cout << message->content << std::endl;
     
     // Mark as read after viewing
     if (!message->read) {
@@ -186,12 +184,12 @@ int show(const CommandOptions& options) {
             }
         }
 
+        std::string messageId = std::to_string(message->id);
         if (!db.markMessageAsRead(messageId)) {
             Output::printError("标记消息失败");
             return 1;
         }
         
-        std::string currentUser = AuthCommands::getCurrentUser();
         auto& syncMgr = SyncManager::getInstance();
         syncMgr.setAccount(currentUser);
         
@@ -434,10 +432,10 @@ void printActionHelp(const std::string& action) {
     } else if (action == "show") {
         std::cout << "查看消息详情 (dv message show)" << std::endl;
         std::cout << std::endl;
-        std::cout << "用法: dv message show <消息ID>" << std::endl;
+        std::cout << "用法: dv message show <消息编码>" << std::endl;
         std::cout << std::endl;
         std::cout << "示例:" << std::endl;
-        std::cout << "  dv message show msg_001" << std::endl;
+        std::cout << "  dv message show M17726119432052285" << std::endl;
     } else if (action == "read") {
         std::cout << "标记消息为已读 (dv message read)" << std::endl;
         std::cout << std::endl;

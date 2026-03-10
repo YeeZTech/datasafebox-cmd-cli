@@ -176,6 +176,7 @@ public:
     bool addMessage(const Message& message);
     std::vector<Message> getMessages(const std::string& recipient, const std::string& filter = "all");
     std::unique_ptr<Message> getMessage(const std::string& messageId);
+    std::unique_ptr<Message> getMessageByCode(const std::string& recipient, const std::string& messageCode);
     bool markMessageAsRead(const std::string& messageId);
     int markAllMessagesAsRead(const std::string& recipient);
     bool deleteMessage(const std::string& messageId);

@@ -1225,6 +1225,39 @@ std::unique_ptr<Message> Database::getMessage(const std::string& messageId) {
     return msg;
 }
 
+std::unique_ptr<Message> Database::getMessageByCode(const std::string& recipient, const std::string& messageCode) {
+    if (!m_isOpen) return nullptr;
+
+    std::string sql = "SELECT id, recipient, message_code, content, read, created_at, extra_info FROM messages WHERE "
+                      "recipient = '" + escapeString(recipient) + "' AND message_code = '" +
+                      escapeString(messageCode) + "' LIMIT 1";
+
+    sqlite3_stmt* stmt;
+    if (sqlite3_prepare_v2(m_db, sql.c_str(), -1, &stmt, nullptr) != SQLITE_OK) {
+        return nullptr;
+    }
+
+    std::unique_ptr<Message> msg;
+    if (sqlite3_step(stmt) == SQLITE_ROW) {
+        msg = std::make_unique<Message>();
+        msg->id = sqlite3_column_int64(stmt, 0);
+        const char* recip = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 1));
+        msg->recipient = recip ? recip : "";
+        const char* code = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 2));
+        msg->messageCode = code ? code : "";
+        const char* content = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 3));
+        msg->content = content ? content : "";
+        msg->read = sqlite3_column_int(stmt, 4) == 1;
+        const char* createdAt = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 5));
+        msg->createdAt = createdAt ? createdAt : "";
+        const char* extraInfo = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 6));
+        msg->extraInfo = extraInfo ? extraInfo : "";
+    }
+
+    sqlite3_finalize(stmt);
+    return msg;
+}
+
 bool Database::markMessageAsRead(const std::string& messageId) {
     if (!m_isOpen) return false;
     
