@@ -8,9 +8,13 @@
 #include "net/ApiClient.h"
 #include "net/SyncManager.h"
 #include <iostream>
+#include <atomic>
 #include <algorithm>
+#include <chrono>
+#include <filesystem>
 #include <sstream>
 #include <set>
+#include <thread>
 
 namespace DomainCommands {
 
@@ -19,6 +23,31 @@ std::string payerFromPayType(int payType) {
     if (payType == 1) return "创建者";
     if (payType == 2) return "使用者";
     return "";
+}
+
+uintmax_t safeFileSize(const std::string& path) {
+    std::error_code ec;
+    auto size = std::filesystem::file_size(path, ec);
+    if (ec) {
+        return 0;
+    }
+    return size;
+}
+
+void printEncryptProgressLine(int percent) {
+    const int width = 40;
+    int clamped = std::max(0, std::min(100, percent));
+    int filled = (clamped * width) / 100;
+    std::string bar(static_cast<size_t>(filled), '#');
+    bar += std::string(static_cast<size_t>(width - filled), ' ');
+    std::cout << "\r" << bar << " " << clamped << "%" << std::flush;
+}
+
+int calculateEncryptPercent(uintmax_t outputBytes, uintmax_t inputBytes) {
+    double denominator = std::max<uintmax_t>(1, inputBytes);
+    double ratio = static_cast<double>(outputBytes) / static_cast<double>(denominator);
+    int percent = static_cast<int>(std::max(1.0, ratio * 100.0));
+    return std::max(1, std::min(99, percent));
 }
 }
 
@@ -1001,15 +1030,40 @@ int encrypt(const CommandOptions& options) {
     // Perform real encryption using EncryptUtils
     std::cout << std::endl;
     std::cout << "正在加密文件..." << std::endl;
-    
-    int result = EncryptUtils::encryptFile(filePath, outputPath, detail->publicKey);
+
+    uintmax_t inputBytes = safeFileSize(filePath);
+    std::atomic<bool> encryptDone(false);
+    std::atomic<int> encryptResult(1);
+
+    std::thread worker([&]() {
+        encryptResult.store(EncryptUtils::encryptFile(filePath, outputPath, detail->publicKey));
+        encryptDone.store(true);
+    });
+
+    int lastPercent = 0;
+    while (!encryptDone.load()) {
+        uintmax_t outputBytes = safeFileSize(outputPath);
+        if (outputBytes > 0 || inputBytes == 0) {
+            int percent = calculateEncryptPercent(outputBytes, inputBytes);
+            if (percent != lastPercent) {
+                printEncryptProgressLine(percent);
+                lastPercent = percent;
+            }
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    }
+
+    worker.join();
+    int result = encryptResult.load();
     
     if (result != 0) {
+        std::cout << std::endl;
         Output::printError("文件加密失败，错误码: " + std::to_string(result));
         return 1;
     }
-    
-    std::cout << "████████████████████████████████████████ 100%" << std::endl;
+
+    printEncryptProgressLine(100);
+    std::cout << std::endl;
     std::cout << std::endl;
     
     Output::printSuccess("加密成功！");
