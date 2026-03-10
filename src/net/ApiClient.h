@@ -120,6 +120,12 @@ public:
                               const std::string& fileCode, int isApproved,
                               const std::string& approveSign,
                               const std::string& rejectReason);
+    bool listMessages(const std::string& token,
+                      const std::string& recipient,
+                      int pageNo = 1,
+                      int pageSize = 10,
+                      int isRead = -1,
+                      int messageType = -1);
 
     // POST /message/update: update read/deleted status by messageCode.
     // Use -1 to omit a field (leave unchanged).

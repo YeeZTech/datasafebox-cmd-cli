@@ -1296,6 +1296,84 @@ bool Client::approveInstanceApply(const std::string& token, const std::string& a
     return resp.ok;
 }
 
+bool Client::listMessages(const std::string& token,
+                          const std::string& recipient,
+                          int pageNo,
+                          int pageSize,
+                          int isRead,
+                          int messageType) {
+    if (token.empty() || recipient.empty()) return false;
+
+    std::stringstream ss;
+    ss.imbue(std::locale::classic());
+    ss << "{"
+       << "\"pageSize\":" << pageSize << ","
+       << "\"pageNo\":" << pageNo;
+    if (isRead >= 0) {
+        ss << ",\"isRead\":" << isRead;
+    }
+    if (messageType >= 0) {
+        ss << ",\"messageType\":" << messageType;
+    }
+    ss << "}";
+
+    std::vector<std::pair<std::string, std::string>> headers;
+    headers.push_back({"token", token});
+    auto resp = requestWithHeaders("POST", "/api/message/list", ss.str(), {}, headers, "application/json");
+    if (!resp.ok) {
+        return false;
+    }
+
+    Database& db = Database::getInstance();
+    if (!db.open()) {
+        return false;
+    }
+
+    auto parsed = JsonHelper::parseJsonObject(resp.body);
+    auto dataIt = parsed.find("data");
+    if (dataIt == parsed.end() || dataIt->second.empty()) {
+        return true;
+    }
+
+    auto items = JsonHelper::parseJsonArray(dataIt->second);
+    for (const auto& item : items) {
+        auto codeIt = item.find("messageCode");
+        if (codeIt == item.end() || codeIt->second.empty()) {
+            continue;
+        }
+
+        Message msg;
+        msg.recipient = recipient;
+        msg.messageCode = codeIt->second;
+
+        auto fieldIt = item.find("message");
+        if (fieldIt != item.end()) {
+            msg.content = fieldIt->second;
+        }
+
+        fieldIt = item.find("isRead");
+        if (fieldIt != item.end()) {
+            msg.read = (fieldIt->second == "1" || fieldIt->second == "true");
+        }
+
+        fieldIt = item.find("createTime");
+        if (fieldIt != item.end()) {
+            msg.createdAt = fieldIt->second;
+        }
+
+        fieldIt = item.find("extInfo");
+        if (fieldIt != item.end()) {
+            msg.extraInfo = fieldIt->second;
+        }
+
+        if (!db.addMessage(msg)) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
 bool Client::updateMessage(const std::string& token,
                            const std::string& messageCode,
                            int isRead,

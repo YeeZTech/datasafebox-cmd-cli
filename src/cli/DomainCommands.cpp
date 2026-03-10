@@ -419,13 +419,14 @@ int list(const CommandOptions& options) {
     }
     
     TablePrinter table;
-    table.setHeaders({"#", "名称", "公钥", "状态", "创建时间"});
-    
+    table.setHeaders({"#", "安全域编码", "名称", "公钥", "状态", "创建时间"});
+
     int index = 1;
     for (const auto& domain : filteredDomains) {
         std::string status = domain.status.empty() ? "未知" : domain.status;
         table.addRow({
             std::to_string(index++),
+            domain.domainCode,
             domain.name,
             domain.publicKey,
             status,

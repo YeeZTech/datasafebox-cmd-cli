@@ -178,14 +178,14 @@ bool Database::initTables() {
         
         CREATE TABLE IF NOT EXISTS messages(
             id INTEGER PRIMARY KEY AUTOINCREMENT,
-            recipient TEXT,
-            message_code TEXT,
+            recipient TEXT NOT NULL,
+            message_code TEXT NOT NULL,
             content TEXT NOT NULL,
-            type INTEGER DEFAULT 0,
-            time TEXT NOT NULL,
             read INTEGER DEFAULT 0,
-            created_at TEXT DEFAULT CURRENT_TIMESTAMP,
-            version INTEGER DEFAULT 0
+            created_at TEXT NOT NULL,
+            extra_info TEXT,
+            version INTEGER DEFAULT 0,
+            UNIQUE(recipient, message_code)
         );
 
         CREATE TABLE IF NOT EXISTS sync_state(
@@ -1139,20 +1139,20 @@ std::vector<ExporAudit> Database::getPendingExporAudits(const std::string& domai
 // Message operations
 bool Database::addMessage(const Message& message) {
     if (!m_isOpen) return false;
-    
-    std::string sql;
-    if (message.id > 0) {
-        sql = "INSERT INTO messages (id, recipient, message_code, content, type, time, read) VALUES (" +
-              std::to_string(message.id) + ", '" + escapeString(message.recipient) + "', '" +
-              escapeString(message.messageCode) + "', '" + escapeString(message.content) + "', " +
-              std::to_string(message.type) + ", '" + escapeString(message.time) + "', " +
-              (message.read ? "1" : "0") + ")";
-    } else {
-        sql = "INSERT INTO messages (recipient, message_code, content, type, time, read) VALUES ('" +
-              escapeString(message.recipient) + "', '" + escapeString(message.messageCode) + "', '" +
-              escapeString(message.content) + "', " + std::to_string(message.type) + ", '" +
-              escapeString(message.time) + "', " + (message.read ? "1" : "0") + ")";
+
+    if (message.recipient.empty() || message.messageCode.empty()) {
+        return false;
     }
+
+    std::string sql = "INSERT INTO messages (recipient, message_code, content, read, created_at, extra_info) VALUES ('" +
+                      escapeString(message.recipient) + "', '" + escapeString(message.messageCode) + "', '" +
+                      escapeString(message.content) + "', " + (message.read ? "1" : "0") + ", '" +
+                      escapeString(message.createdAt) + "', '" + escapeString(message.extraInfo) + "') "
+                      "ON CONFLICT(recipient, message_code) DO UPDATE SET "
+                      "content=excluded.content, "
+                      "read=excluded.read, "
+                      "created_at=excluded.created_at, "
+                      "extra_info=excluded.extra_info";
     return executeSQL(sql);
 }
 
@@ -1160,12 +1160,12 @@ std::vector<Message> Database::getMessages(const std::string& recipient, const s
     std::vector<Message> messages;
     if (!m_isOpen) return messages;
     
-    std::string sql = "SELECT id, recipient, message_code, content, type, time, read FROM messages WHERE "
-                      "(recipient = '" + escapeString(recipient) + "' OR recipient = '' OR recipient IS NULL)";
+    std::string sql = "SELECT id, recipient, message_code, content, read, created_at, extra_info FROM messages WHERE "
+                      "recipient = '" + escapeString(recipient) + "'";
     if (filter == "unread") {
         sql += " AND read = 0";
     }
-    sql += " ORDER BY time DESC";
+    sql += " ORDER BY created_at DESC";
     
     sqlite3_stmt* stmt;
     if (sqlite3_prepare_v2(m_db, sql.c_str(), -1, &stmt, nullptr) != SQLITE_OK) {
@@ -1179,10 +1179,13 @@ std::vector<Message> Database::getMessages(const std::string& recipient, const s
         msg.recipient = recip ? recip : "";
         const char* messageCode = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 2));
         msg.messageCode = messageCode ? messageCode : "";
-        msg.content = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 3));
-        msg.type = sqlite3_column_int(stmt, 4);
-        msg.time = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 5));
-        msg.read = sqlite3_column_int(stmt, 6) == 1;
+        const char* content = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 3));
+        msg.content = content ? content : "";
+        msg.read = sqlite3_column_int(stmt, 4) == 1;
+        const char* createdAt = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 5));
+        msg.createdAt = createdAt ? createdAt : "";
+        const char* extraInfo = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 6));
+        msg.extraInfo = extraInfo ? extraInfo : "";
         messages.push_back(msg);
     }
     
@@ -1193,7 +1196,7 @@ std::vector<Message> Database::getMessages(const std::string& recipient, const s
 std::unique_ptr<Message> Database::getMessage(const std::string& messageId) {
     if (!m_isOpen) return nullptr;
     
-    std::string sql = "SELECT id, recipient, message_code, content, type, time, read FROM messages WHERE id = '" +
+    std::string sql = "SELECT id, recipient, message_code, content, read, created_at, extra_info FROM messages WHERE id = '" +
                       escapeString(messageId) + "'";
     
     sqlite3_stmt* stmt;
@@ -1209,10 +1212,13 @@ std::unique_ptr<Message> Database::getMessage(const std::string& messageId) {
         msg->recipient = recip ? recip : "";
         const char* messageCode = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 2));
         msg->messageCode = messageCode ? messageCode : "";
-        msg->content = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 3));
-        msg->type = sqlite3_column_int(stmt, 4);
-        msg->time = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 5));
-        msg->read = sqlite3_column_int(stmt, 6) == 1;
+        const char* content = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 3));
+        msg->content = content ? content : "";
+        msg->read = sqlite3_column_int(stmt, 4) == 1;
+        const char* createdAt = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 5));
+        msg->createdAt = createdAt ? createdAt : "";
+        const char* extraInfo = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 6));
+        msg->extraInfo = extraInfo ? extraInfo : "";
     }
     
     sqlite3_finalize(stmt);
@@ -1231,7 +1237,7 @@ int Database::markAllMessagesAsRead(const std::string& recipient) {
     
     // Get count first
     std::string countSql = "SELECT COUNT(*) FROM messages WHERE read = 0 AND "
-                           "(recipient = '" + escapeString(recipient) + "' OR recipient = '' OR recipient IS NULL)";
+                           "recipient = '" + escapeString(recipient) + "'";
     
     sqlite3_stmt* stmt;
     int count = 0;
@@ -1243,7 +1249,7 @@ int Database::markAllMessagesAsRead(const std::string& recipient) {
     }
     
     std::string sql = "UPDATE messages SET read = 1 WHERE "
-                      "(recipient = '" + escapeString(recipient) + "' OR recipient = '' OR recipient IS NULL)";
+                      "recipient = '" + escapeString(recipient) + "'";
     executeSQL(sql);
     
     return count;
@@ -1260,7 +1266,7 @@ int Database::getUnreadCount(const std::string& recipient) {
     if (!m_isOpen) return 0;
     
     std::string sql = "SELECT COUNT(*) FROM messages WHERE read = 0 AND "
-                      "(recipient = '" + escapeString(recipient) + "' OR recipient = '' OR recipient IS NULL)";
+                      "recipient = '" + escapeString(recipient) + "'";
     
     sqlite3_stmt* stmt;
     int count = 0;

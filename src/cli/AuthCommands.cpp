@@ -492,28 +492,29 @@ void applyRemoteChange(const std::string& entityType,
         Message msg;
         try { msg.id = id.empty() ? 0 : std::stoll(id); } catch (...) { msg.id = 0; }
         msg.recipient = getField("recipient");
+        if (msg.recipient.empty()) {
+            msg.recipient = db.loadSession();
+        }
         msg.messageCode = getField("messageCode");
         msg.content = getField("content");
-        {
-            std::string typeStr = getField("type");
-            int typeVal = 0;
-            if (!typeStr.empty()) {
-                try {
-                    typeVal = std::stoi(typeStr);
-                } catch (...) {
-                    typeVal = 0;
-                }
-            }
-            msg.type = typeVal;
+        msg.createdAt = getField("createdAt");
+        if (msg.createdAt.empty()) {
+            msg.createdAt = getField("time");
         }
-        msg.time = getField("time");
+        msg.extraInfo = getField("extraInfo");
+        if (msg.extraInfo.empty()) {
+            msg.extraInfo = getField("extInfo");
+        }
         std::string readStr = getField("read");
         msg.read = (readStr == "1" || readStr == "true");
         
-        auto existing = db.getMessage(id);
-        if (!existing) {
+        if (!msg.messageCode.empty()) {
             db.addMessage(msg);
-        } else if (!existing->read && msg.read) {
+            return;
+        }
+
+        auto existing = db.getMessage(id);
+        if (existing && !existing->read && msg.read) {
             db.markMessageAsRead(id);
         }
         return;

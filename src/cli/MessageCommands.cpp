@@ -60,55 +60,76 @@ int list(const CommandOptions& options) {
         Output::printError("无法连接到数据库");
         return 1;
     }
-    
+
+    auto currentUserInfo = db.getUserByUsername(AuthCommands::getCurrentUser());
+    if (!currentUserInfo || currentUserInfo->token.empty()) {
+        Output::printError("未找到当前登录用户的 token");
+        return 1;
+    }
+
+    auto& api = ApiClient::Client::instance();
+    if (!api.enabled()) {
+        Output::printError("后端接口未启用，无法调用 /api/message/list");
+        return 1;
+    }
+
+    int isRead = -1;
+    if (filter == "unread") {
+        isRead = 0;
+    }
+
     std::string currentUser = AuthCommands::getCurrentUser();
+    if (!api.listMessages(currentUserInfo->token, currentUser, page, pageSize, isRead, -1)) {
+        Output::printError("调用后端接口失败: 获取消息列表");
+        return 1;
+    }
+
     auto messages = db.getMessages(currentUser, filter);
-    
+
     int totalMessages = static_cast<int>(messages.size());
     int totalPages = (totalMessages + pageSize - 1) / pageSize;
     if (totalPages < 1) totalPages = 1;
     if (page > totalPages) page = totalPages;
-    
+
     int startIndex = (page - 1) * pageSize;
     int endIndex = std::min(startIndex + pageSize, totalMessages);
-    
+
     std::cout << std::endl;
     if (filter == "unread") {
         std::cout << "未读消息 (共 " << totalMessages << " 条)" << std::endl;
     } else {
         std::cout << "消息列表 (共 " << totalMessages << " 条)" << std::endl;
     }
-    
+
     if (messages.empty()) {
         Output::printInfo("暂无消息。");
         return 0;
     }
-    
+
     TablePrinter table;
-    table.setHeaders({"#", "id", "状态", "内容", "时间"});
-    
+    table.setHeaders({"#", "消息编码", "状态", "内容", "时间"});
+
     for (int i = startIndex; i < endIndex; ++i) {
         const auto& msg = messages[i];
-        std::string status = msg.read ? "○" : "●";
+        std::string status = msg.read ? "已读" : "未读";
         table.addRow({
             std::to_string(i + 1),
-            std::to_string(msg.id),
+            msg.messageCode,
             status,
             msg.content,
-            msg.time
+            msg.createdAt
         });
     }
-    
+
     if (format == "json") {
         table.printJson();
     } else {
         table.print();
     }
-    
+
     std::cout << std::endl;
     std::cout << "页码: " << page << "/" << totalPages << std::endl;
-    std::cout << "(●=未读, ○=已读)" << std::endl;
-    
+
     return 0;
 }
 
@@ -138,7 +159,7 @@ int show(const CommandOptions& options) {
     std::vector<std::pair<std::string, std::string>> items = {
         {"消息ID", std::to_string(message->id)},
         {"状态", message->read ? "已读" : "未读"},
-        {"时间", message->time}
+        {"时间", message->createdAt}
     };
     Output::printDetailBox("消息详情", items);
     

@@ -845,8 +845,8 @@ int list(const CommandOptions& options) {
     }
     
     TablePrinter table;
-    table.setHeaders({"#", "实例名称", "实例ID", "所属安全域", "状态", "创建时间"});
-    
+    table.setHeaders({"#", "安全域实例编码", "实例名称", "实例ID", "所属安全域", "状态", "创建时间"});
+
     int index = 1;
     for (const auto& inst : filteredInstances) {
         auto domain = db.findDomainByIdentifier(inst.domainPubKey);
@@ -854,6 +854,7 @@ int list(const CommandOptions& options) {
         
         table.addRow({
             std::to_string(index++),
+            inst.instanceCode,
             inst.name,
             std::to_string(inst.id),
             domainName,

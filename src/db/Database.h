@@ -94,9 +94,9 @@ struct Message {
     std::string recipient;
     std::string messageCode;
     std::string content;
-    int type = 0;
-    std::string time;
-    bool read;
+    bool read = false;
+    std::string createdAt;
+    std::string extraInfo;
 };
 
 
