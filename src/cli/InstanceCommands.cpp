@@ -483,6 +483,74 @@ bool syncInstancesForCreatorDomains(Database& db,
 
     return true;
 }
+
+bool refreshMissingLocalInstancesByDetail(Database& db,
+                                          ApiClient::Client& api,
+                                          const std::string& token,
+                                          const std::vector<std::pair<std::string, int>>& syncedDomains,
+                                          const std::string& filterDomainPubKey,
+                                          const std::set<std::string>& syncedInstanceKeys) {
+    std::set<std::string> accessibleDomainPubKeys;
+    for (const auto& item : syncedDomains) {
+        if (!item.first.empty()) {
+            accessibleDomainPubKeys.insert(item.first);
+        }
+    }
+
+    auto localInstances = db.getDomainInstances(filterDomainPubKey, "");
+    for (const auto& local : localInstances) {
+        if (local.instanceCode.empty()) {
+            continue;
+        }
+        if (!filterDomainPubKey.empty() && local.domainPubKey != filterDomainPubKey) {
+            continue;
+        }
+        if (!accessibleDomainPubKeys.empty() &&
+            accessibleDomainPubKeys.find(local.domainPubKey) == accessibleDomainPubKeys.end()) {
+            continue;
+        }
+        if (syncedInstanceKeys.find(local.instanceCode) != syncedInstanceKeys.end()) {
+            continue;
+        }
+
+        auto detailResult = api.detailDomainInstance(token, local.instanceCode);
+        if (!detailResult.ok) {
+            continue;
+        }
+
+        DomainInstance merged = local;
+        if (!detailResult.instance.instanceCode.empty()) {
+            merged.instanceCode = detailResult.instance.instanceCode;
+        }
+        if (!detailResult.instance.instanceName.empty()) {
+            merged.name = detailResult.instance.instanceName;
+        }
+        if (detailResult.instance.instanceStatus >= 0) {
+            merged.status = instanceStatusFromBackend(detailResult.instance.instanceStatus);
+        }
+        if (!detailResult.instance.authUserName.empty()) {
+            merged.creator = detailResult.instance.authUserName;
+        } else if (!detailResult.instance.userDisplayName.empty()) {
+            merged.creator = detailResult.instance.userDisplayName;
+        }
+        if (!detailResult.instance.createTime.empty()) {
+            merged.createdAt = detailResult.instance.createTime;
+        }
+        if (detailResult.instance.volumnSize > 0) {
+            merged.volumnSize = detailResult.instance.volumnSize;
+        }
+        if (detailResult.totalRunTime > 0) {
+            merged.duration = std::to_string(detailResult.totalRunTime);
+        }
+        if (!detailResult.extra.empty()) {
+            merged.extra = detailResult.extra;
+        }
+
+        db.saveDomainInstance(merged);
+    }
+
+    return true;
+}
 } // namespace
 
 namespace InstanceCommands {
@@ -807,6 +875,8 @@ int list(const CommandOptions& options) {
             Output::printError(syncErr);
             return 1;
         }
+
+        refreshMissingLocalInstancesByDetail(db, api, token, syncedDomains, domainPubKey, syncedInstanceKeys);
     }
 
     auto instances = db.getDomainInstances(domainPubKey, statusFilter);

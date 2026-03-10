@@ -1318,7 +1318,7 @@ std::vector<DomainInstance> Database::getPendingInstances(const std::string& cre
     std::vector<DomainInstance> instances;
     if (!m_isOpen) return instances;
     
-    std::string sql = "SELECT i.id, i.domain_pub_key, i.status, i.name, i.creator, i.disk_partition, "
+    std::string sql = "SELECT i.id, i.instance_code, i.domain_pub_key, i.status, i.name, i.creator, i.disk_partition, "
                       "i.created_at, i.duration, i.volumn_id, i.volumn_size FROM domain_instance i "
                       "JOIN domain d ON i.domain_pub_key = d.public_key "
                       "WHERE i.status = '待审核' AND d.creator = '" + escapeString(creatorUsername) + "'";
@@ -1330,23 +1330,22 @@ std::vector<DomainInstance> Database::getPendingInstances(const std::string& cre
     
     while (sqlite3_step(stmt) == SQLITE_ROW) {
         DomainInstance inst;
-        {
-            const char* id = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 0));
-            inst.id = sqlite3_column_int64(stmt, 0);
-        }
-        const char* pubKey = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 1));
+        inst.id = sqlite3_column_int64(stmt, 0);
+        const char* instanceCode = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 1));
+        inst.instanceCode = instanceCode ? instanceCode : "";
+        const char* pubKey = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 2));
         inst.domainPubKey = pubKey ? pubKey : "";
-        const char* status = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 2));
+        const char* status = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 3));
         inst.status = status ? status : "";
-        const char* name = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 3));
+        const char* name = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 4));
         inst.name = name ? name : "";
-        const char* creator = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 4));
+        const char* creator = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 5));
         inst.creator = creator ? creator : "";
-        const char* diskPartition = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 5));
+        const char* diskPartition = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 6));
         inst.diskPartition = diskPartition ? diskPartition : "";
-        const char* createdAt = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 6));
+        const char* createdAt = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 7));
         inst.createdAt = createdAt ? createdAt : "";
-        const char* duration = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 7));
+        const char* duration = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 8));
         inst.duration = duration ? duration : "";
         instances.push_back(inst);
     }

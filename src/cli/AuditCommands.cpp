@@ -279,14 +279,14 @@ int list(const CommandOptions& options) {
             Output::printInfo("暂无待审核的实例化申请。");
         } else {
             TablePrinter table;
-            table.setHeaders({"#", "实例名称", "实例ID", "申请者", "申请时长", "申请时间"});
+            table.setHeaders({"#", "实例编码", "实例名称", "申请者", "申请时长", "申请时间"});
             
             int idx = 1;
             for (const auto& inst : pendingInstances) {
                 table.addRow({
                     std::to_string(idx++),
+                    inst.instanceCode,
                     inst.name,
-                    std::to_string(inst.id),
                     inst.creator,
                     inst.duration + "个月",
                     inst.createdAt
@@ -342,10 +342,10 @@ int list(const CommandOptions& options) {
 }
 
 int instanceDetail(const CommandOptions& options) {
-    std::string instanceId = options.getPositionalArg(0);
+    std::string instanceCode = options.getPositionalArg(0);
     
-    if (instanceId.empty()) {
-        Output::printError("请提供实例ID");
+    if (instanceCode.empty()) {
+        Output::printError("请提供实例编码");
         return 2;
     }
     
@@ -355,9 +355,9 @@ int instanceDetail(const CommandOptions& options) {
         return 1;
     }
     
-    auto instance = db.getDomainInstance(instanceId);
+    auto instance = db.getDomainInstance(instanceCode);
     if (!instance) {
-        Output::printError("未找到实例: " + instanceId);
+        Output::printError("未找到实例: " + instanceCode);
         return 5;
     }
     
@@ -378,7 +378,7 @@ int instanceDetail(const CommandOptions& options) {
     storageSs << std::setprecision(2) << storageGb << " GB";
     
     std::vector<std::pair<std::string, std::string>> items = {
-        {"实例ID", std::to_string(instance->id)},
+        {"实例编码", instance->instanceCode},
         {"实例名称", instance->name},
         {"状态", instance->status},
         {"申请者", instance->creator},
@@ -715,10 +715,10 @@ void printActionHelp(const std::string& action) {
     } else if (action == "instance-detail") {
         std::cout << "查看实例化申请详情 (dv audit instance-detail)" << std::endl;
         std::cout << std::endl;
-        std::cout << "用法: dv audit instance-detail <实例ID>" << std::endl;
+        std::cout << "用法: dv audit instance-detail <实例编码>" << std::endl;
         std::cout << std::endl;
         std::cout << "示例:" << std::endl;
-        std::cout << "  dv audit instance-detail inst_12345" << std::endl;
+        std::cout << "  dv audit instance-detail I17726096359687372" << std::endl;
     } else if (action == "instance") {
         std::cout << "审核实例化申请 (dv audit instance)" << std::endl;
         std::cout << std::endl;
