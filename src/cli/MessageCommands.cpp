@@ -206,10 +206,10 @@ int show(const CommandOptions& options) {
 }
 
 int read(const CommandOptions& options) {
-    std::string messageId = options.getPositionalArg(0);
+    std::string messageCode = options.getPositionalArg(0);
     
-    if (messageId.empty()) {
-        Output::printError("请提供消息ID");
+    if (messageCode.empty()) {
+        Output::printError("请提供消息编码");
         return 2;
     }
     
@@ -219,14 +219,15 @@ int read(const CommandOptions& options) {
         return 1;
     }
     
-    auto message = db.getMessage(messageId);
+    std::string currentUser = AuthCommands::getCurrentUser();
+    auto message = db.getMessageByCode(currentUser, messageCode);
     if (!message) {
-        Output::printError("未找到消息: " + messageId);
+        Output::printError("未找到消息: " + messageCode);
         return 5;
     }
     
     if (message->read) {
-        Output::printInfo("消息 \"" + messageId + "\" 已经是已读状态。");
+        Output::printInfo("消息 \"" + messageCode + "\" 已经是已读状态。");
         return 0;
     }
     
@@ -248,12 +249,12 @@ int read(const CommandOptions& options) {
         }
     }
 
+    std::string messageId = std::to_string(message->id);
     if (!db.markMessageAsRead(messageId)) {
         Output::printError("标记消息失败");
         return 1;
     }
 
-    std::string currentUser = AuthCommands::getCurrentUser();
     auto& syncMgr = SyncManager::getInstance();
     syncMgr.setAccount(currentUser);
     
@@ -266,7 +267,7 @@ int read(const CommandOptions& options) {
 #endif
     
     std::cout << std::endl;
-    Output::printSuccess("消息 \"" + messageId + "\" 已标记为已读。");
+    Output::printSuccess("消息 \"" + messageCode + "\" 已标记为已读。");
     
     return 0;
 }
@@ -327,11 +328,11 @@ int readAll(const CommandOptions& options) {
 }
 
 int deleteMessage(const CommandOptions& options) {
-    std::string messageId = options.getPositionalArg(0);
+    std::string messageCode = options.getPositionalArg(0);
     bool force = options.force;
     
-    if (messageId.empty()) {
-        Output::printError("请提供消息ID");
+    if (messageCode.empty()) {
+        Output::printError("请提供消息编码");
         return 2;
     }
     
@@ -341,14 +342,15 @@ int deleteMessage(const CommandOptions& options) {
         return 1;
     }
     
-    auto message = db.getMessage(messageId);
+    std::string currentUser = AuthCommands::getCurrentUser();
+    auto message = db.getMessageByCode(currentUser, messageCode);
     if (!message) {
-        Output::printError("未找到消息: " + messageId);
+        Output::printError("未找到消息: " + messageCode);
         return 5;
     }
     
     if (!force) {
-        if (!Output::confirm("确认删除消息 \"" + messageId + "\"？", false)) {
+        if (!Output::confirm("确认删除消息 \"" + messageCode + "\"？", false)) {
             Output::printInfo("操作已取消。");
             return 0;
         }
@@ -359,7 +361,6 @@ int deleteMessage(const CommandOptions& options) {
         auto& api = ApiClient::Client::instance();
         if (api.enabled()) {
             std::string token;
-            std::string currentUser = AuthCommands::getCurrentUser();
             auto currentUserInfo = db.getUserByUsername(currentUser);
             if (currentUserInfo) {
                 token = currentUserInfo->token;
@@ -375,13 +376,14 @@ int deleteMessage(const CommandOptions& options) {
         }
     }
 
+    std::string messageId = std::to_string(message->id);
     if (!db.deleteMessage(messageId)) {
         Output::printError("删除消息失败");
         return 1;
     }
     
     std::cout << std::endl;
-    Output::printSuccess("消息 \"" + messageId + "\" 已删除。");
+    Output::printSuccess("消息 \"" + messageCode + "\" 已删除。");
     
     return 0;
 }
@@ -439,10 +441,10 @@ void printActionHelp(const std::string& action) {
     } else if (action == "read") {
         std::cout << "标记消息为已读 (dv message read)" << std::endl;
         std::cout << std::endl;
-        std::cout << "用法: dv message read <消息ID>" << std::endl;
+        std::cout << "用法: dv message read <消息编码>" << std::endl;
         std::cout << std::endl;
         std::cout << "示例:" << std::endl;
-        std::cout << "  dv message read msg_001" << std::endl;
+        std::cout << "  dv message read M17726119432052285" << std::endl;
     } else if (action == "read-all") {
         std::cout << "标记所有消息为已读 (dv message read-all)" << std::endl;
         std::cout << std::endl;
@@ -453,14 +455,14 @@ void printActionHelp(const std::string& action) {
     } else if (action == "delete") {
         std::cout << "删除消息 (dv message delete)" << std::endl;
         std::cout << std::endl;
-        std::cout << "用法: dv message delete <消息ID> [选项]" << std::endl;
+        std::cout << "用法: dv message delete <消息编码> [选项]" << std::endl;
         std::cout << std::endl;
         std::cout << "选项:" << std::endl;
         std::cout << "  --force  跳过确认提示" << std::endl;
         std::cout << std::endl;
         std::cout << "示例:" << std::endl;
-        std::cout << "  dv message delete msg_001" << std::endl;
-        std::cout << "  dv message delete msg_001 --force" << std::endl;
+        std::cout << "  dv message delete M17726119432052285" << std::endl;
+        std::cout << "  dv message delete M17726119432052285 --force" << std::endl;
     } else {
         printHelp();
     }
