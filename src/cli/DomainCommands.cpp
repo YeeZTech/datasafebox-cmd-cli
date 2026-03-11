@@ -276,7 +276,6 @@ int create(const CommandOptions& options) {
 int list(const CommandOptions& options) {
     std::string statusFilter = options.getOption("status", "");
     std::string format = options.format;
-    bool fetch = options.hasOption("fetch");
     
     // Convert status filter
     if (statusFilter == "running") statusFilter = "运行中";
@@ -295,7 +294,7 @@ int list(const CommandOptions& options) {
     auto& api = ApiClient::Client::instance();
     bool hasRemoteAccessibleSet = false;
     std::set<std::string> remoteAccessiblePubKeys;
-    if (fetch && api.enabled()) {
+    if (api.enabled()) {
         std::string token;
         auto userInfo = db.getUserByUsername(currentUser);
         if (userInfo) {
@@ -509,7 +508,6 @@ int list(const CommandOptions& options) {
 int show(const CommandOptions& options) {
     std::string identifier = options.getPositionalArg(0);
     std::string section = options.getOption("section", "all");
-    bool fetch = options.hasOption("fetch");
     std::string currentUser = AuthCommands::getCurrentUser();
     
     if (identifier.empty()) {
@@ -542,7 +540,7 @@ int show(const CommandOptions& options) {
 
     // Probe backend /api/domain/detail and backfill visible users into local sqlite when provided.
     auto& api = ApiClient::Client::instance();
-    if (fetch && api.enabled()) {
+    if (api.enabled()) {
         std::string token;
         auto userInfo = db.getUserByUsername(AuthCommands::getCurrentUser());
         if (userInfo) {
@@ -1130,11 +1128,9 @@ void printHelp() {
     std::cout << "list 选项:" << std::endl;
     std::cout << "  --status <状态>  按状态筛选: running/closed" << std::endl;
     std::cout << "  --format <格式>  输出格式: table/json" << std::endl;
-    std::cout << "  --fetch          从后端刷新并回写本地缓存" << std::endl;
     std::cout << std::endl;
     std::cout << "show 选项:" << std::endl;
     std::cout << "  --section <部分>  显示部分: info/users/instances/exports/all" << std::endl;
-    std::cout << "  --fetch           从后端刷新详情后再显示" << std::endl;
     std::cout << std::endl;
     std::cout << "示例:" << std::endl;
     std::cout << "  dv domain create -n \"研发数据域\" --payer 创建者 --desc \"研发敏感数据\"" << std::endl;
@@ -1167,12 +1163,10 @@ void printActionHelp(const std::string& action) {
         std::cout << "选项:" << std::endl;
         std::cout << "  --status <状态>  按状态筛选: running/closed" << std::endl;
         std::cout << "  --format <格式>  输出格式: table/json" << std::endl;
-        std::cout << "  --fetch          从后端刷新并回写本地缓存" << std::endl;
         std::cout << std::endl;
         std::cout << "示例:" << std::endl;
         std::cout << "  dv domain list" << std::endl;
         std::cout << "  dv domain list --status running" << std::endl;
-        std::cout << "  dv domain list --fetch" << std::endl;
         std::cout << "  dv domain list --format json" << std::endl;
     } else if (action == "show") {
         std::cout << "查看安全域详情 (dv domain show)" << std::endl;
@@ -1181,11 +1175,9 @@ void printActionHelp(const std::string& action) {
         std::cout << std::endl;
         std::cout << "选项:" << std::endl;
         std::cout << "  --section <部分>  显示部分: info/users/instances/exports/all (默认: all)" << std::endl;
-        std::cout << "  --fetch           从后端刷新详情后再显示" << std::endl;
         std::cout << std::endl;
         std::cout << "示例:" << std::endl;
         std::cout << "  dv domain show \"研发数据域\"" << std::endl;
-        std::cout << "  dv domain show \"研发数据域\" --fetch" << std::endl;
         std::cout << "  dv domain show \"研发数据域\" --section users" << std::endl;
     } else if (action == "close") {
         std::cout << "关闭安全域 (dv domain close)" << std::endl;

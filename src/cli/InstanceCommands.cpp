@@ -872,7 +872,6 @@ int list(const CommandOptions& options) {
     std::string domainId = options.getOption("d", options.getOption("domain", ""));
     std::string statusFilter = options.getOption("status", "");
     std::string format = options.format;
-    bool fetch = options.hasOption("fetch");
     
     // Convert status filter
     if (statusFilter == "pending") statusFilter = "待审核";
@@ -906,7 +905,7 @@ int list(const CommandOptions& options) {
     auto& api = ApiClient::Client::instance();
     std::string token;
     std::vector<std::pair<std::string, int>> syncedDomains;
-    if (fetch && api.enabled()) {
+    if (api.enabled()) {
         if (currentUserInfo) {
             token = currentUserInfo->token;
         }
@@ -933,7 +932,7 @@ int list(const CommandOptions& options) {
     }
 
     std::set<std::string> syncedInstanceKeys;
-    if (fetch && api.enabled()) {
+    if (api.enabled()) {
         std::string syncErr;
         if (!syncInstancesForCreatorDomains(db, api, token, currentUserAliases,
                                             syncedDomains, domainPubKey, &syncedInstanceKeys, syncErr)) {
@@ -1009,7 +1008,6 @@ int list(const CommandOptions& options) {
 int show(const CommandOptions& options) {
     std::string identifier = options.getPositionalArg(0);
     std::string section = options.getOption("section", "all");
-    bool fetch = options.hasOption("fetch");
     
     if (identifier.empty()) {
         Output::printError("请提供实例名称或编码");
@@ -1028,7 +1026,7 @@ int show(const CommandOptions& options) {
         return 5;
     }
 
-    if (fetch) {
+    {
         auto& api = ApiClient::Client::instance();
         if (!api.enabled()) {
             Output::printError("后端接口未启用，无法调用 /api/instance/detail");
@@ -1195,7 +1193,7 @@ int start(const CommandOptions& options) {
         Output::printError("无法获取安全域详情");
         return 5;
     }
-    
+
     if (instance->status != "已授权") {
         if (instance->status == "待审核") {
             Output::printError("实例尚未审核通过，请等待安全域创建者审核");
@@ -1696,6 +1694,15 @@ int importFile(const CommandOptions& options) {
         Output::printError("无法获取安全域详情");
         return 5;
     }
+
+    auto& api = ApiClient::Client::instance();
+    std::string token;
+    if (api.enabled()) {
+        auto currentUserInfo = db.getUserByUsername(AuthCommands::getCurrentUser());
+        if (currentUserInfo) {
+            token = currentUserInfo->token;
+        }
+    }
     
     std::string fileName = Utils::getFileName(filePath);
     std::string destDir = instance->diskPartition;
@@ -1719,13 +1726,50 @@ int importFile(const CommandOptions& options) {
     
     int result = 0;
     if (isSealedFile) {
-        if (domainDetail->privateKey.empty()) {
+        std::string privateKeyHex = domainDetail->privateKey;
+        if (!instance->extra.empty()) {
+            auto extraObj = JsonHelper::parseJsonObject(instance->extra);
+            auto forwardedIt = extraObj.find(kForwardedSkeyKey);
+            if (forwardedIt != extraObj.end() && !forwardedIt->second.empty()) {
+                if (!api.enabled()) {
+                    Output::printError("后端接口未启用，无法解析 forwarded_skey");
+                    return 1;
+                }
+                if (token.empty()) {
+                    Output::printError("未获取到token，无法解析 forwarded_skey");
+                    return 1;
+                }
+
+                std::string authUserId;
+                std::string resolveError;
+                if (!resolveDomainCreatorAuthUserId(api, token, *domainDetail, authUserId, resolveError)) {
+                    Output::printError("查询安全域创建者失败: " + resolveError);
+                    return 1;
+                }
+
+                std::string decryptedPrivateKey;
+                std::string decryptError;
+                if (!EncryptUtils::decryptTextForAuthUserId(forwardedIt->second, authUserId,
+                                                            decryptedPrivateKey, decryptError)) {
+                    Output::printError("解析 forwarded_skey 失败: " + decryptError);
+                    return 1;
+                }
+
+                ycrypto::bytes decryptedPrivateKeyBytes(decryptedPrivateKey.data(),
+                                                        decryptedPrivateKey.size());
+                auto decryptedPrivateKeyHex = decryptedPrivateKeyBytes.as<ycrypto::hex_bytes>();
+                privateKeyHex.assign(reinterpret_cast<const char*>(decryptedPrivateKeyHex.data()),
+                                     decryptedPrivateKeyHex.size());
+            }
+        }
+
+        if (privateKeyHex.empty()) {
             Output::printError("未找到安全域私钥，无法解密文件");
             return 5;
         }
             
         std::cout << "正在解密并导入文件..." << std::endl;
-        result = EncryptUtils::decryptFile(filePath, destPath, domainDetail->privateKey);
+        result = EncryptUtils::decryptFile(filePath, destPath, privateKeyHex);
             
         if (result != 0) {
             Output::printError("文件解密失败，错误码: " + std::to_string(result));
@@ -1964,7 +2008,6 @@ void printHelp() {
     std::cout << "list 选项:" << std::endl;
     std::cout << "  -d, --domain <安全域>  筛选指定安全域" << std::endl;
     std::cout << "  --status <状态>        按状态筛选" << std::endl;
-    std::cout << "  --fetch               从后端拉取并回写本地缓存" << std::endl;
     std::cout << std::endl;
     std::cout << "示例:" << std::endl;
     std::cout << "  dv instance create -d \"研发数据域\" -n \"开发实例1\" --duration 3 --disk /data/safebox" << std::endl;
@@ -2000,11 +2043,9 @@ void printActionHelp(const std::string& action) {
         std::cout << "  -d, --domain <安全域>  筛选指定安全域" << std::endl;
         std::cout << "  --status <状态>        按状态筛选: running/closed/pending" << std::endl;
         std::cout << "  --format <格式>        输出格式: table/json" << std::endl;
-        std::cout << "  --fetch               从后端拉取并回写本地缓存" << std::endl;
         std::cout << std::endl;
         std::cout << "示例:" << std::endl;
         std::cout << "  dv instance list" << std::endl;
-        std::cout << "  dv instance list --fetch" << std::endl;
         std::cout << "  dv instance list -d \"研发数据域\"" << std::endl;
         std::cout << "  dv instance list --status running" << std::endl;
     } else if (action == "show") {
@@ -2012,12 +2053,8 @@ void printActionHelp(const std::string& action) {
         std::cout << std::endl;
         std::cout << "用法: dv instance show <实例名称或编码> [选项]" << std::endl;
         std::cout << std::endl;
-        std::cout << "选项:" << std::endl;
-        std::cout << "  --fetch  从后端拉取实例详情并回写本地缓存" << std::endl;
-        std::cout << std::endl;
         std::cout << "示例:" << std::endl;
         std::cout << "  dv instance show \"开发实例1\"" << std::endl;
-        std::cout << "  dv instance show \"开发实例1\" --fetch" << std::endl;
     } else if (action == "start") {
         std::cout << "启动安全域实例 (dv instance start)" << std::endl;
         std::cout << std::endl;
