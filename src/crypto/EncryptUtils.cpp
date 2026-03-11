@@ -2,7 +2,9 @@
 #include <fstream>
 #include <filesystem>
 #include <iostream>
+#include <limits>
 #include <memory>
+#include <openssl/evp.h>
 
 #include <toolkit/sealer.h>
 #include <toolkit/terminus.h>
@@ -12,6 +14,30 @@
 namespace fs = std::filesystem;
 
 namespace EncryptUtils {
+
+namespace {
+std::string base64EncodeBytes(const ycrypto::bytes& input) {
+    if (input.empty()) {
+        return "";
+    }
+    if (input.size() > static_cast<size_t>(std::numeric_limits<int>::max())) {
+        return "";
+    }
+
+    const auto outLen = 4 * ((input.size() + 2) / 3);
+    std::string out;
+    out.resize(outLen);
+
+    int produced = EVP_EncodeBlock(reinterpret_cast<unsigned char*>(&out[0]),
+                                   input.data(),
+                                   static_cast<int>(input.size()));
+    if (produced <= 0) {
+        return "";
+    }
+    out.resize(static_cast<size_t>(produced));
+    return out;
+}
+} // namespace
 
 KeyPair generateKeyPair() {
     KeyPair result;
@@ -97,6 +123,57 @@ int decryptFile(const std::string& sealedFilePath,
     } catch (const std::exception& e) {
         std::cerr << "Decryption error: " << e.what() << std::endl;
         return 1;
+    }
+}
+
+bool encryptTextForAuthUserId(const std::string& plaintext,
+                              const std::string& authUserId,
+                              std::string& ciphertextHex,
+                              std::string& error) {
+    ciphertextHex.clear();
+    error.clear();
+
+    if (plaintext.empty()) {
+        error = "plaintext empty";
+        return false;
+    }
+    if (authUserId.empty()) {
+        error = "authUserId empty";
+        return false;
+    }
+
+    try {
+        auto crypto_ptr = std::make_shared<ycrypto::crypto_pack_t<ycrypto::eth_crypto>>();
+
+        ycrypto::bytes authUserIdBytes(authUserId.data(), authUserId.size());
+        ycrypto::bytes userIdHash = ycrypto::hash_256(crypto_ptr.get(), authUserIdBytes);
+        if (userIdHash.empty()) {
+            error = "hash_256 returned empty result";
+            return false;
+        }
+
+        ycrypto::bytes publicKey = crypto_ptr->gen_ecc_public_key_from_private_key(userIdHash);
+        if (publicKey.empty()) {
+            error = "derived public key is empty";
+            return false;
+        }
+
+        ycrypto::bytes plaintextBytes(plaintext.data(), plaintext.size());
+        ycrypto::bytes cipher = ycrypto::ecc_encrypt(crypto_ptr.get(), plaintextBytes, publicKey);
+        if (cipher.empty()) {
+            error = "ecc_encrypt returned empty result";
+            return false;
+        }
+
+        ciphertextHex = base64EncodeBytes(cipher);
+        if (ciphertextHex.empty()) {
+            error = "cipher base64 encoding returned empty result";
+            return false;
+        }
+        return true;
+    } catch (const std::exception& e) {
+        error = e.what();
+        return false;
     }
 }
 

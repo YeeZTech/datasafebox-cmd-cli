@@ -250,7 +250,8 @@ token: <casdoor-token>
 | 字段 | 类型 | 必填 | 说明 |
 |---|---|---:|---|
 | `instanceCode` | string | 是 |
-| `isApproved` | int | 是 | 0/1 |
+| `isApproved` | int | 是 | 1=授权；2=拒绝 |
+| `encryptedDomainPriKey` | string | 否 | 审批通过时必传；CLI 使用 ycrypto 对本地 sqlite 中的安全域私钥字符串加密后生成的 base64 密文；拒绝时可省略 |
 
 #### 3.3.5 审批申请文件
 

@@ -4,11 +4,14 @@
 #include "utils/TablePrinter.h"
 #include "utils/Utils.h"
 #include "utils/JsonHelper.h"
+#include "crypto/EncryptUtils.h"
 #include "net/ApiClient.h"
 #include "net/SyncManager.h"
 #include <iomanip>
 #include <iostream>
+#include <set>
 #include <sstream>
+#include <core/byte.h>
 
 #if defined(PLATFORM_LINUX)
 #include "trammel_dev.h"
@@ -201,6 +204,53 @@ bool approveExportFilesToKernel(const ExporAudit&, std::string&) {
     return true;
 }
 #endif
+
+bool resolveDomainCreatorAuthUserId(ApiClient::Client& api,
+                                    const std::string& token,
+                                    const std::string& currentUser,
+                                    const Domain& domain,
+                                    const User* currentUserInfo,
+                                    std::string& authUserId,
+                                    std::string& error) {
+    authUserId.clear();
+    error.clear();
+
+    std::vector<std::string> candidates;
+    candidates.push_back(currentUser);
+    candidates.push_back(domain.creator);
+    if (currentUserInfo) {
+        candidates.push_back(currentUserInfo->authUserName);
+    }
+
+    std::set<std::string> seen;
+    std::string lastError;
+    for (const auto& candidate : candidates) {
+        if (candidate.empty() || !seen.insert(candidate).second) {
+            continue;
+        }
+
+        auto searchResult = api.userSearch(token, candidate);
+        if (!searchResult.ok) {
+            lastError = "调用 /api/user/searchUserByName 失败(userName=" + candidate + "): " +
+                        searchResult.error;
+            continue;
+        }
+        if (!searchResult.info.exist) {
+            lastError = "未找到安全域创建者信息(userName=" + candidate + ")";
+            continue;
+        }
+        if (searchResult.info.authUserId.empty()) {
+            lastError = "安全域创建者缺少authUserId(userName=" + candidate + ")";
+            continue;
+        }
+
+        authUserId = searchResult.info.authUserId;
+        return true;
+    }
+
+    error = lastError.empty() ? "无法解析安全域创建者authUserId" : lastError;
+    return false;
+}
 } // namespace
 
 namespace AuditCommands {
@@ -448,7 +498,46 @@ int auditInstance(const CommandOptions& options) {
         if (token.empty()) {
             Output::printError("未获取到token，无法调用 /api/instance/approve");
             return 1;
-        } else if (!api.approveInstance(token, instanceCode, isApproved)) {
+        }
+
+        std::string encryptedDomainPriKey;
+        if (action == "approve") {
+            if (!domainDetail) {
+                Output::printError("读取安全域信息失败");
+                return 1;
+            }
+            if (domainDetail->privateKey.empty()) {
+                Output::printError("读取安全域私钥失败: privateKey为空");
+                return 1;
+            }
+
+            std::string authUserId;
+            std::string resolveError;
+            if (!resolveDomainCreatorAuthUserId(api, token, currentUser, *domainDetail,
+                                                currentUserInfo.get(), authUserId, resolveError)) {
+                Output::printError("查询安全域创建者失败: " + resolveError);
+                return 1;
+            }
+
+            std::string encryptError;
+            try {
+                auto b_skey = ycrypto::hex_bytes(domainDetail->privateKey.c_str(),
+                                                 domainDetail->privateKey.size()).as<ycrypto::bytes>();
+                if (!EncryptUtils::encryptTextForAuthUserId(
+                            std::string(reinterpret_cast<const char*>(b_skey.data()), b_skey.size()),
+                            authUserId,
+                            encryptedDomainPriKey,
+                            encryptError)) {
+                    Output::printError("加密安全域私钥失败: " + encryptError);
+                    return 1;
+                }
+            } catch (const std::exception& e) {
+                Output::printError("解析安全域私钥失败: " + std::string(e.what()));
+                return 1;
+            }
+        }
+
+        if (!api.approveInstance(token, instanceCode, isApproved, encryptedDomainPriKey)) {
             Output::printError("调用后端接口失败: 审核实例");
             return 1;
         }

@@ -799,8 +799,11 @@ int create(const CommandOptions& options) {
     std::cout << std::endl;
     Output::printSuccess("安全域实例创建成功！实例需等待安全域创建者审核。");
     
+    std::string displayInstanceCode = instance.instanceCode.empty()
+            ? std::to_string(instanceId)
+            : instance.instanceCode;
     std::vector<std::pair<std::string, std::string>> items = {
-        {"实例ID", std::to_string(instanceId)},
+        {"实例编码", displayInstanceCode},
         {"实例名称", name},
         {"所属安全域", domainDetail->name},
         {"状态", "待审核"},

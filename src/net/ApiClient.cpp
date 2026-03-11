@@ -1271,13 +1271,19 @@ bool Client::runDomainInstance(const std::string& token, const std::string& inst
     return resp.ok;
 }
 
-bool Client::approveInstance(const std::string& token, const std::string& instanceCode, int isApproved) {
+bool Client::approveInstance(const std::string& token, const std::string& instanceCode, int isApproved,
+                             const std::string& encryptedDomainPriKey) {
     if (token.empty() || instanceCode.empty()) return false;
 
     std::stringstream ss;
     ss.imbue(std::locale::classic());
     ss << "{\"instanceCode\":\"" << JsonHelper::escapeJsonString(instanceCode)
-       << "\",\"isApproved\":" << isApproved << "}";
+       << "\",\"isApproved\":" << isApproved;
+    if (isApproved == 1 && !encryptedDomainPriKey.empty()) {
+        ss << ",\"encryptedDomainPriKey\":\""
+           << JsonHelper::escapeJsonString(encryptedDomainPriKey) << "\"";
+    }
+    ss << "}";
 
     std::vector<std::pair<std::string, std::string>> headers;
     headers.push_back({"token", token});
