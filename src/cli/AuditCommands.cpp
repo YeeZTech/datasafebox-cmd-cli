@@ -450,7 +450,7 @@ int auditInstance(const CommandOptions& options) {
     std::string action = options.getOption("action");
     
     if (instanceId.empty()) {
-        Output::printError("请提供实例ID");
+        Output::printError("请提供实例编码");
         return 2;
     }
     if (action.empty()) {
@@ -815,7 +815,7 @@ void printActionHelp(const std::string& action) {
     } else if (action == "instance") {
         std::cout << "审核实例化申请 (dv audit instance)" << std::endl;
         std::cout << std::endl;
-        std::cout << "用法: dv audit instance <实例ID> [选项]" << std::endl;
+        std::cout << "用法: dv audit instance <实例编码> [选项]" << std::endl;
         std::cout << std::endl;
         std::cout << "选项:" << std::endl;
         std::cout << "  --action <操作>  审核操作: approve (同意) / reject (拒绝) (必填)" << std::endl;

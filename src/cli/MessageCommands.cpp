@@ -49,6 +49,7 @@ int list(const CommandOptions& options) {
     std::string pageStr = options.getOption("page", "1");
     std::string sizeStr = options.getOption("size", "10");
     std::string format = options.format;
+    bool fetch = options.hasOption("fetch");
     
     int page = std::stoi(pageStr);
     int pageSize = std::stoi(sizeStr);
@@ -61,27 +62,29 @@ int list(const CommandOptions& options) {
         return 1;
     }
 
-    auto currentUserInfo = db.getUserByUsername(AuthCommands::getCurrentUser());
-    if (!currentUserInfo || currentUserInfo->token.empty()) {
-        Output::printError("未找到当前登录用户的 token");
-        return 1;
-    }
-
-    auto& api = ApiClient::Client::instance();
-    if (!api.enabled()) {
-        Output::printError("后端接口未启用，无法调用 /api/message/list");
-        return 1;
-    }
-
-    int isRead = -1;
-    if (filter == "unread") {
-        isRead = 0;
-    }
-
     std::string currentUser = AuthCommands::getCurrentUser();
-    if (!api.listMessages(currentUserInfo->token, currentUser, page, pageSize, isRead, -1)) {
-        Output::printError("调用后端接口失败: 获取消息列表");
-        return 1;
+    if (fetch) {
+        auto currentUserInfo = db.getUserByUsername(currentUser);
+        if (!currentUserInfo || currentUserInfo->token.empty()) {
+            Output::printError("未找到当前登录用户的 token");
+            return 1;
+        }
+
+        auto& api = ApiClient::Client::instance();
+        if (!api.enabled()) {
+            Output::printError("后端接口未启用，无法调用 /api/message/list");
+            return 1;
+        }
+
+        int isRead = -1;
+        if (filter == "unread") {
+            isRead = 0;
+        }
+
+        if (!api.listMessages(currentUserInfo->token, currentUser, page, pageSize, isRead, -1)) {
+            Output::printError("调用后端接口失败: 获取消息列表");
+            return 1;
+        }
     }
 
     auto messages = db.getMessages(currentUser, filter);
@@ -420,12 +423,14 @@ void printHelp() {
     std::cout << "  --filter <条件>  过滤: all (默认) / unread" << std::endl;
     std::cout << "  --page <页码>    页码，默认为 1" << std::endl;
     std::cout << "  --size <数量>    每页数量，默认为 10" << std::endl;
+    std::cout << "  --fetch          从后端拉取并回写本地缓存" << std::endl;
     std::cout << std::endl;
     std::cout << "delete 选项:" << std::endl;
     std::cout << "  --force  跳过确认" << std::endl;
     std::cout << std::endl;
     std::cout << "示例:" << std::endl;
     std::cout << "  dv message list" << std::endl;
+    std::cout << "  dv message list --fetch" << std::endl;
     std::cout << "  dv message list --filter unread" << std::endl;
     std::cout << "  dv message show msg_001" << std::endl;
     std::cout << "  dv message read msg_001" << std::endl;
@@ -444,9 +449,11 @@ void printActionHelp(const std::string& action) {
         std::cout << "  --page <页码>    页码，默认为 1" << std::endl;
         std::cout << "  --size <数量>    每页数量，默认为 10" << std::endl;
         std::cout << "  --format <格式>  输出格式: table/json" << std::endl;
+        std::cout << "  --fetch          从后端拉取并回写本地缓存" << std::endl;
         std::cout << std::endl;
         std::cout << "示例:" << std::endl;
         std::cout << "  dv message list" << std::endl;
+        std::cout << "  dv message list --fetch" << std::endl;
         std::cout << "  dv message list --filter unread" << std::endl;
         std::cout << "  dv message list --page 2 --size 20" << std::endl;
     } else if (action == "show") {

@@ -274,6 +274,25 @@ bool isInstanceMissingOnBackend(const ApiClient::Client::InstanceDetailResult& d
            detailResult.resultDesc.find("实例不存在") != std::string::npos;
 }
 
+bool updateExistingInstanceStatus(Database& db,
+                                  const DomainInstance& local,
+                                  const std::string& status,
+                                  std::string& error) {
+    if (local.id <= 0) {
+        error = "本地实例记录无效";
+        return false;
+    }
+    if (status.empty() || local.status == status) {
+        return true;
+    }
+    if (!db.updateInstanceStatus(std::to_string(local.id), status)) {
+        error = "更新本地实例状态失败: " +
+                (local.instanceCode.empty() ? std::to_string(local.id) : local.instanceCode);
+        return false;
+    }
+    return true;
+}
+
 void deleteStaleLocalInstance(Database& db, const DomainInstance& instance) {
     const std::string instanceId = std::to_string(instance.id);
     if (!db.deleteInstance(instanceId)) {
@@ -461,31 +480,35 @@ bool syncInstancesForCreatorDomains(Database& db,
                 continue;
             }
 
-            std::string dedupKey = remote.instanceCode.empty() ? remote.instanceName : remote.instanceCode;
-            if (dedupKey.empty()) {
+            if (remote.instanceCode.empty()) {
                 continue;
             }
             if (syncedInstanceKeys) {
-                syncedInstanceKeys->insert(dedupKey);
+                syncedInstanceKeys->insert(remote.instanceCode);
+            }
+
+            auto existing = db.getDomainInstance(remote.instanceCode);
+            if (existing) {
+                std::string remoteStatus = instanceStatusFromBackend(remote.instanceStatus);
+                auto detailResult = api.detailDomainInstance(token, remote.instanceCode);
+                if (detailResult.ok) {
+                    remoteStatus = instanceStatusFromBackend(detailResult.instance.instanceStatus);
+                } else if (isInstanceMissingOnBackend(detailResult)) {
+                    deleteStaleLocalInstance(db, *existing);
+                    continue;
+                }
+
+                std::string updateError;
+                if (!updateExistingInstanceStatus(db, *existing, remoteStatus, updateError)) {
+                    error = updateError;
+                    return false;
+                }
+                continue;
             }
 
             DomainInstance merged;
-            auto existing = db.getDomainInstance(dedupKey);
-            if (existing) {
-                merged = *existing;
-            } else if (!remote.instanceName.empty()) {
-                auto byName = db.getDomainInstance(remote.instanceName);
-                if (byName) {
-                    merged = *byName;
-                }
-            }
-
-            if (merged.id <= 0) {
-                merged.id = 0;
-            }
-            if (!remote.instanceCode.empty()) {
-                merged.instanceCode = remote.instanceCode;
-            }
+            merged.id = 0;
+            merged.instanceCode = remote.instanceCode;
             merged.domainPubKey = domainPubKey;
             if (!remote.instanceName.empty()) {
                 merged.name = remote.instanceName;
@@ -537,7 +560,7 @@ bool syncInstancesForCreatorDomains(Database& db,
             }
 
             if (!db.saveDomainInstance(merged)) {
-                error = "保存本地实例缓存失败: " + dedupKey;
+                error = "保存本地实例缓存失败: " + remote.instanceCode;
                 return false;
             }
         }
@@ -583,35 +606,10 @@ bool refreshMissingLocalInstancesByDetail(Database& db,
             continue;
         }
 
-        DomainInstance merged = local;
-        if (!detailResult.instance.instanceCode.empty()) {
-            merged.instanceCode = detailResult.instance.instanceCode;
-        }
-        if (!detailResult.instance.instanceName.empty()) {
-            merged.name = detailResult.instance.instanceName;
-        }
-        if (detailResult.instance.instanceStatus >= 0) {
-            merged.status = instanceStatusFromBackend(detailResult.instance.instanceStatus);
-        }
-        if (!detailResult.instance.authUserName.empty()) {
-            merged.creator = detailResult.instance.authUserName;
-        } else if (!detailResult.instance.userDisplayName.empty()) {
-            merged.creator = detailResult.instance.userDisplayName;
-        }
-        if (!detailResult.instance.createTime.empty()) {
-            merged.createdAt = detailResult.instance.createTime;
-        }
-        if (detailResult.instance.volumnSize > 0) {
-            merged.volumnSize = detailResult.instance.volumnSize;
-        }
-        if (detailResult.totalRunTime > 0) {
-            merged.duration = std::to_string(detailResult.totalRunTime);
-        }
-        if (!detailResult.extra.empty()) {
-            merged.extra = detailResult.extra;
-        }
-
-        db.saveDomainInstance(merged);
+        std::string updateError;
+        updateExistingInstanceStatus(db, local,
+                                     instanceStatusFromBackend(detailResult.instance.instanceStatus),
+                                     updateError);
     }
 
     return true;
@@ -874,6 +872,7 @@ int list(const CommandOptions& options) {
     std::string domainId = options.getOption("d", options.getOption("domain", ""));
     std::string statusFilter = options.getOption("status", "");
     std::string format = options.format;
+    bool fetch = options.hasOption("fetch");
     
     // Convert status filter
     if (statusFilter == "pending") statusFilter = "待审核";
@@ -907,7 +906,7 @@ int list(const CommandOptions& options) {
     auto& api = ApiClient::Client::instance();
     std::string token;
     std::vector<std::pair<std::string, int>> syncedDomains;
-    if (api.enabled()) {
+    if (fetch && api.enabled()) {
         if (currentUserInfo) {
             token = currentUserInfo->token;
         }
@@ -934,7 +933,7 @@ int list(const CommandOptions& options) {
     }
 
     std::set<std::string> syncedInstanceKeys;
-    if (api.enabled()) {
+    if (fetch && api.enabled()) {
         std::string syncErr;
         if (!syncInstancesForCreatorDomains(db, api, token, currentUserAliases,
                                             syncedDomains, domainPubKey, &syncedInstanceKeys, syncErr)) {
@@ -1010,9 +1009,10 @@ int list(const CommandOptions& options) {
 int show(const CommandOptions& options) {
     std::string identifier = options.getPositionalArg(0);
     std::string section = options.getOption("section", "all");
+    bool fetch = options.hasOption("fetch");
     
     if (identifier.empty()) {
-        Output::printError("请提供实例名称或ID");
+        Output::printError("请提供实例名称或编码");
         return 2;
     }
     
@@ -1026,6 +1026,65 @@ int show(const CommandOptions& options) {
     if (!instance) {
         Output::printError("未找到安全域实例: " + identifier);
         return 5;
+    }
+
+    if (fetch) {
+        auto& api = ApiClient::Client::instance();
+        if (!api.enabled()) {
+            Output::printError("后端接口未启用，无法调用 /api/instance/detail");
+            return 1;
+        }
+
+        auto currentUserInfo = db.getUserByUsername(AuthCommands::getCurrentUser());
+        std::string token = currentUserInfo ? currentUserInfo->token : "";
+        if (token.empty()) {
+            Output::printError("未获取到token，无法调用 /api/instance/detail");
+            return 1;
+        }
+
+        std::string instanceCode = instance->instanceCode.empty() ? std::to_string(instance->id) : instance->instanceCode;
+        auto detailResult = api.detailDomainInstance(token, instanceCode);
+        if (!detailResult.ok) {
+            Output::printError("调用后端接口失败: 获取实例详情");
+            return 1;
+        }
+
+        DomainInstance refreshed = *instance;
+        if (!detailResult.instance.instanceCode.empty()) {
+            refreshed.instanceCode = detailResult.instance.instanceCode;
+        }
+        if (!detailResult.instance.instanceName.empty()) {
+            refreshed.name = detailResult.instance.instanceName;
+        }
+        refreshed.status = instanceStatusFromBackend(detailResult.instance.instanceStatus);
+        if (!detailResult.instance.authUserName.empty()) {
+            refreshed.creator = detailResult.instance.authUserName;
+        } else if (!detailResult.instance.userDisplayName.empty()) {
+            refreshed.creator = detailResult.instance.userDisplayName;
+        }
+        if (!detailResult.instance.createTime.empty()) {
+            refreshed.createdAt = detailResult.instance.createTime;
+        }
+        if (detailResult.instance.volumnSize > 0) {
+            refreshed.volumnSize = detailResult.instance.volumnSize;
+        }
+        if (detailResult.totalRunTime > 0) {
+            refreshed.duration = std::to_string(detailResult.totalRunTime);
+        }
+        if (!detailResult.extra.empty()) {
+            refreshed.extra = detailResult.extra;
+        }
+
+        if (!db.saveDomainInstance(refreshed)) {
+            Output::printError("更新本地实例缓存失败");
+            return 1;
+        }
+
+        instance = db.getDomainInstance(std::to_string(refreshed.id));
+        if (!instance) {
+            Output::printError("刷新实例详情后读取本地缓存失败");
+            return 1;
+        }
     }
     
     auto domain = db.findDomainByIdentifier(instance->domainPubKey);
@@ -1043,7 +1102,7 @@ int show(const CommandOptions& options) {
                                                             std::stoi(instance->duration.empty() ? "0" : instance->duration));
         
         std::vector<std::pair<std::string, std::string>> items = {
-            {"实例ID", std::to_string(instance->id)},
+            {"实例编码", instance->instanceCode.empty() ? std::to_string(instance->id) : instance->instanceCode},
             {"实例名称", instance->name},
             {"所属安全域", domainName},
             {"状态", instance->status},
@@ -1109,7 +1168,7 @@ int start(const CommandOptions& options) {
     bool force = options.force;
     
     if (identifier.empty()) {
-        Output::printError("请提供实例名称或ID");
+        Output::printError("请提供实例名称或编码");
         return 2;
     }
     
@@ -1282,7 +1341,7 @@ int deleteInstance(const CommandOptions& options) {
     bool force = options.force;
     
     if (identifier.empty()) {
-        Output::printError("请提供实例名称或ID");
+        Output::printError("请提供实例名称或编码");
         return 2;
     }
     
@@ -1376,7 +1435,7 @@ int addWhitelist(const CommandOptions& options) {
     std::string reason = options.getOption("reason", "");
     
     if (identifier.empty()) {
-        Output::printError("请提供实例名称或ID");
+        Output::printError("请提供实例名称或编码");
         return 2;
     }
     if (appPath.empty()) {
@@ -1526,7 +1585,7 @@ int removeWhitelist(const CommandOptions& options) {
     std::string appPath = options.getOption("p", options.getOption("path"));
     
     if (identifier.empty()) {
-        Output::printError("请提供实例名称或ID");
+        Output::printError("请提供实例名称或编码");
         return 2;
     }
     if (appPath.empty()) {
@@ -1601,7 +1660,7 @@ int importFile(const CommandOptions& options) {
     std::string filePath = options.getOption("f", options.getOption("file"));
     
     if (identifier.empty()) {
-        Output::printError("请提供实例名称或ID");
+        Output::printError("请提供实例名称或编码");
         return 2;
     }
     if (filePath.empty()) {
@@ -1705,7 +1764,7 @@ int exportFile(const CommandOptions& options) {
     std::string applyReason = reason.empty() ? "无" : reason;
     
     if (identifier.empty()) {
-        Output::printError("请提供实例名称或ID");
+        Output::printError("请提供实例名称或编码");
         return 2;
     }
     if (filesStr.empty()) {
@@ -1905,6 +1964,7 @@ void printHelp() {
     std::cout << "list 选项:" << std::endl;
     std::cout << "  -d, --domain <安全域>  筛选指定安全域" << std::endl;
     std::cout << "  --status <状态>        按状态筛选" << std::endl;
+    std::cout << "  --fetch               从后端拉取并回写本地缓存" << std::endl;
     std::cout << std::endl;
     std::cout << "示例:" << std::endl;
     std::cout << "  dv instance create -d \"研发数据域\" -n \"开发实例1\" --duration 3 --disk /data/safebox" << std::endl;
@@ -1940,22 +2000,28 @@ void printActionHelp(const std::string& action) {
         std::cout << "  -d, --domain <安全域>  筛选指定安全域" << std::endl;
         std::cout << "  --status <状态>        按状态筛选: running/closed/pending" << std::endl;
         std::cout << "  --format <格式>        输出格式: table/json" << std::endl;
+        std::cout << "  --fetch               从后端拉取并回写本地缓存" << std::endl;
         std::cout << std::endl;
         std::cout << "示例:" << std::endl;
         std::cout << "  dv instance list" << std::endl;
+        std::cout << "  dv instance list --fetch" << std::endl;
         std::cout << "  dv instance list -d \"研发数据域\"" << std::endl;
         std::cout << "  dv instance list --status running" << std::endl;
     } else if (action == "show") {
         std::cout << "查看实例详情 (dv instance show)" << std::endl;
         std::cout << std::endl;
-        std::cout << "用法: dv instance show <实例名称或ID>" << std::endl;
+        std::cout << "用法: dv instance show <实例名称或编码> [选项]" << std::endl;
+        std::cout << std::endl;
+        std::cout << "选项:" << std::endl;
+        std::cout << "  --fetch  从后端拉取实例详情并回写本地缓存" << std::endl;
         std::cout << std::endl;
         std::cout << "示例:" << std::endl;
         std::cout << "  dv instance show \"开发实例1\"" << std::endl;
+        std::cout << "  dv instance show \"开发实例1\" --fetch" << std::endl;
     } else if (action == "start") {
         std::cout << "启动安全域实例 (dv instance start)" << std::endl;
         std::cout << std::endl;
-        std::cout << "用法: dv instance start <实例名称或ID> [选项]" << std::endl;
+        std::cout << "用法: dv instance start <实例名称或编码> [选项]" << std::endl;
         std::cout << std::endl;
         std::cout << "选项:" << std::endl;
         std::cout << "  --domain-key <base64>  保存到实例 extra.forwarded_skey 的 base64 字符串" << std::endl;
@@ -1970,7 +2036,7 @@ void printActionHelp(const std::string& action) {
     } else if (action == "delete") {
         std::cout << "删除安全域实例 (dv instance delete)" << std::endl;
         std::cout << std::endl;
-        std::cout << "用法: dv instance delete <实例名称或ID> [选项]" << std::endl;
+        std::cout << "用法: dv instance delete <实例名称或编码> [选项]" << std::endl;
         std::cout << std::endl;
         std::cout << "选项:" << std::endl;
         std::cout << "  --force  跳过确认提示" << std::endl;
@@ -1981,7 +2047,7 @@ void printActionHelp(const std::string& action) {
     } else if (action == "add-whitelist") {
         std::cout << "添加应用白名单 (dv instance add-whitelist)" << std::endl;
         std::cout << std::endl;
-        std::cout << "用法: dv instance add-whitelist <实例名称或ID> [选项]" << std::endl;
+        std::cout << "用法: dv instance add-whitelist <实例名称或编码> [选项]" << std::endl;
         std::cout << std::endl;
         std::cout << "选项:" << std::endl;
         std::cout << "  -p, --path <路径>  要添加的应用程序路径 (必填)" << std::endl;
@@ -1992,7 +2058,7 @@ void printActionHelp(const std::string& action) {
     } else if (action == "remove-whitelist") {
         std::cout << "移除应用白名单 (dv instance remove-whitelist)" << std::endl;
         std::cout << std::endl;
-        std::cout << "用法: dv instance remove-whitelist <实例名称或ID> [选项]" << std::endl;
+        std::cout << "用法: dv instance remove-whitelist <实例名称或编码> [选项]" << std::endl;
         std::cout << std::endl;
         std::cout << "选项:" << std::endl;
         std::cout << "  -p, --path <路径>  要移除的应用程序路径或名称 (必填)" << std::endl;
@@ -2002,7 +2068,7 @@ void printActionHelp(const std::string& action) {
     } else if (action == "import") {
         std::cout << "导入文件至实例 (dv instance import)" << std::endl;
         std::cout << std::endl;
-        std::cout << "用法: dv instance import <实例名称或ID> [选项]" << std::endl;
+        std::cout << "用法: dv instance import <实例名称或编码> [选项]" << std::endl;
         std::cout << std::endl;
         std::cout << "选项:" << std::endl;
         std::cout << "  -f, --file <文件路径>  要导入的文件路径 (必填，可多次指定)" << std::endl;
@@ -2013,7 +2079,7 @@ void printActionHelp(const std::string& action) {
     } else if (action == "export") {
         std::cout << "申请导出文件 (dv instance export)" << std::endl;
         std::cout << std::endl;
-        std::cout << "用法: dv instance export <实例名称或ID> [选项]" << std::endl;
+        std::cout << "用法: dv instance export <实例名称或编码> [选项]" << std::endl;
         std::cout << std::endl;
         std::cout << "选项:" << std::endl;
         std::cout << "  -f, --file <文件路径>  要导出的文件路径 (必填，可多次指定)" << std::endl;
