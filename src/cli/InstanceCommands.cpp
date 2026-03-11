@@ -25,6 +25,7 @@
 
 namespace {
 const char* kTrammelDomainIdKey = "trammel_domain_id";
+const char* kForwardedSkeyKey = "forwarded_skey";
 
 std::string buildAclJson(const std::vector<ApiClient::Client::ApplyFile>& files) {
     std::stringstream ss;
@@ -117,6 +118,15 @@ std::string withTrammelDomainId(const std::string& extra, int domainId) {
         obj = JsonHelper::parseJsonObject(extra);
     }
     obj[kTrammelDomainIdKey] = std::to_string(domainId);
+    return buildSimpleJsonObject(obj);
+}
+
+std::string withForwardedSkey(const std::string& extra, const std::string& forwardedSkey) {
+    std::map<std::string, std::string> obj;
+    if (!extra.empty()) {
+        obj = JsonHelper::parseJsonObject(extra);
+    }
+    obj[kForwardedSkeyKey] = forwardedSkey;
     return buildSimpleJsonObject(obj);
 }
 
@@ -1052,6 +1062,7 @@ int show(const CommandOptions& options) {
 
 int start(const CommandOptions& options) {
     std::string identifier = options.getPositionalArg(0);
+    std::string forwardedSkey = options.getOption("domain-key");
     bool force = options.force;
     
     if (identifier.empty()) {
@@ -1146,6 +1157,9 @@ int start(const CommandOptions& options) {
     instance->status = "运行中";
     if (trammelDomainId > 0) {
         instance->extra = withTrammelDomainId(instance->extra, trammelDomainId);
+    }
+    if (!forwardedSkey.empty()) {
+        instance->extra = withForwardedSkey(instance->extra, forwardedSkey);
     }
     if (!db.saveDomainInstance(*instance)) {
         trammelRemoveDomain(trammelDomainId);
@@ -1810,6 +1824,7 @@ void printHelp() {
     std::cout << "  dv instance list" << std::endl;
     std::cout << "  dv instance show \"开发实例1\"" << std::endl;
     std::cout << "  dv instance start \"开发实例1\"" << std::endl;
+    std::cout << "  dv instance start \"开发实例1\" --domain-key \"BASE64_SKEY\"" << std::endl;
     std::cout << "  dv instance export \"开发实例1\" -f \"/data/report.pdf\" --reason \"项目汇报\"" << std::endl;
 }
 
@@ -1853,12 +1868,16 @@ void printActionHelp(const std::string& action) {
     } else if (action == "start") {
         std::cout << "启动安全域实例 (dv instance start)" << std::endl;
         std::cout << std::endl;
-        std::cout << "用法: dv instance start <实例名称或ID>" << std::endl;
+        std::cout << "用法: dv instance start <实例名称或ID> [选项]" << std::endl;
+        std::cout << std::endl;
+        std::cout << "选项:" << std::endl;
+        std::cout << "  --domain-key <base64>  保存到实例 extra.forwarded_skey 的 base64 字符串" << std::endl;
         std::cout << std::endl;
         std::cout << "注意: 只有状态为\"已授权\"的实例才能启动。" << std::endl;
         std::cout << std::endl;
         std::cout << "示例:" << std::endl;
         std::cout << "  dv instance start \"开发实例1\"" << std::endl;
+        std::cout << "  dv instance start \"开发实例1\" --domain-key \"BASE64_SKEY\"" << std::endl;
     } else if (action == "delete") {
         std::cout << "删除安全域实例 (dv instance delete)" << std::endl;
         std::cout << std::endl;

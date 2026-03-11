@@ -156,12 +156,30 @@ int show(const CommandOptions& options) {
     
     std::cout << std::endl;
     std::cout << "消息详情" << std::endl;
-    
+
+    std::string event = "-";
+    std::string encryptedDomainPriKey;
+    if (!message->extraInfo.empty()) {
+        auto extraObj = JsonHelper::parseJsonObject(message->extraInfo);
+        auto eventIt = extraObj.find("event");
+        if (eventIt != extraObj.end() && !eventIt->second.empty()) {
+            event = eventIt->second;
+        }
+        auto keyIt = extraObj.find("encryptedDomainPriKey");
+        if (keyIt != extraObj.end()) {
+            encryptedDomainPriKey = keyIt->second;
+        }
+    }
+
     std::vector<std::pair<std::string, std::string>> items = {
         {"消息编码", message->messageCode},
-        {"内容", message->content},
-        {"时间", message->createdAt}
+        {"事件", event},
+        {"内容", message->content}
     };
+    if (event == "MSG_CREATE_INSTANCE_PASS") {
+        items.push_back({"转发私钥", encryptedDomainPriKey.empty() ? "-" : encryptedDomainPriKey});
+    }
+    items.push_back({"时间", message->createdAt});
     Output::printDetailBox("消息详情", items);
     
     // Mark as read after viewing
