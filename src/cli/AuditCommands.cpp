@@ -243,8 +243,12 @@ bool resolveDomainCreatorAuthUserId(ApiClient::Client& api,
             lastError = "安全域创建者缺少authUserId(userName=" + candidate + ")";
             continue;
         }
+        if (domain.domainCode.empty()) {
+            lastError = "安全域缺少domainCode";
+            continue;
+        }
 
-        authUserId = searchResult.info.authUserId;
+        authUserId = searchResult.info.authUserId + domain.domainCode;
         return true;
     }
 

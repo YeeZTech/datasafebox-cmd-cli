@@ -684,7 +684,7 @@ bool Database::updateDomainStatus(const std::string& identifier, const std::stri
 }
 
 // Instance operations
-bool Database::saveDomainInstance(const DomainInstance& detail) {
+bool Database::saveDomainInstance(DomainInstance& detail) {
     if (!m_isOpen) return false;
 
     std::string extraJson = detail.extra;
@@ -713,8 +713,15 @@ bool Database::saveDomainInstance(const DomainInstance& detail) {
               escapeString(detail.authFile) + "', '" + escapeString(detail.acl) + "', '" +
               escapeString(extraJson) + "')";
     }
-    
-    return executeSQL(sql);
+
+    bool ok = executeSQL(sql);
+    if (!ok) {
+        return false;
+    }
+    if (detail.id <= 0) {
+        detail.id = sqlite3_last_insert_rowid(m_db);
+    }
+    return true;
 }
 
 std::unique_ptr<DomainInstance> Database::getDomainInstance(const std::string& identifier) {
@@ -935,7 +942,7 @@ bool Database::deleteInstance(const std::string& identifier) {
 }
 
 // Export request operations
-bool Database::createExporAudit(const ExporAudit& audit) {
+bool Database::createExporAudit(ExporAudit& audit) {
     if (!m_isOpen) return false;
 
     std::string publicKeyVal = audit.publicKey;
@@ -974,7 +981,14 @@ bool Database::createExporAudit(const ExporAudit& audit) {
               escapeString(audit.status) + "', '" + escapeString(audit.applyTime) + "', '" +
               escapeString(audit.reason) + "', '" + escapeString(filePathsJson) + "')";
     }
-    return executeSQL(sql);
+    bool ok = executeSQL(sql);
+    if (!ok) {
+        return false;
+    }
+    if (audit.id <= 0) {
+        audit.id = sqlite3_last_insert_rowid(m_db);
+    }
+    return true;
 }
 
 std::unique_ptr<ExporAudit> Database::getExporAudit(const std::string& auditId) {

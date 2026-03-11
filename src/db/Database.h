@@ -154,7 +154,7 @@ public:
     bool updateDomainStatus(const std::string& identifier, const std::string& status);
     
     // Instance operations
-    bool saveDomainInstance(const DomainInstance& detail);
+    bool saveDomainInstance(DomainInstance& detail);
     std::unique_ptr<DomainInstance> getDomainInstance(const std::string& identifier);
     std::vector<DomainInstance> getDomainInstances(const std::string& domainPubKey = "", const std::string& statusFilter = "");
     bool isVolumeIdUsed(const std::string& volumnId, bool* queryOk = nullptr);
@@ -164,7 +164,7 @@ public:
     bool deleteInstance(const std::string& identifier);
     
     // Export audit operations
-    bool createExporAudit(const ExporAudit& audit);
+    bool createExporAudit(ExporAudit& audit);
     std::unique_ptr<ExporAudit> getExporAudit(const std::string& auditId);
     std::vector<ExporAudit> getExporAudits(const std::string& instanceId = "");
     bool updateExporAuditStatus(const std::string& auditId, const std::string& status);

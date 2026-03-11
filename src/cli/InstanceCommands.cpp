@@ -26,12 +26,6 @@
 namespace {
 const char* kTrammelDomainIdKey = "trammel_domain_id";
 
-long long generateNumericId() {
-    auto now = std::chrono::time_point_cast<std::chrono::milliseconds>(
-        std::chrono::system_clock::now());
-    return now.time_since_epoch().count();
-}
-
 std::string buildAclJson(const std::vector<ApiClient::Client::ApplyFile>& files) {
     std::stringstream ss;
     ss.imbue(std::locale::classic());
@@ -669,7 +663,6 @@ int create(const CommandOptions& options) {
     
     std::string currentUser = AuthCommands::getCurrentUser();
     std::string createdAt = Utils::getCurrentTimestamp();
-    long long instanceId = generateNumericId();
     std::string volumnId;
     long long volumnSizeBytes = 0;
     if (!Utils::getVolumeInfo(disk, volumnId, volumnSizeBytes)) {
@@ -696,7 +689,6 @@ int create(const CommandOptions& options) {
     
     // Create instance detail
     DomainInstance instance;
-    instance.id = instanceId;
     instance.domainPubKey = domain->publicKey;
     instance.status = "待审核";
     instance.name = name;
@@ -800,7 +792,7 @@ int create(const CommandOptions& options) {
     Output::printSuccess("安全域实例创建成功！实例需等待安全域创建者审核。");
     
     std::string displayInstanceCode = instance.instanceCode.empty()
-            ? std::to_string(instanceId)
+            ? std::to_string(instance.id)
             : instance.instanceCode;
     std::vector<std::pair<std::string, std::string>> items = {
         {"实例编码", displayInstanceCode},
@@ -1388,17 +1380,6 @@ int addWhitelist(const CommandOptions& options) {
         }
 
         ExporAudit audit;
-        auto now = std::chrono::system_clock::now();
-        auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(now.time_since_epoch()).count();
-        // Keep ID format consistent: "E" + milliseconds.
-        // Ensure uniqueness without random suffix (monotonic bump if collision).
-        for (;;) {
-            audit.id = ms;
-            if (!db.getExporAudit(std::to_string(audit.id))) {
-                break;
-            }
-            ++ms;
-        }
         audit.applyCode = applyResult.applyCode;
         audit.applyType = 1;
         audit.instanceId = std::to_string(instance->id);
@@ -1683,20 +1664,6 @@ int exportFile(const CommandOptions& options) {
     
     // Create export request
     ExporAudit request;
-    {
-        auto now = std::chrono::system_clock::now();
-        auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(now.time_since_epoch()).count();
-        // Keep ID format consistent: "E" + milliseconds.
-        // Ensure uniqueness without random suffix (monotonic bump if collision).
-        for (;;) {
-            request.id = ms;
-            if (!db.getExporAudit(std::to_string(request.id))) {
-                break;
-            }
-            ++ms;
-        }
-    }
-    request.applyCode = std::to_string(request.id);
     request.applyType = 2;
     request.instanceId = std::to_string(instance->id);
     request.fileCount = static_cast<int>(fileItems.size());
@@ -1709,6 +1676,10 @@ int exportFile(const CommandOptions& options) {
     if (!db.createExporAudit(request)) {
         Output::printError("创建导出申请失败");
         return 1;
+    }
+    if (request.applyCode.empty()) {
+        request.applyCode = std::to_string(request.id);
+        db.updateExporAuditApplyInfo(std::to_string(request.id), request.applyCode, request.applyType);
     }
 
     request.publicKey = instance->domainPubKey;
