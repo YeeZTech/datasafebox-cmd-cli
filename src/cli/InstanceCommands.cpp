@@ -10,9 +10,14 @@
 #include <chrono>
 #include <iostream>
 #include <locale>
+#include <memory>
 #include <sstream>
 #include <map>
 #include <set>
+
+#include <toolkit/terminus.h>
+#include <crypto/stdeth.h>
+#include <core/byte.h>
 
 #if defined(PLATFORM_LINUX)
 #include "trammel_dev.h"
@@ -130,6 +135,44 @@ std::string withForwardedSkey(const std::string& extra, const std::string& forwa
     return buildSimpleJsonObject(obj);
 }
 
+bool resolveDomainCreatorAuthUserId(ApiClient::Client& api,
+                                            const std::string& token,
+                                            const Domain& domain,
+                                            std::string& authUserId,
+                                            std::string& error) {
+    authUserId.clear();
+    error.clear();
+
+    if (token.empty()) {
+        error = "token为空";
+        return false;
+    }
+    if (domain.creator.empty()) {
+        error = "安全域创建者为空";
+        return false;
+    }
+
+    auto searchResult = api.userSearch(token, domain.creator);
+    if (!searchResult.ok) {
+        error = searchResult.error.empty() ? "调用 /api/user/searchUserByName 失败" : searchResult.error;
+        return false;
+    }
+    if (!searchResult.info.exist) {
+        error = "未找到安全域创建者信息: " + domain.creator;
+        return false;
+    }
+    if (searchResult.info.authUserId.empty()) {
+        error = "安全域创建者缺少authUserId";
+        return false;
+    }
+    if (domain.domainCode.empty()) {
+        error = "安全域缺少domainCode";
+        return false;
+    }
+
+    authUserId = searchResult.info.authUserId + domain.domainCode;
+    return true;
+}
 struct TrammelResult {
     bool ok = false;
     int domainId = 0;
@@ -1087,6 +1130,12 @@ int start(const CommandOptions& options) {
         Output::printError("只有实例创建者才能启动实例");
         return 4;
     }
+
+    auto domainDetail = db.getDomain(instance->domainPubKey);
+    if (!domainDetail) {
+        Output::printError("无法获取安全域详情");
+        return 5;
+    }
     
     if (instance->status != "已授权") {
         if (instance->status == "待审核") {
@@ -1125,6 +1174,51 @@ int start(const CommandOptions& options) {
         }
     }
 
+    auto& api = ApiClient::Client::instance();
+    std::string token;
+    if (api.enabled()) {
+        auto currentUserInfo = db.getUserByUsername(currentUser);
+        if (currentUserInfo) {
+            token = currentUserInfo->token;
+        }
+    }
+    std::string instanceCode = instance->instanceCode.empty() ? std::to_string(instance->id) : instance->instanceCode;
+    ycrypto::bytes decryptedForwardedSkey;
+    if (!forwardedSkey.empty()) {
+        if (!api.enabled()) {
+            Output::printError("后端接口未启用，无法解密 domain-key");
+            return 1;
+        }
+        if (token.empty()) {
+            Output::printError("未获取到token，无法解密 domain-key");
+            return 1;
+        }
+        if (domainDetail->domainCode.empty()) {
+            Output::printError("解密 domain-key 失败: 安全域缺少domainCode");
+            return 1;
+        }
+        if (domainDetail->creator.empty()) {
+            Output::printError("解密 domain-key 失败: 安全域创建者为空");
+            return 1;
+        }
+
+        std::string authUserId;
+        std::string resolveError;
+        if (!resolveDomainCreatorAuthUserId(api, token, *domainDetail, authUserId, resolveError)) {
+            Output::printError("查询安全域创建者失败: " + resolveError);
+            return 1;
+        }
+
+        std::string decryptedForwardedSkeyText;
+        std::string decryptError;
+        if (!EncryptUtils::decryptTextForAuthUserId(forwardedSkey, authUserId,
+                                                    decryptedForwardedSkeyText, decryptError)) {
+            Output::printError("解密 domain-key 失败: " + decryptError);
+            return 1;
+        }
+    }
+    (void)decryptedForwardedSkey;
+
     auto trammelAddResult = trammelAddDomain(instance->diskPartition);
     if (!trammelAddResult.ok) {
         Output::printError("启动实例失败：内核注册安全域失败。原因: " + trammelAddResult.error);
@@ -1133,14 +1227,7 @@ int start(const CommandOptions& options) {
     int trammelDomainId = trammelAddResult.domainId;
 
     // Direct API call to /api/instance/run
-    auto& api = ApiClient::Client::instance();
     if (api.enabled()) {
-        std::string token;
-        auto currentUserInfo = db.getUserByUsername(currentUser);
-        if (currentUserInfo) {
-            token = currentUserInfo->token;
-        }
-        std::string instanceCode = instance->instanceCode.empty() ? std::to_string(instance->id) : instance->instanceCode;
         if (token.empty()) {
             trammelRemoveDomain(trammelDomainId);
             Output::printError("未获取到token，无法调用 /api/instance/run");
@@ -1872,6 +1959,8 @@ void printActionHelp(const std::string& action) {
         std::cout << std::endl;
         std::cout << "选项:" << std::endl;
         std::cout << "  --domain-key <base64>  保存到实例 extra.forwarded_skey 的 base64 字符串" << std::endl;
+        std::cout << std::endl;
+        std::cout << "说明: --domain-key 为密文，启动期间会解密到内存中，明文不会落盘保存。" << std::endl;
         std::cout << std::endl;
         std::cout << "注意: 只有状态为\"已授权\"的实例才能启动。" << std::endl;
         std::cout << std::endl;

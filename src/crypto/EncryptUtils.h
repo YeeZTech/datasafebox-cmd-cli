@@ -35,10 +35,17 @@ int decryptFile(const std::string& sealedFilePath,
                 const std::string& privateKey);
 
 // Encrypt plaintext for a domain owner identified by authUserId.
-// ciphertextHex returns an ASCII base64 string suitable for JSON transport.
+// ciphertextBase64 returns an ASCII base64 string suitable for JSON transport.
 bool encryptTextForAuthUserId(const std::string& plaintext,
                               const std::string& authUserId,
-                              std::string& ciphertextHex,
+                              std::string& ciphertextBase64,
+                              std::string& error);
+
+// Decrypt base64 ciphertext for a domain owner identified by authUserId.
+// plaintext may contain arbitrary binary bytes.
+bool decryptTextForAuthUserId(const std::string& ciphertextBase64,
+                              const std::string& authUserId,
+                              std::string& plaintext,
                               std::string& error);
 
 // Copy a file to a destination directory

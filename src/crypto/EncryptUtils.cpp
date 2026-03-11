@@ -37,6 +37,47 @@ std::string base64EncodeBytes(const ycrypto::bytes& input) {
     out.resize(static_cast<size_t>(produced));
     return out;
 }
+
+bool base64DecodeBytes(const std::string& encoded,
+                       ycrypto::bytes& out,
+                       std::string& error) {
+    out = ycrypto::bytes();
+    error.clear();
+
+    if (encoded.empty()) {
+        error = "base64字符串为空";
+        return false;
+    }
+    if (encoded.size() > static_cast<size_t>(std::numeric_limits<int>::max())) {
+        error = "base64字符串过长";
+        return false;
+    }
+
+    std::string decoded;
+    decoded.resize(encoded.size());
+    int len = EVP_DecodeBlock(reinterpret_cast<unsigned char*>(&decoded[0]),
+                              reinterpret_cast<const unsigned char*>(encoded.data()),
+                              static_cast<int>(encoded.size()));
+    if (len < 0) {
+        error = "base64 decode failed";
+        return false;
+    }
+
+    size_t padding = 0;
+    if (!encoded.empty() && encoded.back() == '=') padding++;
+    if (encoded.size() > 1 && encoded[encoded.size() - 2] == '=') padding++;
+    size_t finalLen = static_cast<size_t>(len);
+    if (padding <= finalLen) {
+        finalLen -= padding;
+    }
+    decoded.resize(finalLen);
+    out = ycrypto::bytes(decoded.data(), decoded.size());
+    if (out.empty()) {
+        error = "base64 decode result empty";
+        return false;
+    }
+    return true;
+}
 } // namespace
 
 KeyPair generateKeyPair() {
@@ -128,9 +169,9 @@ int decryptFile(const std::string& sealedFilePath,
 
 bool encryptTextForAuthUserId(const std::string& plaintext,
                               const std::string& authUserId,
-                              std::string& ciphertextHex,
+                              std::string& ciphertextBase64,
                               std::string& error) {
-    ciphertextHex.clear();
+    ciphertextBase64.clear();
     error.clear();
 
     if (plaintext.empty()) {
@@ -165,11 +206,56 @@ bool encryptTextForAuthUserId(const std::string& plaintext,
             return false;
         }
 
-        ciphertextHex = base64EncodeBytes(cipher);
-        if (ciphertextHex.empty()) {
+        ciphertextBase64 = base64EncodeBytes(cipher);
+        if (ciphertextBase64.empty()) {
             error = "cipher base64 encoding returned empty result";
             return false;
         }
+        return true;
+    } catch (const std::exception& e) {
+        error = e.what();
+        return false;
+    }
+}
+
+bool decryptTextForAuthUserId(const std::string& ciphertextBase64,
+                              const std::string& authUserId,
+                              std::string& plaintext,
+                              std::string& error) {
+    plaintext.clear();
+    error.clear();
+
+    if (ciphertextBase64.empty()) {
+        error = "ciphertext empty";
+        return false;
+    }
+    if (authUserId.empty()) {
+        error = "authUserId empty";
+        return false;
+    }
+
+    ycrypto::bytes cipher;
+    if (!base64DecodeBytes(ciphertextBase64, cipher, error)) {
+        return false;
+    }
+
+    try {
+        auto crypto_ptr = std::make_shared<ycrypto::crypto_pack_t<ycrypto::eth_crypto>>();
+
+        ycrypto::bytes authUserIdBytes(authUserId.data(), authUserId.size());
+        ycrypto::bytes userIdHash = ycrypto::hash_256(crypto_ptr.get(), authUserIdBytes);
+        if (userIdHash.empty()) {
+            error = "hash_256 returned empty result";
+            return false;
+        }
+        
+        ycrypto::bytes plainBytes = ycrypto::ecc_decrypt(crypto_ptr.get(), cipher, userIdHash);
+        if (plainBytes.empty()) {
+            error = "ecc_decrypt returned empty result";
+            return false;
+        }
+
+        plaintext.assign(reinterpret_cast<const char*>(plainBytes.data()), plainBytes.size());
         return true;
     } catch (const std::exception& e) {
         error = e.what();
