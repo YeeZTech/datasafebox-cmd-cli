@@ -129,7 +129,7 @@ bool Database::initTables() {
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             apply_code TEXT,
             apply_type INTEGER,
-            instance_id TEXT NOT NULL,
+            instance_code TEXT NOT NULL,
             public_key TEXT NOT NULL,
             applicant TEXT,
             file_count INTEGER NOT NULL,
@@ -632,7 +632,7 @@ std::unique_ptr<Domain> Database::getDomain(const std::string& identifier) {
 
     // Load export audits
     {
-        std::string sql = "SELECT id, apply_code, apply_type, instance_id, public_key, applicant, file_count, total_file_size, status, apply_time, reason, file_paths "
+        std::string sql = "SELECT id, apply_code, apply_type, instance_code, public_key, applicant, file_count, total_file_size, status, apply_time, reason, file_paths "
                           "FROM export_audit WHERE public_key = '" + escapeString(pubKey) + "' ORDER BY apply_time DESC";
         sqlite3_stmt* stmt;
         if (sqlite3_prepare_v2(m_db, sql.c_str(), -1, &stmt, nullptr) == SQLITE_OK) {
@@ -642,8 +642,8 @@ std::unique_ptr<Domain> Database::getDomain(const std::string& identifier) {
                 const char* applyCode = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 1));
                 audit.applyCode = applyCode ? applyCode : "";
                 audit.applyType = sqlite3_column_int(stmt, 2);
-                const char* instId = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 3));
-                audit.instanceId = instId ? instId : "";
+                const char* instanceCode = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 3));
+                audit.instanceCode = instanceCode ? instanceCode : "";
                 const char* pk = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 4));
                 audit.publicKey = pk ? pk : "";
                 const char* applicant = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 5));
@@ -678,6 +678,23 @@ bool Database::updateDomainStatus(const std::string& identifier, const std::stri
     }
 
     std::string sql = "UPDATE domain SET status = '" + escapeString(status) +
+                      "', updated_at = strftime('%Y-%m-%d %H:%M:%f','now') WHERE public_key = '" +
+                      escapeString(domain->publicKey) + "'";
+    return executeSQL(sql);
+}
+
+bool Database::updateDomainStatusAndDescription(const std::string& identifier,
+                                                const std::string& status,
+                                                const std::string& description) {
+    if (!m_isOpen) return false;
+
+    auto domain = findDomainByIdentifier(identifier);
+    if (!domain || domain->publicKey.empty()) {
+        return false;
+    }
+
+    std::string sql = "UPDATE domain SET status = '" + escapeString(status) +
+                      "', description = '" + escapeString(description) +
                       "', updated_at = strftime('%Y-%m-%d %H:%M:%f','now') WHERE public_key = '" +
                       escapeString(domain->publicKey) + "'";
     return executeSQL(sql);
@@ -722,6 +739,19 @@ bool Database::saveDomainInstance(DomainInstance& detail) {
         detail.id = sqlite3_last_insert_rowid(m_db);
     }
     return true;
+}
+
+bool Database::updateDomainInstanceAuthFileAndAcl(const std::string& identifier,
+                                                  const std::string& authFile,
+                                                  const std::string& acl) {
+    if (!m_isOpen) return false;
+
+    std::string sql = "UPDATE domain_instance SET auth_file = '" + escapeString(authFile) +
+                      "', acl = '" + escapeString(acl) +
+                      "' WHERE id = '" + escapeString(identifier) +
+                      "' OR instance_code = '" + escapeString(identifier) +
+                      "' OR name = '" + escapeString(identifier) + "'";
+    return executeSQL(sql);
 }
 
 std::unique_ptr<DomainInstance> Database::getDomainInstance(const std::string& identifier) {
@@ -778,7 +808,9 @@ std::unique_ptr<DomainInstance> Database::getDomainInstance(const std::string& i
             }
         }
         
-        detail->exportAudits = getExporAudits(std::to_string(detail->id));
+        detail->exportAudits = getExporAudits(detail->instanceCode.empty()
+                                              ? std::to_string(detail->id)
+                                              : detail->instanceCode);
     }
     
     sqlite3_finalize(stmt);
@@ -935,8 +967,9 @@ bool Database::deleteInstance(const std::string& identifier) {
     if (!detail) return false;
     
     std::string instanceId = std::to_string(detail->id);
+    std::string instanceCode = detail->instanceCode.empty() ? instanceId : detail->instanceCode;
     std::string sql1 = "DELETE FROM domain_instance WHERE id = '" + escapeString(instanceId) + "'";
-    std::string sql3 = "DELETE FROM export_audit WHERE instance_id = '" + escapeString(instanceId) + "'";
+    std::string sql3 = "DELETE FROM export_audit WHERE instance_code = '" + escapeString(instanceCode) + "'";
     
     return executeSQL(sql1) && executeSQL(sql3);
 }
@@ -948,7 +981,7 @@ bool Database::createExporAudit(ExporAudit& audit) {
     std::string publicKeyVal = audit.publicKey;
     std::string applicantVal = audit.applicant;
     if (publicKeyVal.empty() || applicantVal.empty()) {
-        auto instance = getDomainInstance(audit.instanceId);
+        auto instance = getDomainInstance(audit.instanceCode);
         if (!instance || instance->domainPubKey.empty()) {
             return false;
         }
@@ -964,18 +997,18 @@ bool Database::createExporAudit(ExporAudit& audit) {
     
     std::string sql;
     if (audit.id > 0) {
-        sql = "INSERT OR REPLACE INTO export_audit (id, apply_code, apply_type, instance_id, public_key, applicant, file_count, total_file_size, status, "
+        sql = "INSERT OR REPLACE INTO export_audit (id, apply_code, apply_type, instance_code, public_key, applicant, file_count, total_file_size, status, "
               "apply_time, reason, file_paths) VALUES (" +
               std::to_string(audit.id) + ", '" + escapeString(audit.applyCode) + "', " +
-              std::to_string(audit.applyType) + ", '" + escapeString(audit.instanceId) + "', '" +
+              std::to_string(audit.applyType) + ", '" + escapeString(audit.instanceCode) + "', '" +
               escapeString(publicKeyVal) + "', '" + escapeString(applicantVal) + "', " +
               std::to_string(audit.fileCount) + ", " + std::to_string(audit.totalFileSize) + ", '" +
               escapeString(audit.status) + "', '" + escapeString(audit.applyTime) + "', '" +
               escapeString(audit.reason) + "', '" + escapeString(filePathsJson) + "')";
     } else {
-        sql = "INSERT INTO export_audit (apply_code, apply_type, instance_id, public_key, applicant, file_count, total_file_size, status, "
+        sql = "INSERT INTO export_audit (apply_code, apply_type, instance_code, public_key, applicant, file_count, total_file_size, status, "
               "apply_time, reason, file_paths) VALUES ('" +
-              escapeString(audit.applyCode) + "', " + std::to_string(audit.applyType) + ", '" + escapeString(audit.instanceId) + "', '" +
+              escapeString(audit.applyCode) + "', " + std::to_string(audit.applyType) + ", '" + escapeString(audit.instanceCode) + "', '" +
               escapeString(publicKeyVal) + "', '" + escapeString(applicantVal) + "', " +
               std::to_string(audit.fileCount) + ", " + std::to_string(audit.totalFileSize) + ", '" +
               escapeString(audit.status) + "', '" + escapeString(audit.applyTime) + "', '" +
@@ -994,7 +1027,7 @@ bool Database::createExporAudit(ExporAudit& audit) {
 std::unique_ptr<ExporAudit> Database::getExporAudit(const std::string& auditId) {
     if (!m_isOpen) return nullptr;
     
-    std::string sql = "SELECT id, apply_code, apply_type, instance_id, public_key, applicant, file_count, total_file_size, status, apply_time, reason, file_paths "
+    std::string sql = "SELECT id, apply_code, apply_type, instance_code, public_key, applicant, file_count, total_file_size, status, apply_time, reason, file_paths "
                       "FROM export_audit WHERE id = '" + escapeString(auditId) + "'";
     
     sqlite3_stmt* stmt;
@@ -1009,7 +1042,8 @@ std::unique_ptr<ExporAudit> Database::getExporAudit(const std::string& auditId) 
         const char* applyCode = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 1));
         request->applyCode = applyCode ? applyCode : "";
         request->applyType = sqlite3_column_int(stmt, 2);
-        request->instanceId = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 3));
+        const char* instanceCode = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 3));
+        request->instanceCode = instanceCode ? instanceCode : "";
         const char* pk = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 4));
         request->publicKey = pk ? pk : "";
         const char* applicant = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 5));
@@ -1032,14 +1066,14 @@ std::unique_ptr<ExporAudit> Database::getExporAudit(const std::string& auditId) 
     return request;
 }
 
-std::vector<ExporAudit> Database::getExporAudits(const std::string& instanceId) {
+std::vector<ExporAudit> Database::getExporAudits(const std::string& instanceCode) {
     std::vector<ExporAudit> requests;
     if (!m_isOpen) return requests;
     
-    std::string sql = "SELECT id, apply_code, apply_type, instance_id, public_key, applicant, file_count, total_file_size, status, apply_time, reason, file_paths "
+    std::string sql = "SELECT id, apply_code, apply_type, instance_code, public_key, applicant, file_count, total_file_size, status, apply_time, reason, file_paths "
                       "FROM export_audit";
-    if (!instanceId.empty()) {
-        sql += " WHERE instance_id = '" + escapeString(instanceId) + "'";
+    if (!instanceCode.empty()) {
+        sql += " WHERE instance_code = '" + escapeString(instanceCode) + "'";
     }
     sql += " ORDER BY apply_time DESC";
     
@@ -1054,7 +1088,8 @@ std::vector<ExporAudit> Database::getExporAudits(const std::string& instanceId) 
         const char* applyCode = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 1));
         request.applyCode = applyCode ? applyCode : "";
         request.applyType = sqlite3_column_int(stmt, 2);
-        request.instanceId = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 3));
+        const char* instanceCodeVal = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 3));
+        request.instanceCode = instanceCodeVal ? instanceCodeVal : "";
         const char* pk = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 4));
         request.publicKey = pk ? pk : "";
         const char* applicant = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 5));
@@ -1108,7 +1143,7 @@ std::vector<ExporAudit> Database::getPendingExporAudits(const std::string& domai
     std::vector<ExporAudit> requests;
     if (!m_isOpen) return requests;
     
-    std::string sql = "SELECT id, apply_code, apply_type, instance_id, public_key, applicant, file_count, total_file_size, status, apply_time, reason, file_paths "
+    std::string sql = "SELECT id, apply_code, apply_type, instance_code, public_key, applicant, file_count, total_file_size, status, apply_time, reason, file_paths "
                       "FROM export_audit WHERE status = '待审核'";
     if (!domainPubKey.empty()) {
         sql += " AND public_key = '" + escapeString(domainPubKey) + "'";
@@ -1126,7 +1161,8 @@ std::vector<ExporAudit> Database::getPendingExporAudits(const std::string& domai
         const char* applyCode = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 1));
         request.applyCode = applyCode ? applyCode : "";
         request.applyType = sqlite3_column_int(stmt, 2);
-        request.instanceId = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 3));
+        const char* instanceCode = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 3));
+        request.instanceCode = instanceCode ? instanceCode : "";
         const char* pk = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 4));
         request.publicKey = pk ? pk : "";
         const char* applicant = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 5));
@@ -1372,7 +1408,7 @@ std::vector<ExporAudit> Database::getPendingExportsForCreator(const std::string&
     std::vector<ExporAudit> requests;
     if (!m_isOpen) return requests;
 
-    std::string sql = "SELECT e.id, e.apply_code, e.apply_type, e.instance_id, e.public_key, e.applicant, e.file_count, e.total_file_size, e.status, e.apply_time, e.reason, e.file_paths "
+    std::string sql = "SELECT e.id, e.apply_code, e.apply_type, e.instance_code, e.public_key, e.applicant, e.file_count, e.total_file_size, e.status, e.apply_time, e.reason, e.file_paths "
                       "FROM export_audit e JOIN domain d ON e.public_key = d.public_key "
                       "WHERE e.status = '待审核' AND d.creator = '" + escapeString(creatorUsername) + "' ORDER BY e.apply_time DESC";
 
@@ -1388,8 +1424,8 @@ std::vector<ExporAudit> Database::getPendingExportsForCreator(const std::string&
         const char* applyCode = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 1));
         audit.applyCode = applyCode ? applyCode : "";
         audit.applyType = sqlite3_column_int(stmt, 2);
-        const char* instId = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 3));
-        audit.instanceId = instId ? instId : "";
+        const char* instanceCode = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 3));
+        audit.instanceCode = instanceCode ? instanceCode : "";
         const char* pk = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 4));
         audit.publicKey = pk ? pk : "";
         const char* applicant = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 5));

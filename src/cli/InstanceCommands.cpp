@@ -7,6 +7,7 @@
 #include "crypto/EncryptUtils.h"
 #include "net/ApiClient.h"
 #include "net/SyncManager.h"
+#include <algorithm>
 #include <chrono>
 #include <iostream>
 #include <locale>
@@ -1047,41 +1048,13 @@ int show(const CommandOptions& options) {
             return 1;
         }
 
-        DomainInstance refreshed = *instance;
-        if (!detailResult.instance.instanceCode.empty()) {
-            refreshed.instanceCode = detailResult.instance.instanceCode;
-        }
-        if (!detailResult.instance.instanceName.empty()) {
-            refreshed.name = detailResult.instance.instanceName;
-        }
-        refreshed.status = instanceStatusFromBackend(detailResult.instance.instanceStatus);
-        if (!detailResult.instance.authUserName.empty()) {
-            refreshed.creator = detailResult.instance.authUserName;
-        } else if (!detailResult.instance.userDisplayName.empty()) {
-            refreshed.creator = detailResult.instance.userDisplayName;
-        }
-        if (!detailResult.instance.createTime.empty()) {
-            refreshed.createdAt = detailResult.instance.createTime;
-        }
-        if (detailResult.instance.volumnSize > 0) {
-            refreshed.volumnSize = detailResult.instance.volumnSize;
-        }
-        if (detailResult.totalRunTime > 0) {
-            refreshed.duration = std::to_string(detailResult.totalRunTime);
-        }
-        if (!detailResult.extra.empty()) {
-            refreshed.extra = detailResult.extra;
-        }
-
-        if (!db.saveDomainInstance(refreshed)) {
-            Output::printError("更新本地实例缓存失败");
-            return 1;
-        }
-
-        instance = db.getDomainInstance(std::to_string(refreshed.id));
-        if (!instance) {
-            Output::printError("刷新实例详情后读取本地缓存失败");
-            return 1;
+        std::string refreshedStatus = instanceStatusFromBackend(detailResult.instance.instanceStatus);
+        if (!refreshedStatus.empty() && refreshedStatus != instance->status) {
+            if (!db.updateInstanceStatus(std::to_string(instance->id), refreshedStatus)) {
+                Output::printError("更新本地实例状态失败");
+                return 1;
+            }
+            instance->status = refreshedStatus;
         }
     }
     
@@ -1133,7 +1106,12 @@ int show(const CommandOptions& options) {
     }
     
     if (section == "all" || section == "exports") {
-        auto exports = db.getExporAudits(std::to_string(instance->id));
+        auto exports = db.getExporAudits(instance->instanceCode.empty()
+                                         ? std::to_string(instance->id)
+                                         : instance->instanceCode);
+        exports.erase(std::remove_if(exports.begin(), exports.end(),
+                                     [](const ExporAudit& audit) { return audit.applyType != 2; }),
+                      exports.end());
         
         Output::printSectionHeader("文件导出申请");
         std::cout << "(共 " << exports.size() << " 个)" << std::endl;
@@ -1540,7 +1518,7 @@ int addWhitelist(const CommandOptions& options) {
         ExporAudit audit;
         audit.applyCode = applyResult.applyCode;
         audit.applyType = 1;
-        audit.instanceId = std::to_string(instance->id);
+        audit.instanceCode = instanceCode;
         audit.publicKey = instance->domainPubKey;
         audit.applicant = currentUser;
         audit.fileCount = 1;
@@ -1561,7 +1539,7 @@ int addWhitelist(const CommandOptions& options) {
         }
     }
 
-    if (!db.saveDomainInstance(*instance)) {
+    if (!db.updateDomainInstanceAuthFileAndAcl(std::to_string(instance->id), instance->authFile, instance->acl)) {
         Output::printError("保存白名单失败");
         return 1;
     }
@@ -1632,7 +1610,7 @@ int removeWhitelist(const CommandOptions& options) {
     }
     instance->acl = buildAclJson(remaining);
     updateWhitelistFromAcl(*instance, remaining);
-    if (!db.saveDomainInstance(*instance)) {
+    if (!db.updateDomainInstanceAuthFileAndAcl(std::to_string(instance->id), instance->authFile, instance->acl)) {
         Output::printError("移除白名单失败");
         return 1;
     }
@@ -1869,7 +1847,9 @@ int exportFile(const CommandOptions& options) {
     // Create export request
     ExporAudit request;
     request.applyType = 2;
-    request.instanceId = std::to_string(instance->id);
+    request.instanceCode = instance->instanceCode.empty()
+                           ? std::to_string(instance->id)
+                           : instance->instanceCode;
     request.fileCount = static_cast<int>(fileItems.size());
     request.totalFileSize = totalSize;
     request.status = "待审核";
@@ -1943,7 +1923,7 @@ int exportFile(const CommandOptions& options) {
     auditPayload << "{\"id\":\"" << JsonHelper::escapeJsonString(std::to_string(request.id))
                  << "\",\"applyCode\":\"" << JsonHelper::escapeJsonString(request.applyCode)
                  << "\",\"applyType\":" << request.applyType
-                 << "\",\"instanceId\":\"" << JsonHelper::escapeJsonString(request.instanceId)
+                 << "\",\"instanceCode\":\"" << JsonHelper::escapeJsonString(request.instanceCode)
                  << "\",\"publicKey\":\"" << JsonHelper::escapeJsonString(request.publicKey)
                  << "\",\"applicant\":\"" << JsonHelper::escapeJsonString(request.applicant)
                  << "\",\"fileCount\":" << request.fileCount

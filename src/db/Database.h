@@ -34,7 +34,7 @@ struct ExporAudit {
     long long id = 0;
     std::string applyCode;
     int applyType = 0;
-    std::string instanceId;
+    std::string instanceCode;
     std::string publicKey;
     std::string applicant;
     int fileCount;
@@ -152,9 +152,15 @@ public:
     std::unique_ptr<Domain> findDomainByIdentifier(const std::string& identifier);
     std::unique_ptr<Domain> getDomain(const std::string& identifier);
     bool updateDomainStatus(const std::string& identifier, const std::string& status);
+    bool updateDomainStatusAndDescription(const std::string& identifier,
+                                          const std::string& status,
+                                          const std::string& description);
     
     // Instance operations
     bool saveDomainInstance(DomainInstance& detail);
+    bool updateDomainInstanceAuthFileAndAcl(const std::string& identifier,
+                                            const std::string& authFile,
+                                            const std::string& acl);
     std::unique_ptr<DomainInstance> getDomainInstance(const std::string& identifier);
     std::vector<DomainInstance> getDomainInstances(const std::string& domainPubKey = "", const std::string& statusFilter = "");
     bool isVolumeIdUsed(const std::string& volumnId, bool* queryOk = nullptr);
@@ -166,7 +172,7 @@ public:
     // Export audit operations
     bool createExporAudit(ExporAudit& audit);
     std::unique_ptr<ExporAudit> getExporAudit(const std::string& auditId);
-    std::vector<ExporAudit> getExporAudits(const std::string& instanceId = "");
+    std::vector<ExporAudit> getExporAudits(const std::string& instanceCode = "");
     bool updateExporAuditStatus(const std::string& auditId, const std::string& status);
     bool updateExporAuditApplyInfo(const std::string& auditId, const std::string& applyCode, int applyType);
     bool updateExporAuditFileItems(const std::string& auditId, const std::vector<ExportFileItem>& items);

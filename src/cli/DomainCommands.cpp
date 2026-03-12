@@ -248,8 +248,11 @@ int create(const CommandOptions& options) {
     // Print success message
     std::cout << std::endl;
     Output::printSuccess("安全域创建成功！");
+
+    std::string displayDomainCode = domain.domainCode.empty() ? pubKey : domain.domainCode;
     
     std::vector<std::pair<std::string, std::string>> items = {
+        {"安全域编码", displayDomainCode},
         {"名称", name},
         {"公钥", pubKey},
         {"创建者", currentUser},
@@ -538,7 +541,7 @@ int show(const CommandOptions& options) {
         section = "info";
     }
 
-    // Probe backend /api/domain/detail and backfill visible users into local sqlite when provided.
+    // Probe backend /api/domain/detail and only refresh local status/description.
     auto& api = ApiClient::Client::instance();
     if (api.enabled()) {
         std::string token;
@@ -552,15 +555,21 @@ int show(const CommandOptions& options) {
         }
         if (!token.empty() && !domainCode.empty()) {
             auto detailResult = api.detailDomainInfo(token, domainCode, 1);
-            if (detailResult.ok && !detailResult.visibleUsers.empty()) {
-                detail->visibleUsers = detailResult.visibleUsers;
-                for (auto& vu : detail->visibleUsers) {
-                    vu.publicKey = detail->publicKey;
-                    if (vu.account.empty()) {
-                        vu.account = vu.authUserName;
+            if (detailResult.ok) {
+                detail->status = domainStatusFromBackend(detailResult.domainStatus);
+                detail->description = detailResult.remarks;
+
+                if (!detailResult.visibleUsers.empty()) {
+                    detail->visibleUsers = detailResult.visibleUsers;
+                    for (auto& vu : detail->visibleUsers) {
+                        vu.publicKey = detail->publicKey;
+                        if (vu.account.empty()) {
+                            vu.account = vu.authUserName;
+                        }
                     }
                 }
-                db.addDomain(*detail);
+
+                db.updateDomainStatusAndDescription(detail->publicKey, detail->status, detail->description);
             }
         }
     }
@@ -573,8 +582,11 @@ int show(const CommandOptions& options) {
     // Basic info section
     if (section == "all" || section == "info") {
         Output::printSectionHeader("基本信息");
+
+        std::string displayDomainCode = detail->domainCode.empty() ? detail->publicKey : detail->domainCode;
         
         std::vector<std::pair<std::string, std::string>> items = {
+            {"安全域编码", displayDomainCode},
             {"名称", detail->name},
             {"公钥", detail->publicKey},
             {"创建者", detail->creator},

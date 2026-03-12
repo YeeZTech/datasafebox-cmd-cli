@@ -596,7 +596,7 @@ int exportDetail(const CommandOptions& options) {
         return 5;
     }
     
-    auto instance = db.getDomainInstance(request->instanceId);
+    auto instance = db.getDomainInstance(request->instanceCode);
     if (!instance) {
         Output::printError("无法获取实例信息");
         return 5;
@@ -667,7 +667,7 @@ int auditExport(const CommandOptions& options) {
         return 7;
     }
     
-    auto instance = db.getDomainInstance(request->instanceId);
+    auto instance = db.getDomainInstance(request->instanceCode);
     if (!instance) {
         Output::printError("无法获取实例信息");
         return 5;

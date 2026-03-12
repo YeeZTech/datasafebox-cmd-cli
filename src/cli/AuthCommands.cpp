@@ -440,7 +440,7 @@ void applyRemoteChange(const std::string& entityType,
         if (!applyTypeStr.empty()) {
             try { audit.applyType = std::stoi(applyTypeStr); } catch (...) {}
         }
-        audit.instanceId = getField("instanceId");
+        audit.instanceCode = getField("instanceCode");
         audit.publicKey = getField("publicKey");
         if (audit.publicKey.empty()) audit.publicKey = getField("pubKey");
         audit.applicant = getField("applicant");
