@@ -1240,6 +1240,154 @@ Client::InstanceDetailResult Client::detailDomainInstance(const std::string& tok
     return result;
 }
 
+Client::InstanceApplyAuditListResult Client::listAuditInstanceApplies(const std::string& token,
+                                                                      int applyType,
+                                                                      int pageNo,
+                                                                      int pageSize,
+                                                                      const std::string& domainCode) {
+    InstanceApplyAuditListResult result;
+    if (token.empty() || applyType <= 0) {
+        result.error = "token/applyType required";
+        return result;
+    }
+
+    std::stringstream ss;
+    ss.imbue(std::locale::classic());
+    ss << "{"
+       << "\"pageSize\":" << pageSize << ","
+       << "\"pageNo\":" << pageNo << ","
+       << "\"applyType\":" << applyType;
+    if (!domainCode.empty()) {
+        ss << ",\"domainCode\":\"" << JsonHelper::escapeJsonString(domainCode) << "\"";
+    }
+    ss << "}";
+
+    std::vector<std::pair<std::string, std::string>> headers;
+    headers.push_back({"token", token});
+    auto resp = requestWithHeaders("POST", "/api/instanceApply/listAudit", ss.str(), {}, headers, "application/json");
+    if (!resp.ok) {
+        result.error = resp.error.empty() ? "instanceApply listAudit failed" : resp.error;
+        return result;
+    }
+
+    auto parsed = JsonHelper::parseJsonObject(resp.body);
+    auto dataIt = parsed.find("data");
+    if (dataIt != parsed.end() && !dataIt->second.empty()) {
+        auto arr = JsonHelper::parseJsonArray(dataIt->second);
+        for (const auto& item : arr) {
+            InstanceApplyAuditListItem row;
+            auto it = item.find("applyCode");
+            if (it != item.end()) row.applyCode = it->second;
+            it = item.find("instanceCode");
+            if (it != item.end()) row.instanceCode = it->second;
+            it = item.find("instanceName");
+            if (it != item.end()) row.instanceName = it->second;
+            it = item.find("authUserName");
+            if (it != item.end()) row.authUserName = it->second;
+            it = item.find("userDisplayName");
+            if (it != item.end()) row.userDisplayName = it->second;
+            it = item.find("fileCode");
+            if (it != item.end()) row.fileCode = it->second;
+            it = item.find("fileName");
+            if (it != item.end()) row.fileName = it->second;
+            it = item.find("fileSize");
+            if (it != item.end() && !it->second.empty()) {
+                try {
+                    row.fileSize = std::stoll(it->second);
+                } catch (...) {
+                    row.fileSize = 0;
+                }
+            }
+            it = item.find("isApproved");
+            if (it != item.end() && !it->second.empty()) {
+                try {
+                    row.isApproved = std::stoi(it->second);
+                } catch (...) {
+                    row.isApproved = 0;
+                }
+            }
+            it = item.find("applyTime");
+            if (it != item.end()) row.applyTime = it->second;
+
+            result.items.push_back(row);
+        }
+    }
+
+    result.ok = true;
+    return result;
+}
+
+Client::InstanceApplyFileListResult Client::listInstanceApplyFiles(const std::string& token,
+                                                                   const std::string& applyCode,
+                                                                   int pageNo,
+                                                                   int pageSize) {
+    InstanceApplyFileListResult result;
+    if (token.empty() || applyCode.empty()) {
+        result.error = "token/applyCode required";
+        return result;
+    }
+
+    std::stringstream ss;
+    ss.imbue(std::locale::classic());
+    ss << "{"
+       << "\"pageSize\":" << pageSize << ","
+       << "\"pageNo\":" << pageNo << ","
+       << "\"applyCode\":\"" << JsonHelper::escapeJsonString(applyCode) << "\""
+       << "}";
+
+    std::vector<std::pair<std::string, std::string>> headers;
+    headers.push_back({"token", token});
+    auto resp = requestWithHeaders("POST", "/api/instanceApply/files", ss.str(), {}, headers, "application/json");
+    if (!resp.ok) {
+        result.error = resp.error.empty() ? "instanceApply files failed" : resp.error;
+        return result;
+    }
+
+    auto parsed = JsonHelper::parseJsonObject(resp.body);
+    auto dataIt = parsed.find("data");
+    if (dataIt != parsed.end() && !dataIt->second.empty()) {
+        auto arr = JsonHelper::parseJsonArray(dataIt->second);
+        for (const auto& item : arr) {
+            InstanceApplyFileListItem row;
+            auto it = item.find("applyCode");
+            if (it != item.end()) row.applyCode = it->second;
+            it = item.find("fileCode");
+            if (it != item.end()) row.fileCode = it->second;
+            it = item.find("fileName");
+            if (it != item.end()) row.fileName = it->second;
+            it = item.find("fileHash");
+            if (it != item.end()) row.fileHash = it->second;
+            it = item.find("fileSize");
+            if (it != item.end() && !it->second.empty()) {
+                try {
+                    row.fileSize = std::stoll(it->second);
+                } catch (...) {
+                    row.fileSize = 0;
+                }
+            }
+            it = item.find("isApproved");
+            if (it != item.end() && !it->second.empty()) {
+                try {
+                    row.isApproved = std::stoi(it->second);
+                } catch (...) {
+                    row.isApproved = 0;
+                }
+            }
+            it = item.find("approveSign");
+            if (it != item.end()) row.approveSign = it->second;
+            it = item.find("approveTime");
+            if (it != item.end()) row.approveTime = it->second;
+            it = item.find("rejectReason");
+            if (it != item.end()) row.rejectReason = it->second;
+
+            result.items.push_back(row);
+        }
+    }
+
+    result.ok = true;
+    return result;
+}
+
 Client::InstanceApplyCreateResult Client::createInstanceApply(int applyType, const std::string& applyReason,
                                                               const std::string& instanceCode,
                                                               const std::vector<Client::ApplyFile>& files,

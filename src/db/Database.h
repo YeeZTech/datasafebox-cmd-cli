@@ -172,6 +172,7 @@ public:
     // Export audit operations
     bool createExporAudit(ExporAudit& audit);
     std::unique_ptr<ExporAudit> getExporAudit(const std::string& auditId);
+    std::unique_ptr<ExporAudit> getExporAuditByApplyCode(const std::string& applyCode);
     std::vector<ExporAudit> getExporAudits(const std::string& instanceCode = "", int applyType = -1);
     bool updateExporAuditStatus(const std::string& auditId, const std::string& status);
     bool updateExporAuditApplyInfo(const std::string& auditId, const std::string& applyCode, int applyType);

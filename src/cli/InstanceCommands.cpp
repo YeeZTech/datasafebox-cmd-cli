@@ -1141,7 +1141,7 @@ int show(const CommandOptions& options) {
             for (size_t i = 0; i < exports.size(); ++i) {
                 table.addRow({
                     std::to_string(i + 1),
-                    std::to_string(exports[i].id),
+                    exports[i].applyCode.empty() ? std::to_string(exports[i].id) : exports[i].applyCode,
                     std::to_string(exports[i].fileCount),
                     Output::formatFileSize(exports[i].totalFileSize),
                     exports[i].status,

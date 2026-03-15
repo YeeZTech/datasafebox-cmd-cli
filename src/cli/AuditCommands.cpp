@@ -9,6 +9,7 @@
 #include "net/SyncManager.h"
 #include <iomanip>
 #include <iostream>
+#include <map>
 #include <set>
 #include <sstream>
 #include <core/byte.h>
@@ -44,6 +45,27 @@ std::string formatDurationMonths(const std::string& duration) {
     return duration + "个月";
 }
 
+std::string exportApplyStatusFromBackend(int isApproved) {
+    switch (isApproved) {
+        case 0: return "待审核";
+        case 1: return "已授权";
+        case 2: return "已拒绝";
+        default: return "未知";
+    }
+}
+
+std::string buildAuditFilePath(const DomainInstance& instance, const std::string& fileName) {
+    if (instance.diskPartition.empty() || fileName.empty()) {
+        return fileName;
+    }
+    std::string path = instance.diskPartition;
+    if (path.back() != '/' && path.back() != '\\') {
+        path += "/";
+    }
+    path += fileName;
+    return path;
+}
+
 bool syncPendingInstancesFromAuditApi(Database& db,
                                       ApiClient::Client& api,
                                       const std::string& token,
@@ -65,17 +87,6 @@ bool syncPendingInstancesFromAuditApi(Database& db,
         }
 
         std::string remoteStatus = instanceStatusFromBackend(remote.instanceStatus);
-        auto local = db.getDomainInstance(remote.instanceCode);
-        if (local) {
-            if (!remoteStatus.empty() && remoteStatus != local->status) {
-                if (!db.updateInstanceStatus(std::to_string(local->id), remoteStatus)) {
-                    error = "更新本地实例状态失败: " + remote.instanceCode;
-                    return false;
-                }
-            }
-            continue;
-        }
-
         auto detailResult = api.detailDomainInstance(token, remote.instanceCode);
         if (!detailResult.ok) {
             error = "调用 /api/instance/detail 失败(instanceCode=" + remote.instanceCode + ")";
@@ -83,6 +94,11 @@ bool syncPendingInstancesFromAuditApi(Database& db,
                 error += ": " + detailResult.error;
             }
             return false;
+        }
+
+        auto local = db.getDomainInstance(remote.instanceCode);
+        if (local) {
+            continue;
         }
 
         DomainInstance instance;
@@ -123,6 +139,115 @@ bool syncPendingInstancesFromAuditApi(Database& db,
 
         if (!db.saveDomainInstance(instance)) {
             error = "保存本地实例缓存失败: " + remote.instanceCode;
+            return false;
+        }
+    }
+
+    return true;
+}
+
+bool syncPendingExportAuditsFromAuditApi(Database& db,
+                                         ApiClient::Client& api,
+                                         const std::string& token,
+                                         std::string& error) {
+    error.clear();
+
+    // TODO: support applyType=1 whitelist apply audit sync in a follow-up change.
+    auto listResult = api.listAuditInstanceApplies(token, 2, 1, -1, "");
+    if (!listResult.ok) {
+        error = "调用 /api/instanceApply/listAudit 失败";
+        if (!listResult.error.empty()) {
+            error += ": " + listResult.error;
+        }
+        return false;
+    }
+
+    struct ApplyAuditGroup {
+        std::string applyCode;
+        std::string instanceCode;
+        std::string instanceName;
+        std::string authUserName;
+        std::string userDisplayName;
+        int isApproved = 0;
+        std::string applyTime;
+    };
+
+    std::vector<ApplyAuditGroup> groupedItems;
+    std::map<std::string, size_t> groupIndexByApplyCode;
+    for (const auto& item : listResult.items) {
+        if (item.applyCode.empty()) {
+            continue;
+        }
+        auto it = groupIndexByApplyCode.find(item.applyCode);
+        if (it == groupIndexByApplyCode.end()) {
+            groupIndexByApplyCode[item.applyCode] = groupedItems.size();
+            groupedItems.push_back({item.applyCode,
+                                    item.instanceCode,
+                                    item.instanceName,
+                                    item.authUserName,
+                                    item.userDisplayName,
+                                    item.isApproved,
+                                    item.applyTime});
+        }
+    }
+
+    for (const auto& grouped : groupedItems) {
+        if (db.getExporAuditByApplyCode(grouped.applyCode)) {
+            continue;
+        }
+
+        auto instance = db.getDomainInstance(grouped.instanceCode);
+        if (!instance) {
+            error = "未找到本地实例，无法同步导出申请: " + grouped.instanceCode;
+            return false;
+        }
+        if (instance->domainPubKey.empty()) {
+            error = "本地实例缺少所属安全域公钥，无法同步导出申请: " + grouped.instanceCode;
+            return false;
+        }
+
+        auto filesResult = api.listInstanceApplyFiles(token, grouped.applyCode, 1, -1);
+        if (!filesResult.ok) {
+            error = "调用 /api/instanceApply/files 失败(applyCode=" + grouped.applyCode + ")";
+            if (!filesResult.error.empty()) {
+                error += ": " + filesResult.error;
+            }
+            return false;
+        }
+
+        std::vector<ExportFileItem> fileItems;
+        fileItems.reserve(filesResult.items.size());
+        long long totalFileSize = 0;
+        std::string rejectReason;
+        for (const auto& file : filesResult.items) {
+            ExportFileItem item;
+            item.fileCode = file.fileCode;
+            item.fileName = file.fileName;
+            item.filePath = buildAuditFilePath(*instance, file.fileName);
+            item.fileHash = file.fileHash;
+            item.fileSize = file.fileSize;
+            totalFileSize += file.fileSize;
+            fileItems.push_back(item);
+            if (rejectReason.empty() && !file.rejectReason.empty()) {
+                rejectReason = file.rejectReason;
+            }
+        }
+
+        ExporAudit audit;
+        audit.applyCode = grouped.applyCode;
+        audit.applyType = 2;
+        audit.instanceCode = grouped.instanceCode;
+        audit.publicKey = instance->domainPubKey;
+        audit.applicant = grouped.userDisplayName.empty() ? grouped.authUserName : grouped.userDisplayName;
+        audit.fileCount = static_cast<int>(fileItems.size());
+        audit.totalFileSize = totalFileSize;
+        audit.status = exportApplyStatusFromBackend(grouped.isApproved);
+        audit.applyTime = grouped.applyTime;
+        audit.reason = rejectReason;
+        audit.fileItems = fileItems;
+
+        if (!db.createExporAudit(audit)) {
+            error = "保存本地导出申请失败: " + grouped.applyCode;
             return false;
         }
     }
@@ -410,18 +535,28 @@ int list(const CommandOptions& options) {
     std::string currentUser = AuthCommands::getCurrentUser();
 
     auto& api = ApiClient::Client::instance();
-    if ((typeFilter == "all" || typeFilter == "instance") && api.enabled()) {
+    if (api.enabled()) {
         auto currentUserInfo = db.getUserByUsername(currentUser);
         std::string token = currentUserInfo ? currentUserInfo->token : "";
         if (token.empty()) {
-            Output::printError("未获取到token，无法调用 /api/instance/listAudit");
+            Output::printError("未获取到token，无法调用审核列表相关后端接口");
             return 1;
         }
 
-        std::string syncError;
-        if (!syncPendingInstancesFromAuditApi(db, api, token, syncError)) {
-            Output::printError(syncError);
-            return 1;
+        if (typeFilter == "all" || typeFilter == "instance" || typeFilter == "export") {
+            std::string syncError;
+            if (!syncPendingInstancesFromAuditApi(db, api, token, syncError)) {
+                Output::printError(syncError);
+                return 1;
+            }
+        }
+
+        if (typeFilter == "all" || typeFilter == "export") {
+            std::string syncError;
+            if (!syncPendingExportAuditsFromAuditApi(db, api, token, syncError)) {
+                Output::printError(syncError);
+                return 1;
+            }
         }
     }
     
@@ -502,7 +637,7 @@ int list(const CommandOptions& options) {
             for (const auto& exp : pendingExports) {
                 table.addRow({
                     std::to_string(idx++),
-                    std::to_string(exp.id),
+                    exp.applyCode.empty() ? std::to_string(exp.id) : exp.applyCode,
                     exp.applicant.empty() ? "-" : exp.applicant,
                     std::to_string(exp.fileCount),
                     Output::formatFileSize(exp.totalFileSize),
@@ -735,7 +870,7 @@ int exportDetail(const CommandOptions& options) {
     std::cout << "文件导出申请详情" << std::endl;
     
     std::vector<std::pair<std::string, std::string>> items = {
-        {"申请编号", std::to_string(request->id)},
+        {"申请编号", request->applyCode.empty() ? std::to_string(request->id) : request->applyCode},
         {"状态", request->status},
         {"申请方", request->applicant.empty() ? instance->creator : request->applicant},
         {"申请时间", request->applyTime},
@@ -873,14 +1008,16 @@ int auditExport(const CommandOptions& options) {
     if (action == "approve") {
         Output::printSuccess(applyLabel + "已通过！");
         std::cout << std::endl;
-        std::cout << "申请编号 \"" << exportId << "\" 状态已更新为: 已授权" << std::endl;
+        std::cout << "申请编号 \"" << (request->applyCode.empty() ? exportId : request->applyCode)
+                  << "\" 状态已更新为: 已授权" << std::endl;
         if (!isWhitelistApply) {
             std::cout << "申请者 \"" << instance->creator << "\" 现在可以导出相关文件。" << std::endl;
         }
     } else {
         Output::printSuccess(applyLabel + "已拒绝。");
         std::cout << std::endl;
-        std::cout << "申请编号 \"" << exportId << "\" 状态已更新为: 已拒绝" << std::endl;
+        std::cout << "申请编号 \"" << (request->applyCode.empty() ? exportId : request->applyCode)
+                  << "\" 状态已更新为: 已拒绝" << std::endl;
     }
     
     return 0;

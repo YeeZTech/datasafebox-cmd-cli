@@ -72,6 +72,43 @@ public:
         std::vector<ApplyFile> fileList;
     };
 
+    struct InstanceApplyAuditListItem {
+        std::string applyCode;
+        std::string instanceCode;
+        std::string instanceName;
+        std::string authUserName;
+        std::string userDisplayName;
+        std::string fileCode;
+        std::string fileName;
+        long long fileSize = 0;
+        int isApproved = 0;
+        std::string applyTime;
+    };
+
+    struct InstanceApplyAuditListResult {
+        bool ok = false;
+        std::string error;
+        std::vector<InstanceApplyAuditListItem> items;
+    };
+
+    struct InstanceApplyFileListItem {
+        std::string applyCode;
+        std::string fileCode;
+        std::string fileName;
+        std::string fileHash;
+        long long fileSize = 0;
+        int isApproved = 0;
+        std::string approveSign;
+        std::string approveTime;
+        std::string rejectReason;
+    };
+
+    struct InstanceApplyFileListResult {
+        bool ok = false;
+        std::string error;
+        std::vector<InstanceApplyFileListItem> items;
+    };
+
     struct InstanceListItem {
         std::string instanceCode;
         std::string instanceName;
@@ -117,6 +154,15 @@ public:
                                                 int pageSize = -1,
                                                 const std::string& domainCode = "");
     InstanceDetailResult detailDomainInstance(const std::string& token, const std::string& instanceCode);
+    InstanceApplyAuditListResult listAuditInstanceApplies(const std::string& token,
+                                                          int applyType,
+                                                          int pageNo = 1,
+                                                          int pageSize = -1,
+                                                          const std::string& domainCode = "");
+    InstanceApplyFileListResult listInstanceApplyFiles(const std::string& token,
+                                                       const std::string& applyCode,
+                                                       int pageNo = 1,
+                                                       int pageSize = -1);
     InstanceApplyCreateResult createInstanceApply(int applyType, const std::string& applyReason,
                                                   const std::string& instanceCode,
                                                   const std::vector<ApplyFile>& files,
