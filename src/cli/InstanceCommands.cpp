@@ -7,7 +7,6 @@
 #include "crypto/EncryptUtils.h"
 #include "net/ApiClient.h"
 #include "net/SyncManager.h"
-#include <algorithm>
 #include <chrono>
 #include <iostream>
 #include <locale>
@@ -1086,19 +1085,39 @@ int show(const CommandOptions& options) {
     }
     
     if (section == "all" || section == "whitelist") {
+        std::string instanceCode = instance->instanceCode.empty()
+                                   ? std::to_string(instance->id)
+                                   : instance->instanceCode;
+        auto whitelistAudits = db.getExporAudits(instanceCode, 1);
+
+        struct WhitelistRow {
+            std::string fileName;
+            std::string filePath;
+            std::string status;
+        };
+        std::vector<WhitelistRow> whitelistRows;
+        for (const auto& audit : whitelistAudits) {
+            for (const auto& item : audit.fileItems) {
+                whitelistRows.push_back({item.fileName.empty() ? Utils::getFileName(item.filePath) : item.fileName,
+                                         item.filePath,
+                                         audit.status});
+            }
+        }
+
         Output::printSectionHeader("应用白名单");
-        std::cout << "(共 " << instance->whitelist.size() << " 个)" << std::endl;
+        std::cout << "(共 " << whitelistRows.size() << " 个)" << std::endl;
         
-        if (instance->whitelist.empty()) {
+        if (whitelistRows.empty()) {
             Output::printInfo("暂无应用白名单。");
         } else {
             TablePrinter table;
-            table.setHeaders({"#", "应用名称", "路径"});
-            for (size_t i = 0; i < instance->whitelist.size(); ++i) {
+            table.setHeaders({"#", "应用名称", "路径", "状态"});
+            for (size_t i = 0; i < whitelistRows.size(); ++i) {
                 table.addRow({
                     std::to_string(i + 1),
-                    Utils::getFileName(instance->whitelist[i]),
-                    instance->whitelist[i]
+                    whitelistRows[i].fileName,
+                    whitelistRows[i].filePath,
+                    whitelistRows[i].status
                 });
             }
             table.print();
@@ -1108,10 +1127,8 @@ int show(const CommandOptions& options) {
     if (section == "all" || section == "exports") {
         auto exports = db.getExporAudits(instance->instanceCode.empty()
                                          ? std::to_string(instance->id)
-                                         : instance->instanceCode);
-        exports.erase(std::remove_if(exports.begin(), exports.end(),
-                                     [](const ExporAudit& audit) { return audit.applyType != 2; }),
-                      exports.end());
+                                         : instance->instanceCode,
+                                         2);
         
         Output::printSectionHeader("文件导出申请");
         std::cout << "(共 " << exports.size() << " 个)" << std::endl;

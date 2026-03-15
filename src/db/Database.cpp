@@ -1066,14 +1066,27 @@ std::unique_ptr<ExporAudit> Database::getExporAudit(const std::string& auditId) 
     return request;
 }
 
-std::vector<ExporAudit> Database::getExporAudits(const std::string& instanceCode) {
+std::vector<ExporAudit> Database::getExporAudits(const std::string& instanceCode, int applyType) {
     std::vector<ExporAudit> requests;
     if (!m_isOpen) return requests;
     
     std::string sql = "SELECT id, apply_code, apply_type, instance_code, public_key, applicant, file_count, total_file_size, status, apply_time, reason, file_paths "
                       "FROM export_audit";
+    std::vector<std::string> conditions;
     if (!instanceCode.empty()) {
-        sql += " WHERE instance_code = '" + escapeString(instanceCode) + "'";
+        conditions.push_back("instance_code = '" + escapeString(instanceCode) + "'");
+    }
+    if (applyType >= 0) {
+        conditions.push_back("apply_type = " + std::to_string(applyType));
+    }
+    if (!conditions.empty()) {
+        sql += " WHERE ";
+        for (size_t i = 0; i < conditions.size(); ++i) {
+            if (i > 0) {
+                sql += " AND ";
+            }
+            sql += conditions[i];
+        }
     }
     sql += " ORDER BY apply_time DESC";
     
