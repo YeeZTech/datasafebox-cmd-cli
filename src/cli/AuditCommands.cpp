@@ -25,6 +25,111 @@
 namespace {
 const char* kTrammelDomainIdKey = "trammel_domain_id";
 
+std::string instanceStatusFromBackend(int status) {
+    switch (status) {
+        case 0: return "待审核";
+        case 1: return "已授权";
+        case 2: return "已拒绝";
+        case 3: return "运行中";
+        case 4: return "已结束";
+        case 5: return "已关闭";
+        default: return "未知";
+    }
+}
+
+std::string formatDurationMonths(const std::string& duration) {
+    if (duration.empty()) {
+        return "-";
+    }
+    return duration + "个月";
+}
+
+bool syncPendingInstancesFromAuditApi(Database& db,
+                                      ApiClient::Client& api,
+                                      const std::string& token,
+                                      std::string& error) {
+    error.clear();
+
+    auto listResult = api.listAuditDomainInstances(token, 1, -1, "");
+    if (!listResult.ok) {
+        error = "调用 /api/instance/listAudit 失败";
+        if (!listResult.error.empty()) {
+            error += ": " + listResult.error;
+        }
+        return false;
+    }
+
+    for (const auto& remote : listResult.instances) {
+        if (remote.instanceCode.empty()) {
+            continue;
+        }
+
+        std::string remoteStatus = instanceStatusFromBackend(remote.instanceStatus);
+        auto local = db.getDomainInstance(remote.instanceCode);
+        if (local) {
+            if (!remoteStatus.empty() && remoteStatus != local->status) {
+                if (!db.updateInstanceStatus(std::to_string(local->id), remoteStatus)) {
+                    error = "更新本地实例状态失败: " + remote.instanceCode;
+                    return false;
+                }
+            }
+            continue;
+        }
+
+        auto detailResult = api.detailDomainInstance(token, remote.instanceCode);
+        if (!detailResult.ok) {
+            error = "调用 /api/instance/detail 失败(instanceCode=" + remote.instanceCode + ")";
+            if (!detailResult.error.empty()) {
+                error += ": " + detailResult.error;
+            }
+            return false;
+        }
+
+        DomainInstance instance;
+        instance.instanceCode = remote.instanceCode;
+        instance.status = remoteStatus;
+        instance.name = !detailResult.instance.instanceName.empty()
+                        ? detailResult.instance.instanceName
+                        : remote.instanceName;
+        if (!detailResult.instance.authUserName.empty()) {
+            instance.creator = detailResult.instance.authUserName;
+        } else if (!detailResult.instance.userDisplayName.empty()) {
+            instance.creator = detailResult.instance.userDisplayName;
+        } else if (!remote.authUserName.empty()) {
+            instance.creator = remote.authUserName;
+        } else {
+            instance.creator = remote.userDisplayName;
+        }
+        instance.createdAt = !detailResult.instance.createTime.empty()
+                             ? detailResult.instance.createTime
+                             : remote.createTime;
+        if (detailResult.totalRunTime > 0) {
+            instance.duration = std::to_string(detailResult.totalRunTime);
+        }
+        if (detailResult.instance.volumnSize > 0) {
+            instance.volumnSize = detailResult.instance.volumnSize;
+        }
+
+        std::unique_ptr<Domain> domain;
+        if (!remote.domainCode.empty()) {
+            domain = db.findDomainByIdentifier(remote.domainCode);
+        }
+        if (!domain && !remote.domainName.empty()) {
+            domain = db.findDomainByIdentifier(remote.domainName);
+        }
+        if (domain) {
+            instance.domainPubKey = domain->publicKey;
+        }
+
+        if (!db.saveDomainInstance(instance)) {
+            error = "保存本地实例缓存失败: " + remote.instanceCode;
+            return false;
+        }
+    }
+
+    return true;
+}
+
 int parseTrammelDomainId(const std::string& extra) {
     if (extra.empty()) {
         return 0;
@@ -303,6 +408,22 @@ int list(const CommandOptions& options) {
     }
     
     std::string currentUser = AuthCommands::getCurrentUser();
+
+    auto& api = ApiClient::Client::instance();
+    if ((typeFilter == "all" || typeFilter == "instance") && api.enabled()) {
+        auto currentUserInfo = db.getUserByUsername(currentUser);
+        std::string token = currentUserInfo ? currentUserInfo->token : "";
+        if (token.empty()) {
+            Output::printError("未获取到token，无法调用 /api/instance/listAudit");
+            return 1;
+        }
+
+        std::string syncError;
+        if (!syncPendingInstancesFromAuditApi(db, api, token, syncError)) {
+            Output::printError(syncError);
+            return 1;
+        }
+    }
     
     std::cout << std::endl;
     std::cout << "待审核列表" << std::endl;
@@ -342,7 +463,7 @@ int list(const CommandOptions& options) {
                     inst.instanceCode,
                     inst.name,
                     inst.creator,
-                    inst.duration + "个月",
+                    formatDurationMonths(inst.duration),
                     inst.createdAt
                 });
             }
@@ -437,7 +558,7 @@ int instanceDetail(const CommandOptions& options) {
         {"状态", instance->status},
         {"申请者", instance->creator},
         {"存储空间", storageSs.str()},
-        {"申请时长", instance->duration + "个月"},
+        {"申请时长", formatDurationMonths(instance->duration)},
         {"申请时间", instance->createdAt}
     };
     Output::printDetailBox("申请详情", items);

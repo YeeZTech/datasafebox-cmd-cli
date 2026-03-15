@@ -1056,6 +1056,10 @@ Client::InstanceListResult Client::listDomainInstances(const std::string& token,
             if (it != item.end()) row.instanceCode = it->second;
             it = item.find("instanceName");
             if (it != item.end()) row.instanceName = it->second;
+            it = item.find("domainCode");
+            if (it != item.end()) row.domainCode = it->second;
+            it = item.find("domainName");
+            if (it != item.end()) row.domainName = it->second;
             it = item.find("userDisplayName");
             if (it != item.end()) row.userDisplayName = it->second;
             it = item.find("authUserName");
@@ -1074,6 +1078,72 @@ Client::InstanceListResult Client::listDomainInstances(const std::string& token,
                     row.volumnSize = std::stoll(it->second);
                 } catch (...) {
                     row.volumnSize = 0;
+                }
+            }
+            it = item.find("createTime");
+            if (it != item.end()) row.createTime = it->second;
+
+            result.instances.push_back(row);
+        }
+    }
+
+    result.ok = true;
+    return result;
+}
+
+Client::InstanceListResult Client::listAuditDomainInstances(const std::string& token,
+                                                            int pageNo,
+                                                            int pageSize,
+                                                            const std::string& domainCode) {
+    InstanceListResult result;
+    result.ok = false;
+    if (token.empty()) {
+        result.error = "token required";
+        return result;
+    }
+
+    std::stringstream ss;
+    ss.imbue(std::locale::classic());
+    ss << "{"
+       << "\"pageSize\":" << pageSize << ","
+       << "\"pageNo\":" << pageNo;
+    if (!domainCode.empty()) {
+        ss << ",\"domainCode\":\"" << JsonHelper::escapeJsonString(domainCode) << "\"";
+    }
+    ss << "}";
+
+    std::vector<std::pair<std::string, std::string>> headers;
+    headers.push_back({"token", token});
+    auto resp = requestWithHeaders("POST", "/api/instance/listAudit", ss.str(), {}, headers, "application/json");
+    if (!resp.ok) {
+        result.error = resp.error.empty() ? "instance audit list failed" : resp.error;
+        return result;
+    }
+
+    auto parsed = JsonHelper::parseJsonObject(resp.body);
+    auto dataIt = parsed.find("data");
+    if (dataIt != parsed.end() && !dataIt->second.empty()) {
+        auto arr = JsonHelper::parseJsonArray(dataIt->second);
+        for (const auto& item : arr) {
+            InstanceListItem row;
+            auto it = item.find("instanceCode");
+            if (it != item.end()) row.instanceCode = it->second;
+            it = item.find("instanceName");
+            if (it != item.end()) row.instanceName = it->second;
+            it = item.find("domainCode");
+            if (it != item.end()) row.domainCode = it->second;
+            it = item.find("domainName");
+            if (it != item.end()) row.domainName = it->second;
+            it = item.find("userDisplayName");
+            if (it != item.end()) row.userDisplayName = it->second;
+            it = item.find("authUserName");
+            if (it != item.end()) row.authUserName = it->second;
+            it = item.find("instanceStatus");
+            if (it != item.end() && !it->second.empty()) {
+                try {
+                    row.instanceStatus = std::stoi(it->second);
+                } catch (...) {
+                    row.instanceStatus = -1;
                 }
             }
             it = item.find("createTime");

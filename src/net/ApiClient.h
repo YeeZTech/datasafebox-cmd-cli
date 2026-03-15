@@ -75,6 +75,8 @@ public:
     struct InstanceListItem {
         std::string instanceCode;
         std::string instanceName;
+        std::string domainCode;
+        std::string domainName;
         std::string userDisplayName;
         std::string authUserName;
         int instanceStatus = -1;
@@ -110,6 +112,10 @@ public:
                                               const std::string& token, const std::string& domainCode);
     InstanceListResult listDomainInstances(const std::string& token, const std::string& domainCode,
                                            int pageNo = 1, int pageSize = -1);
+    InstanceListResult listAuditDomainInstances(const std::string& token,
+                                                int pageNo = 1,
+                                                int pageSize = -1,
+                                                const std::string& domainCode = "");
     InstanceDetailResult detailDomainInstance(const std::string& token, const std::string& instanceCode);
     InstanceApplyCreateResult createInstanceApply(int applyType, const std::string& applyReason,
                                                   const std::string& instanceCode,
