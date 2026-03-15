@@ -833,10 +833,10 @@ int auditInstance(const CommandOptions& options) {
 }
 
 int exportDetail(const CommandOptions& options) {
-    std::string exportId = options.getPositionalArg(0);
+    std::string applyCode = options.getPositionalArg(0);
     
-    if (exportId.empty()) {
-        Output::printError("请提供申请编号");
+    if (applyCode.empty()) {
+        Output::printError("请提供申请编码");
         return 2;
     }
     
@@ -846,9 +846,9 @@ int exportDetail(const CommandOptions& options) {
         return 1;
     }
     
-    auto request = db.getExporAudit(exportId);
+    auto request = db.getExporAuditByApplyCode(applyCode);
     if (!request) {
-        Output::printError("未找到导出申请: " + exportId);
+        Output::printError("未找到导出申请: " + applyCode);
         return 5;
     }
     
@@ -890,11 +890,11 @@ int exportDetail(const CommandOptions& options) {
 }
 
 int auditExport(const CommandOptions& options) {
-    std::string exportId = options.getPositionalArg(0);
+    std::string applyCode = options.getPositionalArg(0);
     std::string action = options.getOption("action");
     
-    if (exportId.empty()) {
-        Output::printError("请提供申请编号");
+    if (applyCode.empty()) {
+        Output::printError("请提供申请编码");
         return 2;
     }
     if (action.empty()) {
@@ -912,14 +912,14 @@ int auditExport(const CommandOptions& options) {
         return 1;
     }
     
-    auto request = db.getExporAudit(exportId);
+    auto request = db.getExporAuditByApplyCode(applyCode);
     if (!request) {
-        Output::printError("未找到导出申请: " + exportId);
+        Output::printError("未找到导出申请: " + applyCode);
         return 5;
     }
     
     if (request->status != "待审核") {
-        Output::printError("导出申请 \"" + exportId + "\" 状态为 \"" + request->status + "\"，无法审核");
+        Output::printError("导出申请 \"" + applyCode + "\" 状态为 \"" + request->status + "\"，无法审核");
         return 7;
     }
     
@@ -963,7 +963,7 @@ int auditExport(const CommandOptions& options) {
         if (currentUserInfo) {
             token = currentUserInfo->token;
         }
-        std::string applyCode = request->applyCode.empty() ? exportId : request->applyCode;
+        std::string requestApplyCode = request->applyCode.empty() ? applyCode : request->applyCode;
         std::string fileCode;
         if (!request->fileItems.empty()) {
             for (const auto& item : request->fileItems) {
@@ -982,13 +982,13 @@ int auditExport(const CommandOptions& options) {
             Output::printError("未获取到token，无法调用 /api/instanceApply/approve");
             return 1;
         }
-        if (!api.approveInstanceApply(token, applyCode, fileCode, isApproved, "", "")) {
+        if (!api.approveInstanceApply(token, requestApplyCode, fileCode, isApproved, "", "")) {
             Output::printError("调用后端接口失败: 审核导出申请");
             return 1;
         }
     }
 
-    if (!db.updateExporAuditStatus(exportId, newStatus)) {
+    if (!db.updateExporAuditStatus(std::to_string(request->id), newStatus)) {
         Output::printError("审核操作失败");
         return 1;
     }
@@ -998,17 +998,18 @@ int auditExport(const CommandOptions& options) {
     syncMgr.setAccount(currentUser);
     
     std::stringstream auditPayload;
-    auditPayload << "{\"id\":\"" << JsonHelper::escapeJsonString(exportId)
+    auditPayload << "{\"id\":\"" << request->id
                  << "\",\"status\":\"" << JsonHelper::escapeJsonString(newStatus) << "\"}";
-    syncMgr.enqueueMutation("export_audit", exportId, "upsert", auditPayload.str());
+    syncMgr.enqueueMutation("export_audit", std::to_string(request->id), "upsert", auditPayload.str());
     
     std::string applyLabel = isWhitelistApply ? "白名单申请" : "文件导出申请";
+    std::string requestApplyCode = request->applyCode.empty() ? applyCode : request->applyCode;
 
     std::cout << std::endl;
     if (action == "approve") {
         Output::printSuccess(applyLabel + "已通过！");
         std::cout << std::endl;
-        std::cout << "申请编号 \"" << (request->applyCode.empty() ? exportId : request->applyCode)
+        std::cout << "申请编号 \"" << requestApplyCode
                   << "\" 状态已更新为: 已授权" << std::endl;
         if (!isWhitelistApply) {
             std::cout << "申请者 \"" << instance->creator << "\" 现在可以导出相关文件。" << std::endl;
@@ -1016,7 +1017,7 @@ int auditExport(const CommandOptions& options) {
     } else {
         Output::printSuccess(applyLabel + "已拒绝。");
         std::cout << std::endl;
-        std::cout << "申请编号 \"" << (request->applyCode.empty() ? exportId : request->applyCode)
+        std::cout << "申请编号 \"" << requestApplyCode
                   << "\" 状态已更新为: 已拒绝" << std::endl;
     }
     
@@ -1045,8 +1046,8 @@ void printHelp() {
     std::cout << "  dv audit list --type instance" << std::endl;
     std::cout << "  dv audit instance-detail inst_12345" << std::endl;
     std::cout << "  dv audit instance inst_12345 --action approve" << std::endl;
-    std::cout << "  dv audit export-detail E1705312345" << std::endl;
-    std::cout << "  dv audit export E1705312345 --action reject" << std::endl;
+    std::cout << "  dv audit export-detail A17735869339174558" << std::endl;
+    std::cout << "  dv audit export A17735869339174558 --action reject" << std::endl;
 }
 
 void printActionHelp(const std::string& action) {
@@ -1084,21 +1085,21 @@ void printActionHelp(const std::string& action) {
     } else if (action == "export-detail") {
         std::cout << "查看导出申请详情 (dv audit export-detail)" << std::endl;
         std::cout << std::endl;
-        std::cout << "用法: dv audit export-detail <申请编号>" << std::endl;
+        std::cout << "用法: dv audit export-detail <申请编码>" << std::endl;
         std::cout << std::endl;
         std::cout << "示例:" << std::endl;
-        std::cout << "  dv audit export-detail E1705312345" << std::endl;
+        std::cout << "  dv audit export-detail A17735869339174558" << std::endl;
     } else if (action == "export") {
         std::cout << "审核导出申请 (dv audit export)" << std::endl;
         std::cout << std::endl;
-        std::cout << "用法: dv audit export <申请编号> [选项]" << std::endl;
+        std::cout << "用法: dv audit export <申请编码> [选项]" << std::endl;
         std::cout << std::endl;
         std::cout << "选项:" << std::endl;
         std::cout << "  --action <操作>  审核操作: approve (同意) / reject (拒绝) (必填)" << std::endl;
         std::cout << std::endl;
         std::cout << "示例:" << std::endl;
-        std::cout << "  dv audit export E1705312345 --action approve" << std::endl;
-        std::cout << "  dv audit export E1705312345 --action reject" << std::endl;
+        std::cout << "  dv audit export A17735869339174558 --action approve" << std::endl;
+        std::cout << "  dv audit export A17735869339174558 --action reject" << std::endl;
     } else {
         printHelp();
     }
