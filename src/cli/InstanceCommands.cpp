@@ -1175,16 +1175,39 @@ int show(const CommandOptions& options) {
         auto whitelistAudits = db.getExporAudits(instanceCode, 1);
 
         struct WhitelistRow {
+            std::string applyCode;
             std::string fileName;
             std::string filePath;
             std::string status;
+            std::string applyTime;
         };
         std::vector<WhitelistRow> whitelistRows;
         for (const auto& audit : whitelistAudits) {
+            std::string applyCode = audit.applyCode.empty()
+                                    ? std::to_string(audit.id)
+                                    : audit.applyCode;
+            if (audit.fileItems.empty()) {
+                whitelistRows.push_back({
+                    applyCode,
+                    "-",
+                    "-",
+                    audit.status,
+                    audit.applyTime.empty() ? "-" : audit.applyTime
+                });
+                continue;
+            }
             for (const auto& item : audit.fileItems) {
-                whitelistRows.push_back({item.fileName.empty() ? Utils::getFileName(item.filePath) : item.fileName,
-                                         item.filePath,
-                                         audit.status});
+                std::string filePath = item.filePath.empty() ? "-" : item.filePath;
+                std::string fileName = item.fileName.empty()
+                                       ? (item.filePath.empty() ? "-" : Utils::getFileName(item.filePath))
+                                       : item.fileName;
+                whitelistRows.push_back({
+                    applyCode,
+                    fileName,
+                    filePath,
+                    audit.status,
+                    audit.applyTime.empty() ? "-" : audit.applyTime
+                });
             }
         }
 
@@ -1195,13 +1218,15 @@ int show(const CommandOptions& options) {
             Output::printInfo("暂无应用白名单。");
         } else {
             TablePrinter table;
-            table.setHeaders({"#", "应用名称", "路径", "状态"});
+            table.setHeaders({"#", "申请编号", "应用名称", "路径", "状态", "申请时间"});
             for (size_t i = 0; i < whitelistRows.size(); ++i) {
                 table.addRow({
                     std::to_string(i + 1),
+                    whitelistRows[i].applyCode,
                     whitelistRows[i].fileName,
                     whitelistRows[i].filePath,
-                    whitelistRows[i].status
+                    whitelistRows[i].status,
+                    whitelistRows[i].applyTime
                 });
             }
             table.print();
