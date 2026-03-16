@@ -27,6 +27,7 @@ struct ExportFileItem {
     std::string fileName;
     std::string filePath;
     std::string fileHash;
+    std::string approveSig;
     long long fileSize = 0;
 };
 

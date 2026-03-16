@@ -32,6 +32,32 @@ namespace {
 const char* kTrammelDomainIdKey = "trammel_domain_id";
 const char* kForwardedSkeyKey = "forwarded_skey";
 
+std::string exportApplyStatusFromBackend(int isApproved) {
+    switch (isApproved) {
+        case 0: return "待审核";
+        case 1: return "已授权";
+        case 2: return "已拒绝";
+        default: return "";
+    }
+}
+
+int mergeApplyApprovalStatus(int current, int next) {
+    if (current < 0) {
+        return next;
+    }
+    if (current == 0 || next == 0) {
+        return 0;
+    }
+    if (current == 2 || next == 2) {
+        return 2;
+    }
+    return 1;
+}
+
+bool isNullLiteral(const std::string& value) {
+    return value == "null";
+}
+
 std::string buildAclJson(const std::vector<ApiClient::Client::ApplyFile>& files) {
     std::stringstream ss;
     ss.imbue(std::locale::classic());
@@ -1026,15 +1052,17 @@ int show(const CommandOptions& options) {
         return 5;
     }
 
+    auto& api = ApiClient::Client::instance();
+    std::string token;
+
     {
-        auto& api = ApiClient::Client::instance();
         if (!api.enabled()) {
             Output::printError("后端接口未启用，无法调用 /api/instance/detail");
             return 1;
         }
 
         auto currentUserInfo = db.getUserByUsername(AuthCommands::getCurrentUser());
-        std::string token = currentUserInfo ? currentUserInfo->token : "";
+        token = currentUserInfo ? currentUserInfo->token : "";
         if (token.empty()) {
             Output::printError("未获取到token，无法调用 /api/instance/detail");
             return 1;
@@ -1129,6 +1157,47 @@ int show(const CommandOptions& options) {
                                          ? std::to_string(instance->id)
                                          : instance->instanceCode,
                                          2);
+
+        for (auto& exp : exports) {
+            if (exp.applyCode.empty()) {
+                continue;
+            }
+            auto filesResult = api.listInstanceApplyFiles(token, exp.applyCode, 1, -1);
+            if (!filesResult.ok) {
+                Output::printWarning("调用 /api/instanceApply/files 失败，使用本地导出申请状态: " + exp.applyCode);
+                continue;
+            }
+
+            int aggregatedStatus = -1;
+            bool fileItemsChanged = false;
+            for (const auto& item : filesResult.items) {
+                aggregatedStatus = mergeApplyApprovalStatus(aggregatedStatus, item.isApproved);
+                if (item.fileCode.empty() || item.approveSign.empty() || isNullLiteral(item.approveSign)) {
+                    continue;
+                }
+                for (auto& fileItem : exp.fileItems) {
+                    if (fileItem.fileCode == item.fileCode && fileItem.approveSig.empty()) {
+                        fileItem.approveSig = item.approveSign;
+                        fileItemsChanged = true;
+                        break;
+                    }
+                }
+            }
+
+            std::string refreshedStatus = exportApplyStatusFromBackend(aggregatedStatus);
+            if (!refreshedStatus.empty() && refreshedStatus != exp.status) {
+                if (!db.updateExporAuditStatus(std::to_string(exp.id), refreshedStatus)) {
+                    Output::printWarning("更新本地导出申请状态失败: " + exp.applyCode);
+                } else {
+                    exp.status = refreshedStatus;
+                }
+            }
+            if (fileItemsChanged) {
+                if (!db.updateExporAuditFileItems(std::to_string(exp.id), exp.fileItems)) {
+                    Output::printWarning("更新本地导出申请 approveSign 失败: " + exp.applyCode);
+                }
+            }
+        }
         
         Output::printSectionHeader("文件导出申请");
         std::cout << "(共 " << exports.size() << " 个)" << std::endl;

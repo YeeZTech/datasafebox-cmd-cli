@@ -54,6 +54,14 @@ std::string exportApplyStatusFromBackend(int isApproved) {
     }
 }
 
+bool isNullLiteral(const std::string& value) {
+    return value == "null";
+}
+
+std::string displayNullableText(const std::string& value) {
+    return (value.empty() || isNullLiteral(value)) ? "-" : value;
+}
+
 std::string buildAuditFilePath(const DomainInstance& instance, const std::string& fileName) {
     if (instance.diskPartition.empty() || fileName.empty()) {
         return fileName;
@@ -228,7 +236,7 @@ bool syncPendingExportAuditsFromAuditApi(Database& db,
             item.fileSize = file.fileSize;
             totalFileSize += file.fileSize;
             fileItems.push_back(item);
-            if (rejectReason.empty() && !file.rejectReason.empty()) {
+            if (rejectReason.empty() && !file.rejectReason.empty() && !isNullLiteral(file.rejectReason)) {
                 rejectReason = file.rejectReason;
             }
         }
@@ -876,7 +884,7 @@ int exportDetail(const CommandOptions& options) {
         {"申请时间", request->applyTime},
         {"文件数量", std::to_string(request->fileCount)},
         {"文件大小", Output::formatFileSize(request->totalFileSize)},
-        {"导出原因", request->reason.empty() ? "-" : request->reason}
+        {"导出原因", displayNullableText(request->reason)}
     };
     Output::printDetailBox("申请详情", items);
     

@@ -8,6 +8,16 @@
 #include <algorithm>
 #include <cstdlib>
 
+namespace {
+bool isNullLiteral(const std::string& value) {
+    return value == "null";
+}
+
+std::string normalizeNullableText(const std::string& value) {
+    return isNullLiteral(value) ? "" : value;
+}
+} // namespace
+
 Database& Database::getInstance() {
     static Database instance;
     return instance;
@@ -994,6 +1004,7 @@ bool Database::createExporAudit(ExporAudit& audit) {
     }
     
     std::string filePathsJson = JsonHelper::fileItemsToJsonArray(audit.fileItems);
+    std::string reasonValue = normalizeNullableText(audit.reason);
     
     std::string sql;
     if (audit.id > 0) {
@@ -1004,7 +1015,7 @@ bool Database::createExporAudit(ExporAudit& audit) {
               escapeString(publicKeyVal) + "', '" + escapeString(applicantVal) + "', " +
               std::to_string(audit.fileCount) + ", " + std::to_string(audit.totalFileSize) + ", '" +
               escapeString(audit.status) + "', '" + escapeString(audit.applyTime) + "', '" +
-              escapeString(audit.reason) + "', '" + escapeString(filePathsJson) + "')";
+              escapeString(reasonValue) + "', '" + escapeString(filePathsJson) + "')";
     } else {
         sql = "INSERT INTO export_audit (apply_code, apply_type, instance_code, public_key, applicant, file_count, total_file_size, status, "
               "apply_time, reason, file_paths) VALUES ('" +
@@ -1012,7 +1023,7 @@ bool Database::createExporAudit(ExporAudit& audit) {
               escapeString(publicKeyVal) + "', '" + escapeString(applicantVal) + "', " +
               std::to_string(audit.fileCount) + ", " + std::to_string(audit.totalFileSize) + ", '" +
               escapeString(audit.status) + "', '" + escapeString(audit.applyTime) + "', '" +
-              escapeString(audit.reason) + "', '" + escapeString(filePathsJson) + "')";
+              escapeString(reasonValue) + "', '" + escapeString(filePathsJson) + "')";
     }
     bool ok = executeSQL(sql);
     if (!ok) {

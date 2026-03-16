@@ -359,6 +359,7 @@ std::string fileItemsToJsonArray(const std::vector<ExportFileItem>& items) {
            << "\"file_name\":\"" << escapeJsonString(f.fileName) << "\","
            << "\"file_path\":\"" << escapeJsonString(f.filePath) << "\","
            << "\"file_hash\":\"" << escapeJsonString(f.fileHash) << "\","
+           << "\"approve_sig\":\"" << escapeJsonString(f.approveSig) << "\","
            << "\"file_size\":" << f.fileSize
            << "}";
     }
@@ -383,6 +384,7 @@ std::vector<ExportFileItem> jsonArrayToFileItems(const std::string& json) {
         item.fileName = pick("file_name", "fileName");
         item.filePath = pick("file_path", "filePath");
         item.fileHash = pick("file_hash", "fileHash");
+        item.approveSig = pick("approve_sig", "approveSig");
         item.fileCode = pick("file_code", "fileCode");
         std::string sizeStr = pick("file_size", "fileSize");
         if (!sizeStr.empty()) {
