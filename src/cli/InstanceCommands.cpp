@@ -8,12 +8,14 @@
 #include "net/ApiClient.h"
 #include "net/SyncManager.h"
 #include <chrono>
+#include <cstdlib>
 #include <iostream>
 #include <locale>
 #include <memory>
 #include <sstream>
 #include <map>
 #include <set>
+#include <vector>
 
 #include <toolkit/terminus.h>
 #include <crypto/stdeth.h>
@@ -24,7 +26,9 @@
 #include <cerrno>
 #include <cstring>
 #include <fcntl.h>
+#include <limits.h>
 #include <sys/ioctl.h>
+#include <sys/wait.h>
 #include <unistd.h>
 #endif
 
@@ -100,6 +104,287 @@ std::vector<ApiClient::Client::ApplyFile> parseAclFiles(const std::string& aclJs
         }
     }
     return files;
+}
+
+bool buildApplyFileFromPath(const std::string& filePath,
+                            ApiClient::Client::ApplyFile& applyFile,
+                            std::string& error) {
+    error.clear();
+    if (!Utils::fileExists(filePath)) {
+        error = "文件不存在: " + filePath;
+        return false;
+    }
+
+    long long size = Utils::getFileSize(filePath);
+    if (size < 0) {
+        error = "无法获取文件大小: " + filePath;
+        return false;
+    }
+
+    std::string hash = Utils::sha256File(filePath);
+    if (hash.empty()) {
+        error = "计算文件hash失败: " + filePath;
+        return false;
+    }
+
+    applyFile.fileName = Utils::getFileName(filePath);
+    applyFile.filePath = filePath;
+    applyFile.fileHash = hash;
+    applyFile.fileSize = size;
+    return true;
+}
+
+struct WhitelistApplyFilesResult {
+    bool ok = false;
+    std::vector<ApiClient::Client::ApplyFile> files;
+    std::vector<std::string> skippedVirtualDeps;
+    std::string error;
+};
+
+#if defined(PLATFORM_LINUX)
+bool resolveWhitelistRealPath(const std::string& path,
+                              std::string& resolvedPath,
+                              std::string& error) {
+    error.clear();
+    char resolved[PATH_MAX] = {0};
+    if (!realpath(path.c_str(), resolved)) {
+        error = "解析真实路径失败: " + path + ": " + std::string(std::strerror(errno));
+        return false;
+    }
+    resolvedPath = Utils::normalizePath(resolved);
+    return true;
+}
+
+bool runLddCommand(const std::string& path,
+                   std::string& output,
+                   int& exitCode,
+                   std::string& error) {
+    output.clear();
+    exitCode = -1;
+    error.clear();
+
+    const char* lddPath = "/usr/bin/ldd";
+    if (!Utils::fileExists(lddPath)) {
+        error = "未找到 /usr/bin/ldd";
+        return false;
+    }
+
+    int pipefd[2] = {-1, -1};
+    if (pipe(pipefd) != 0) {
+        error = "创建管道失败: " + std::string(std::strerror(errno));
+        return false;
+    }
+
+    pid_t pid = fork();
+    if (pid < 0) {
+        int savedErrno = errno;
+        close(pipefd[0]);
+        close(pipefd[1]);
+        error = "创建子进程失败: " + std::string(std::strerror(savedErrno));
+        return false;
+    }
+
+    if (pid == 0) {
+        dup2(pipefd[1], STDOUT_FILENO);
+        dup2(pipefd[1], STDERR_FILENO);
+        close(pipefd[0]);
+        close(pipefd[1]);
+        execl(lddPath, "ldd", "--", path.c_str(), static_cast<char*>(nullptr));
+        _exit(127);
+    }
+
+    close(pipefd[1]);
+    char buffer[4096];
+    while (true) {
+        ssize_t count = read(pipefd[0], buffer, sizeof(buffer));
+        if (count > 0) {
+            output.append(buffer, static_cast<size_t>(count));
+            continue;
+        }
+        if (count == 0) {
+            break;
+        }
+        if (errno == EINTR) {
+            continue;
+        }
+
+        int savedErrno = errno;
+        close(pipefd[0]);
+        int status = 0;
+        while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {
+        }
+        error = "读取 /usr/bin/ldd 输出失败: " + std::string(std::strerror(savedErrno));
+        return false;
+    }
+    close(pipefd[0]);
+
+    int status = 0;
+    while (waitpid(pid, &status, 0) < 0) {
+        if (errno != EINTR) {
+            error = "等待 /usr/bin/ldd 结束失败: " + std::string(std::strerror(errno));
+            return false;
+        }
+    }
+
+    if (WIFEXITED(status)) {
+        exitCode = WEXITSTATUS(status);
+    } else {
+        error = "/usr/bin/ldd 异常退出";
+        return false;
+    }
+    return true;
+}
+
+std::string extractLddPathToken(const std::string& text) {
+    std::string token = Utils::trim(text);
+    size_t markerPos = token.find(" (");
+    if (markerPos == std::string::npos) {
+        markerPos = token.find_first_of(" \t");
+    }
+    if (markerPos != std::string::npos) {
+        token = token.substr(0, markerPos);
+    }
+    return Utils::trim(token);
+}
+
+void appendUniqueEntry(std::vector<std::string>& values,
+                       std::set<std::string>& seen,
+                       const std::string& value) {
+    if (!value.empty() && seen.insert(value).second) {
+        values.push_back(value);
+    }
+}
+
+bool collectLinuxDynamicDependencyPaths(const std::string& executablePath,
+                                        std::vector<std::string>& dependencyPaths,
+                                        std::vector<std::string>& skippedVirtualDeps,
+                                        std::string& error) {
+    dependencyPaths.clear();
+    skippedVirtualDeps.clear();
+    error.clear();
+
+    std::string lddOutput;
+    int exitCode = 0;
+    if (!runLddCommand(executablePath, lddOutput, exitCode, error)) {
+        return false;
+    }
+
+    bool noDependencyExecutable = false;
+    std::set<std::string> skippedSeen;
+    std::stringstream ss(lddOutput);
+    std::string rawLine;
+    while (std::getline(ss, rawLine)) {
+        if (!rawLine.empty() && rawLine.back() == '\r') {
+            rawLine.pop_back();
+        }
+
+        std::string line = Utils::trim(rawLine);
+        if (line.empty()) {
+            continue;
+        }
+        if (line.rfind("ldd:", 0) == 0) {
+            continue;
+        }
+
+        if (line.find("not a dynamic executable") != std::string::npos ||
+            line.find("statically linked") != std::string::npos) {
+            noDependencyExecutable = true;
+            continue;
+        }
+
+        size_t notFoundPos = line.find("=> not found");
+        if (notFoundPos != std::string::npos) {
+            std::string depName = Utils::trim(line.substr(0, notFoundPos));
+            error = "动态依赖未找到: " + (depName.empty() ? line : depName);
+            return false;
+        }
+
+        std::string candidatePath;
+        size_t arrowPos = line.find("=>");
+        if (arrowPos != std::string::npos) {
+            std::string depName = Utils::trim(line.substr(0, arrowPos));
+            std::string right = Utils::trim(line.substr(arrowPos + 2));
+            if (!right.empty() && right[0] == '/') {
+                candidatePath = extractLddPathToken(right);
+            } else {
+                appendUniqueEntry(skippedVirtualDeps, skippedSeen, depName.empty() ? line : depName);
+                continue;
+            }
+        } else if (!line.empty() && line[0] == '/') {
+            candidatePath = extractLddPathToken(line);
+        } else {
+            std::string virtualName = line;
+            size_t markerPos = virtualName.find(" (");
+            if (markerPos != std::string::npos) {
+                virtualName = virtualName.substr(0, markerPos);
+            }
+            appendUniqueEntry(skippedVirtualDeps, skippedSeen, Utils::trim(virtualName));
+            continue;
+        }
+
+        std::string resolvedDepPath;
+        if (!resolveWhitelistRealPath(candidatePath, resolvedDepPath, error)) {
+            return false;
+        }
+        dependencyPaths.push_back(resolvedDepPath);
+    }
+
+    if (exitCode != 0 && !noDependencyExecutable) {
+        error = "调用 /usr/bin/ldd 失败(exitCode=" + std::to_string(exitCode) + ")";
+        std::string outputSummary = Utils::trim(lddOutput);
+        if (!outputSummary.empty()) {
+            error += ": " + outputSummary;
+        }
+        return false;
+    }
+
+    return true;
+}
+#endif
+
+WhitelistApplyFilesResult buildWhitelistApplyFiles(const std::string& mainPath,
+                                                   const ApiClient::Client::ApplyFile& mainAclFile) {
+    WhitelistApplyFilesResult result;
+
+    ApiClient::Client::ApplyFile mainApplyFile = mainAclFile;
+#if defined(PLATFORM_LINUX)
+    std::string resolvedMainPath;
+    if (!resolveWhitelistRealPath(mainPath, resolvedMainPath, result.error)) {
+        return result;
+    }
+    mainApplyFile.filePath = resolvedMainPath;
+    mainApplyFile.fileName = Utils::getFileName(resolvedMainPath);
+#endif
+
+    result.files.push_back(mainApplyFile);
+
+    std::set<std::string> seenPaths;
+    seenPaths.insert(mainApplyFile.filePath);
+
+#if defined(PLATFORM_LINUX)
+    std::vector<std::string> dependencyPaths;
+    if (!collectLinuxDynamicDependencyPaths(mainApplyFile.filePath,
+                                            dependencyPaths,
+                                            result.skippedVirtualDeps,
+                                            result.error)) {
+        return result;
+    }
+
+    for (const auto& dependencyPath : dependencyPaths) {
+        if (!seenPaths.insert(dependencyPath).second) {
+            continue;
+        }
+
+        ApiClient::Client::ApplyFile dependencyFile;
+        if (!buildApplyFileFromPath(dependencyPath, dependencyFile, result.error)) {
+            return result;
+        }
+        result.files.push_back(dependencyFile);
+    }
+#endif
+
+    result.ok = true;
+    return result;
 }
 
 void updateWhitelistFromAcl(DomainInstance& instance, const std::vector<ApiClient::Client::ApplyFile>& files) {
@@ -1186,29 +1471,29 @@ int show(const CommandOptions& options) {
             std::string applyCode = audit.applyCode.empty()
                                     ? std::to_string(audit.id)
                                     : audit.applyCode;
+            std::string applyTime = audit.applyTime.empty() ? "-" : audit.applyTime;
             if (audit.fileItems.empty()) {
                 whitelistRows.push_back({
                     applyCode,
                     "-",
                     "-",
                     audit.status,
-                    audit.applyTime.empty() ? "-" : audit.applyTime
+                    applyTime
                 });
                 continue;
             }
-            for (const auto& item : audit.fileItems) {
-                std::string filePath = item.filePath.empty() ? "-" : item.filePath;
-                std::string fileName = item.fileName.empty()
-                                       ? (item.filePath.empty() ? "-" : Utils::getFileName(item.filePath))
-                                       : item.fileName;
-                whitelistRows.push_back({
-                    applyCode,
-                    fileName,
-                    filePath,
-                    audit.status,
-                    audit.applyTime.empty() ? "-" : audit.applyTime
-                });
-            }
+            const auto& mainItem = audit.fileItems.front();
+            std::string filePath = mainItem.filePath.empty() ? "-" : mainItem.filePath;
+            std::string fileName = mainItem.fileName.empty()
+                                   ? (mainItem.filePath.empty() ? "-" : Utils::getFileName(mainItem.filePath))
+                                   : mainItem.fileName;
+            whitelistRows.push_back({
+                applyCode,
+                fileName,
+                filePath,
+                audit.status,
+                applyTime
+            });
         }
 
         Output::printSectionHeader("应用白名单");
@@ -1613,14 +1898,11 @@ int addWhitelist(const CommandOptions& options) {
         Output::printError("文件不存在: " + normalizedPath);
         return 2;
     }
-    long long size = Utils::getFileSize(normalizedPath);
-    if (size < 0) {
-        Output::printError("无法获取文件大小: " + normalizedPath);
-        return 2;
-    }
-    std::string hash = Utils::sha256File(normalizedPath);
-    if (hash.empty()) {
-        Output::printError("计算文件hash失败: " + normalizedPath);
+
+    ApiClient::Client::ApplyFile aclFile;
+    std::string applyFileError;
+    if (!buildApplyFileFromPath(normalizedPath, aclFile, applyFileError)) {
+        Output::printError(applyFileError);
         return 2;
     }
     
@@ -1632,12 +1914,8 @@ int addWhitelist(const CommandOptions& options) {
         }
     }
     
-    ApiClient::Client::ApplyFile applyFile;
-    applyFile.fileName = Utils::getFileName(normalizedPath);
-    applyFile.filePath = normalizedPath;
-    applyFile.fileHash = hash;
-    applyFile.fileSize = size;
-    existingFiles.push_back(applyFile);
+    existingFiles.push_back(aclFile);
+    size_t newAclFileIndex = existingFiles.size() - 1;
     instance->acl = buildAclJson(existingFiles);
     updateWhitelistFromAcl(*instance, existingFiles);
 
@@ -1648,10 +1926,6 @@ int addWhitelist(const CommandOptions& options) {
     }
     std::string applyReason = reason.empty() ? "申请白名单" : reason;
     std::string instanceCode = instance->instanceCode.empty() ? std::to_string(instance->id) : instance->instanceCode;
-    auto domainDetail = db.getDomain(instance->domainPubKey);
-    std::string domainCode = domainDetail
-            ? (domainDetail->domainCode.empty() ? domainDetail->publicKey : domainDetail->domainCode)
-            : instance->domainPubKey;
 
     // Direct API call
     auto& api = ApiClient::Client::instance();
@@ -1660,7 +1934,19 @@ int addWhitelist(const CommandOptions& options) {
             Output::printError("未获取到token，无法调用 /api/instanceApply/create");
             return 1;
         }
-        auto applyResult = api.createInstanceApply(1, applyReason, instanceCode, {applyFile}, token);
+
+        auto applyFilesResult = buildWhitelistApplyFiles(normalizedPath, aclFile);
+        if (!applyFilesResult.ok) {
+            Output::printError("构建白名单申请文件列表失败: " + applyFilesResult.error);
+            return 1;
+        }
+        if (!applyFilesResult.skippedVirtualDeps.empty()) {
+            Output::printWarning("已跳过无真实路径的动态依赖项: " +
+                                 Utils::join(applyFilesResult.skippedVirtualDeps, ", "));
+        }
+
+        auto applyFiles = applyFilesResult.files;
+        auto applyResult = api.createInstanceApply(1, applyReason, instanceCode, applyFiles, token);
         if (!applyResult.ok) {
             Output::printError("调用后端接口失败: 添加白名单申请");
             return 1;
@@ -1669,18 +1955,17 @@ int addWhitelist(const CommandOptions& options) {
             Output::printError("后端未返回applyCode，无法写入申请记录");
             return 1;
         }
-
-        if (!applyResult.fileList.empty()) {
-            applyFile.fileCode = applyResult.fileList[0].fileCode;
-            for (auto& f : existingFiles) {
-                if (f.filePath == applyFile.filePath) {
-                    f.fileCode = applyFile.fileCode;
-                    break;
-                }
-            }
-            instance->acl = buildAclJson(existingFiles);
-            updateWhitelistFromAcl(*instance, existingFiles);
+        if (applyResult.fileList.size() != applyFiles.size()) {
+            Output::printError("后端返回的fileList数量与申请文件数量不一致");
+            return 1;
         }
+
+        for (size_t i = 0; i < applyFiles.size(); ++i) {
+            applyFiles[i].fileCode = applyResult.fileList[i].fileCode;
+        }
+        existingFiles[newAclFileIndex].fileCode = applyFiles.front().fileCode;
+        instance->acl = buildAclJson(existingFiles);
+        updateWhitelistFromAcl(*instance, existingFiles);
 
         ExporAudit audit;
         audit.applyCode = applyResult.applyCode;
@@ -1688,18 +1973,22 @@ int addWhitelist(const CommandOptions& options) {
         audit.instanceCode = instanceCode;
         audit.publicKey = instance->domainPubKey;
         audit.applicant = currentUser;
-        audit.fileCount = 1;
-        audit.totalFileSize = size;
+        audit.fileCount = static_cast<int>(applyFiles.size());
+        audit.totalFileSize = 0;
         audit.status = "待审核";
         audit.applyTime = Utils::getCurrentTimestamp();
         audit.reason = applyReason;
-        ExportFileItem fileItem;
-        fileItem.fileCode = applyFile.fileCode;
-        fileItem.fileName = applyFile.fileName;
-        fileItem.filePath = applyFile.filePath;
-        fileItem.fileHash = applyFile.fileHash;
-        fileItem.fileSize = applyFile.fileSize;
-        audit.fileItems = {fileItem};
+        audit.fileItems.reserve(applyFiles.size());
+        for (const auto& applyFile : applyFiles) {
+            ExportFileItem fileItem;
+            fileItem.fileCode = applyFile.fileCode;
+            fileItem.fileName = applyFile.fileName;
+            fileItem.filePath = applyFile.filePath;
+            fileItem.fileHash = applyFile.fileHash;
+            fileItem.fileSize = applyFile.fileSize;
+            audit.totalFileSize += applyFile.fileSize;
+            audit.fileItems.push_back(fileItem);
+        }
         if (!db.createExporAudit(audit)) {
             Output::printError("写入申请记录失败");
             return 1;
