@@ -26,6 +26,13 @@ bool buildApproveSign(const std::string& privateKeyHex,
                       std::string& approveSign,
                       std::string& error);
 
+// Verify a hex-encoded approve signature against a hex-encoded file hash
+// using a hex-encoded public key.
+bool verifyApproveSign(const std::string& approveSigHex,
+                       const std::string& fileHashHex,
+                       const std::string& publicKeyHex,
+                       std::string& error);
+
 // Encrypt (seal) a file using public key
 // inputPath: path to the file to encrypt
 // outputPath: path for the encrypted output file (will have .sealed extension)

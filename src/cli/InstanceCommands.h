@@ -15,6 +15,7 @@ namespace InstanceCommands {
     int removeWhitelist(const CommandOptions& options);
     int importFile(const CommandOptions& options);
     int exportFile(const CommandOptions& options);
+    int submit(const CommandOptions& options);
     
     void printHelp();
     void printActionHelp(const std::string& action);

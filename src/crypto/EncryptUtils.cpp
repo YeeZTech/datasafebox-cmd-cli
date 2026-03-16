@@ -130,6 +130,62 @@ bool buildApproveSign(const std::string& privateKeyHex,
     }
 }
 
+bool verifyApproveSign(const std::string& approveSigHex,
+                       const std::string& fileHashHex,
+                       const std::string& publicKeyHex,
+                       std::string& error) {
+    error.clear();
+
+    if (approveSigHex.empty()) {
+        error = "approveSig为空";
+        return false;
+    }
+    if (fileHashHex.empty()) {
+        error = "fileHash为空";
+        return false;
+    }
+    if (publicKeyHex.empty()) {
+        error = "publicKey为空";
+        return false;
+    }
+
+    try {
+        auto cryptoPtr = std::make_shared<ycrypto::crypto_pack_t<ycrypto::eth_crypto>>();
+        std::string normalizedSig = stripHexPrefix(approveSigHex);
+        std::string normalizedFileHash = stripHexPrefix(fileHashHex);
+        std::string normalizedPublicKey = stripHexPrefix(publicKeyHex);
+        ycrypto::bytes signatureBytes =
+            ycrypto::hex_bytes(normalizedSig.c_str(), normalizedSig.size()).as<ycrypto::bytes>();
+        ycrypto::bytes fileHashBytes =
+            ycrypto::hex_bytes(normalizedFileHash.c_str(), normalizedFileHash.size()).as<ycrypto::bytes>();
+        ycrypto::bytes publicKeyBytes =
+            ycrypto::hex_bytes(normalizedPublicKey.c_str(), normalizedPublicKey.size()).as<ycrypto::bytes>();
+        if (signatureBytes.empty()) {
+            error = "approveSig解析结果为空";
+            return false;
+        }
+        if (fileHashBytes.empty()) {
+            error = "fileHash解析结果为空";
+            return false;
+        }
+        if (publicKeyBytes.empty()) {
+            error = "publicKey解析结果为空";
+            return false;
+        }
+        if (!ycrypto::verify_message_signature(cryptoPtr.get(),
+                                               signatureBytes,
+                                               fileHashBytes,
+                                               publicKeyBytes)) {
+            error = "签名验证不通过";
+            return false;
+        }
+        return true;
+    } catch (const std::exception& e) {
+        error = e.what();
+        return false;
+    }
+}
+
 KeyPair generateKeyPair() {
     KeyPair result;
     

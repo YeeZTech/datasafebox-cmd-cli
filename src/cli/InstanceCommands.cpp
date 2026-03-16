@@ -266,6 +266,56 @@ TrammelResult trammelRemoveDomain(int domainId) {
     result.ok = true;
     return result;
 }
+
+bool addFileWhitelistByIoctl(const std::string& path,
+                             const std::string& hashHex,
+                             std::string& error) {
+    error.clear();
+    if (path.empty()) {
+        error = "文件路径为空";
+        return false;
+    }
+    if (path.size() >= TRAMMEL_PATH_MAX) {
+        error = "文件路径过长";
+        return false;
+    }
+    std::string normalizedHash = EncryptUtils::stripHexPrefix(hashHex);
+    if (normalizedHash.size() != TRAMMEL_HASH_LEN * 2) {
+        error = "文件hash长度无效";
+        return false;
+    }
+
+    unsigned char hashBytes[TRAMMEL_HASH_LEN] = {0};
+    for (size_t i = 0; i < TRAMMEL_HASH_LEN; ++i) {
+        try {
+            hashBytes[i] = static_cast<unsigned char>(
+                std::stoul(normalizedHash.substr(i * 2, 2), nullptr, 16));
+        } catch (...) {
+            error = "文件hash不是有效的十六进制";
+            return false;
+        }
+    }
+
+    int fd = open("/dev/trammel", O_RDONLY | O_CLOEXEC);
+    if (fd < 0) {
+        error = "打开 /dev/trammel 失败: " + std::string(std::strerror(errno));
+        return false;
+    }
+
+    struct trammel_ioctl_add_whitelist req {};
+    req.path_len = static_cast<__u32>(path.size());
+    std::memcpy(req.path, path.data(), path.size());
+    std::memcpy(req.hash, hashBytes, TRAMMEL_HASH_LEN);
+
+    int rc = ioctl(fd, TRAMMEL_IOCTL_ADD_WHITELIST, &req);
+    int savedErrno = errno;
+    close(fd);
+    if (rc != 0) {
+        error = "调用 TRAMMEL_IOCTL_ADD_WHITELIST 失败: " + std::string(std::strerror(savedErrno));
+        return false;
+    }
+    return true;
+}
 #else
 TrammelResult trammelAddDomain(const std::string&) {
     return TrammelResult{true, 0, ""};
@@ -273,6 +323,10 @@ TrammelResult trammelAddDomain(const std::string&) {
 
 TrammelResult trammelRemoveDomain(int) {
     return TrammelResult{true, 0, ""};
+}
+
+bool addFileWhitelistByIoctl(const std::string&, const std::string&, std::string&) {
+    return true;
 }
 #endif
 
@@ -678,6 +732,8 @@ int execute(const std::string& action, const CommandOptions& options) {
         return importFile(options);
     } else if (action == "export") {
         return exportFile(options);
+    } else if (action == "submit") {
+        return submit(options);
     } else {
         Output::printError("未知操作: " + action);
         printHelp();
@@ -2050,6 +2106,108 @@ int exportFile(const CommandOptions& options) {
     return 0;
 }
 
+int submit(const CommandOptions& options) {
+    std::string instanceCode = options.getPositionalArg(0);
+    std::string applyCode = options.getOption("apply-code");
+
+    if (instanceCode.empty()) {
+        Output::printError("请提供实例编码");
+        return 2;
+    }
+    if (applyCode.empty()) {
+        Output::printError("请提供申请编码 (--apply-code)");
+        return 2;
+    }
+
+    Database& db = Database::getInstance();
+    if (!db.open()) {
+        Output::printError("无法连接到数据库");
+        return 1;
+    }
+
+    auto instance = db.getDomainInstance(instanceCode);
+    if (!instance) {
+        Output::printError("未找到安全域实例: " + instanceCode);
+        return 5;
+    }
+    if (!instance->instanceCode.empty() && instance->instanceCode != instanceCode) {
+        Output::printError("请使用实例编码执行 submit 命令");
+        return 2;
+    }
+
+    auto request = db.getExporAuditByApplyCode(applyCode);
+    if (!request) {
+        Output::printError("未找到导出申请: " + applyCode);
+        return 5;
+    }
+    if (request->applyType != 2) {
+        Output::printError("申请 \"" + applyCode + "\" 不是文件导出申请");
+        return 7;
+    }
+    if (request->instanceCode != instance->instanceCode) {
+        Output::printError("申请 \"" + applyCode + "\" 不属于实例 \"" + instanceCode + "\"");
+        return 7;
+    }
+    if (request->status != "已授权") {
+        Output::printError("申请 \"" + applyCode + "\" 状态为 \"" + request->status + "\"，无法提交");
+        return 7;
+    }
+    if (request->fileItems.empty()) {
+        Output::printError("导出申请未包含文件列表");
+        return 7;
+    }
+
+    auto domain = db.getDomain(instance->domainPubKey);
+    if (!domain) {
+        Output::printError("未找到实例所属安全域");
+        return 5;
+    }
+    if (domain->publicKey.empty()) {
+        Output::printError("安全域公钥为空，无法验证签名");
+        return 7;
+    }
+
+    for (const auto& item : request->fileItems) {
+        if (item.filePath.empty()) {
+            Output::printError("导出申请中存在空的 file_path");
+            return 7;
+        }
+        if (item.fileHash.empty()) {
+            Output::printError("导出申请中存在空的 file_hash: " + item.filePath);
+            return 7;
+        }
+        if (item.approveSig.empty()) {
+            Output::printError("导出申请中存在空的 approve_sig: " + item.filePath);
+            return 7;
+        }
+
+        std::string verifyError;
+        if (!EncryptUtils::verifyApproveSign(item.approveSig,
+                                             item.fileHash,
+                                             domain->publicKey,
+                                             verifyError)) {
+            Output::printError("签名验证不通过: " + item.filePath + " (" + verifyError + ")");
+            return 1;
+        }
+    }
+
+    for (const auto& item : request->fileItems) {
+        std::string ioctlError;
+        if (!addFileWhitelistByIoctl(item.filePath, item.fileHash, ioctlError)) {
+            Output::printError("提交内核白名单失败: " + item.filePath + " (" + ioctlError + ")");
+            return 1;
+        }
+    }
+
+    std::cout << std::endl;
+    Output::printSuccess("导出申请已提交到内核白名单。");
+    std::cout << "实例编码: " << instance->instanceCode << std::endl;
+    std::cout << "申请编号: " << applyCode << std::endl;
+    std::cout << "文件数量: " << request->fileItems.size() << std::endl;
+
+    return 0;
+}
+
 void printHelp() {
     std::cout << "安全域实例管理命令 (dv instance)" << std::endl;
     std::cout << std::endl;
@@ -2063,6 +2221,7 @@ void printHelp() {
     std::cout << "  remove-whitelist 移除应用白名单" << std::endl;
     std::cout << "  import           导入文件至实例" << std::endl;
     std::cout << "  export           申请导出文件" << std::endl;
+    std::cout << "  submit           提交已授权导出申请到内核白名单" << std::endl;
     std::cout << std::endl;
     std::cout << "create 选项:" << std::endl;
     std::cout << "  -d, --domain <安全域>  所属安全域 (必填)" << std::endl;
@@ -2082,6 +2241,7 @@ void printHelp() {
     std::cout << "  dv instance start \"开发实例1\"" << std::endl;
     std::cout << "  dv instance start \"开发实例1\" --domain-key \"BASE64_SKEY\"" << std::endl;
     std::cout << "  dv instance export \"开发实例1\" -f \"/data/report.pdf\" --reason \"项目汇报\"" << std::endl;
+    std::cout << "  dv instance submit I17736332200549411 --apply-code A17736445887554824" << std::endl;
 }
 
 void printActionHelp(const std::string& action) {
@@ -2192,6 +2352,18 @@ void printActionHelp(const std::string& action) {
         std::cout << std::endl;
         std::cout << "示例:" << std::endl;
         std::cout << "  dv instance export \"开发实例1\" -f /data/report.pdf --reason \"项目汇报\"" << std::endl;
+    } else if (action == "submit") {
+        std::cout << "提交已授权导出申请到内核白名单 (dv instance submit)" << std::endl;
+        std::cout << std::endl;
+        std::cout << "用法: dv instance submit <实例编码> --apply-code <申请编码>" << std::endl;
+        std::cout << std::endl;
+        std::cout << "选项:" << std::endl;
+        std::cout << "  --apply-code <申请编码>  已授权的文件导出申请编码 (必填)" << std::endl;
+        std::cout << std::endl;
+        std::cout << "说明: 命令会验证 file_paths 中每个文件的 approve_sig，全部通过后再提交到内核白名单。" << std::endl;
+        std::cout << std::endl;
+        std::cout << "示例:" << std::endl;
+        std::cout << "  dv instance submit I17736332200549411 --apply-code A17736445887554824" << std::endl;
     } else {
         printHelp();
     }
