@@ -7,12 +7,12 @@
 #include "crypto/EncryptUtils.h"
 #include "net/ApiClient.h"
 #include "net/SyncManager.h"
+#include <core/byte.h>
 #include <iomanip>
 #include <iostream>
 #include <map>
 #include <set>
 #include <sstream>
-#include <core/byte.h>
 
 #if defined(PLATFORM_LINUX)
 #include "trammel_dev.h"
@@ -940,7 +940,7 @@ int auditExport(const CommandOptions& options) {
     std::string newStatus = (action == "approve") ? "已授权" : "已拒绝";
     bool isWhitelistApply = (request->applyType == 1);
 
-    if (action == "approve") {
+    /*if (action == "approve") {
         std::string kernelErr;
         if (request->applyType == 1) {
             if (!approveWhitelistToKernel(*instance, *request, kernelErr)) {
@@ -953,7 +953,7 @@ int auditExport(const CommandOptions& options) {
                 return 1;
             }
         }
-    }
+    }*/
     
     // Direct API call
     auto& api = ApiClient::Client::instance();
@@ -964,27 +964,37 @@ int auditExport(const CommandOptions& options) {
             token = currentUserInfo->token;
         }
         std::string requestApplyCode = request->applyCode.empty() ? applyCode : request->applyCode;
-        std::string fileCode;
-        if (!request->fileItems.empty()) {
-            for (const auto& item : request->fileItems) {
-                if (!item.fileCode.empty()) {
-                    fileCode = item.fileCode;
-                    break;
-                }
-            }
-        }
-        if (fileCode.empty()) {
-            Output::printError("未获取到后端返回的fileCode，无法调用 /api/instanceApply/approve");
-            return 1;
-        }
         int isApproved = (action == "approve") ? 1 : 2;
         if (token.empty()) {
             Output::printError("未获取到token，无法调用 /api/instanceApply/approve");
             return 1;
         }
-        if (!api.approveInstanceApply(token, requestApplyCode, fileCode, isApproved, "", "")) {
-            Output::printError("调用后端接口失败: 审核导出申请");
+        if (request->fileItems.empty()) {
+            Output::printError("未获取到导出申请文件列表，无法调用 /api/instanceApply/approve");
             return 1;
+        }
+        for (const auto& item : request->fileItems) {
+            if (item.fileCode.empty()) {
+                Output::printError("导出申请中存在空的fileCode，无法调用 /api/instanceApply/approve");
+                return 1;
+            }
+
+            std::string approveSign;
+            if (isApproved == 1) {
+                std::string signError;
+                if (!EncryptUtils::buildApproveSign(domainDetail->privateKey,
+                                                   item.fileHash,
+                                                   approveSign,
+                                                   signError)) {
+                    Output::printError("生成 approveSign 失败(fileCode=" + item.fileCode + "): " + signError);
+                    return 1;
+                }
+            }
+
+            if (!api.approveInstanceApply(token, requestApplyCode, item.fileCode, isApproved, approveSign, "")) {
+                Output::printError("调用后端接口失败: 审核导出申请(fileCode=" + item.fileCode + ")");
+                return 1;
+            }
         }
     }
 

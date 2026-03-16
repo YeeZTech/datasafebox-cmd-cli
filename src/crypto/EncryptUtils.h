@@ -16,6 +16,16 @@ struct KeyPair {
 // Returns KeyPair with hex-encoded keys
 KeyPair generateKeyPair();
 
+// Remove optional 0x/0X prefix from a hex string.
+std::string stripHexPrefix(const std::string& value);
+
+// Sign a hex-encoded file hash with a hex-encoded private key.
+// approveSign returns a hex string without 0x prefix.
+bool buildApproveSign(const std::string& privateKeyHex,
+                      const std::string& fileHashHex,
+                      std::string& approveSign,
+                      std::string& error);
+
 // Encrypt (seal) a file using public key
 // inputPath: path to the file to encrypt
 // outputPath: path for the encrypted output file (will have .sealed extension)

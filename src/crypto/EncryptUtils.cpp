@@ -80,6 +80,56 @@ bool base64DecodeBytes(const std::string& encoded,
 }
 } // namespace
 
+std::string stripHexPrefix(const std::string& value) {
+    if (value.size() >= 2 && value[0] == '0' && (value[1] == 'x' || value[1] == 'X')) {
+        return value.substr(2);
+    }
+    return value;
+}
+
+bool buildApproveSign(const std::string& privateKeyHex,
+                      const std::string& fileHashHex,
+                      std::string& approveSign,
+                      std::string& error) {
+    approveSign.clear();
+    error.clear();
+
+    if (privateKeyHex.empty()) {
+        error = "privateKey为空";
+        return false;
+    }
+    if (fileHashHex.empty()) {
+        error = "fileHash为空";
+        return false;
+    }
+
+    try {
+        auto cryptoPtr = std::make_shared<ycrypto::crypto_pack_t<ycrypto::eth_crypto>>();
+        std::string normalizedPrivateKey = stripHexPrefix(privateKeyHex);
+        std::string normalizedFileHash = stripHexPrefix(fileHashHex);
+        ycrypto::bytes privateKeyBytes =
+            ycrypto::hex_bytes(normalizedPrivateKey.c_str(), normalizedPrivateKey.size()).as<ycrypto::bytes>();
+        ycrypto::bytes fileHashBytes =
+            ycrypto::hex_bytes(normalizedFileHash.c_str(), normalizedFileHash.size()).as<ycrypto::bytes>();
+        ycrypto::bytes signature = ycrypto::sign_message(cryptoPtr.get(), fileHashBytes, privateKeyBytes);
+        if (signature.empty()) {
+            error = "sign_message返回空签名";
+            return false;
+        }
+        auto signatureHex = signature.as<ycrypto::hex_bytes>();
+        approveSign.assign(reinterpret_cast<const char*>(signatureHex.data()), signatureHex.size());
+        approveSign = stripHexPrefix(approveSign);
+        if (approveSign.empty()) {
+            error = "签名hex结果为空";
+            return false;
+        }
+        return true;
+    } catch (const std::exception& e) {
+        error = e.what();
+        return false;
+    }
+}
+
 KeyPair generateKeyPair() {
     KeyPair result;
     
