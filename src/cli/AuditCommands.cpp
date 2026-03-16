@@ -947,21 +947,6 @@ int auditExport(const CommandOptions& options) {
     
     std::string newStatus = (action == "approve") ? "已授权" : "已拒绝";
     bool isWhitelistApply = (request->applyType == 1);
-
-    /*if (action == "approve") {
-        std::string kernelErr;
-        if (request->applyType == 1) {
-            if (!approveWhitelistToKernel(*instance, *request, kernelErr)) {
-                Output::printError("调用内核进程白名单接口失败: " + kernelErr);
-                return 1;
-            }
-        } else if (request->applyType == 2) {
-            if (!approveExportFilesToKernel(*request, kernelErr)) {
-                Output::printError("调用内核文件白名单接口失败: " + kernelErr);
-                return 1;
-            }
-        }
-    }*/
     
     // Direct API call
     auto& api = ApiClient::Client::instance();
