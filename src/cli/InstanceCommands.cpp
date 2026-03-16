@@ -1961,7 +1961,7 @@ int exportFile(const CommandOptions& options) {
     Output::printSuccess("文件导出申请已提交！");
     
     std::vector<std::pair<std::string, std::string>> items = {
-        {"申请编号", std::to_string(request.id)},
+        {"申请编号", request.applyCode.empty() ? std::to_string(request.id) : request.applyCode},
         {"实例名称", instance->name},
         {"文件数量", std::to_string(request.fileCount)},
         {"文件大小", Output::formatFileSize(request.totalFileSize)},

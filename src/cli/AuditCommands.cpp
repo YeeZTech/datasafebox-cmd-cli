@@ -198,12 +198,12 @@ bool syncPendingExportAuditsFromAuditApi(Database& db,
 
         auto instance = db.getDomainInstance(grouped.instanceCode);
         if (!instance) {
-            error = "未找到本地实例，无法同步导出申请: " + grouped.instanceCode;
-            return false;
+            Output::printWarning("未找到本地实例，跳过同步导出申请: " + grouped.instanceCode);
+            continue;
         }
         if (instance->domainPubKey.empty()) {
-            error = "本地实例缺少所属安全域公钥，无法同步导出申请: " + grouped.instanceCode;
-            return false;
+            Output::printWarning("本地实例缺少所属安全域公钥，跳过同步导出申请: " + grouped.instanceCode);
+            continue;
         }
 
         auto filesResult = api.listInstanceApplyFiles(token, grouped.applyCode, 1, -1);

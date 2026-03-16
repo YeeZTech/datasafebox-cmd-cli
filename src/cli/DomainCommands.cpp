@@ -658,7 +658,7 @@ int show(const CommandOptions& options) {
             for (const auto& exp : exports) {
                 table.addRow({
                     std::to_string(idx++),
-                    std::to_string(exp.id),
+                    exp.applyCode.empty() ? std::to_string(exp.id) : exp.applyCode,
                     exp.applicant.empty() ? "-" : exp.applicant,
                     std::to_string(exp.fileCount),
                     exp.status,
