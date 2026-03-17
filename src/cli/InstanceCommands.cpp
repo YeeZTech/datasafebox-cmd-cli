@@ -538,6 +538,88 @@ struct TrammelResult {
 };
 
 #if defined(PLATFORM_LINUX)
+bool parseSha256Hex(const std::string& hashHex,
+                    unsigned char out[TRAMMEL_HASH_LEN],
+                    std::string& error) {
+    error.clear();
+
+    std::string normalizedHash = EncryptUtils::stripHexPrefix(hashHex);
+    if (normalizedHash.size() != TRAMMEL_HASH_LEN * 2) {
+        error = "文件hash长度无效";
+        return false;
+    }
+
+    for (size_t i = 0; i < TRAMMEL_HASH_LEN; ++i) {
+        try {
+            out[i] = static_cast<unsigned char>(
+                std::stoul(normalizedHash.substr(i * 2, 2), nullptr, 16));
+        } catch (...) {
+            error = "文件hash不是有效的十六进制";
+            return false;
+        }
+    }
+
+    return true;
+}
+
+bool verifyApproveSignatureDirect(const std::string& approveSigHex,
+                                  const std::string& fileHashHex,
+                                  const std::string& publicKeyHex,
+                                  std::string& error) {
+    error.clear();
+
+    if (approveSigHex.empty()) {
+        error = "approve_sig为空";
+        return false;
+    }
+    if (fileHashHex.empty()) {
+        error = "file_hash为空";
+        return false;
+    }
+    if (publicKeyHex.empty()) {
+        error = "public_key为空";
+        return false;
+    }
+
+    try {
+        auto cryptoPtr = std::make_shared<ycrypto::crypto_pack_t<ycrypto::eth_crypto>>();
+        std::string normalizedSig = EncryptUtils::stripHexPrefix(approveSigHex);
+        std::string normalizedFileHash = EncryptUtils::stripHexPrefix(fileHashHex);
+        std::string normalizedPublicKey = EncryptUtils::stripHexPrefix(publicKeyHex);
+
+        ycrypto::bytes signatureBytes =
+            ycrypto::hex_bytes(normalizedSig.c_str(), normalizedSig.size()).as<ycrypto::bytes>();
+        ycrypto::bytes fileHashBytes =
+            ycrypto::hex_bytes(normalizedFileHash.c_str(), normalizedFileHash.size()).as<ycrypto::bytes>();
+        ycrypto::bytes publicKeyBytes =
+            ycrypto::hex_bytes(normalizedPublicKey.c_str(), normalizedPublicKey.size()).as<ycrypto::bytes>();
+
+        if (signatureBytes.empty()) {
+            error = "approve_sig解析结果为空";
+            return false;
+        }
+        if (fileHashBytes.empty()) {
+            error = "file_hash解析结果为空";
+            return false;
+        }
+        if (publicKeyBytes.empty()) {
+            error = "public_key解析结果为空";
+            return false;
+        }
+        if (!ycrypto::verify_message_signature(cryptoPtr.get(),
+                                               signatureBytes,
+                                               fileHashBytes,
+                                               publicKeyBytes)) {
+            error = "签名验证不通过";
+            return false;
+        }
+        return true;
+    } catch (const std::exception& e) {
+        error = e.what();
+        return false;
+    }
+}
+
 TrammelResult trammelAddDomain(const std::string& path) {
     TrammelResult result;
     if (path.empty()) {
@@ -611,21 +693,10 @@ bool addFileWhitelistByIoctl(const std::string& path,
         error = "文件路径过长";
         return false;
     }
-    std::string normalizedHash = EncryptUtils::stripHexPrefix(hashHex);
-    if (normalizedHash.size() != TRAMMEL_HASH_LEN * 2) {
-        error = "文件hash长度无效";
-        return false;
-    }
 
     unsigned char hashBytes[TRAMMEL_HASH_LEN] = {0};
-    for (size_t i = 0; i < TRAMMEL_HASH_LEN; ++i) {
-        try {
-            hashBytes[i] = static_cast<unsigned char>(
-                std::stoul(normalizedHash.substr(i * 2, 2), nullptr, 16));
-        } catch (...) {
-            error = "文件hash不是有效的十六进制";
-            return false;
-        }
+    if (!parseSha256Hex(hashHex, hashBytes, error)) {
+        return false;
     }
 
     int fd = open("/dev/trammel", O_RDONLY | O_CLOEXEC);
@@ -648,6 +719,51 @@ bool addFileWhitelistByIoctl(const std::string& path,
     }
     return true;
 }
+
+bool addProcWhitelistByIoctl(int domainId,
+                             const std::string& path,
+                             const std::string& hashHex,
+                             std::string& error) {
+    error.clear();
+    if (domainId <= 0) {
+        error = "内核domain_id无效";
+        return false;
+    }
+    if (path.empty()) {
+        error = "进程白名单路径为空";
+        return false;
+    }
+    if (path.size() >= TRAMMEL_PATH_MAX) {
+        error = "进程白名单路径过长";
+        return false;
+    }
+
+    unsigned char hashBytes[TRAMMEL_HASH_LEN] = {0};
+    if (!parseSha256Hex(hashHex, hashBytes, error)) {
+        return false;
+    }
+
+    int fd = open("/dev/trammel", O_RDONLY | O_CLOEXEC);
+    if (fd < 0) {
+        error = "打开 /dev/trammel 失败: " + std::string(std::strerror(errno));
+        return false;
+    }
+
+    struct trammel_ioctl_add_proc_whitelist req {};
+    req.domain_id = static_cast<__s32>(domainId);
+    req.path_len = static_cast<__u32>(path.size());
+    std::memcpy(req.path, path.data(), path.size());
+    std::memcpy(req.hash, hashBytes, TRAMMEL_HASH_LEN);
+
+    int rc = ioctl(fd, TRAMMEL_IOCTL_ADD_PROC_WHITELIST, &req);
+    int savedErrno = errno;
+    close(fd);
+    if (rc != 0) {
+        error = "调用 TRAMMEL_IOCTL_ADD_PROC_WHITELIST 失败: " + std::string(std::strerror(savedErrno));
+        return false;
+    }
+    return true;
+}
 #else
 TrammelResult trammelAddDomain(const std::string&) {
     return TrammelResult{true, 0, ""};
@@ -658,6 +774,10 @@ TrammelResult trammelRemoveDomain(int) {
 }
 
 bool addFileWhitelistByIoctl(const std::string&, const std::string&, std::string&) {
+    return true;
+}
+
+bool addProcWhitelistByIoctl(int, const std::string&, const std::string&, std::string&) {
     return true;
 }
 #endif
@@ -2465,23 +2585,30 @@ int submit(const CommandOptions& options) {
 
     auto request = db.getExporAuditByApplyCode(applyCode);
     if (!request) {
-        Output::printError("未找到导出申请: " + applyCode);
+        Output::printError("未找到申请: " + applyCode);
         return 5;
     }
-    if (request->applyType != 2) {
-        Output::printError("申请 \"" + applyCode + "\" 不是文件导出申请");
+
+    std::string applyLabel;
+    if (request->applyType == 1) {
+        applyLabel = "进程白名单申请";
+    } else if (request->applyType == 2) {
+        applyLabel = "文件导出申请";
+    } else {
+        Output::printError("申请 \"" + applyCode + "\" 类型不受支持: " + std::to_string(request->applyType));
         return 7;
     }
+
     if (request->instanceCode != instance->instanceCode) {
-        Output::printError("申请 \"" + applyCode + "\" 不属于实例 \"" + instanceCode + "\"");
+        Output::printError(applyLabel + " \"" + applyCode + "\" 不属于实例 \"" + instanceCode + "\"");
         return 7;
     }
     if (request->status != "已授权") {
-        Output::printError("申请 \"" + applyCode + "\" 状态为 \"" + request->status + "\"，无法提交");
+        Output::printError(applyLabel + " \"" + applyCode + "\" 状态为 \"" + request->status + "\"，无法提交");
         return 7;
     }
     if (request->fileItems.empty()) {
-        Output::printError("导出申请未包含文件列表");
+        Output::printError(applyLabel + "未包含文件列表");
         return 7;
     }
 
@@ -2495,17 +2622,68 @@ int submit(const CommandOptions& options) {
         return 7;
     }
 
+    if (request->applyType == 1) {
+        for (const auto& item : request->fileItems) {
+            std::string fileDisplay = item.filePath.empty()
+                                      ? (item.fileName.empty() ? "-" : item.fileName)
+                                      : item.filePath;
+            if (item.fileHash.empty()) {
+                Output::printError("进程白名单申请中存在空的 file_hash: " + fileDisplay);
+                return 7;
+            }
+            if (item.approveSig.empty()) {
+                Output::printError("进程白名单申请中存在空的 approve_sig: " + fileDisplay);
+                return 7;
+            }
+
+            std::string verifyError;
+            if (!verifyApproveSignatureDirect(item.approveSig,
+                                              item.fileHash,
+                                              domain->publicKey,
+                                              verifyError)) {
+                Output::printError("签名验证不通过: " + fileDisplay + " (" + verifyError + ")");
+                return 1;
+            }
+        }
+
+        int trammelDomainId = parseTrammelDomainId(instance->extra);
+        if (trammelDomainId <= 0) {
+            Output::printError("实例缺少有效的 trammel_domain_id，无法提交进程白名单");
+            return 7;
+        }
+
+        const auto& mainItem = request->fileItems.front();
+        if (mainItem.filePath.empty()) {
+            Output::printError("进程白名单申请首项缺少 file_path");
+            return 7;
+        }
+
+        std::string ioctlError;
+        if (!addProcWhitelistByIoctl(trammelDomainId, mainItem.filePath, mainItem.fileHash, ioctlError)) {
+            Output::printError("提交内核进程白名单失败: " + mainItem.filePath + " (" + ioctlError + ")");
+            return 1;
+        }
+
+        std::cout << std::endl;
+        Output::printSuccess("进程白名单申请已提交到内核进程白名单。");
+        std::cout << "实例编码: " << instance->instanceCode << std::endl;
+        std::cout << "申请编号: " << applyCode << std::endl;
+        std::cout << "文件数量: " << request->fileItems.size() << std::endl;
+        std::cout << "进程路径: " << mainItem.filePath << std::endl;
+        return 0;
+    }
+
     for (const auto& item : request->fileItems) {
         if (item.filePath.empty()) {
-            Output::printError("导出申请中存在空的 file_path");
+            Output::printError("文件导出申请中存在空的 file_path");
             return 7;
         }
         if (item.fileHash.empty()) {
-            Output::printError("导出申请中存在空的 file_hash: " + item.filePath);
+            Output::printError("文件导出申请中存在空的 file_hash: " + item.filePath);
             return 7;
         }
         if (item.approveSig.empty()) {
-            Output::printError("导出申请中存在空的 approve_sig: " + item.filePath);
+            Output::printError("文件导出申请中存在空的 approve_sig: " + item.filePath);
             return 7;
         }
 
@@ -2528,7 +2706,7 @@ int submit(const CommandOptions& options) {
     }
 
     std::cout << std::endl;
-    Output::printSuccess("导出申请已提交到内核白名单。");
+    Output::printSuccess("文件导出申请已提交到内核文件白名单。");
     std::cout << "实例编码: " << instance->instanceCode << std::endl;
     std::cout << "申请编号: " << applyCode << std::endl;
     std::cout << "文件数量: " << request->fileItems.size() << std::endl;
@@ -2549,7 +2727,7 @@ void printHelp() {
     std::cout << "  remove-whitelist 移除应用白名单" << std::endl;
     std::cout << "  import           导入文件至实例" << std::endl;
     std::cout << "  export           申请导出文件" << std::endl;
-    std::cout << "  submit           提交已授权导出申请到内核白名单" << std::endl;
+    std::cout << "  submit           提交已授权申请到内核白名单" << std::endl;
     std::cout << std::endl;
     std::cout << "create 选项:" << std::endl;
     std::cout << "  -d, --domain <安全域>  所属安全域 (必填)" << std::endl;
@@ -2681,14 +2859,15 @@ void printActionHelp(const std::string& action) {
         std::cout << "示例:" << std::endl;
         std::cout << "  dv instance export \"开发实例1\" -f /data/report.pdf --reason \"项目汇报\"" << std::endl;
     } else if (action == "submit") {
-        std::cout << "提交已授权导出申请到内核白名单 (dv instance submit)" << std::endl;
+        std::cout << "提交已授权申请到内核白名单 (dv instance submit)" << std::endl;
         std::cout << std::endl;
         std::cout << "用法: dv instance submit <实例编码> --apply-code <申请编码>" << std::endl;
         std::cout << std::endl;
         std::cout << "选项:" << std::endl;
-        std::cout << "  --apply-code <申请编码>  已授权的文件导出申请编码 (必填)" << std::endl;
+        std::cout << "  --apply-code <申请编码>  已授权的申请编码 (支持文件导出/进程白名单) (必填)" << std::endl;
         std::cout << std::endl;
-        std::cout << "说明: 命令会验证 file_paths 中每个文件的 approve_sig，全部通过后再提交到内核白名单。" << std::endl;
+        std::cout << "说明: 命令会校验 file_paths 中的 approve_sig；文件导出申请会逐项写入文件白名单，"
+                  << "进程白名单申请只对首项写入进程白名单。" << std::endl;
         std::cout << std::endl;
         std::cout << "示例:" << std::endl;
         std::cout << "  dv instance submit I17736332200549411 --apply-code A17736445887554824" << std::endl;
