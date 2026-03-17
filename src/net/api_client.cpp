@@ -533,45 +533,6 @@ std::string Client::BuildUrl(const std::string& endpoint,
   return url;
 }
 
-std::string Client::BuildDomainInstanceJson(const DomainInstance& instance) const {
-  std::stringstream ss;
-  ss.imbue(std::locale::classic());
-  ss << "{";
-  bool first = true;
-  auto add_field = [&](const std::string& key, const std::string& value) {
-    if (!first) ss << ",";
-    ss << "\"" << key << "\":\"" << json_helper::EscapeJsonString(value) << "\"";
-    first = false;
-  };
-  auto add_number = [&](const std::string& key, long long value) {
-    if (value == 0) return;
-    if (!first) ss << ",";
-    ss << "\"" << key << "\":" << value;
-    first = false;
-  };
-
-  if (instance.id > 0) {
-    add_field("id", std::to_string(instance.id));
-  }
-  add_field("instanceCode", instance.instance_code);
-  add_field("pubKey", instance.domain_public_key);
-  add_field("status", instance.status);
-  add_field("name", instance.name);
-  add_field("creator", instance.creator);
-  add_field("diskPartition", instance.disk_partition);
-  add_field("createdAt", instance.created_at);
-  add_field("duration", instance.duration);
-  add_field("volumnId", instance.volume_id);
-  add_number("volumnSize", instance.volume_size);
-  add_field("authFile", instance.auth_file);
-  add_field("acl", instance.acl);
-
-  add_field("extra", instance.extra);
-
-  ss << "}";
-  return ss.str();
-}
-
 Client::DomainCreateResult Client::CreateDomain(const Domain& domain,
                                                 const std::vector<VisibleUser>& users,
                                                 const std::string& token) {
@@ -764,8 +725,7 @@ Client::DomainListResult Client::ListDomains(const std::string& token, int page_
 }
 
 Client::DomainDetailResult Client::DetailDomainInfo(const std::string& token,
-                                                    const std::string& domain_code,
-                                                    long long version) {
+                                                    const std::string& domain_code) {
   DomainDetailResult result;
   if (token.empty() || domain_code.empty()) {
     result.error = "token/domainCode required";
@@ -775,11 +735,8 @@ Client::DomainDetailResult Client::DetailDomainInfo(const std::string& token,
   std::stringstream ss;
   ss.imbue(std::locale::classic());
   ss << "{"
-     << "\"domainCode\":\"" << json_helper::EscapeJsonString(domain_code) << "\"";
-  if (version > 0) {
-    ss << ",\"version\":" << version;
-  }
-  ss << "}";
+     << "\"domainCode\":\"" << json_helper::EscapeJsonString(domain_code) << "\""
+     << "}";
 
   std::vector<std::pair<std::string, std::string>> headers;
   headers.push_back({"token", token});
@@ -864,9 +821,8 @@ Client::DomainDetailResult Client::DetailDomainInfo(const std::string& token,
   return result;
 }
 
-bool Client::DetailDomain(const std::string& token, const std::string& domain_code,
-                          long long version) {
-  auto result = DetailDomainInfo(token, domain_code, version);
+bool Client::DetailDomain(const std::string& token, const std::string& domain_code) {
+  auto result = DetailDomainInfo(token, domain_code);
   return result.ok;
 }
 
@@ -925,15 +881,6 @@ Client::InstanceCreateResult Client::CreateDomainInstance(
     return result;
   }
 
-  int total_run_time = 0;
-  if (!instance.duration.empty()) {
-    try {
-      total_run_time = std::stoi(instance.duration);
-    } catch (...) {
-      total_run_time = 0;
-    }
-  }
-
   std::string volume_id =
       instance.volume_id.empty() ? std::to_string(instance.id) : instance.volume_id;
   long long volume_size_bytes = instance.volume_size >= 0 ? instance.volume_size : 0;
@@ -943,7 +890,6 @@ Client::InstanceCreateResult Client::CreateDomainInstance(
   ss << "{"
      << "\"domainCode\":\"" << json_helper::EscapeJsonString(domain_code) << "\","
      << "\"instanceName\":\"" << json_helper::EscapeJsonString(instance.name) << "\","
-     << "\"totalRunTime\":" << total_run_time << ","
      << "\"volumnId\":\"" << json_helper::EscapeJsonString(volume_id) << "\","
      << "\"volumnPath\":\"" << json_helper::EscapeJsonString(instance.disk_partition) << "\","
      << "\"volumnSize\":" << volume_size_bytes;
@@ -1641,144 +1587,6 @@ bool Client::UpdateMessage(const std::string& token, const std::string& message_
   auto resp =
       RequestWithHeaders("POST", "/api/message/update", ss.str(), {}, headers, "application/json");
   return resp.ok;
-}
-
-// Sync API implementations
-Client::SyncSessionResult Client::CreateSyncSession(const std::string& account,
-                                                    const std::string& device_id) {
-  SyncSessionResult result;
-  result.ok = false;
-
-  if (account.empty() || device_id.empty()) {
-    result.error = "account and deviceId required";
-    return result;
-  }
-
-  std::stringstream ss;
-  ss.imbue(std::locale::classic());
-  ss << "{\"account\":\"" << json_helper::EscapeJsonString(account) << "\",\"deviceId\":\""
-     << json_helper::EscapeJsonString(device_id) << "\"}";
-
-  auto resp = Request("POST", "/api/sync/session", ss.str());
-  if (!resp.ok) {
-    result.error = resp.error.empty() ? "sync session failed" : resp.error;
-    return result;
-  }
-
-  auto parsed = json_helper::ParseJsonObject(resp.body);
-  auto data_it = parsed.find("data");
-  if (data_it != parsed.end() && !data_it->second.empty()) {
-    auto data_obj = json_helper::ParseJsonObject(data_it->second);
-    auto token_it = data_obj.find("sessionToken");
-    if (token_it != data_obj.end()) {
-      result.session_token = token_it->second;
-    }
-  }
-
-  result.ok = true;
-  return result;
-}
-
-Client::SyncPushResult Client::SyncPush(const std::string& account, const std::string& device_id,
-                                        const std::string& session_token,
-                                        const std::vector<SyncOutboxEntry>& mutations) {
-  SyncPushResult result;
-  result.ok = false;
-  result.latest_seq = 0;
-
-  if (account.empty()) {
-    result.error = "account required";
-    return result;
-  }
-
-  std::stringstream ss;
-  ss.imbue(std::locale::classic());
-  ss << "{\"account\":\"" << json_helper::EscapeJsonString(account) << "\",\"deviceId\":\""
-     << json_helper::EscapeJsonString(device_id) << "\",\"sessionToken\":\""
-     << json_helper::EscapeJsonString(session_token) << "\",\"mutations\":[";
-
-  for (size_t i = 0; i < mutations.size(); ++i) {
-    const auto& m = mutations[i];
-    if (i > 0) ss << ",";
-    ss << "{\"mutationId\":\"" << json_helper::EscapeJsonString(m.mutation_id)
-       << "\",\"entityType\":\"" << json_helper::EscapeJsonString(m.entity_type)
-       << "\",\"entityId\":\"" << json_helper::EscapeJsonString(m.entity_id) << "\",\"op\":\""
-       << json_helper::EscapeJsonString(m.op) << "\",\"baseVersion\":" << m.base_version
-       << ",\"payload\":" << (m.payload.empty() ? "{}" : m.payload) << "}";
-  }
-  ss << "]}";
-
-  auto resp = Request("POST", "/api/sync/push", ss.str());
-  if (!resp.ok) {
-    result.error = resp.error.empty() ? "sync push failed" : resp.error;
-    return result;
-  }
-
-  auto parsed = json_helper::ParseJsonObject(resp.body);
-  auto data_it = parsed.find("data");
-  if (data_it != parsed.end() && !data_it->second.empty()) {
-    auto data_obj = json_helper::ParseJsonObject(data_it->second);
-    auto seq_it = data_obj.find("latestSeq");
-    if (seq_it != data_obj.end()) {
-      try {
-        result.latest_seq = std::stoll(seq_it->second);
-      } catch (...) {
-      }
-    }
-    auto results_it = data_obj.find("results");
-    if (results_it != data_obj.end()) {
-      result.results = json_helper::ParseJsonArray(results_it->second);
-    }
-  }
-
-  result.ok = true;
-  return result;
-}
-
-Client::SyncPullResult Client::SyncPull(const std::string& account, const std::string& device_id,
-                                        const std::string& session_token, int64_t since_seq,
-                                        int limit) {
-  SyncPullResult result;
-  result.ok = false;
-  result.latest_seq = 0;
-
-  if (account.empty()) {
-    result.error = "account required";
-    return result;
-  }
-
-  std::vector<std::pair<std::string, std::string>> query;
-  query.push_back({"account", account});
-  query.push_back({"deviceId", device_id});
-  query.push_back({"sessionToken", session_token});
-  query.push_back({"sinceSeq", std::to_string(since_seq)});
-  query.push_back({"limit", std::to_string(limit)});
-
-  auto resp = Request("GET", "/api/sync/pull", "", query);
-  if (!resp.ok) {
-    result.error = resp.error.empty() ? "sync pull failed" : resp.error;
-    return result;
-  }
-
-  auto parsed = json_helper::ParseJsonObject(resp.body);
-  auto data_it = parsed.find("data");
-  if (data_it != parsed.end() && !data_it->second.empty()) {
-    auto data_obj = json_helper::ParseJsonObject(data_it->second);
-    auto seq_it = data_obj.find("latestSeq");
-    if (seq_it != data_obj.end()) {
-      try {
-        result.latest_seq = std::stoll(seq_it->second);
-      } catch (...) {
-      }
-    }
-    auto changes_it = data_obj.find("changes");
-    if (changes_it != data_obj.end()) {
-      result.changes = json_helper::ParseJsonArray(changes_it->second);
-    }
-  }
-
-  result.ok = true;
-  return result;
 }
 
 Client::UserLoginResult Client::UserLogin(const std::string& code) {

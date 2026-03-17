@@ -13,7 +13,6 @@ set(CMAKE_ARCHIVE_OUTPUT_DIRECTORY ${PROJECT_SOURCE_DIR}/lib/)
 # Backend API configuration (compile-time)
 set(DOMAIN_MGR_SERVICE_URL "http://localhost:8080" CACHE STRING "Domain manager service base URL")
 set(ENABLE_BACKEND_API "1" CACHE STRING "Enable backend API calls (1/0)")
-set(ENABLE_SYNC_API "0" CACHE STRING "Enable sync API calls (1/0)")
 
 # OpenBao configuration (compile-time)
 # Must be provided explicitly (no default) to avoid accidentally sending plaintext keys.
@@ -53,7 +52,6 @@ set(SOURCES
     src/cli/message_commands.cpp
     src/cli/db_commands.cpp
     src/net/api_client.cpp
-    src/net/sync_manager.cpp
     src/utils/table_printer.cpp
     src/utils/utils.cpp
     src/utils/json_helper.cpp
@@ -71,7 +69,6 @@ set(HEADERS
     src/cli/message_commands.h
     src/cli/db_commands.h
     src/net/api_client.h
-    src/net/sync_manager.h
     src/utils/table_printer.h
     src/utils/utils.h
     src/utils/json_helper.h
@@ -86,7 +83,6 @@ target_compile_definitions(${PROJECT_NAME} PRIVATE
     DOMAIN_MGR_SERVICE_URL="${DOMAIN_MGR_SERVICE_URL}"
     OPENBAO_SERVICE_URL="${OPENBAO_SERVICE_URL}"
     ENABLE_BACKEND_API=${ENABLE_BACKEND_API}
-    ENABLE_SYNC_API=${ENABLE_SYNC_API}
 )
 
 # Include directories

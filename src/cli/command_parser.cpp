@@ -159,7 +159,7 @@ void CommandParser::PrintHelp() const {
   std::cout << "  dv auth login" << std::endl;
   std::cout << "  dv domain list" << std::endl;
   std::cout << "  dv instance create -d \"研发数据域\" -n \"开发实例1\" "
-               "--duration 3 --disk /data/safebox"
+               "--disk /data/safebox"
             << std::endl;
 }
 

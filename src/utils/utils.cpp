@@ -237,37 +237,6 @@ std::string GetCurrentTimestamp() {
   return ss.str();
 }
 
-std::string CalculateExpiryDate(const std::string& created_at, int duration_months) {
-  if (created_at.empty() || duration_months <= 0) return "";
-
-  struct tm tm_info = {};
-  // Parse format: YYYY-MM-DD HH:MM:SS
-  if (sscanf(created_at.c_str(), "%d-%d-%d %d:%d:%d", &tm_info.tm_year, &tm_info.tm_mon,
-             &tm_info.tm_mday, &tm_info.tm_hour, &tm_info.tm_min, &tm_info.tm_sec) < 3) {
-    return "";
-  }
-
-  tm_info.tm_year -= 1900;
-  tm_info.tm_mon -= 1;
-
-  // Add months
-  tm_info.tm_mon += duration_months;
-  while (tm_info.tm_mon >= 12) {
-    tm_info.tm_year++;
-    tm_info.tm_mon -= 12;
-  }
-
-  // Normalize
-  mktime(&tm_info);
-
-  std::stringstream ss;
-  ss.imbue(std::locale::classic());  // avoid locale thousands separators
-  ss << std::setfill('0') << (tm_info.tm_year + 1900) << "-" << std::setw(2) << (tm_info.tm_mon + 1)
-     << "-" << std::setw(2) << tm_info.tm_mday << " " << std::setw(2) << tm_info.tm_hour << ":"
-     << std::setw(2) << tm_info.tm_min << ":" << std::setw(2) << tm_info.tm_sec;
-  return ss.str();
-}
-
 bool FileExists(const std::string& path) {
   struct stat st;
   return stat(path.c_str(), &st) == 0;

@@ -219,12 +219,12 @@ dv domain list --status running
 ### 5.3 查看安全域详情
 
 ```bash
-dv domain show <安全域名称或公钥> [--section <info|users|instances|exports|all>]
+dv domain show <安全域名称|安全域编码|公钥> [--section <info|users|instances|exports|all>]
 ```
 
 **参数说明：**
 
-- `<安全域名称或公钥>`：安全域名称或公钥，必填。
+- `<安全域名称|安全域编码|公钥>`：安全域名称、安全域编码或公钥，必填。
 - `--section <info|users|instances|exports|all>`：只显示指定部分，默认 `all`。
 
 **必要说明：**
@@ -396,14 +396,13 @@ dv domain encrypt "研发数据域" -f /data/report.xlsx -o /data/report.xlsx.se
 ### 6.1 创建安全域实例
 
 ```bash
-dv instance create -d <安全域名称或公钥> -n <实例名称> --duration <月数> --disk <磁盘路径> [--whitelist <路径1,路径2>]
+dv instance create -d <安全域名称|安全域编码|公钥> -n <实例名称> --disk <磁盘路径> [--whitelist <路径1,路径2>]
 ```
 
 **参数说明：**
 
-- `-d, --domain <安全域名称或公钥>`：所属安全域，必填。
+- `-d, --domain <安全域名称|安全域编码|公钥>`：所属安全域，必填。
 - `-n, --name <实例名称>`：实例名称，必填。
-- `--duration <月数>`：实例时长，单位为月，必填。
 - `--disk <磁盘路径>`：磁盘分区路径，必填。
 - `--whitelist <路径1,路径2>`：初始申请文件列表，逗号分隔，可选。
 
@@ -416,7 +415,7 @@ dv instance create -d <安全域名称或公钥> -n <实例名称> --duration <�
 **示例：**
 
 ```bash
-dv instance create -d "研发数据域" -n "研发实例1" --duration 3 --disk /mnt/sdb1 --whitelist "/usr/bin/python3,/usr/bin/bash"
+dv instance create -d "研发数据域" -n "研发实例1" --disk /mnt/sdb1 --whitelist "/usr/bin/python3,/usr/bin/bash"
 ```
 
 **代表性输出：**
@@ -430,7 +429,6 @@ dv instance create -d "研发数据域" -n "研发实例1" --duration 3 --disk /
 - 所属安全域: 研发数据域
 - 状态: 待审核
 - 创建者: alice
-- 申请时长: 3个月
 - 磁盘分区: /mnt/sdb1
 - 申请时间: 2026-03-17 09:00:00
 
@@ -512,7 +510,6 @@ dv instance show "研发实例1" --section all
 - 创建者: alice
 - 路径: /mnt/sdb1
 - 创建时间: 2026-03-17 09:00:00
-- 到期时间: 2026-06-17 09:00:00
 
 【应用白名单】(共 1 个)
 # | 申请编号       | 应用名称 | 路径             | 状态   | 申请时间
@@ -533,13 +530,13 @@ dv instance start <实例名称或编码> [--domain-key <base64>] [--force]
 
 - `<实例名称或编码>`：实例名称或实例编码，必填。
 - `--domain-key <base64>`：写入 `extra.forwarded_skey` 的 base64 字符串，可选。
-- `--force`：跳过“确认启动并支付？”提示，可选。
+- `--force`：跳过“确认启动实例？”提示，可选。
 
 **必要说明：**
 
 - 只有实例创建者才能启动实例。
 - 只有状态为“已授权”的实例才能启动。
-- 命令会先展示实例化费用确认信息。
+- 命令会先展示启动确认信息。
 - `--domain-key` 仅保存密文，启动期间会解密到内存中使用，明文不会落盘。
 
 **示例：**
@@ -553,16 +550,14 @@ dv instance start "研发实例1" --domain-key "BASE64_SKEY" --force
 ```text
 正在启动安全域实例...
 
-实例化费用确认
+启动确认
 - 实例名称: 研发实例1
-- 存储空间: 50 GB
-- 实例时长: 3个月
-- 计费规则: 30元/GB/月
-- 预计费用: 4500.00 元
+- 所属安全域: 研发数据域
+- 路径: /mnt/sdb1
+- 当前状态: 已授权
 
 安全域实例 "研发实例1" 已启动！
 状态: 运行中
-到期时间: 2026-06-17 09:15:00
 ```
 
 ### 6.5 删除安全域实例
@@ -805,8 +800,8 @@ dv audit list --type all
 待审核列表
 
 【实例化申请】(共 1 个)
-# | 实例编码       | 实例名称 | 申请者 | 申请时长 | 申请时间
-1 | I177365432100  | 研发实例1 | bob   | 3个月    | 2026-03-17 09:00:00
+# | 实例编码       | 实例名称 | 申请者 | 申请时间
+1 | I177365432100  | 研发实例1 | bob   | 2026-03-17 09:00:00
 
 【进程白名单申请】(共 1 个)
 # | 申请编号       | 申请方 | 应用名称 | 申请时间
@@ -848,7 +843,6 @@ dv audit instance-detail I177365432100
 - 状态: 待审核
 - 申请者: bob
 - 存储空间: 100.00 GB
-- 申请时长: 3个月
 - 申请时间: 2026-03-17 09:00:00
 ```
 

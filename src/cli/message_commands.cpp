@@ -6,7 +6,6 @@
 #include "auth_commands.h"
 #include "db/database.h"
 #include "net/api_client.h"
-#include "net/sync_manager.h"
 #include "utils/json_helper.h"
 #include "utils/table_printer.h"
 #include "utils/utils.h"
@@ -201,17 +200,6 @@ int Show(const CommandOptions& options) {
       output::PrintError("标记消息失败");
       return 1;
     }
-
-    auto& sync_mgr = SyncManager::GetInstance();
-    sync_mgr.SetAccount(current_user);
-
-    std::stringstream payload;
-    payload << "{\"id\":\"" << json_helper::EscapeJsonString(message_id) << "\",\"read\":1}";
-    sync_mgr.EnqueueMutation("message", message_id, "upsert", payload.str());
-
-#if ENABLE_SYNC_API
-    sync_mgr.StartSync();
-#endif
   }
 
   return 0;
@@ -267,17 +255,6 @@ int Read(const CommandOptions& options) {
     return 1;
   }
 
-  auto& sync_mgr = SyncManager::GetInstance();
-  sync_mgr.SetAccount(current_user);
-
-  std::stringstream payload;
-  payload << "{\"id\":\"" << json_helper::EscapeJsonString(message_id) << "\",\"read\":1}";
-  sync_mgr.EnqueueMutation("message", message_id, "upsert", payload.str());
-
-#if ENABLE_SYNC_API
-  sync_mgr.StartSync();
-#endif
-
   std::cout << std::endl;
   output::PrintSuccess("消息 \"" + message_code + "\" 已标记为已读。");
 
@@ -318,22 +295,6 @@ int ReadAll(const CommandOptions& options) {
   }
 
   int count = db.MarkAllMessagesAsRead(current_user);
-
-  auto& sync_mgr = SyncManager::GetInstance();
-  sync_mgr.SetAccount(current_user);
-
-  for (const auto& msg : messages) {
-    if (!msg.read) {
-      std::stringstream payload;
-      payload << "{\"id\":\"" << json_helper::EscapeJsonString(std::to_string(msg.id))
-              << "\",\"read\":1}";
-      sync_mgr.EnqueueMutation("message", std::to_string(msg.id), "upsert", payload.str());
-    }
-  }
-
-#if ENABLE_SYNC_API
-  sync_mgr.StartSync();
-#endif
 
   std::cout << std::endl;
   output::PrintSuccess("已将所有消息标记为已读。(共 " + std::to_string(count) + " 条)");

@@ -37,10 +37,10 @@ struct ExportAudit {
   std::string apply_code;
   int apply_type = 0;
   std::string instance_code;
-  std::string public_key;
+  std::string domain_code;
   std::string applicant;
-  int file_count;
-  long long total_file_size;
+  int file_count = 0;
+  long long total_file_size = 0;
   std::string status;
   std::string apply_time;
   std::string reason;
@@ -50,15 +50,14 @@ struct ExportAudit {
 struct DomainInstance {
   long long id = 0;
   std::string instance_code;
-  std::string domain_public_key;
+  std::string domain_code;
   std::string status;
   std::string name;
   std::string creator;
   std::string disk_partition;
   std::string created_at;
-  std::string duration;
   std::string volume_id;
-  long long volume_size;
+  long long volume_size = 0;
   std::string auth_file;
   std::string acl;
   std::string extra;
@@ -68,7 +67,7 @@ struct DomainInstance {
 
 struct VisibleUser {
   long long id = 0;
-  std::string public_key;
+  std::string domain_code;
   std::string account;
   std::string auth_user_id;
   std::string auth_user_name;
@@ -101,26 +100,6 @@ struct Message {
   std::string extra_info;
 };
 
-struct SyncOutboxEntry {
-  std::string mutation_id;
-  std::string account;
-  std::string device_id;
-  std::string entity_type;
-  std::string entity_id;
-  std::string op;
-  std::string payload;
-  int64_t base_version;
-  std::string created_at;
-  std::string status;
-};
-
-struct SyncObjectVersion {
-  std::string entity_type;
-  std::string entity_id;
-  int64_t version;
-  std::string updated_at;
-};
-
 class Database {
  public:
   static Database& GetInstance();
@@ -150,7 +129,8 @@ class Database {
   bool UpdateDomain(const std::string& identifier, const Domain& domain);
   bool RemoveDomain(const std::string& identifier);
   std::vector<Domain> GetDomains(const std::string& status_filter = "");
-  std::unique_ptr<Domain> FindDomainByIdentifier(const std::string& identifier);
+  std::unique_ptr<Domain> FindDomainByIdentifier(const std::string& identifier,
+                                                 std::string* error = nullptr);
   std::unique_ptr<Domain> GetDomain(const std::string& identifier);
   bool UpdateDomainStatus(const std::string& identifier, const std::string& status);
   bool UpdateDomainStatusAndDescription(const std::string& identifier, const std::string& status,
@@ -160,8 +140,9 @@ class Database {
   bool SaveDomainInstance(DomainInstance& detail);
   bool UpdateDomainInstanceAuthFileAndAcl(const std::string& identifier,
                                           const std::string& auth_file, const std::string& acl);
-  std::unique_ptr<DomainInstance> GetDomainInstance(const std::string& identifier);
-  std::vector<DomainInstance> GetDomainInstances(const std::string& domain_public_key = "",
+  std::unique_ptr<DomainInstance> GetDomainInstance(const std::string& identifier,
+                                                    std::string* error = nullptr);
+  std::vector<DomainInstance> GetDomainInstances(const std::string& domain_code = "",
                                                  const std::string& status_filter = "");
   bool IsVolumeIdUsed(const std::string& volume_id, bool* query_ok = nullptr);
   std::string GetInstanceIdByVolumeId(const std::string& volume_id);
@@ -180,7 +161,7 @@ class Database {
                                   int apply_type);
   bool UpdateExportAuditFileItems(const std::string& audit_id,
                                   const std::vector<ExportFileItem>& items);
-  std::vector<ExportAudit> GetPendingExportAudits(const std::string& domain_public_key = "");
+  std::vector<ExportAudit> GetPendingExportAudits(const std::string& domain_code = "");
 
   // Message operations
   bool AddMessage(const Message& message);
@@ -188,6 +169,7 @@ class Database {
   std::unique_ptr<Message> GetMessage(const std::string& message_id);
   std::unique_ptr<Message> GetMessageByCode(const std::string& recipient,
                                             const std::string& message_code);
+  std::unique_ptr<Message> GetMessageByCode(const std::string& message_code);
   bool MarkMessageAsRead(const std::string& message_id);
   int MarkAllMessagesAsRead(const std::string& recipient);
   bool DeleteMessage(const std::string& message_id);
@@ -197,26 +179,6 @@ class Database {
   std::vector<DomainInstance> GetPendingInstances(const std::string& creator_username);
   std::vector<ExportAudit> GetPendingApplyAuditsForCreator(const std::string& creator_username,
                                                            int apply_type = -1);
-
-  // Sync state operations
-  std::string GetSyncState(const std::string& key);
-  bool SetSyncState(const std::string& key, const std::string& value);
-  std::string GetDeviceId();
-  int64_t GetLastSyncSeq(const std::string& account);
-  bool SetLastSyncSeq(const std::string& account, int64_t seq);
-
-  // Object version operations
-  int64_t GetObjectVersion(const std::string& entity_type, const std::string& entity_id);
-  bool SetObjectVersion(const std::string& entity_type, const std::string& entity_id,
-                        int64_t version);
-
-  // Outbox operations
-  std::string EnqueueMutation(const std::string& account, const std::string& entity_type,
-                              const std::string& entity_id, const std::string& op,
-                              const std::string& payload);
-  std::vector<SyncOutboxEntry> GetPendingMutations(const std::string& account, int limit = 50);
-  bool RemoveMutation(const std::string& mutation_id);
-  bool MarkMutationFailed(const std::string& mutation_id);
 
   // Debug utilities
   bool GetTableData(const std::string& table, std::vector<std::string>& columns,
@@ -234,6 +196,11 @@ class Database {
 
   bool ExecuteSql(const std::string& sql);
   std::string EscapeString(const std::string& str);
+  bool TableExists(const std::string& table);
+  int GetSchemaVersion();
+  bool SetSchemaVersion(int version);
+  bool NeedsSchemaReset();
+  bool ResetSchema();
 };
 
 #endif  // DATASAFEBOX_CMD_CLI_SRC_DB_DATABASE_H_

@@ -141,10 +141,8 @@ class Client {
                                   const std::string& token);
   DomainListResult ListDomains(const std::string& token, int page_no = 1, int page_size = -1,
                                int creator_type = 0);
-  DomainDetailResult DetailDomainInfo(const std::string& token, const std::string& domain_code,
-                                      long long version = 1);
-  bool DetailDomain(const std::string& token, const std::string& domain_code,
-                    long long version = 1);
+  DomainDetailResult DetailDomainInfo(const std::string& token, const std::string& domain_code);
+  bool DetailDomain(const std::string& token, const std::string& domain_code);
   bool DisableDomain(const std::string& token, const std::string& domain_code);
   bool UpdateDomainVisibleUsers(const std::string& token, const std::string& domain_code,
                                 const std::vector<VisibleUser>& users);
@@ -185,27 +183,6 @@ class Client {
   bool UpdateMessage(const std::string& token, const std::string& message_code,
                      int is_read /* 0/1 or -1 */, int is_deleted /* 0/1 or -1 */);
 
-  // Sync API methods
-  struct SyncSessionResult {
-    bool ok;
-    std::string session_token;
-    std::string error;
-  };
-
-  struct SyncPushResult {
-    bool ok;
-    std::string error;
-    std::vector<std::map<std::string, std::string>> results;
-    int64_t latest_seq;
-  };
-
-  struct SyncPullResult {
-    bool ok;
-    std::string error;
-    std::vector<std::map<std::string, std::string>> changes;
-    int64_t latest_seq;
-  };
-
   struct UserLoginResult {
     bool ok;
     std::string token;
@@ -244,13 +221,6 @@ class Client {
     std::string error;
   };
 
-  SyncSessionResult CreateSyncSession(const std::string& account, const std::string& device_id);
-  SyncPushResult SyncPush(const std::string& account, const std::string& device_id,
-                          const std::string& session_token,
-                          const std::vector<SyncOutboxEntry>& mutations);
-  SyncPullResult SyncPull(const std::string& account, const std::string& device_id,
-                          const std::string& session_token, int64_t since_seq, int limit = 500);
-
   UserLoginResult UserLogin(const std::string& code);
   UserInfoResult UserInfo(const std::string& token);
   UserSearchResult UserSearch(const std::string& token, const std::string& user_name);
@@ -278,7 +248,6 @@ class Client {
   std::string BuildUrl(const std::string& endpoint,
                        const std::vector<std::pair<std::string, std::string>>& query,
                        void* curl_handle) const;
-  std::string BuildDomainInstanceJson(const DomainInstance& instance) const;
 
   std::string base_url_;
   bool enabled_;

@@ -25,7 +25,6 @@ std::string PayerToDisplay(const std::string& payer);
 
 // Date/time utilities
 std::string GetCurrentTimestamp();
-std::string CalculateExpiryDate(const std::string& created_at, int duration_months);
 
 // File utilities
 bool FileExists(const std::string& path);

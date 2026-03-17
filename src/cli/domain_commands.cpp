@@ -13,8 +13,6 @@
 #include "crypto/encrypt_utils.h"
 #include "db/database.h"
 #include "net/api_client.h"
-#include "net/sync_manager.h"
-#include "utils/json_helper.h"
 #include "utils/table_printer.h"
 #include "utils/utils.h"
 
@@ -64,6 +62,24 @@ std::string DomainStatusFromBackend(int status) {
     return "已关闭";
   }
   return "未知";
+}
+
+std::unique_ptr<Domain> ResolveDomain(Database& db, const std::string& identifier, int& rc) {
+  rc = 0;
+  std::string error;
+  auto domain = db.FindDomainByIdentifier(identifier, &error);
+  if (domain) {
+    return domain;
+  }
+
+  if (!error.empty()) {
+    output::PrintError(error);
+    rc = 7;
+  } else {
+    output::PrintError("未找到安全域: " + identifier);
+    rc = 5;
+  }
+  return nullptr;
 }
 }  // namespace
 
@@ -164,98 +180,60 @@ int Create(const CommandOptions& options) {
   domain.updated_at = created_at;
 
   auto& api = api_client::Client::Instance();
+  if (!api.Enabled()) {
+    output::PrintError("后端接口未启用，无法创建安全域");
+    return 1;
+  }
+
   std::string token;
-  if (api.Enabled()) {
-    auto current_user_info = db.GetUserByUsername(current_user);
-    if (current_user_info) {
-      token = current_user_info->token;
-    }
+  auto current_user_info = db.GetUserByUsername(current_user);
+  if (current_user_info) {
+    token = current_user_info->token;
+  }
+  if (token.empty()) {
+    output::PrintError("未获取到token，无法调用 /api/domain/create");
+    return 1;
   }
 
   // Parse visible users and enrich via /api/user/searchUserByName
   if (!users.empty()) {
     auto user_list = utils::Split(users, ',');
-    if (api.Enabled() && token.empty()) {
-      output::PrintError("缺少登录token，无法通过 /api/user/searchUserByName 查询可见用户");
-      return 1;
-    }
     for (const auto& u : user_list) {
       VisibleUser vu;
-      vu.public_key = pub_key;
       vu.account = u;
-      if (api.Enabled()) {
-        auto search_result = api.UserSearch(token, u);
-        if (!search_result.ok || !search_result.info.exist) {
-          output::PrintError("用户搜索失败或用户不存在: " + u);
-          return 1;
-        }
-        vu.auth_user_id = search_result.info.auth_user_id;
-        vu.auth_user_name = search_result.info.auth_user_name;
-        if (!vu.auth_user_name.empty()) {
-          vu.account = vu.auth_user_name;
-        }
+      auto search_result = api.UserSearch(token, u);
+      if (!search_result.ok || !search_result.info.exist) {
+        output::PrintError("用户搜索失败或用户不存在: " + u);
+        return 1;
+      }
+      vu.auth_user_id = search_result.info.auth_user_id;
+      vu.auth_user_name = search_result.info.auth_user_name;
+      if (!vu.auth_user_name.empty()) {
+        vu.account = vu.auth_user_name;
       }
       domain.visible_users.push_back(vu);
     }
   }
 
-  // Direct API call to create domain
-  if (api.Enabled()) {
-    if (token.empty()) {
-      output::PrintError("未获取到token，无法调用 /api/domain/create");
-      return 1;
-    }
-    auto create_result = api.CreateDomain(domain, domain.visible_users, token);
-    if (!create_result.ok) {
-      std::string err = create_result.error.empty() ? "" : (": " + create_result.error);
-      output::PrintError("调用后端接口失败: 创建安全域" + err);
-      return 1;
-    }
-    if (!create_result.domain_code.empty()) {
-      domain.domain_code = create_result.domain_code;
-    }
+  auto create_result = api.CreateDomain(domain, domain.visible_users, token);
+  if (!create_result.ok) {
+    std::string err = create_result.error.empty() ? "" : (": " + create_result.error);
+    output::PrintError("调用后端接口失败: 创建安全域" + err);
+    return 1;
+  }
+  if (create_result.domain_code.empty()) {
+    output::PrintError("后端未返回domainCode，无法写入本地安全域");
+    return 1;
+  }
+  domain.domain_code = create_result.domain_code;
+  for (auto& vu : domain.visible_users) {
+    vu.domain_code = domain.domain_code;
   }
 
   if (!db.AddDomain(domain)) {
     output::PrintError("创建安全域失败");
     return 1;
   }
-
-  // Enqueue mutation to outbox for sync
-  auto& sync_mgr = SyncManager::GetInstance();
-  sync_mgr.SetAccount(current_user);
-
-  // Build domain payload JSON
-  std::stringstream payload_ss;
-  payload_ss << "{\"id\":\"" << json_helper::EscapeJsonString(std::to_string(domain.id))
-             << "\",\"domainCode\":\"" << json_helper::EscapeJsonString(domain.domain_code)
-             << "\",\"name\":\"" << json_helper::EscapeJsonString(domain.name)
-             << "\",\"creator\":\"" << json_helper::EscapeJsonString(domain.creator)
-             << "\",\"status\":\"" << json_helper::EscapeJsonString(domain.status)
-             << "\",\"payer\":\"" << json_helper::EscapeJsonString(domain.payer)
-             << "\",\"description\":\"" << json_helper::EscapeJsonString(domain.description)
-             << "\",\"pubKey\":\"" << json_helper::EscapeJsonString(domain.public_key)
-             << "\",\"createdAt\":\"" << json_helper::EscapeJsonString(domain.created_at)
-             << "\",\"updatedAt\":\"" << json_helper::EscapeJsonString(domain.updated_at) << "\"}";
-
-  sync_mgr.EnqueueMutation("domain", pub_key, "upsert", payload_ss.str());
-
-  if (!domain.visible_users.empty()) {
-    for (const auto& vu : domain.visible_users) {
-      std::stringstream vu_payload;
-      vu_payload << "{\"publicKey\":\"" << json_helper::EscapeJsonString(pub_key)
-                 << "\",\"account\":\"" << json_helper::EscapeJsonString(vu.account)
-                 << "\",\"authUserId\":\"" << json_helper::EscapeJsonString(vu.auth_user_id)
-                 << "\",\"authUserName\":\"" << json_helper::EscapeJsonString(vu.auth_user_name)
-                 << "\"}";
-      sync_mgr.EnqueueMutation("visible_user", pub_key + "_" + vu.account, "upsert",
-                               vu_payload.str());
-    }
-  }
-
-#if ENABLE_SYNC_API
-  sync_mgr.StartSync();
-#endif
 
   // Print success message
   std::cout << std::endl;
@@ -312,7 +290,7 @@ int List(const CommandOptions& options) {
   // and only status/description are refreshed to avoid clobbering local fields.
   auto& api = api_client::Client::Instance();
   bool has_remote_accessible_set = false;
-  std::set<std::string> remote_accessible_pub_keys;
+  std::set<std::string> remote_accessible_domain_codes;
   if (api.Enabled()) {
     std::string token;
     auto user_info = db.GetUserByUsername(current_user);
@@ -321,18 +299,18 @@ int List(const CommandOptions& options) {
     }
     if (!token.empty()) {
       has_remote_accessible_set = true;
-      std::set<std::string> synced_domain_pub_keys;
+      std::set<std::string> synced_domain_codes;
       for (int creator_type : {1, 2}) {
         auto list_result = api.ListDomains(token, 1, -1, creator_type);
         if (!list_result.ok || list_result.domains.empty()) {
           continue;
         }
         for (const auto& remote : list_result.domains) {
-          if (remote.domain_public_key.empty()) {
+          if (remote.domain_code.empty() || remote.domain_public_key.empty()) {
             continue;
           }
-          remote_accessible_pub_keys.insert(remote.domain_public_key);
-          if (!synced_domain_pub_keys.insert(remote.domain_public_key).second) {
+          remote_accessible_domain_codes.insert(remote.domain_code);
+          if (!synced_domain_codes.insert(remote.domain_code).second) {
             continue;
           }
 
@@ -373,7 +351,7 @@ int List(const CommandOptions& options) {
           std::string remote_status = DomainStatusFromBackend(remote.domain_status);
           bool has_remote_description = false;
           if (!detail_code.empty()) {
-            auto detail_result = api.DetailDomainInfo(token, detail_code, 1);
+            auto detail_result = api.DetailDomainInfo(token, detail_code);
             if (detail_result.ok) {
               remote_status = DomainStatusFromBackend(detail_result.domain_status);
               remote_description = detail_result.remarks;
@@ -398,7 +376,7 @@ int List(const CommandOptions& options) {
                 if (!detail_result.visible_users.empty()) {
                   domain.visible_users = detail_result.visible_users;
                   for (auto& vu : domain.visible_users) {
-                    vu.public_key = domain.public_key;
+                    vu.domain_code = domain.domain_code;
                     if (vu.account.empty()) {
                       vu.account = vu.auth_user_name;
                     }
@@ -424,12 +402,12 @@ int List(const CommandOptions& options) {
               }
               if (!has_current_user_visibility) {
                 VisibleUser visible_user;
-                visible_user.public_key = domain.public_key;
+                visible_user.domain_code = domain.domain_code;
                 visible_user.account = current_user;
                 domain.visible_users.push_back(visible_user);
               }
             }
-            db.UpdateDomain(domain.public_key, domain);
+            db.UpdateDomain(domain.domain_code, domain);
           } else {
             domain.status = remote_status;
             if (has_remote_description) {
@@ -445,7 +423,7 @@ int List(const CommandOptions& options) {
               }
               if (!has_current_user_visibility) {
                 VisibleUser visible_user;
-                visible_user.public_key = domain.public_key;
+                visible_user.domain_code = domain.domain_code;
                 visible_user.account = current_user;
                 domain.visible_users.push_back(visible_user);
               }
@@ -476,8 +454,8 @@ int List(const CommandOptions& options) {
     // unavailable.
     bool can_access = false;
     if (has_remote_accessible_set) {
-      can_access =
-          remote_accessible_pub_keys.find(domain.public_key) != remote_accessible_pub_keys.end();
+      can_access = remote_accessible_domain_codes.find(domain.domain_code) !=
+                   remote_accessible_domain_codes.end();
     } else {
       if (domain.creator == current_user) {
         can_access = true;
@@ -529,7 +507,7 @@ int Show(const CommandOptions& options) {
   std::string current_user = auth_commands::GetCurrentUser();
 
   if (identifier.empty()) {
-    output::PrintError("请提供安全域名称或公钥");
+    output::PrintError("请提供安全域名称、安全域编码或公钥");
     return 2;
   }
 
@@ -539,13 +517,13 @@ int Show(const CommandOptions& options) {
     return 1;
   }
 
-  auto domain = db.FindDomainByIdentifier(identifier);
+  int rc = 0;
+  auto domain = ResolveDomain(db, identifier, rc);
   if (!domain) {
-    output::PrintError("未找到安全域: " + identifier);
-    return 5;
+    return rc;
   }
 
-  auto detail = db.GetDomain(domain->public_key);
+  auto detail = db.GetDomain(domain->domain_code);
   if (!detail) {
     output::PrintError("无法获取安全域详情");
     return 5;
@@ -566,11 +544,8 @@ int Show(const CommandOptions& options) {
     }
     std::string domain_code =
         detail->domain_code.empty() ? domain->domain_code : detail->domain_code;
-    if (domain_code.empty()) {
-      domain_code = domain->public_key;
-    }
     if (!token.empty() && !domain_code.empty()) {
-      auto detail_result = api.DetailDomainInfo(token, domain_code, 1);
+      auto detail_result = api.DetailDomainInfo(token, domain_code);
       if (detail_result.ok) {
         detail->status = DomainStatusFromBackend(detail_result.domain_status);
         detail->description = detail_result.remarks;
@@ -578,14 +553,14 @@ int Show(const CommandOptions& options) {
         if (!detail_result.visible_users.empty()) {
           detail->visible_users = detail_result.visible_users;
           for (auto& vu : detail->visible_users) {
-            vu.public_key = detail->public_key;
+            vu.domain_code = detail->domain_code;
             if (vu.account.empty()) {
               vu.account = vu.auth_user_name;
             }
           }
         }
 
-        db.UpdateDomainStatusAndDescription(detail->public_key, detail->status,
+        db.UpdateDomainStatusAndDescription(detail->domain_code, detail->status,
                                             detail->description);
       }
     }
@@ -656,7 +631,7 @@ int Show(const CommandOptions& options) {
 
   // Export requests section (creator only)
   if (section == "all" || section == "exports") {
-    auto exports = db.GetPendingExportAudits(detail->public_key);
+    auto exports = db.GetPendingExportAudits(detail->domain_code);
 
     output::PrintSectionHeader("文件导出申请列表");
     std::cout << "(共 " << exports.size() << " 个)" << std::endl;
@@ -668,10 +643,9 @@ int Show(const CommandOptions& options) {
       table.SetHeaders({"#", "申请编号", "申请方", "文件数量", "状态", "申请时间"});
       int idx = 1;
       for (const auto& exp : exports) {
-        table.AddRow({std::to_string(idx++),
-                      exp.apply_code.empty() ? std::to_string(exp.id) : exp.apply_code,
-                      exp.applicant.empty() ? "-" : exp.applicant, std::to_string(exp.file_count),
-                      exp.status, exp.apply_time});
+        table.AddRow({std::to_string(idx++), exp.apply_code,
+                      exp.applicant.empty() ? "-" : exp.applicant,
+                      std::to_string(exp.file_count), exp.status, exp.apply_time});
       }
       table.Print();
     }
@@ -685,7 +659,7 @@ int Close(const CommandOptions& options) {
   bool force = options.force;
 
   if (identifier.empty()) {
-    output::PrintError("请提供安全域名称或公钥");
+    output::PrintError("请提供安全域名称、安全域编码或公钥");
     return 2;
   }
 
@@ -695,13 +669,13 @@ int Close(const CommandOptions& options) {
     return 1;
   }
 
-  auto domain = db.FindDomainByIdentifier(identifier);
+  int rc = 0;
+  auto domain = ResolveDomain(db, identifier, rc);
   if (!domain) {
-    output::PrintError("未找到安全域: " + identifier);
-    return 5;
+    return rc;
   }
 
-  auto detail = db.GetDomain(domain->public_key);
+  auto detail = db.GetDomain(domain->domain_code);
   if (!detail) {
     output::PrintError("无法获取安全域详情");
     return 5;
@@ -753,24 +727,10 @@ int Close(const CommandOptions& options) {
   }
 
   // Update domain status
-  if (!db.UpdateDomainStatus(detail->public_key, "已关闭")) {
+  if (!db.UpdateDomainStatus(detail->domain_code, "已关闭")) {
     output::PrintError("关闭安全域失败");
     return 1;
   }
-
-  // Enqueue mutations to outbox
-  auto& sync_mgr = SyncManager::GetInstance();
-  sync_mgr.SetAccount(current_user);
-
-  std::stringstream domain_payload;
-  domain_payload << "{\"pubKey\":\"" << json_helper::EscapeJsonString(detail->public_key)
-                 << "\",\"status\":\"已关闭\",\"updatedAt\":\""
-                 << json_helper::EscapeJsonString(utils::GetCurrentTimestamp()) << "\"}";
-  sync_mgr.EnqueueMutation("domain", detail->public_key, "upsert", domain_payload.str());
-
-#if ENABLE_SYNC_API
-  sync_mgr.StartSync();
-#endif
 
   std::cout << std::endl;
   output::PrintSuccess("安全域 \"" + detail->name + "\" 已关闭。");
@@ -783,7 +743,7 @@ int AddUser(const CommandOptions& options) {
   std::string user = options.GetOption("u", options.GetOption("user"));
 
   if (identifier.empty()) {
-    output::PrintError("请提供安全域名称或公钥");
+    output::PrintError("请提供安全域名称、安全域编码或公钥");
     return 2;
   }
   if (user.empty()) {
@@ -797,13 +757,13 @@ int AddUser(const CommandOptions& options) {
     return 1;
   }
 
-  auto domain = db.FindDomainByIdentifier(identifier);
+  int rc = 0;
+  auto domain = ResolveDomain(db, identifier, rc);
   if (!domain) {
-    output::PrintError("未找到安全域: " + identifier);
-    return 5;
+    return rc;
   }
 
-  auto detail = db.GetDomain(domain->public_key);
+  auto detail = db.GetDomain(domain->domain_code);
   if (!detail) {
     output::PrintError("无法获取安全域详情");
     return 5;
@@ -835,7 +795,7 @@ int AddUser(const CommandOptions& options) {
 
   // Resolve user info from local DB first, then /api/user/searchUserByName
   VisibleUser new_user;
-  new_user.public_key = detail->public_key;
+  new_user.domain_code = detail->domain_code;
   new_user.account = user;
 
   bool found_local = false;
@@ -890,27 +850,10 @@ int AddUser(const CommandOptions& options) {
     }
   }
 
-  if (!db.UpdateDomain(detail->public_key, *detail)) {
+  if (!db.UpdateDomain(detail->domain_code, *detail)) {
     output::PrintError("添加用户失败");
     return 1;
   }
-
-  // Enqueue mutation to outbox
-  auto& sync_mgr = SyncManager::GetInstance();
-  sync_mgr.SetAccount(current_user);
-
-  std::stringstream vu_payload;
-  vu_payload << "{\"publicKey\":\"" << json_helper::EscapeJsonString(detail->public_key)
-             << "\",\"account\":\"" << json_helper::EscapeJsonString(new_user.account)
-             << "\",\"authUserId\":\"" << json_helper::EscapeJsonString(new_user.auth_user_id)
-             << "\",\"authUserName\":\"" << json_helper::EscapeJsonString(new_user.auth_user_name)
-             << "\"}";
-  sync_mgr.EnqueueMutation("visible_user", detail->public_key + "_" + new_user.account, "upsert",
-                           vu_payload.str());
-
-#if ENABLE_SYNC_API
-  sync_mgr.StartSync();
-#endif
 
   std::cout << std::endl;
   output::PrintSuccess("已将用户 \"" + user + "\" 添加到安全域 \"" + detail->name +
@@ -933,7 +876,7 @@ int RemoveUser(const CommandOptions& options) {
   std::string user = options.GetOption("u", options.GetOption("user"));
 
   if (identifier.empty()) {
-    output::PrintError("请提供安全域名称或公钥");
+    output::PrintError("请提供安全域名称、安全域编码或公钥");
     return 2;
   }
   if (user.empty()) {
@@ -947,13 +890,13 @@ int RemoveUser(const CommandOptions& options) {
     return 1;
   }
 
-  auto domain = db.FindDomainByIdentifier(identifier);
+  int rc = 0;
+  auto domain = ResolveDomain(db, identifier, rc);
   if (!domain) {
-    output::PrintError("未找到安全域: " + identifier);
-    return 5;
+    return rc;
   }
 
-  auto detail = db.GetDomain(domain->public_key);
+  auto detail = db.GetDomain(domain->domain_code);
   if (!detail) {
     output::PrintError("无法获取安全域详情");
     return 5;
@@ -1005,24 +948,10 @@ int RemoveUser(const CommandOptions& options) {
     }
   }
 
-  if (!db.UpdateDomain(detail->public_key, *detail)) {
+  if (!db.UpdateDomain(detail->domain_code, *detail)) {
     output::PrintError("移除用户失败");
     return 1;
   }
-
-  // Enqueue delete mutation to outbox
-  auto& sync_mgr = SyncManager::GetInstance();
-  sync_mgr.SetAccount(current_user);
-
-  std::stringstream vu_payload;
-  vu_payload << "{\"publicKey\":\"" << json_helper::EscapeJsonString(detail->public_key)
-             << "\",\"account\":\"" << json_helper::EscapeJsonString(user) << "\"}";
-  sync_mgr.EnqueueMutation("visible_user", detail->public_key + "_" + user, "delete",
-                           vu_payload.str());
-
-#if ENABLE_SYNC_API
-  sync_mgr.StartSync();
-#endif
 
   std::cout << std::endl;
   output::PrintSuccess("已将用户 \"" + user + "\" 从安全域 \"" + detail->name +
@@ -1050,7 +979,7 @@ int Encrypt(const CommandOptions& options) {
   std::string output_path = options.GetOption("o", options.GetOption("output", ""));
 
   if (identifier.empty()) {
-    output::PrintError("请提供目标安全域名称或公钥");
+    output::PrintError("请提供目标安全域名称、安全域编码或公钥");
     return 2;
   }
   if (file_path.empty()) {
@@ -1069,13 +998,13 @@ int Encrypt(const CommandOptions& options) {
     return 1;
   }
 
-  auto domain = db.FindDomainByIdentifier(identifier);
+  int rc = 0;
+  auto domain = ResolveDomain(db, identifier, rc);
   if (!domain) {
-    output::PrintError("未找到安全域: " + identifier);
-    return 5;
+    return rc;
   }
 
-  auto detail = db.GetDomain(domain->public_key);
+  auto detail = db.GetDomain(domain->domain_code);
   if (!detail) {
     output::PrintError("无法获取安全域详情");
     return 5;
@@ -1208,7 +1137,7 @@ void PrintActionHelp(const std::string& action) {
   } else if (action == "show") {
     std::cout << "查看安全域详情 (dv domain show)" << std::endl;
     std::cout << std::endl;
-    std::cout << "用法: dv domain show <安全域名称或公钥> [选项]" << std::endl;
+    std::cout << "用法: dv domain show <安全域名称|安全域编码|公钥> [选项]" << std::endl;
     std::cout << std::endl;
     std::cout << "选项:" << std::endl;
     std::cout << "  --section <部分>  显示部分: "
@@ -1221,7 +1150,7 @@ void PrintActionHelp(const std::string& action) {
   } else if (action == "close") {
     std::cout << "关闭安全域 (dv domain close)" << std::endl;
     std::cout << std::endl;
-    std::cout << "用法: dv domain close <安全域名称或公钥> [选项]" << std::endl;
+    std::cout << "用法: dv domain close <安全域名称|安全域编码|公钥> [选项]" << std::endl;
     std::cout << std::endl;
     std::cout << "选项:" << std::endl;
     std::cout << "  --force  跳过确认提示" << std::endl;
@@ -1234,7 +1163,7 @@ void PrintActionHelp(const std::string& action) {
   } else if (action == "add-user") {
     std::cout << "添加可见用户 (dv domain add-user)" << std::endl;
     std::cout << std::endl;
-    std::cout << "用法: dv domain add-user <安全域名称或公钥> [选项]" << std::endl;
+    std::cout << "用法: dv domain add-user <安全域名称|安全域编码|公钥> [选项]" << std::endl;
     std::cout << std::endl;
     std::cout << "选项:" << std::endl;
     std::cout << "  -u, --user <用户账号>  要添加的用户账号 (必填)" << std::endl;
@@ -1244,7 +1173,7 @@ void PrintActionHelp(const std::string& action) {
   } else if (action == "remove-user") {
     std::cout << "移除可见用户 (dv domain remove-user)" << std::endl;
     std::cout << std::endl;
-    std::cout << "用法: dv domain remove-user <安全域名称或公钥> [选项]" << std::endl;
+    std::cout << "用法: dv domain remove-user <安全域名称|安全域编码|公钥> [选项]" << std::endl;
     std::cout << std::endl;
     std::cout << "选项:" << std::endl;
     std::cout << "  -u, --user <用户账号>  要移除的用户账号 (必填)" << std::endl;
@@ -1254,7 +1183,7 @@ void PrintActionHelp(const std::string& action) {
   } else if (action == "encrypt") {
     std::cout << "加密文件至安全域 (dv domain encrypt)" << std::endl;
     std::cout << std::endl;
-    std::cout << "用法: dv domain encrypt <安全域名称或公钥> [选项]" << std::endl;
+    std::cout << "用法: dv domain encrypt <安全域名称|安全域编码|公钥> [选项]" << std::endl;
     std::cout << std::endl;
     std::cout << "选项:" << std::endl;
     std::cout << "  -f, --file <文件路径>    要加密的文件路径 (必填)" << std::endl;

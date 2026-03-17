@@ -17,7 +17,6 @@
 #include "crypto/encrypt_utils.h"
 #include "db/database.h"
 #include "net/api_client.h"
-#include "net/sync_manager.h"
 #include "utils/json_helper.h"
 #include "utils/table_printer.h"
 #include "utils/utils.h"
@@ -811,6 +810,42 @@ std::string PayerFromPayType(int pay_type) {
   return "";
 }
 
+std::unique_ptr<Domain> ResolveDomain(Database& db, const std::string& identifier, int& rc) {
+  rc = 0;
+  std::string error;
+  auto domain = db.FindDomainByIdentifier(identifier, &error);
+  if (domain) {
+    return domain;
+  }
+
+  if (!error.empty()) {
+    output::PrintError(error);
+    rc = 7;
+  } else {
+    output::PrintError("未找到安全域: " + identifier);
+    rc = 5;
+  }
+  return nullptr;
+}
+
+std::unique_ptr<DomainInstance> ResolveInstance(Database& db, const std::string& identifier, int& rc) {
+  rc = 0;
+  std::string error;
+  auto instance = db.GetDomainInstance(identifier, &error);
+  if (instance) {
+    return instance;
+  }
+
+  if (!error.empty()) {
+    output::PrintError(error);
+    rc = 7;
+  } else {
+    output::PrintError("未找到安全域实例: " + identifier);
+    rc = 5;
+  }
+  return nullptr;
+}
+
 bool IsInstanceMissingOnBackend(const api_client::Client::InstanceDetailResult& detail_result) {
   return !detail_result.ok && detail_result.result_code == 400 &&
          detail_result.result_desc.find("实例不存在") != std::string::npos;
@@ -847,7 +882,7 @@ bool SyncCreatorDomainsForInstanceList(Database& db, api_client::Client& api,
                                        std::vector<std::pair<std::string, int>>& synced_domains,
                                        std::string& error) {
   synced_domains.clear();
-  std::map<std::string, int> domain_type_by_pub_key;
+  std::map<std::string, int> domain_type_by_code;
 
   for (int creator_type : {1, 2}) {
     auto list_result = api.ListDomains(token, 1, -1, creator_type);
@@ -860,13 +895,13 @@ bool SyncCreatorDomainsForInstanceList(Database& db, api_client::Client& api,
     }
 
     for (const auto& remote : list_result.domains) {
-      if (remote.domain_public_key.empty()) {
+      if (remote.domain_code.empty() || remote.domain_public_key.empty()) {
         continue;
       }
 
-      auto type_it = domain_type_by_pub_key.find(remote.domain_public_key);
-      if (type_it == domain_type_by_pub_key.end()) {
-        domain_type_by_pub_key[remote.domain_public_key] = creator_type;
+      auto type_it = domain_type_by_code.find(remote.domain_code);
+      if (type_it == domain_type_by_code.end()) {
+        domain_type_by_code[remote.domain_code] = creator_type;
       } else if (type_it->second != 1 && creator_type == 1) {
         // If a domain appears in both sets, treat it as creator-owned.
         type_it->second = 1;
@@ -874,12 +909,12 @@ bool SyncCreatorDomainsForInstanceList(Database& db, api_client::Client& api,
 
       Domain domain;
       bool has_existing = false;
-      auto existing_detail = db.GetDomain(remote.domain_public_key);
+      auto existing_detail = db.GetDomain(remote.domain_code);
       if (existing_detail) {
         domain = *existing_detail;
         has_existing = true;
       } else {
-        auto existing = db.FindDomainByIdentifier(remote.domain_public_key);
+        auto existing = db.FindDomainByIdentifier(remote.domain_code);
         if (existing) {
           domain = *existing;
           has_existing = true;
@@ -911,7 +946,7 @@ bool SyncCreatorDomainsForInstanceList(Database& db, api_client::Client& api,
       std::string detail_code =
           remote.domain_code.empty() ? domain.domain_code : remote.domain_code;
       if (!detail_code.empty()) {
-        auto detail_result = api.DetailDomainInfo(token, detail_code, 1);
+        auto detail_result = api.DetailDomainInfo(token, detail_code);
         if (detail_result.ok) {
           if (!detail_result.domain_code.empty()) {
             domain.domain_code = detail_result.domain_code;
@@ -945,7 +980,7 @@ bool SyncCreatorDomainsForInstanceList(Database& db, api_client::Client& api,
           if (!detail_result.visible_users.empty()) {
             domain.visible_users = detail_result.visible_users;
             for (auto& vu : domain.visible_users) {
-              vu.public_key = domain.public_key;
+              vu.domain_code = domain.domain_code;
               if (vu.account.empty()) {
                 vu.account = vu.auth_user_name;
               }
@@ -957,13 +992,13 @@ bool SyncCreatorDomainsForInstanceList(Database& db, api_client::Client& api,
       }
 
       if (!db.AddDomain(domain)) {
-        error = "更新本地安全域缓存失败: " + remote.domain_public_key;
+        error = "更新本地安全域缓存失败: " + remote.domain_code;
         return false;
       }
     }
   }
 
-  for (const auto& item : domain_type_by_pub_key) {
+  for (const auto& item : domain_type_by_code) {
     synced_domains.push_back(item);
   }
   return true;
@@ -978,14 +1013,14 @@ bool SyncInstancesForCreatorDomains(Database& db, api_client::Client& api, const
   std::set<std::string> queried_domain_codes;
 
   for (const auto& item : synced_domains) {
-    const std::string& domain_pub_key = item.first;
+    const std::string& domain_code = item.first;
     int creator_type = item.second;
 
-    if (!filter_domain_pub_key.empty() && domain_pub_key != filter_domain_pub_key) {
+    if (!filter_domain_pub_key.empty() && domain_code != filter_domain_pub_key) {
       continue;
     }
 
-    auto domain = db.FindDomainByIdentifier(domain_pub_key);
+    auto domain = db.FindDomainByIdentifier(domain_code);
     if (!domain || domain->domain_code.empty()) {
       continue;
     }
@@ -1047,7 +1082,7 @@ bool SyncInstancesForCreatorDomains(Database& db, api_client::Client& api, const
       DomainInstance merged;
       merged.id = 0;
       merged.instance_code = remote.instance_code;
-      merged.domain_public_key = domain_pub_key;
+      merged.domain_code = domain->domain_code;
       if (!remote.instance_name.empty()) {
         merged.name = remote.instance_name;
       }
@@ -1089,9 +1124,6 @@ bool SyncInstancesForCreatorDomains(Database& db, api_client::Client& api, const
           if (detail_result.instance.volume_size > 0) {
             merged.volume_size = detail_result.instance.volume_size;
           }
-          if (detail_result.total_run_time > 0) {
-            merged.duration = std::to_string(detail_result.total_run_time);
-          }
           if (!detail_result.extra.empty()) {
             merged.extra = detail_result.extra;
           }
@@ -1112,10 +1144,10 @@ bool RefreshMissingLocalInstancesByDetail(
     Database& db, api_client::Client& api, const std::string& token,
     const std::vector<std::pair<std::string, int>>& synced_domains,
     const std::string& filter_domain_pub_key, const std::set<std::string>& synced_instance_keys) {
-  std::set<std::string> accessible_domain_pub_keys;
+  std::set<std::string> accessible_domain_codes;
   for (const auto& item : synced_domains) {
     if (!item.first.empty()) {
-      accessible_domain_pub_keys.insert(item.first);
+      accessible_domain_codes.insert(item.first);
     }
   }
 
@@ -1124,12 +1156,11 @@ bool RefreshMissingLocalInstancesByDetail(
     if (local.instance_code.empty()) {
       continue;
     }
-    if (!filter_domain_pub_key.empty() && local.domain_public_key != filter_domain_pub_key) {
+    if (!filter_domain_pub_key.empty() && local.domain_code != filter_domain_pub_key) {
       continue;
     }
-    if (!accessible_domain_pub_keys.empty() &&
-        accessible_domain_pub_keys.find(local.domain_public_key) ==
-            accessible_domain_pub_keys.end()) {
+    if (!accessible_domain_codes.empty() &&
+        accessible_domain_codes.find(local.domain_code) == accessible_domain_codes.end()) {
       continue;
     }
     if (synced_instance_keys.find(local.instance_code) != synced_instance_keys.end()) {
@@ -1201,7 +1232,6 @@ int Execute(const std::string& action, const CommandOptions& options) {
 int Create(const CommandOptions& options) {
   std::string domain_id = options.GetOption("d", options.GetOption("domain"));
   std::string name = options.GetOption("n", options.GetOption("name"));
-  std::string duration_str = options.GetOption("duration");
   std::string disk = options.GetOption("disk");
   std::string whitelist = options.GetOption("whitelist", "");
 
@@ -1213,18 +1243,8 @@ int Create(const CommandOptions& options) {
     output::PrintError("请提供实例名称 (-n 或 --name)");
     return 2;
   }
-  if (duration_str.empty()) {
-    output::PrintError("请提供实例时长 (--duration)，单位为月");
-    return 2;
-  }
   if (disk.empty()) {
     output::PrintError("请提供磁盘分区路径 (--disk)");
-    return 2;
-  }
-
-  int duration = std::stoi(duration_str);
-  if (duration <= 0) {
-    output::PrintError("实例时长必须大于0");
     return 2;
   }
 
@@ -1234,13 +1254,13 @@ int Create(const CommandOptions& options) {
     return 1;
   }
 
-  auto domain = db.FindDomainByIdentifier(domain_id);
+  int rc = 0;
+  auto domain = ResolveDomain(db, domain_id, rc);
   if (!domain) {
-    output::PrintError("未找到安全域: " + domain_id);
-    return 5;
+    return rc;
   }
 
-  auto domain_detail = db.GetDomain(domain->public_key);
+  auto domain_detail = db.GetDomain(domain->domain_code);
   if (!domain_detail) {
     output::PrintError("无法获取安全域详情");
     return 5;
@@ -1281,13 +1301,12 @@ int Create(const CommandOptions& options) {
 
   // Create instance detail
   DomainInstance instance;
-  instance.domain_public_key = domain->public_key;
+  instance.domain_code = domain_detail->domain_code;
   instance.status = "待审核";
   instance.name = name;
   instance.creator = current_user;
   instance.disk_partition = disk;
   instance.created_at = created_at;
-  instance.duration = duration_str;
   instance.volume_id = volume_id;
   instance.volume_size = volume_size_bytes;
 
@@ -1323,11 +1342,6 @@ int Create(const CommandOptions& options) {
   instance.acl = BuildAclJson(apply_files);
   UpdateWhitelistFromAcl(instance, apply_files);
 
-  if (!db.SaveDomainInstance(instance)) {
-    output::PrintError("创建安全域实例失败");
-    return 1;
-  }
-
   std::string token;
   auto current_user_info = db.GetUserByUsername(current_user);
   if (current_user_info) {
@@ -1335,65 +1349,58 @@ int Create(const CommandOptions& options) {
   }
   std::string domain_code =
       domain_detail->domain_code.empty() ? domain->domain_code : domain_detail->domain_code;
-  if (domain_code.empty()) {
-    domain_code = domain->public_key;
-  }
 
   // Direct API call to /api/instance/create
   auto& api = api_client::Client::Instance();
-  if (api.Enabled()) {
-    if (token.empty()) {
-      output::PrintError("未获取到token，无法调用 /api/instance/create");
-      return 1;
-    }
-    auto create_result = api.CreateDomainInstance(instance, apply_files, token, domain_code);
-    if (!create_result.ok) {
-      output::PrintError("调用后端接口失败: 创建安全域实例");
-      return 1;
-    }
-    if (!create_result.instance_code.empty()) {
-      instance.instance_code = create_result.instance_code;
-    }
-    if (!create_result.file_list.empty() && !apply_files.empty()) {
-      size_t count = std::min(apply_files.size(), create_result.file_list.size());
-      for (size_t i = 0; i < count; ++i) {
-        apply_files[i].file_code = create_result.file_list[i].file_code;
-      }
-      instance.acl = BuildAclJson(apply_files);
-      UpdateWhitelistFromAcl(instance, apply_files);
-    }
-    db.SaveDomainInstance(instance);
+  if (!api.Enabled()) {
+    output::PrintError("后端接口未启用，无法创建安全域实例");
+    return 1;
+  }
+  if (token.empty()) {
+    output::PrintError("未获取到token，无法调用 /api/instance/create");
+    return 1;
+  }
+  if (domain_code.empty()) {
+    output::PrintError("domainCode为空，无法调用 /api/instance/create");
+    return 1;
   }
 
-  // Enqueue mutation to outbox
-  auto& sync_mgr = SyncManager::GetInstance();
-  sync_mgr.SetAccount(current_user);
+  auto create_result = api.CreateDomainInstance(instance, apply_files, token, domain_code);
+  if (!create_result.ok) {
+    output::PrintError("调用后端接口失败: 创建安全域实例");
+    return 1;
+  }
+  if (create_result.instance_code.empty()) {
+    output::PrintError("后端未返回instanceCode，无法写入本地实例");
+    return 1;
+  }
+  instance.instance_code = create_result.instance_code;
 
-  std::stringstream inst_payload;
-  inst_payload << "{\"id\":\"" << json_helper::EscapeJsonString(std::to_string(instance.id))
-               << "\",\"instanceCode\":\"" << json_helper::EscapeJsonString(instance.instance_code)
-               << "\",\"pubKey\":\"" << json_helper::EscapeJsonString(instance.domain_public_key)
-               << "\",\"status\":\"" << json_helper::EscapeJsonString(instance.status)
-               << "\",\"name\":\"" << json_helper::EscapeJsonString(instance.name)
-               << "\",\"creator\":\"" << json_helper::EscapeJsonString(instance.creator)
-               << "\",\"diskPartition\":\""
-               << json_helper::EscapeJsonString(instance.disk_partition) << "\",\"createdAt\":\""
-               << json_helper::EscapeJsonString(instance.created_at) << "\",\"duration\":\""
-               << json_helper::EscapeJsonString(instance.duration) << "\"}";
-  sync_mgr.EnqueueMutation("domain_instance", std::to_string(instance.id), "upsert",
-                           inst_payload.str());
+  if (!apply_files.empty()) {
+    if (create_result.file_list.size() != apply_files.size()) {
+      output::PrintError("后端返回的fileList数量与申请文件数量不一致");
+      return 1;
+    }
+    for (size_t i = 0; i < apply_files.size(); ++i) {
+      apply_files[i].file_code = create_result.file_list[i].file_code;
+    }
+    instance.acl = BuildAclJson(apply_files);
+    UpdateWhitelistFromAcl(instance, apply_files);
+  }
+
+  if (!db.SaveDomainInstance(instance)) {
+    output::PrintError("创建安全域实例失败");
+    return 1;
+  }
 
   std::cout << std::endl;
   output::PrintSuccess("安全域实例创建成功！实例需等待安全域创建者审核。");
 
-  std::string display_instance_code =
-      instance.instance_code.empty() ? std::to_string(instance.id) : instance.instance_code;
-  std::vector<std::pair<std::string, std::string>> items = {{"实例编码", display_instance_code},
+  std::vector<std::pair<std::string, std::string>> items = {{"实例编码", instance.instance_code},
                                                             {"实例名称", name},
                                                             {"所属安全域", domain_detail->name},
                                                             {"状态", "待审核"},
                                                             {"创建者", current_user},
-                                                            {"申请时长", duration_str + "个月"},
                                                             {"磁盘分区", disk},
                                                             {"申请时间", created_at}};
   output::PrintDetailBox("实例详情", items);
@@ -1470,30 +1477,30 @@ int List(const CommandOptions& options) {
     }
   }
 
-  std::string domain_pub_key;
+  std::string domain_code;
   if (!domain_id.empty()) {
-    auto domain = db.FindDomainByIdentifier(domain_id);
+    int rc = 0;
+    auto domain = ResolveDomain(db, domain_id, rc);
     if (!domain) {
-      output::PrintError("未找到安全域: " + domain_id);
-      return 5;
+      return rc;
     }
-    domain_pub_key = domain->public_key;
+    domain_code = domain->domain_code;
   }
 
   std::set<std::string> synced_instance_keys;
   if (api.Enabled()) {
     std::string sync_err;
     if (!SyncInstancesForCreatorDomains(db, api, token, current_user_aliases, synced_domains,
-                                        domain_pub_key, &synced_instance_keys, sync_err)) {
+                                        domain_code, &synced_instance_keys, sync_err)) {
       output::PrintError(sync_err);
       return 1;
     }
 
-    RefreshMissingLocalInstancesByDetail(db, api, token, synced_domains, domain_pub_key,
+    RefreshMissingLocalInstancesByDetail(db, api, token, synced_domains, domain_code,
                                          synced_instance_keys);
   }
 
-  auto instances = db.GetDomainInstances(domain_pub_key, status_filter);
+  auto instances = db.GetDomainInstances(domain_code, status_filter);
 
   // Filter by current user:
   // 1) instances created by current user
@@ -1504,7 +1511,7 @@ int List(const CommandOptions& options) {
     bool is_own_instance = current_user_aliases.find(inst.creator) != current_user_aliases.end();
 
     bool in_own_domain = false;
-    auto domain = db.FindDomainByIdentifier(inst.domain_public_key);
+    auto domain = db.FindDomainByIdentifier(inst.domain_code);
     if (domain && current_user_aliases.find(domain->creator) != current_user_aliases.end()) {
       in_own_domain = true;
     }
@@ -1514,9 +1521,7 @@ int List(const CommandOptions& options) {
     }
 
     std::string dedup_key =
-        inst.name.empty()
-            ? (inst.instance_code.empty() ? std::to_string(inst.id) : inst.instance_code)
-            : inst.name;
+        inst.name.empty() ? inst.instance_code : inst.name;
     if (!dedup_key.empty() && !seen_instance_names.insert(dedup_key).second) {
       continue;
     }
@@ -1536,8 +1541,8 @@ int List(const CommandOptions& options) {
 
   int index = 1;
   for (const auto& inst : filtered_instances) {
-    auto domain = db.FindDomainByIdentifier(inst.domain_public_key);
-    std::string domain_name = domain ? domain->name : inst.domain_public_key;
+    auto domain = db.FindDomainByIdentifier(inst.domain_code);
+    std::string domain_name = domain ? domain->name : inst.domain_code;
 
     table.AddRow({std::to_string(index++), inst.instance_code, inst.name, domain_name, inst.status,
                   inst.created_at});
@@ -1567,10 +1572,10 @@ int Show(const CommandOptions& options) {
     return 1;
   }
 
-  auto instance = db.GetDomainInstance(identifier);
+  int rc = 0;
+  auto instance = ResolveInstance(db, identifier, rc);
   if (!instance) {
-    output::PrintError("未找到安全域实例: " + identifier);
-    return 5;
+    return rc;
   }
 
   auto& api = api_client::Client::Instance();
@@ -1590,7 +1595,7 @@ int Show(const CommandOptions& options) {
     }
 
     std::string instance_code =
-        instance->instance_code.empty() ? std::to_string(instance->id) : instance->instance_code;
+        instance->instance_code;
     auto detail_result = api.DetailDomainInstance(token, instance_code);
     if (!detail_result.ok) {
       output::PrintError("调用后端接口失败: 获取实例详情");
@@ -1608,8 +1613,8 @@ int Show(const CommandOptions& options) {
     }
   }
 
-  auto domain = db.FindDomainByIdentifier(instance->domain_public_key);
-  std::string domain_name = domain ? domain->name : instance->domain_public_key;
+  auto domain = db.FindDomainByIdentifier(instance->domain_code);
+  std::string domain_name = domain ? domain->name : instance->domain_code;
 
   std::cout << std::endl;
   std::cout << "═══════════════════════════════════════════════════════════════" << std::endl;
@@ -1619,25 +1624,19 @@ int Show(const CommandOptions& options) {
   if (section == "all" || section == "info") {
     output::PrintSectionHeader("基本信息");
 
-    std::string expiry_date = utils::CalculateExpiryDate(
-        instance->created_at, std::stoi(instance->duration.empty() ? "0" : instance->duration));
-
     std::vector<std::pair<std::string, std::string>> items = {
-        {"实例编码",
-         instance->instance_code.empty() ? std::to_string(instance->id) : instance->instance_code},
+        {"实例编码", instance->instance_code},
         {"实例名称", instance->name},
         {"所属安全域", domain_name},
         {"状态", instance->status},
         {"创建者", instance->creator},
         {"路径", instance->disk_partition},
-        {"创建时间", instance->created_at},
-        {"到期时间", expiry_date.empty() ? "-" : expiry_date}};
+        {"创建时间", instance->created_at}};
     output::PrintDetailBox("基本信息", items);
   }
 
   if (section == "all" || section == "whitelist") {
-    std::string instance_code =
-        instance->instance_code.empty() ? std::to_string(instance->id) : instance->instance_code;
+    std::string instance_code = instance->instance_code;
     auto whitelist_audits = db.GetExportAudits(instance_code, 1);
 
     for (auto& audit : whitelist_audits) {
@@ -1653,8 +1652,7 @@ int Show(const CommandOptions& options) {
     };
     std::vector<WhitelistRow> whitelist_rows;
     for (const auto& audit : whitelist_audits) {
-      std::string apply_code =
-          audit.apply_code.empty() ? std::to_string(audit.id) : audit.apply_code;
+      std::string apply_code = audit.apply_code;
       std::string apply_time = audit.apply_time.empty() ? "-" : audit.apply_time;
       if (audit.file_items.empty()) {
         whitelist_rows.push_back({apply_code, "-", "-", audit.status, apply_time});
@@ -1687,9 +1685,7 @@ int Show(const CommandOptions& options) {
   }
 
   if (section == "all" || section == "exports") {
-    auto exports = db.GetExportAudits(
-        instance->instance_code.empty() ? std::to_string(instance->id) : instance->instance_code,
-        2);
+    auto exports = db.GetExportAudits(instance->instance_code, 2);
 
     for (auto& exp : exports) {
       RefreshApplyAuditFromBackend(db, api, token, exp, "导出申请");
@@ -1705,9 +1701,7 @@ int Show(const CommandOptions& options) {
       table.SetHeaders({"#", "申请编号", "文件数量", "文件大小", "状态", "申请时间"});
       for (size_t i = 0; i < exports.size(); ++i) {
         table.AddRow(
-            {std::to_string(i + 1),
-             exports[i].apply_code.empty() ? std::to_string(exports[i].id) : exports[i].apply_code,
-             std::to_string(exports[i].file_count),
+            {std::to_string(i + 1), exports[i].apply_code, std::to_string(exports[i].file_count),
              output::FormatFileSize(exports[i].total_file_size), exports[i].status,
              exports[i].apply_time});
       }
@@ -1734,10 +1728,10 @@ int Start(const CommandOptions& options) {
     return 1;
   }
 
-  auto instance = db.GetDomainInstance(identifier);
+  int rc = 0;
+  auto instance = ResolveInstance(db, identifier, rc);
   if (!instance) {
-    output::PrintError("未找到安全域实例: " + identifier);
-    return 5;
+    return rc;
   }
 
   std::string current_user = auth_commands::GetCurrentUser();
@@ -1746,7 +1740,7 @@ int Start(const CommandOptions& options) {
     return 4;
   }
 
-  auto domain_detail = db.GetDomain(instance->domain_public_key);
+  auto domain_detail = db.GetDomain(instance->domain_code);
   if (!domain_detail) {
     output::PrintError("无法获取安全域详情");
     return 5;
@@ -1764,25 +1758,18 @@ int Start(const CommandOptions& options) {
     return 7;
   }
 
-  // Show cost confirmation
-  int duration = std::stoi(instance->duration.empty() ? "0" : instance->duration);
-  long long storage_gb = 50;  // Mock storage
-  long long cost_per_gb_month = 30;
-  long long total_cost = storage_gb * duration * cost_per_gb_month;
-
   std::cout << std::endl;
   std::cout << "正在启动安全域实例..." << std::endl;
 
-  std::vector<std::pair<std::string, std::string>> cost_items = {
+  std::vector<std::pair<std::string, std::string>> confirm_items = {
       {"实例名称", instance->name},
-      {"存储空间", std::to_string(storage_gb) + " GB"},
-      {"实例时长", std::to_string(duration) + "个月"},
-      {"计费规则", std::to_string(cost_per_gb_month) + "元/GB/月"},
-      {"预计费用", std::to_string(total_cost) + ".00 元"}};
-  output::PrintDetailBox("实例化费用确认", cost_items);
+      {"所属安全域", domain_detail->name},
+      {"路径", instance->disk_partition},
+      {"当前状态", instance->status}};
+  output::PrintDetailBox("启动确认", confirm_items);
 
   if (!force) {
-    if (!output::Confirm("确认启动并支付？", false)) {
+    if (!output::Confirm("确认启动实例？", false)) {
       output::PrintInfo("操作已取消。");
       return 0;
     }
@@ -1796,8 +1783,7 @@ int Start(const CommandOptions& options) {
       token = current_user_info->token;
     }
   }
-  std::string instance_code =
-      instance->instance_code.empty() ? std::to_string(instance->id) : instance->instance_code;
+  std::string instance_code = instance->instance_code;
   ycrypto::bytes decrypted_forwarded_skey;
   if (!forwarded_skey.empty()) {
     if (!api.Enabled()) {
@@ -1869,26 +1855,9 @@ int Start(const CommandOptions& options) {
     return 1;
   }
 
-  // Enqueue mutation to outbox
-  auto& sync_mgr = SyncManager::GetInstance();
-  sync_mgr.SetAccount(current_user);
-
-  std::stringstream inst_payload;
-  inst_payload << "{\"id\":\"" << json_helper::EscapeJsonString(std::to_string(instance->id))
-               << "\",\"status\":\"运行中\"}";
-  sync_mgr.EnqueueMutation("domain_instance", std::to_string(instance->id), "upsert",
-                           inst_payload.str());
-
-#if ENABLE_SYNC_API
-  sync_mgr.StartSync();
-#endif
-
-  std::string expiry_date = utils::CalculateExpiryDate(utils::GetCurrentTimestamp(), duration);
-
   std::cout << std::endl;
   output::PrintSuccess("安全域实例 \"" + instance->name + "\" 已启动！");
   std::cout << "状态: 运行中" << std::endl;
-  std::cout << "到期时间: " << expiry_date << std::endl;
 
   return 0;
 }
@@ -1908,10 +1877,10 @@ int DeleteInstance(const CommandOptions& options) {
     return 1;
   }
 
-  auto instance = db.GetDomainInstance(identifier);
+  int rc = 0;
+  auto instance = ResolveInstance(db, identifier, rc);
   if (!instance) {
-    output::PrintError("未找到安全域实例: " + identifier);
-    return 5;
+    return rc;
   }
 
   std::string current_user = auth_commands::GetCurrentUser();
@@ -1937,8 +1906,7 @@ int DeleteInstance(const CommandOptions& options) {
     if (current_user_info) {
       token = current_user_info->token;
     }
-    std::string instance_code =
-        instance->instance_code.empty() ? std::to_string(instance->id) : instance->instance_code;
+    std::string instance_code = instance->instance_code;
     if (token.empty()) {
       output::PrintError("未获取到token，无法调用 /api/instance/delete");
       return 1;
@@ -1969,20 +1937,6 @@ int DeleteInstance(const CommandOptions& options) {
     return 1;
   }
 
-  // Enqueue delete mutation to outbox
-  auto& sync_mgr = SyncManager::GetInstance();
-  sync_mgr.SetAccount(current_user);
-
-  std::stringstream inst_payload;
-  inst_payload << "{\"id\":\"" << json_helper::EscapeJsonString(std::to_string(instance->id))
-               << "\"}";
-  sync_mgr.EnqueueMutation("domain_instance", std::to_string(instance->id), "delete",
-                           inst_payload.str());
-
-#if ENABLE_SYNC_API
-  sync_mgr.StartSync();
-#endif
-
   std::cout << std::endl;
   output::PrintSuccess("安全域实例 \"" + instance->name + "\" 已删除。");
 
@@ -2009,10 +1963,10 @@ int AddWhitelist(const CommandOptions& options) {
     return 1;
   }
 
-  auto instance = db.GetDomainInstance(identifier);
+  int rc = 0;
+  auto instance = ResolveInstance(db, identifier, rc);
   if (!instance) {
-    output::PrintError("未找到安全域实例: " + identifier);
-    return 5;
+    return rc;
   }
 
   std::string current_user = auth_commands::GetCurrentUser();
@@ -2057,8 +2011,7 @@ int AddWhitelist(const CommandOptions& options) {
     token = current_user_info->token;
   }
   std::string apply_reason = reason.empty() ? "申请白名单" : reason;
-  std::string instance_code =
-      instance->instance_code.empty() ? std::to_string(instance->id) : instance->instance_code;
+  std::string instance_code = instance->instance_code;
 
   // Direct API call
   auto& api = api_client::Client::Instance();
@@ -2104,7 +2057,7 @@ int AddWhitelist(const CommandOptions& options) {
     audit.apply_code = apply_result.apply_code;
     audit.apply_type = 1;
     audit.instance_code = instance_code;
-    audit.public_key = instance->domain_public_key;
+    audit.domain_code = instance->domain_code;
     audit.applicant = current_user;
     audit.file_count = static_cast<int>(apply_files.size());
     audit.total_file_size = 0;
@@ -2166,10 +2119,10 @@ int RemoveWhitelist(const CommandOptions& options) {
     return 1;
   }
 
-  auto instance = db.GetDomainInstance(identifier);
+  int rc = 0;
+  auto instance = ResolveInstance(db, identifier, rc);
   if (!instance) {
-    output::PrintError("未找到安全域实例: " + identifier);
-    return 5;
+    return rc;
   }
 
   std::string current_user = auth_commands::GetCurrentUser();
@@ -2243,10 +2196,10 @@ int ImportFile(const CommandOptions& options) {
     return 1;
   }
 
-  auto instance = db.GetDomainInstance(identifier);
+  int rc = 0;
+  auto instance = ResolveInstance(db, identifier, rc);
   if (!instance) {
-    output::PrintError("未找到安全域实例: " + identifier);
-    return 5;
+    return rc;
   }
 
   if (instance->status != "运行中") {
@@ -2260,7 +2213,7 @@ int ImportFile(const CommandOptions& options) {
   }
 
   // Get domain detail to retrieve private key for decryption
-  auto domain_detail = db.GetDomain(instance->domain_public_key);
+  auto domain_detail = db.GetDomain(instance->domain_code);
   if (!domain_detail) {
     output::PrintError("无法获取安全域详情");
     return 5;
@@ -2394,10 +2347,10 @@ int ExportFile(const CommandOptions& options) {
     return 1;
   }
 
-  auto instance = db.GetDomainInstance(identifier);
+  int rc = 0;
+  auto instance = ResolveInstance(db, identifier, rc);
   if (!instance) {
-    output::PrintError("未找到安全域实例: " + identifier);
-    return 5;
+    return rc;
   }
 
   if (instance->status != "运行中") {
@@ -2438,11 +2391,58 @@ int ExportFile(const CommandOptions& options) {
     total_size += size;
   }
 
-  // Create export request
+  std::string token;
+  auto current_user_info = db.GetUserByUsername(instance->creator);
+  if (current_user_info) {
+    token = current_user_info->token;
+  }
+
+  auto& api = api_client::Client::Instance();
+  if (!api.Enabled()) {
+    output::PrintError("后端接口未启用，无法创建导出申请");
+    return 1;
+  }
+
+  std::string instance_code = instance->instance_code;
+  std::vector<api_client::Client::ApplyFile> apply_files;
+  apply_files.reserve(file_items.size());
+  for (const auto& item : file_items) {
+    api_client::Client::ApplyFile f;
+    f.file_name = item.file_name;
+    f.file_path = item.file_path;
+    f.file_hash = item.file_hash;
+    f.file_size = item.file_size;
+    apply_files.push_back(f);
+  }
+  if (token.empty()) {
+    output::PrintError("未获取到token，无法调用 /api/instanceApply/create");
+    return 1;
+  }
+
+  auto apply_result = api.CreateInstanceApply(2, apply_reason, instance_code, apply_files, token);
+  if (!apply_result.ok) {
+    output::PrintError("调用后端接口失败: 创建导出申请");
+    return 1;
+  }
+  if (apply_result.apply_code.empty()) {
+    output::PrintError("后端未返回applyCode，无法创建导出申请");
+    return 1;
+  }
+  if (apply_result.file_list.size() != apply_files.size()) {
+    output::PrintError("后端返回的fileList数量与申请文件数量不一致");
+    return 1;
+  }
+
+  for (size_t i = 0; i < file_items.size(); ++i) {
+    file_items[i].file_code = apply_result.file_list[i].file_code;
+  }
+
   ExportAudit request;
+  request.apply_code = apply_result.apply_code;
   request.apply_type = 2;
-  request.instance_code =
-      instance->instance_code.empty() ? std::to_string(instance->id) : instance->instance_code;
+  request.instance_code = instance_code;
+  request.domain_code = instance->domain_code;
+  request.applicant = instance->creator;
   request.file_count = static_cast<int>(file_items.size());
   request.total_file_size = total_size;
   request.status = "待审核";
@@ -2454,96 +2454,12 @@ int ExportFile(const CommandOptions& options) {
     output::PrintError("创建导出申请失败");
     return 1;
   }
-  if (request.apply_code.empty()) {
-    request.apply_code = std::to_string(request.id);
-    db.UpdateExportAuditApplyInfo(std::to_string(request.id), request.apply_code,
-                                  request.apply_type);
-  }
-
-  request.public_key = instance->domain_public_key;
-  request.applicant = instance->creator;
-
-  std::string token;
-  auto current_user_info = db.GetUserByUsername(instance->creator);
-  if (current_user_info) {
-    token = current_user_info->token;
-  }
-
-  // Direct API call to /api/instanceApply/create (applyType=2)
-  auto& api = api_client::Client::Instance();
-  if (api.Enabled()) {
-    std::string instance_code =
-        instance->instance_code.empty() ? std::to_string(instance->id) : instance->instance_code;
-    std::vector<api_client::Client::ApplyFile> apply_files;
-    apply_files.reserve(file_items.size());
-    for (const auto& item : file_items) {
-      api_client::Client::ApplyFile f;
-      f.file_name = item.file_name;
-      f.file_path = item.file_path;
-      f.file_hash = item.file_hash;
-      f.file_size = item.file_size;
-      apply_files.push_back(f);
-    }
-    if (token.empty()) {
-      output::PrintError("未获取到token，无法调用 /api/instanceApply/create");
-      return 1;
-    }
-    auto apply_result = api.CreateInstanceApply(2, apply_reason, instance_code, apply_files, token);
-    if (!apply_result.ok) {
-      output::PrintError("调用后端接口失败: 创建导出申请");
-      return 1;
-    }
-    if (apply_result.apply_code.empty()) {
-      output::PrintError("后端未返回applyCode，无法创建导出申请");
-      return 1;
-    }
-    request.apply_code = apply_result.apply_code;
-    request.apply_type = 2;
-    db.UpdateExportAuditApplyInfo(std::to_string(request.id), request.apply_code,
-                                  request.apply_type);
-
-    if (!apply_result.file_list.empty() && !request.file_items.empty()) {
-      size_t count = std::min(request.file_items.size(), apply_result.file_list.size());
-      for (size_t i = 0; i < count; ++i) {
-        request.file_items[i].file_code = apply_result.file_list[i].file_code;
-      }
-      db.UpdateExportAuditFileItems(std::to_string(request.id), request.file_items);
-    }
-  }
-
-  // Enqueue mutation to outbox
-  auto& sync_mgr = SyncManager::GetInstance();
-  sync_mgr.SetAccount(instance->creator);
-
-  std::stringstream audit_payload;
-  audit_payload << "{\"id\":\"" << json_helper::EscapeJsonString(std::to_string(request.id))
-                << "\",\"applyCode\":\"" << json_helper::EscapeJsonString(request.apply_code)
-                << "\",\"applyType\":" << request.apply_type << "\",\"instanceCode\":\""
-                << json_helper::EscapeJsonString(request.instance_code) << "\",\"publicKey\":\""
-                << json_helper::EscapeJsonString(request.public_key) << "\",\"applicant\":\""
-                << json_helper::EscapeJsonString(request.applicant)
-                << "\",\"fileCount\":" << request.file_count
-                << ",\"totalFileSize\":" << request.total_file_size << ",\"status\":\""
-                << json_helper::EscapeJsonString(request.status) << "\",\"applyTime\":\""
-                << json_helper::EscapeJsonString(request.apply_time) << "\",\"reason\":\""
-                << json_helper::EscapeJsonString(request.reason) << "\",\"filePaths\":\""
-                << json_helper::EscapeJsonString(
-                       json_helper::FileItemsToJsonArray(request.file_items))
-                << "\"}";
-  sync_mgr.EnqueueMutation("export_audit", std::to_string(request.id), "upsert",
-                           audit_payload.str());
-
-  auto domain_detail = db.GetDomain(instance->domain_public_key);
-
-#if ENABLE_SYNC_API
-  sync_mgr.StartSync();
-#endif
 
   std::cout << std::endl;
   output::PrintSuccess("文件导出申请已提交！");
 
   std::vector<std::pair<std::string, std::string>> items = {
-      {"申请编号", request.apply_code.empty() ? std::to_string(request.id) : request.apply_code},
+      {"申请编号", request.apply_code},
       {"实例名称", instance->name},
       {"文件数量", std::to_string(request.file_count)},
       {"文件大小", output::FormatFileSize(request.total_file_size)},
@@ -2623,7 +2539,7 @@ int Submit(const CommandOptions& options) {
     return 7;
   }
 
-  auto domain = db.GetDomain(instance->domain_public_key);
+  auto domain = db.GetDomain(instance->domain_code);
   if (!domain) {
     output::PrintError("未找到实例所属安全域");
     return 5;
@@ -2740,7 +2656,6 @@ void PrintHelp() {
   std::cout << "create 选项:" << std::endl;
   std::cout << "  -d, --domain <安全域>  所属安全域 (必填)" << std::endl;
   std::cout << "  -n, --name <名称>      实例名称 (必填)" << std::endl;
-  std::cout << "  --duration <时长>      实例时长，单位为月 (必填)" << std::endl;
   std::cout << "  --disk <路径>          磁盘分区路径 (必填)" << std::endl;
   std::cout << "  --whitelist <路径>     申请文件路径列表，逗号分隔" << std::endl;
   std::cout << std::endl;
@@ -2750,7 +2665,7 @@ void PrintHelp() {
   std::cout << std::endl;
   std::cout << "示例:" << std::endl;
   std::cout << "  dv instance create -d \"研发数据域\" -n \"开发实例1\" "
-               "--duration 3 --disk /data/safebox"
+               "--disk /data/safebox"
             << std::endl;
   std::cout << "  dv instance list" << std::endl;
   std::cout << "  dv instance show \"开发实例1\"" << std::endl;
@@ -2771,17 +2686,16 @@ void PrintActionHelp(const std::string& action) {
     std::cout << "用法: dv instance create [选项]" << std::endl;
     std::cout << std::endl;
     std::cout << "选项:" << std::endl;
-    std::cout << "  -d, --domain <安全域>  所属安全域名称或公钥 (必填)" << std::endl;
+    std::cout << "  -d, --domain <安全域>  所属安全域名称、安全域编码或公钥 (必填)" << std::endl;
     std::cout << "  -n, --name <名称>      实例名称 (必填)" << std::endl;
-    std::cout << "  --duration <时长>      实例时长，单位为月 (必填)" << std::endl;
     std::cout << "  --disk <路径>          磁盘分区路径 (必填)" << std::endl;
     std::cout << "  --whitelist <路径>     申请文件路径列表，逗号分隔" << std::endl;
     std::cout << std::endl;
     std::cout << "示例:" << std::endl;
     std::cout << "  dv instance create -d \"研发数据域\" -n \"开发实例1\" "
-                 "--duration 3 --disk /data/safebox"
+                 "--disk /data/safebox"
               << std::endl;
-    std::cout << "  dv instance create -d \"财务域\" -n \"财务实例\" --duration 6 "
+    std::cout << "  dv instance create -d \"财务域\" -n \"财务实例\" "
                  "--disk D:\\safebox --whitelist D:\\files\\a.xlsx,D:\\files\\b.docx"
               << std::endl;
   } else if (action == "list") {

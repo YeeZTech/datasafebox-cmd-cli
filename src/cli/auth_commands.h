@@ -14,9 +14,6 @@ int WhoAmI(const CommandOptions& options);
 bool IsLoggedIn();
 std::string GetCurrentUser();
 
-// Sync helpers
-void TriggerSync(const std::string& username);
-
 void PrintHelp();
 void PrintActionHelp(const std::string& action);
 }  // namespace auth_commands

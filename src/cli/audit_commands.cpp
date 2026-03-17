@@ -12,7 +12,6 @@
 #include "crypto/encrypt_utils.h"
 #include "db/database.h"
 #include "net/api_client.h"
-#include "net/sync_manager.h"
 #include "utils/json_helper.h"
 #include "utils/table_printer.h"
 #include "utils/utils.h"
@@ -48,13 +47,6 @@ std::string InstanceStatusFromBackend(int status) {
     default:
       return "未知";
   }
-}
-
-std::string FormatDurationMonths(const std::string& duration) {
-  if (duration.empty()) {
-    return "-";
-  }
-  return duration + "个月";
 }
 
 std::string ExportApplyStatusFromBackend(int is_approved) {
@@ -148,7 +140,7 @@ int LoadApplyAuditContext(Database& db, const std::string& apply_code, int expec
     return 5;
   }
 
-  ctx.domain_detail = db.GetDomain(ctx.instance->domain_public_key);
+  ctx.domain_detail = db.GetDomain(ctx.instance->domain_code);
   if (!ctx.domain_detail || ctx.domain_detail->creator != ctx.current_user) {
     output::PrintError("只有安全域创建者才能" + permission_action +
                        ApplyAuditLabel(expected_apply_type));
@@ -181,8 +173,7 @@ int ShowApplyDetailCommon(const CommandOptions& options, int expected_apply_type
   std::cout << ApplyAuditLabel(expected_apply_type) << "详情" << std::endl;
 
   std::vector<std::pair<std::string, std::string>> items = {
-      {"申请编号",
-       ctx.request->apply_code.empty() ? std::to_string(ctx.request->id) : ctx.request->apply_code},
+      {"申请编号", ctx.request->apply_code},
       {"状态", ctx.request->status},
       {"申请方", ctx.request->applicant.empty() ? ctx.instance->creator : ctx.request->applicant},
       {"申请时间", ctx.request->apply_time},
@@ -234,8 +225,7 @@ int AuditApplyCommon(const CommandOptions& options, int expected_apply_type) {
     return rc;
   }
 
-  std::string request_apply_code =
-      ctx.request->apply_code.empty() ? apply_code : ctx.request->apply_code;
+  std::string request_apply_code = ctx.request->apply_code;
   if (ctx.request->status != "待审核") {
     output::PrintError(ApplyAuditLabel(expected_apply_type) + " \"" + request_apply_code +
                        "\" 状态为 \"" + ctx.request->status + "\"，无法审核");
@@ -292,15 +282,6 @@ int AuditApplyCommon(const CommandOptions& options, int expected_apply_type) {
     output::PrintError("审核操作失败");
     return 1;
   }
-
-  auto& sync_mgr = SyncManager::GetInstance();
-  sync_mgr.SetAccount(ctx.current_user);
-
-  std::stringstream audit_payload;
-  audit_payload << "{\"id\":\"" << ctx.request->id << "\",\"status\":\""
-                << json_helper::EscapeJsonString(new_status) << "\"}";
-  sync_mgr.EnqueueMutation("export_audit", std::to_string(ctx.request->id), "upsert",
-                           audit_payload.str());
 
   std::cout << std::endl;
   if (action == "approve") {
@@ -370,9 +351,6 @@ bool SyncPendingInstancesFromAuditApi(Database& db, api_client::Client& api,
     instance.created_at = !detail_result.instance.create_time.empty()
                               ? detail_result.instance.create_time
                               : remote.create_time;
-    if (detail_result.total_run_time > 0) {
-      instance.duration = std::to_string(detail_result.total_run_time);
-    }
     if (detail_result.instance.volume_size > 0) {
       instance.volume_size = detail_result.instance.volume_size;
     }
@@ -385,7 +363,7 @@ bool SyncPendingInstancesFromAuditApi(Database& db, api_client::Client& api,
       domain = db.FindDomainByIdentifier(remote.domain_name);
     }
     if (domain) {
-      instance.domain_public_key = domain->public_key;
+      instance.domain_code = domain->domain_code;
     }
 
     if (!db.SaveDomainInstance(instance)) {
@@ -446,8 +424,8 @@ bool SyncPendingApplyAuditsFromAuditApi(Database& db, api_client::Client& api,
       output::PrintWarning("未找到本地实例，跳过同步" + apply_label + ": " + grouped.instance_code);
       continue;
     }
-    if (instance->domain_public_key.empty()) {
-      output::PrintWarning("本地实例缺少所属安全域公钥，跳过同步" + apply_label + ": " +
+    if (instance->domain_code.empty()) {
+      output::PrintWarning("本地实例缺少所属安全域编码，跳过同步" + apply_label + ": " +
                            grouped.instance_code);
       continue;
     }
@@ -486,7 +464,7 @@ bool SyncPendingApplyAuditsFromAuditApi(Database& db, api_client::Client& api,
     audit.apply_code = grouped.apply_code;
     audit.apply_type = apply_type;
     audit.instance_code = grouped.instance_code;
-    audit.public_key = instance->domain_public_key;
+    audit.domain_code = instance->domain_code;
     audit.applicant =
         grouped.user_display_name.empty() ? grouped.auth_user_name : grouped.user_display_name;
     audit.file_count = static_cast<int>(file_items.size());
@@ -834,7 +812,7 @@ int List(const CommandOptions& options) {
       if (domain) {
         std::vector<DomainInstance> filtered;
         for (const auto& inst : pending_instances) {
-          if (inst.domain_public_key == domain->public_key) {
+          if (inst.domain_code == domain->domain_code) {
             filtered.push_back(inst);
           }
         }
@@ -849,12 +827,12 @@ int List(const CommandOptions& options) {
       output::PrintInfo("暂无待审核的实例化申请。");
     } else {
       TablePrinter table;
-      table.SetHeaders({"#", "实例编码", "实例名称", "申请者", "申请时长", "申请时间"});
+      table.SetHeaders({"#", "实例编码", "实例名称", "申请者", "申请时间"});
 
       int idx = 1;
       for (const auto& inst : pending_instances) {
-        table.AddRow({std::to_string(idx++), inst.instance_code, inst.name, inst.creator,
-                      FormatDurationMonths(inst.duration), inst.created_at});
+        table.AddRow(
+            {std::to_string(idx++), inst.instance_code, inst.name, inst.creator, inst.created_at});
       }
       table.Print();
     }
@@ -870,7 +848,7 @@ int List(const CommandOptions& options) {
       if (domain) {
         std::vector<ExportAudit> filtered;
         for (const auto& audit : pending_whitelists) {
-          if (audit.public_key == domain->public_key) {
+          if (audit.domain_code == domain->domain_code) {
             filtered.push_back(audit);
           }
         }
@@ -899,7 +877,7 @@ int List(const CommandOptions& options) {
         }
 
         table.AddRow({std::to_string(idx++),
-                      audit.apply_code.empty() ? std::to_string(audit.id) : audit.apply_code,
+                      audit.apply_code,
                       audit.applicant.empty() ? "-" : audit.applicant, app_name, audit.apply_time});
       }
       table.Print();
@@ -916,7 +894,7 @@ int List(const CommandOptions& options) {
       if (domain) {
         std::vector<ExportAudit> filtered;
         for (const auto& exp : pending_exports) {
-          if (exp.public_key == domain->public_key) {
+          if (exp.domain_code == domain->domain_code) {
             filtered.push_back(exp);
           }
         }
@@ -936,7 +914,7 @@ int List(const CommandOptions& options) {
       int idx = 1;
       for (const auto& exp : pending_exports) {
         table.AddRow({std::to_string(idx++),
-                      exp.apply_code.empty() ? std::to_string(exp.id) : exp.apply_code,
+                      exp.apply_code,
                       exp.applicant.empty() ? "-" : exp.applicant, std::to_string(exp.file_count),
                       output::FormatFileSize(exp.total_file_size), exp.apply_time});
       }
@@ -969,7 +947,7 @@ int InstanceDetail(const CommandOptions& options) {
 
   // Verify permission
   std::string current_user = auth_commands::GetCurrentUser();
-  auto domain_detail = db.GetDomain(instance->domain_public_key);
+  auto domain_detail = db.GetDomain(instance->domain_code);
   if (!domain_detail || domain_detail->creator != current_user) {
     output::PrintError("您没有权限查看此实例的审核详情");
     return 4;
@@ -989,7 +967,6 @@ int InstanceDetail(const CommandOptions& options) {
       {"状态", instance->status},
       {"申请者", instance->creator},
       {"存储空间", storage_ss.str()},
-      {"申请时长", FormatDurationMonths(instance->duration)},
       {"申请时间", instance->created_at}};
   output::PrintDetailBox("申请详情", items);
 
@@ -1033,7 +1010,7 @@ int AuditInstance(const CommandOptions& options) {
 
   // Verify permission
   std::string current_user = auth_commands::GetCurrentUser();
-  auto domain_detail = db.GetDomain(instance->domain_public_key);
+  auto domain_detail = db.GetDomain(instance->domain_code);
   if (!domain_detail || domain_detail->creator != current_user) {
     output::PrintError("只有安全域创建者才能审核实例化申请");
     return 4;
@@ -1049,8 +1026,7 @@ int AuditInstance(const CommandOptions& options) {
     if (current_user_info) {
       token = current_user_info->token;
     }
-    std::string instance_code =
-        instance->instance_code.empty() ? std::to_string(instance->id) : instance->instance_code;
+    std::string instance_code = instance->instance_code;
     int is_approved = (action == "approve") ? 1 : 2;
     if (token.empty()) {
       output::PrintError("未获取到token，无法调用 /api/instance/approve");
@@ -1103,16 +1079,6 @@ int AuditInstance(const CommandOptions& options) {
     output::PrintError("审核操作失败");
     return 1;
   }
-
-  // Enqueue mutation to outbox
-  auto& sync_mgr = SyncManager::GetInstance();
-  sync_mgr.SetAccount(current_user);
-
-  std::stringstream inst_payload;
-  inst_payload << "{\"id\":\"" << json_helper::EscapeJsonString(std::to_string(instance->id))
-               << "\",\"status\":\"" << json_helper::EscapeJsonString(new_status) << "\"}";
-  sync_mgr.EnqueueMutation("domain_instance", std::to_string(instance->id), "upsert",
-                           inst_payload.str());
 
   std::cout << std::endl;
   if (action == "approve") {

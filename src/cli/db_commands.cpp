@@ -106,7 +106,7 @@ void PrintHelp() {
   std::cout << "  list-tables  列出所有表" << std::endl;
   std::cout << std::endl;
   std::cout << "示例:" << std::endl;
-  std::cout << "  dv db show users" << std::endl;
+  std::cout << "  dv db show user" << std::endl;
   std::cout << "  dv db list-tables" << std::endl;
 }
 
