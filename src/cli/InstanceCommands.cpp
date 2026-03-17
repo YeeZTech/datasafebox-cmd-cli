@@ -62,6 +62,53 @@ bool isNullLiteral(const std::string& value) {
     return value == "null";
 }
 
+void refreshApplyAuditFromBackend(Database& db,
+                                  ApiClient::Client& api,
+                                  const std::string& token,
+                                  ExporAudit& audit,
+                                  const std::string& applyLabel) {
+    if (audit.applyCode.empty()) {
+        return;
+    }
+
+    auto filesResult = api.listInstanceApplyFiles(token, audit.applyCode, 1, -1);
+    if (!filesResult.ok) {
+        Output::printWarning("调用 /api/instanceApply/files 失败，使用本地" + applyLabel + "状态: " +
+                             audit.applyCode);
+        return;
+    }
+
+    int aggregatedStatus = -1;
+    bool fileItemsChanged = false;
+    for (const auto& item : filesResult.items) {
+        aggregatedStatus = mergeApplyApprovalStatus(aggregatedStatus, item.isApproved);
+        if (item.fileCode.empty() || item.approveSign.empty() || isNullLiteral(item.approveSign)) {
+            continue;
+        }
+        for (auto& fileItem : audit.fileItems) {
+            if (fileItem.fileCode == item.fileCode && fileItem.approveSig.empty()) {
+                fileItem.approveSig = item.approveSign;
+                fileItemsChanged = true;
+                break;
+            }
+        }
+    }
+
+    std::string refreshedStatus = exportApplyStatusFromBackend(aggregatedStatus);
+    if (!refreshedStatus.empty() && refreshedStatus != audit.status) {
+        if (!db.updateExporAuditStatus(std::to_string(audit.id), refreshedStatus)) {
+            Output::printWarning("更新本地" + applyLabel + "状态失败: " + audit.applyCode);
+        } else {
+            audit.status = refreshedStatus;
+        }
+    }
+    if (fileItemsChanged) {
+        if (!db.updateExporAuditFileItems(std::to_string(audit.id), audit.fileItems)) {
+            Output::printWarning("更新本地" + applyLabel + " approveSign 失败: " + audit.applyCode);
+        }
+    }
+}
+
 std::string buildAclJson(const std::vector<ApiClient::Client::ApplyFile>& files) {
     std::stringstream ss;
     ss.imbue(std::locale::classic());
@@ -1459,6 +1506,10 @@ int show(const CommandOptions& options) {
                                    : instance->instanceCode;
         auto whitelistAudits = db.getExporAudits(instanceCode, 1);
 
+        for (auto& audit : whitelistAudits) {
+            refreshApplyAuditFromBackend(db, api, token, audit, "白名单申请");
+        }
+
         struct WhitelistRow {
             std::string applyCode;
             std::string fileName;
@@ -1525,44 +1576,7 @@ int show(const CommandOptions& options) {
                                          2);
 
         for (auto& exp : exports) {
-            if (exp.applyCode.empty()) {
-                continue;
-            }
-            auto filesResult = api.listInstanceApplyFiles(token, exp.applyCode, 1, -1);
-            if (!filesResult.ok) {
-                Output::printWarning("调用 /api/instanceApply/files 失败，使用本地导出申请状态: " + exp.applyCode);
-                continue;
-            }
-
-            int aggregatedStatus = -1;
-            bool fileItemsChanged = false;
-            for (const auto& item : filesResult.items) {
-                aggregatedStatus = mergeApplyApprovalStatus(aggregatedStatus, item.isApproved);
-                if (item.fileCode.empty() || item.approveSign.empty() || isNullLiteral(item.approveSign)) {
-                    continue;
-                }
-                for (auto& fileItem : exp.fileItems) {
-                    if (fileItem.fileCode == item.fileCode && fileItem.approveSig.empty()) {
-                        fileItem.approveSig = item.approveSign;
-                        fileItemsChanged = true;
-                        break;
-                    }
-                }
-            }
-
-            std::string refreshedStatus = exportApplyStatusFromBackend(aggregatedStatus);
-            if (!refreshedStatus.empty() && refreshedStatus != exp.status) {
-                if (!db.updateExporAuditStatus(std::to_string(exp.id), refreshedStatus)) {
-                    Output::printWarning("更新本地导出申请状态失败: " + exp.applyCode);
-                } else {
-                    exp.status = refreshedStatus;
-                }
-            }
-            if (fileItemsChanged) {
-                if (!db.updateExporAuditFileItems(std::to_string(exp.id), exp.fileItems)) {
-                    Output::printWarning("更新本地导出申请 approveSign 失败: " + exp.applyCode);
-                }
-            }
+            refreshApplyAuditFromBackend(db, api, token, exp, "导出申请");
         }
         
         Output::printSectionHeader("文件导出申请");
