@@ -11,48 +11,19 @@
 #include <sstream>
 
 #include <openssl/sha.h>
-#include <sys/stat.h>
-
-#ifdef _WIN32
-#include <conio.h>
-#include <windows.h>
-#else
 #include <dirent.h>
-#include <limits.h>
-#if defined(__linux__)
 #include <fcntl.h>
+#include <limits.h>
 #include <linux/fs.h>
 #include <mntent.h>
+#include <sys/stat.h>
 #include <sys/ioctl.h>
-#endif
 #include <sys/statvfs.h>
 #include <termios.h>
 #include <unistd.h>
-#endif
 
 namespace utils {
 namespace {
-#ifdef _WIN32
-std::wstring Utf8ToWide(const std::string& input) {
-  if (input.empty()) return std::wstring();
-  int needed = MultiByteToWideChar(CP_UTF8, 0, input.c_str(), -1, nullptr, 0);
-  if (needed <= 0) return std::wstring();
-  std::wstring output(static_cast<size_t>(needed - 1), L'\0');
-  MultiByteToWideChar(CP_UTF8, 0, input.c_str(), -1, output.data(), needed);
-  return output;
-}
-
-std::string WideToUtf8(const std::wstring& input) {
-  if (input.empty()) return std::string();
-  int needed = WideCharToMultiByte(CP_UTF8, 0, input.c_str(), -1, nullptr, 0, nullptr, nullptr);
-  if (needed <= 0) return std::string();
-  std::string output(static_cast<size_t>(needed - 1), '\0');
-  WideCharToMultiByte(CP_UTF8, 0, input.c_str(), -1, output.data(), needed, nullptr, nullptr);
-  return output;
-}
-#endif
-
-#ifndef _WIN32
 bool PathHasMountPrefix(const std::string& path, const std::string& mount_point) {
   if (mount_point.empty()) return false;
   if (mount_point == "/") return !path.empty() && path[0] == '/';
@@ -68,7 +39,6 @@ bool ResolvePath(const std::string& input, std::string& out) {
   return true;
 }
 
-#if defined(__linux__)
 bool GetMountSourceForPath(const std::string& path, std::string& source_out) {
   FILE* fp = setmntent("/proc/self/mounts", "r");
   if (!fp) return false;
@@ -140,8 +110,6 @@ std::string UuidFromDevicePath(const std::string& device_path) {
   closedir(dir);
   return found_uuid;
 }
-#endif
-#endif
 }  // namespace
 
 std::string Trim(const std::string& str) {
@@ -293,39 +261,6 @@ bool GetVolumeInfo(const std::string& path, std::string& volume_id, long long& s
   size_bytes = 0;
   if (path.empty()) return false;
 
-#ifdef _WIN32
-  std::string normalized = NormalizePath(path);
-  if (!normalized.empty() && normalized.back() != '\\') {
-    normalized.push_back('\\');
-  }
-  std::wstring wpath = Utf8ToWide(normalized);
-  if (wpath.empty()) return false;
-
-  WCHAR volume_name[MAX_PATH] = {0};
-  if (!GetVolumeNameForVolumeMountPointW(wpath.c_str(), volume_name, MAX_PATH)) {
-    return false;
-  }
-  ULARGE_INTEGER free_bytes_avail = {};
-  ULARGE_INTEGER total_bytes = {};
-  ULARGE_INTEGER total_free = {};
-  if (!GetDiskFreeSpaceExW(wpath.c_str(), &free_bytes_avail, &total_bytes, &total_free)) {
-    return false;
-  }
-  std::string vol = WideToUtf8(volume_name);
-  const std::string prefix = "\\\\?\\Volume{";
-  if (vol.rfind(prefix, 0) == 0) {
-    size_t end = vol.find('}');
-    if (end != std::string::npos && end > prefix.size()) {
-      volume_id = vol.substr(prefix.size(), end - prefix.size());
-    } else {
-      volume_id = vol;
-    }
-  } else {
-    volume_id = vol;
-  }
-  size_bytes = static_cast<long long>(total_bytes.QuadPart);
-  return true;
-#else
   std::string normalized = NormalizePath(path);
   std::string resolved_path = normalized;
   (void)ResolvePath(normalized, resolved_path);
@@ -338,7 +273,6 @@ bool GetVolumeInfo(const std::string& path, std::string& volume_id, long long& s
       static_cast<unsigned long long>(fs.f_frsize) * static_cast<unsigned long long>(fs.f_blocks);
   volume_id = resolved_path;
 
-#if defined(__linux__)
   std::string mount_source;
   if (GetMountSourceForPath(resolved_path, mount_source) && !mount_source.empty()) {
     unsigned long long device_bytes = 0;
@@ -361,31 +295,20 @@ bool GetVolumeInfo(const std::string& path, std::string& volume_id, long long& s
       volume_id = mount_source;
     }
   }
-#endif
 
   size_bytes = static_cast<long long>(total_bytes);
   return true;
-#endif
 }
 
 std::string NormalizePath(const std::string& path) {
   std::string result = path;
-#ifdef _WIN32
-  std::replace(result.begin(), result.end(), '/', '\\');
-#else
   std::replace(result.begin(), result.end(), '\\', '/');
-#endif
   return result;
 }
 
 bool IsAbsolutePath(const std::string& path) {
   if (path.empty()) return false;
-#ifdef _WIN32
-  return (path.length() >= 2 && path[1] == ':') ||
-         (path.length() >= 2 && path[0] == '\\' && path[1] == '\\');
-#else
   return path[0] == '/';
-#endif
 }
 
 std::string ReadPassword(const std::string& prompt) {
@@ -394,22 +317,6 @@ std::string ReadPassword(const std::string& prompt) {
 
   std::string password;
 
-#ifdef _WIN32
-  char ch;
-  while ((ch = _getch()) != '\r' && ch != '\n') {
-    if (ch == 3) {  // Ctrl+C
-      std::cout << std::endl;
-      std::exit(1);
-    }
-    if (ch == '\b' || ch == 127) {
-      if (!password.empty()) {
-        password.pop_back();
-      }
-    } else if (ch >= 32) {
-      password += ch;
-    }
-  }
-#else
   struct termios old_settings, new_settings;
   tcgetattr(STDIN_FILENO, &old_settings);
   new_settings = old_settings;
@@ -419,7 +326,6 @@ std::string ReadPassword(const std::string& prompt) {
   std::getline(std::cin, password);
 
   tcsetattr(STDIN_FILENO, TCSANOW, &old_settings);
-#endif
 
   std::cout << std::endl;
   return password;

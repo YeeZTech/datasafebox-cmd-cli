@@ -16,7 +16,6 @@
 #include "utils/table_printer.h"
 #include "utils/utils.h"
 
-#if defined(PLATFORM_LINUX)
 #include <cerrno>
 #include <cstring>
 
@@ -25,7 +24,6 @@
 #include <unistd.h>
 
 #include "trammel_dev.h"
-#endif
 
 namespace {
 const char* k_trammel_domain_id_key = "trammel_domain_id";
@@ -499,7 +497,6 @@ int ParseTrammelDomainId(const std::string& extra) {
   }
 }
 
-#if defined(PLATFORM_LINUX)
 int HexNibble(char c) {
   if (c >= '0' && c <= '9') {
     return c - '0';
@@ -655,13 +652,6 @@ bool ApproveExportFilesToKernel(const Audit& request, std::string& error) {
   }
   return true;
 }
-#else
-bool ApproveWhitelistToKernel(const DomainInstance&, const Audit&, std::string&) {
-  return true;
-}
-
-bool ApproveExportFilesToKernel(const Audit&, std::string&) { return true; }
-#endif
 
 bool ResolveDomainCreatorAuthUserId(api_client::Client& api, const std::string& token,
                                     const std::string& current_user, const Domain& domain,

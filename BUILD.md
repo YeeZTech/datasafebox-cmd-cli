@@ -1,12 +1,10 @@
-﻿# 数据安全柜命令行工具 (dv) 编译说明
+﻿# 数据安全柜命令行工具 (dv) Linux 编译说明
 
 ## 系统要求
 
 - CMake 3.14 或更高
 - C++17 兼容编译器
-  - Windows: Visual Studio 2017+
   - Linux: GCC 7+ 或 Clang 5+
-  - macOS: Xcode 10+ 或 Clang 5+
 - SQLite3 开发库
 - libcurl 开发库
 - YCrypto 加密库（必须）
@@ -14,22 +12,6 @@
 - secp256k1 库（必须）
 
 ## 依赖安装
-
-### Windows
-
-方法 1：使用 vcpkg（推荐）
-
-    git clone https://github.com/Microsoft/vcpkg.git
-    cd vcpkg
-    .\bootstrap-vcpkg.bat
-    .\vcpkg integrate install
-    .\vcpkg install sqlite3:x64-windows curl:x64-windows
-
-方法 2：手动安装
-
-1. 从 https://www.sqlite.org/download.html 下载 SQLite3 预编译文件
-2. 将 sqlite3.dll 和 sqlite3.lib 放入系统 PATH 或项目可见位置
-3. 安装 libcurl（建议仍使用 vcpkg）
 
 ### Linux (Ubuntu/Debian)
 
@@ -41,10 +23,6 @@
     sudo yum install cmake gcc-c++ sqlite-devel libcurl-devel
     # 或较新版本
     sudo dnf install cmake gcc-c++ sqlite-devel libcurl-devel
-
-### macOS
-
-    brew install cmake sqlite3 curl
 
 ## 编译步骤
 
@@ -72,7 +50,7 @@
 | `DOMAIN_MGR_SERVICE_URL` | 后端服务地址 | 
 | `ENABLE_BACKEND_API` | 是否启用后端 API |
 
-Linux/macOS 示例：
+Linux 示例：
 
     cmake .. \
         -DYCRYPTO_ROOT_DIR=/path/to/ycrypto \
@@ -80,18 +58,6 @@ Linux/macOS 示例：
         -DSECP256K1_ROOT_DIR=/path/to/secp256k1 \
         -DOPENBAO_SERVICE_URL="http://127.0.0.1:8200" \
         -DDOMAIN_MGR_SERVICE_URL="http://localhost:6888" \
-        -DENABLE_BACKEND_API=1
-
-Windows (Visual Studio 2022) 示例：
-
-    cmake .. -G "Visual Studio 17 2022" -A x64 ^
-        -DCMAKE_TOOLCHAIN_FILE=C:/path/to/vcpkg/scripts/buildsystems/vcpkg.cmake ^
-        -DVCPKG_TARGET_TRIPLET=x64-windows ^
-        -DYCRYPTO_ROOT_DIR=C:/path/to/ycrypto ^
-        -DOPENSSL_ROOT_DIR=C:/path/to/openssl ^
-        -DSECP256K1_ROOT_DIR=C:/path/to/secp256k1 ^
-        -DOPENBAO_SERVICE_URL="http://127.0.0.1:8200" ^
-        -DDOMAIN_MGR_SERVICE_URL="http://localhost:6888" ^
         -DENABLE_BACKEND_API=1
 
 > 说明：`DOMAIN_MGR_SERVICE_URL` 与 `ENABLE_BACKEND_API` 为编译期宏，修改后需要重新执行 `cmake ..` 重新生成。
@@ -102,8 +68,7 @@ Windows (Visual Studio 2022) 示例：
 
 ## 编译输出
 
-- Windows: `build/Release/dv.exe`
-- Linux/macOS: `build/dv`
+- Linux: `build/dv`
 
 ## 验证
 
@@ -116,9 +81,7 @@ Windows (Visual Studio 2022) 示例：
 
 | 系统 | 路径 |
 |------|------|
-| Windows | `%LOCALAPPDATA%\yeeztech\datasafebox-client\QML\OfflineStorage\Databases\` |
 | Linux | `~/.local/share/yeeztech/datasafebox-client/QML/OfflineStorage/Databases/` |
-| macOS | `~/Library/Application Support/yeeztech/datasafebox-client/QML/OfflineStorage/Databases/` |
 
 ## 常见问题
 
@@ -136,15 +99,7 @@ Windows (Visual Studio 2022) 示例：
     cmake .. -DSQLite3_INCLUDE_DIR=/path/to/sqlite3/include \
              -DSQLite3_LIBRARY=/path/to/sqlite3/lib/libsqlite3.so
 
-### 3. Windows 缺少 sqlite3.lib / curl
-
-使用 vcpkg 安装：
-
-    vcpkg install sqlite3:x64-windows curl:x64-windows
-
-### 4. 运行时找不到动态库
-
-Windows：确保 sqlite3.dll 和 libcurl.dll 在 PATH 或与 `dv.exe` 同目录。
+### 3. 运行时找不到动态库
 
 Linux：
 

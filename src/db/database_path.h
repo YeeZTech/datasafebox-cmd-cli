@@ -4,11 +4,9 @@
 #include <string>
 
 namespace database_path {
-// Get the application data directory path (matches Qt client's
-// QStandardPaths::AppLocalDataLocation) Windows:
-// %LOCALAPPDATA%/yeeztech/datasafebox-client/ Linux:
-// ~/.local/share/yeeztech/datasafebox-client/ macOS: ~/Library/Application
-// Support/yeeztech/datasafebox-client/
+// Get the application data directory path (matches the Linux Qt client's
+// QStandardPaths::AppLocalDataLocation):
+// ~/.local/share/yeeztech/datasafebox-client/
 std::string GetAppDataPath();
 
 // Get the database directory path (matches Qt LocalStorage path)
@@ -25,7 +23,7 @@ std::string GetDatabaseInfoPath();
 // Ensure all directories in path exist
 bool EnsureDirectoryExists(const std::string& path);
 
-// Get config file path (~/.dv/config.yaml or %LOCALAPPDATA%/dv/config.yaml)
+// Get config file path (~/.dv/config.yaml)
 std::string GetConfigPath();
 
 // Get session file path for storing current login

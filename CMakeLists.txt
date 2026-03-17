@@ -21,13 +21,9 @@ if(NOT OPENBAO_SERVICE_URL)
     message(FATAL_ERROR "OPENBAO_SERVICE_URL not set. Please provide -DOPENBAO_SERVICE_URL=... when configuring.")
 endif()
 
-# Platform detection
-if(WIN32)
-    add_definitions(-DPLATFORM_WINDOWS)
-elseif(UNIX AND NOT APPLE)
-    add_definitions(-DPLATFORM_LINUX)
-elseif(APPLE)
-    add_definitions(-DPLATFORM_MACOS)
+# Linux-only build
+if(NOT CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    message(FATAL_ERROR "This project supports Linux only.")
 endif()
 
 # Required dependencies
@@ -102,23 +98,8 @@ target_link_libraries(${PROJECT_NAME} PRIVATE
     secp256k1
 )
 
-# Platform-specific settings
-if(WIN32)
-    # Windows-specific settings
-    target_compile_options(${PROJECT_NAME} PRIVATE "$<$<CXX_COMPILER_ID:MSVC>:/utf-8>")
-    target_compile_definitions(${PROJECT_NAME} PRIVATE
-        _CRT_SECURE_NO_WARNINGS
-        NOMINMAX
-    )
-    # Link Windows shell API for SHGetFolderPath
-    target_link_libraries(${PROJECT_NAME} PRIVATE shell32 shlwapi)
-elseif(UNIX)
-    # Linux/macOS specific settings
-    target_link_libraries(${PROJECT_NAME} PRIVATE pthread)
-    if(NOT APPLE)
-        target_link_libraries(${PROJECT_NAME} PRIVATE dl)
-    endif()
-endif()
+# Linux-specific settings
+target_link_libraries(${PROJECT_NAME} PRIVATE pthread dl)
 
 # Install target
 install(TARGETS ${PROJECT_NAME}

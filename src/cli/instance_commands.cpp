@@ -21,7 +21,6 @@
 #include "utils/table_printer.h"
 #include "utils/utils.h"
 
-#if defined(PLATFORM_LINUX)
 #include <cerrno>
 #include <cstring>
 
@@ -32,7 +31,6 @@
 #include <unistd.h>
 
 #include "trammel_dev.h"
-#endif
 
 namespace {
 const char* k_trammel_domain_id_key = "trammel_domain_id";
@@ -202,7 +200,6 @@ struct WhitelistApplyFilesResult {
   std::string error;
 };
 
-#if defined(PLATFORM_LINUX)
 bool ResolveWhitelistRealPath(const std::string& path, std::string& resolved_path,
                               std::string& error) {
   error.clear();
@@ -397,28 +394,24 @@ bool CollectLinuxDynamicDependencyPaths(const std::string& executable_path,
 
   return true;
 }
-#endif
 
 WhitelistApplyFilesResult BuildWhitelistApplyFiles(
     const std::string& main_path, const api_client::Client::ApplyFile& main_acl_file) {
   WhitelistApplyFilesResult result;
 
   api_client::Client::ApplyFile main_apply_file = main_acl_file;
-#if defined(PLATFORM_LINUX)
   std::string resolved_main_path;
   if (!ResolveWhitelistRealPath(main_path, resolved_main_path, result.error)) {
     return result;
   }
   main_apply_file.file_path = resolved_main_path;
   main_apply_file.file_name = utils::GetFileName(resolved_main_path);
-#endif
 
   result.files.push_back(main_apply_file);
 
   std::set<std::string> seen_paths;
   seen_paths.insert(main_apply_file.file_path);
 
-#if defined(PLATFORM_LINUX)
   std::vector<std::string> dependency_paths;
   if (!CollectLinuxDynamicDependencyPaths(main_apply_file.file_path, dependency_paths,
                                           result.skipped_virtual_deps, result.error)) {
@@ -436,7 +429,6 @@ WhitelistApplyFilesResult BuildWhitelistApplyFiles(
     }
     result.files.push_back(dependency_file);
   }
-#endif
 
   result.ok = true;
   return result;
@@ -545,7 +537,6 @@ struct TrammelResult {
   std::string error;
 };
 
-#if defined(PLATFORM_LINUX)
 bool ParseSha256Hex(const std::string& hash_hex, unsigned char out[TRAMMEL_HASH_LEN],
                     std::string& error) {
   error.clear();
@@ -769,17 +760,6 @@ bool AddProcWhitelistByIoctl(int domain_id, const std::string& path, const std::
   }
   return true;
 }
-#else
-TrammelResult TrammelAddDomain(const std::string&) { return TrammelResult{true, 0, ""}; }
-
-TrammelResult TrammelRemoveDomain(int) { return TrammelResult{true, 0, ""}; }
-
-bool AddFileWhitelistByIoctl(const std::string&, const std::string&, std::string&) { return true; }
-
-bool AddProcWhitelistByIoctl(int, const std::string&, const std::string&, std::string&) {
-  return true;
-}
-#endif
 
 std::string InstanceStatusFromBackend(int status) {
   switch (status) {
@@ -1924,13 +1904,10 @@ int DeleteInstance(const CommandOptions& options) {
       output::PrintError("删除实例失败：内核移除安全域失败。原因: " + trammel_remove_result.error);
       return 1;
     }
-  }
-#if defined(PLATFORM_LINUX)
-  else if (instance->status == "运行中") {
+  } else if (instance->status == "运行中") {
     output::PrintError("删除实例失败：实例处于运行中，但未找到内核domain_id。");
     return 1;
   }
-#endif
 
   if (!db.DeleteInstance(std::to_string(instance->id))) {
     output::PrintError("删除实例失败");

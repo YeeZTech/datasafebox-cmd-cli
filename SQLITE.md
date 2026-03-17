@@ -11,13 +11,11 @@
 
 ## 数据库文件位置
 
-数据库目录与 Qt LocalStorage 保持一致：
+数据库目录与 Linux Qt LocalStorage 保持一致：
 
 | 系统 | 路径 |
 |---|---|
-| Windows | `%APPDATA%\\yeeztech\\datasafebox-client\\QML\\OfflineStorage\\Databases\\` |
 | Linux | `~/.local/share/yeeztech/datasafebox-client/QML/OfflineStorage/Databases/` |
-| macOS | `~/Library/Application Support/yeeztech/datasafebox-client/QML/OfflineStorage/Databases/` |
 
 数据库名固定为 `SecurityDomainsDB`，文件名按 Qt LocalStorage 规则生成：
 

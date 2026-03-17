@@ -5,19 +5,10 @@
 #include <iomanip>
 #include <sstream>
 
-#include <sys/stat.h>
-
-#ifdef PLATFORM_WINDOWS
-#include <direct.h>
-#include <shlobj.h>
-#include <windows.h>
-#define mkdir_p(path) _mkdir(path)
-#else
 #include <pwd.h>
+#include <sys/stat.h>
 #include <sys/types.h>
 #include <unistd.h>
-#define mkdir_p(path) mkdir(path, 0755)
-#endif
 
 namespace {
 // Real MD5 to match Qt's QCryptographicHash::Md5 output
@@ -113,22 +104,6 @@ std::string ComputeMd5Hash(const std::string& input) {
 }
 
 std::string GetHomeDir() {
-#ifdef PLATFORM_WINDOWS
-  char path[MAX_PATH];
-  // Qt Quick LocalStorage uses QStandardPaths::AppDataLocation on Windows
-  // which resolves to the roaming AppData directory (CSIDL_APPDATA).
-  if (SUCCEEDED(SHGetFolderPathA(nullptr, CSIDL_APPDATA, nullptr, 0, path))) {
-    return std::string(path);
-  }
-  // Fallback
-  const char* user_profile = getenv("APPDATA");
-  if (user_profile) return std::string(user_profile);
-  user_profile = getenv("LOCALAPPDATA");
-  if (user_profile) return std::string(user_profile);
-  user_profile = getenv("USERPROFILE");
-  if (user_profile) return std::string(user_profile) + "\\AppData\\Roaming";
-  return "C:\\Users\\Default\\AppData\\Roaming";
-#else
   const char* home = getenv("HOME");
   if (home) return std::string(home);
 
@@ -136,29 +111,14 @@ std::string GetHomeDir() {
   if (pw) return std::string(pw->pw_dir);
 
   return "/tmp";
-#endif
 }
 
-char PathSeparator() {
-#ifdef PLATFORM_WINDOWS
-  return '\\';
-#else
-  return '/';
-#endif
-}
+char PathSeparator() { return '/'; }
 }  // namespace
 
 namespace database_path {
 
-std::string GetAppDataPath() {
-#ifdef PLATFORM_WINDOWS
-  return GetHomeDir() + "\\yeeztech\\datasafebox-client";
-#elif defined(PLATFORM_MACOS)
-  return GetHomeDir() + "/Library/Application Support/yeeztech/datasafebox-client";
-#else
-  return GetHomeDir() + "/.local/share/yeeztech/datasafebox-client";
-#endif
-}
+std::string GetAppDataPath() { return GetHomeDir() + "/.local/share/yeeztech/datasafebox-client"; }
 
 std::string GetDatabaseDir() {
   return GetAppDataPath() + PathSeparator() + "QML" + PathSeparator() + "OfflineStorage" +
@@ -188,15 +148,9 @@ bool EnsureDirectoryExists(const std::string& path) {
     current += path[i];
     if (path[i] == sep || path[i] == '/' || path[i] == '\\') {
       if (!current.empty() && current != "/" && current != "\\") {
-#ifdef PLATFORM_WINDOWS
-        if (current.length() == 3 && current[1] == ':') {
-          // Skip drive letter like "C:\"
-          continue;
-        }
-#endif
         struct stat st;
         if (stat(current.c_str(), &st) != 0) {
-          if (mkdir_p(current.c_str()) != 0 && errno != EEXIST) {
+          if (mkdir(current.c_str(), 0755) != 0 && errno != EEXIST) {
             return false;
           }
         }
@@ -209,7 +163,7 @@ bool EnsureDirectoryExists(const std::string& path) {
       current.back() != '\\') {
     struct stat st;
     if (stat(current.c_str(), &st) != 0) {
-      if (mkdir_p(current.c_str()) != 0 && errno != EEXIST) {
+      if (mkdir(current.c_str(), 0755) != 0 && errno != EEXIST) {
         return false;
       }
     }
@@ -218,20 +172,8 @@ bool EnsureDirectoryExists(const std::string& path) {
   return true;
 }
 
-std::string GetConfigPath() {
-#ifdef PLATFORM_WINDOWS
-  return GetHomeDir() + "\\.dv\\config.yaml";
-#else
-  return GetHomeDir() + "/.dv/config.yaml";
-#endif
-}
+std::string GetConfigPath() { return GetHomeDir() + "/.dv/config.yaml"; }
 
-std::string GetSessionPath() {
-#ifdef PLATFORM_WINDOWS
-  return GetHomeDir() + "\\.dv\\session";
-#else
-  return GetHomeDir() + "/.dv/session";
-#endif
-}
+std::string GetSessionPath() { return GetHomeDir() + "/.dv/session"; }
 
 }  // namespace database_path
