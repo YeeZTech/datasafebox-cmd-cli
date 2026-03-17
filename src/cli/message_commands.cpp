@@ -195,8 +195,7 @@ int Show(const CommandOptions& options) {
       }
     }
 
-    std::string message_id = std::to_string(message->id);
-    if (!db.MarkMessageAsRead(message_id)) {
+    if (!db.MarkMessageAsReadByCode(message->message_code)) {
       output::PrintError("标记消息失败");
       return 1;
     }
@@ -249,8 +248,7 @@ int Read(const CommandOptions& options) {
     }
   }
 
-  std::string message_id = std::to_string(message->id);
-  if (!db.MarkMessageAsRead(message_id)) {
+  if (!db.MarkMessageAsReadByCode(message->message_code)) {
     output::PrintError("标记消息失败");
     return 1;
   }
@@ -283,11 +281,11 @@ int ReadAll(const CommandOptions& options) {
       if (!msg.read) {
         if (token.empty() || msg.message_code.empty()) {
           output::PrintError("缺少token或messageCode，无法调用 /api/message/update " +
-                             std::to_string(msg.id));
+                             msg.message_code);
           return 1;
         }
         if (!api.UpdateMessage(token, msg.message_code, 1, -1)) {
-          output::PrintError("调用后端接口失败: 标记消息已读 " + std::to_string(msg.id));
+          output::PrintError("调用后端接口失败: 标记消息已读 " + msg.message_code);
           return 1;
         }
       }
@@ -351,8 +349,7 @@ int DeleteMessage(const CommandOptions& options) {
     }
   }
 
-  std::string message_id = std::to_string(message->id);
-  if (!db.DeleteMessage(message_id)) {
+  if (!db.DeleteMessageByCode(message->message_code)) {
     output::PrintError("删除消息失败");
     return 1;
   }

@@ -9,7 +9,6 @@
 #include <sqlite3.h>
 
 struct User {
-  int id;
   std::string username;
   std::string created_at;
   std::string token;
@@ -33,7 +32,6 @@ struct FileItem {
 };
 
 struct Audit {
-  long long id = 0;
   std::string apply_code;
   int apply_type = 0;
   std::string instance_code;
@@ -48,7 +46,6 @@ struct Audit {
 };
 
 struct DomainInstance {
-  long long id = 0;
   std::string instance_code;
   std::string domain_code;
   std::string status;
@@ -66,7 +63,6 @@ struct DomainInstance {
 };
 
 struct VisibleUser {
-  long long id = 0;
   std::string domain_code;
   std::string account;
   std::string auth_user_id;
@@ -74,7 +70,6 @@ struct VisibleUser {
 };
 
 struct Domain {
-  long long id = 0;
   std::string domain_code;
   std::string name;
   std::string creator;
@@ -91,7 +86,6 @@ struct Domain {
 };
 
 struct Message {
-  long long id = 0;
   std::string recipient;
   std::string message_code;
   std::string content;
@@ -116,8 +110,9 @@ class Database {
   std::unique_ptr<User> LoginUser(const std::string& username, const std::string& password);
   std::unique_ptr<User> GetUserByUsername(const std::string& username);
   bool UserExists(const std::string& username);
-  bool UpdateUserTokens(int user_id, const std::string& token, const std::string& refresh_token);
-  bool UpdateUserInfo(int user_id, const User& user);
+  bool UpdateUserTokens(const std::string& username, const std::string& token,
+                        const std::string& refresh_token);
+  bool UpdateUserInfo(const std::string& username, const User& user);
 
   // Session management
   bool SaveSession(const std::string& username);
@@ -138,39 +133,37 @@ class Database {
 
   // Instance operations
   bool SaveDomainInstance(DomainInstance& detail);
-  bool UpdateDomainInstanceAuthFileAndAcl(const std::string& identifier,
-                                          const std::string& auth_file, const std::string& acl);
+  bool UpdateDomainInstanceAuthFileAndAclByCode(const std::string& instance_code,
+                                                const std::string& auth_file,
+                                                const std::string& acl);
   std::unique_ptr<DomainInstance> GetDomainInstance(const std::string& identifier,
                                                     std::string* error = nullptr);
   std::vector<DomainInstance> GetDomainInstances(const std::string& domain_code = "",
                                                  const std::string& status_filter = "");
   bool IsVolumeIdUsed(const std::string& volume_id, bool* query_ok = nullptr);
-  std::string GetInstanceIdByVolumeId(const std::string& volume_id);
+  std::string GetInstanceCodeByVolumeId(const std::string& volume_id);
   std::string GetDiskPartitionByVolumeId(const std::string& volume_id);
-  bool UpdateInstanceStatus(const std::string& instance_id, const std::string& status);
-  bool DeleteInstance(const std::string& identifier);
+  bool UpdateInstanceStatusByCode(const std::string& instance_code, const std::string& status);
+  bool DeleteInstanceByCode(const std::string& instance_code);
 
   // Audit operations
   bool CreateAudit(Audit& audit);
-  std::unique_ptr<Audit> GetAudit(const std::string& audit_id);
   std::unique_ptr<Audit> GetAuditByApplyCode(const std::string& apply_code);
   std::vector<Audit> GetAudits(const std::string& instance_code = "", int apply_type = -1);
-  bool UpdateAuditStatus(const std::string& audit_id, const std::string& status);
-  bool UpdateAuditApplyInfo(const std::string& audit_id, const std::string& apply_code,
-                            int apply_type);
-  bool UpdateAuditFileItems(const std::string& audit_id, const std::vector<FileItem>& items);
+  bool UpdateAuditStatusByApplyCode(const std::string& apply_code, const std::string& status);
+  bool UpdateAuditFileItemsByApplyCode(const std::string& apply_code,
+                                       const std::vector<FileItem>& items);
   std::vector<Audit> GetPendingAudits(const std::string& domain_code = "");
 
   // Message operations
   bool AddMessage(const Message& message);
   std::vector<Message> GetMessages(const std::string& recipient, const std::string& filter = "all");
-  std::unique_ptr<Message> GetMessage(const std::string& message_id);
   std::unique_ptr<Message> GetMessageByCode(const std::string& recipient,
                                             const std::string& message_code);
   std::unique_ptr<Message> GetMessageByCode(const std::string& message_code);
-  bool MarkMessageAsRead(const std::string& message_id);
+  bool MarkMessageAsReadByCode(const std::string& message_code);
   int MarkAllMessagesAsRead(const std::string& recipient);
-  bool DeleteMessage(const std::string& message_id);
+  bool DeleteMessageByCode(const std::string& message_code);
   int GetUnreadCount(const std::string& recipient);
 
   // Audit operations - get pending items for domain creators

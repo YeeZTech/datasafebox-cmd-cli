@@ -168,7 +168,6 @@ int Create(const CommandOptions& options) {
 
   // Create domain
   Domain domain;
-  domain.id = 0;
   domain.name = name;
   domain.creator = current_user;
   domain.status = "运行中";
@@ -325,7 +324,6 @@ int List(const CommandOptions& options) {
           }
 
           if (!has_existing) {
-            domain.id = 0;
             domain.domain_code = remote.domain_code;
             if (!remote.domain_name.empty()) {
               domain.name = remote.domain_name;

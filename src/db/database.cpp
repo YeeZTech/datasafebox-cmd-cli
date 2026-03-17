@@ -22,29 +22,43 @@ std::string ColumnText(sqlite3_stmt* stmt, int index) {
   return text ? text : "";
 }
 
+User ReadUser(sqlite3_stmt* stmt) {
+  User user;
+  user.username = ColumnText(stmt, 0);
+  user.created_at = ColumnText(stmt, 1);
+  user.token = ColumnText(stmt, 2);
+  user.refresh_token = ColumnText(stmt, 3);
+  user.auth_user_id = ColumnText(stmt, 4);
+  user.auth_user_name = ColumnText(stmt, 5);
+  user.phone = ColumnText(stmt, 6);
+  user.email = ColumnText(stmt, 7);
+  user.avatar = ColumnText(stmt, 8);
+  user.last_login_time = ColumnText(stmt, 9);
+  user.is_set_password = sqlite3_column_int(stmt, 10) == 1;
+  return user;
+}
+
 VisibleUser ReadVisibleUser(sqlite3_stmt* stmt) {
   VisibleUser user;
-  user.id = sqlite3_column_int64(stmt, 0);
-  user.domain_code = ColumnText(stmt, 1);
-  user.account = ColumnText(stmt, 2);
-  user.auth_user_id = ColumnText(stmt, 3);
-  user.auth_user_name = ColumnText(stmt, 4);
+  user.domain_code = ColumnText(stmt, 0);
+  user.account = ColumnText(stmt, 1);
+  user.auth_user_id = ColumnText(stmt, 2);
+  user.auth_user_name = ColumnText(stmt, 3);
   return user;
 }
 
 Domain ReadDomain(sqlite3_stmt* stmt) {
   Domain domain;
-  domain.id = sqlite3_column_int64(stmt, 0);
-  domain.domain_code = ColumnText(stmt, 1);
-  domain.name = ColumnText(stmt, 2);
-  domain.creator = ColumnText(stmt, 3);
-  domain.status = ColumnText(stmt, 4);
-  domain.payer = ColumnText(stmt, 5);
-  domain.description = ColumnText(stmt, 6);
-  domain.public_key = ColumnText(stmt, 7);
-  domain.private_key = ColumnText(stmt, 8);
-  domain.created_at = ColumnText(stmt, 9);
-  domain.updated_at = ColumnText(stmt, 10);
+  domain.domain_code = ColumnText(stmt, 0);
+  domain.name = ColumnText(stmt, 1);
+  domain.creator = ColumnText(stmt, 2);
+  domain.status = ColumnText(stmt, 3);
+  domain.payer = ColumnText(stmt, 4);
+  domain.description = ColumnText(stmt, 5);
+  domain.public_key = ColumnText(stmt, 6);
+  domain.private_key = ColumnText(stmt, 7);
+  domain.created_at = ColumnText(stmt, 8);
+  domain.updated_at = ColumnText(stmt, 9);
   return domain;
 }
 
@@ -65,37 +79,35 @@ void PopulateWhitelist(DomainInstance& instance) {
 
 DomainInstance ReadDomainInstance(sqlite3_stmt* stmt) {
   DomainInstance instance;
-  instance.id = sqlite3_column_int64(stmt, 0);
-  instance.instance_code = ColumnText(stmt, 1);
-  instance.domain_code = ColumnText(stmt, 2);
-  instance.status = ColumnText(stmt, 3);
-  instance.name = ColumnText(stmt, 4);
-  instance.creator = ColumnText(stmt, 5);
-  instance.disk_partition = ColumnText(stmt, 6);
-  instance.created_at = ColumnText(stmt, 7);
-  instance.volume_id = ColumnText(stmt, 8);
-  instance.volume_size = sqlite3_column_int64(stmt, 9);
-  instance.auth_file = ColumnText(stmt, 10);
-  instance.acl = ColumnText(stmt, 11);
-  instance.extra = ColumnText(stmt, 12);
+  instance.instance_code = ColumnText(stmt, 0);
+  instance.domain_code = ColumnText(stmt, 1);
+  instance.status = ColumnText(stmt, 2);
+  instance.name = ColumnText(stmt, 3);
+  instance.creator = ColumnText(stmt, 4);
+  instance.disk_partition = ColumnText(stmt, 5);
+  instance.created_at = ColumnText(stmt, 6);
+  instance.volume_id = ColumnText(stmt, 7);
+  instance.volume_size = sqlite3_column_int64(stmt, 8);
+  instance.auth_file = ColumnText(stmt, 9);
+  instance.acl = ColumnText(stmt, 10);
+  instance.extra = ColumnText(stmt, 11);
   PopulateWhitelist(instance);
   return instance;
 }
 
 Audit ReadAudit(sqlite3_stmt* stmt) {
   Audit audit;
-  audit.id = sqlite3_column_int64(stmt, 0);
-  audit.apply_code = ColumnText(stmt, 1);
-  audit.apply_type = sqlite3_column_int(stmt, 2);
-  audit.instance_code = ColumnText(stmt, 3);
-  audit.domain_code = ColumnText(stmt, 4);
-  audit.applicant = ColumnText(stmt, 5);
-  audit.file_count = sqlite3_column_int(stmt, 6);
-  audit.total_file_size = sqlite3_column_int64(stmt, 7);
-  audit.status = ColumnText(stmt, 8);
-  audit.apply_time = ColumnText(stmt, 9);
-  audit.reason = ColumnText(stmt, 10);
-  std::string file_paths = ColumnText(stmt, 11);
+  audit.apply_code = ColumnText(stmt, 0);
+  audit.apply_type = sqlite3_column_int(stmt, 1);
+  audit.instance_code = ColumnText(stmt, 2);
+  audit.domain_code = ColumnText(stmt, 3);
+  audit.applicant = ColumnText(stmt, 4);
+  audit.file_count = sqlite3_column_int(stmt, 5);
+  audit.total_file_size = sqlite3_column_int64(stmt, 6);
+  audit.status = ColumnText(stmt, 7);
+  audit.apply_time = ColumnText(stmt, 8);
+  audit.reason = ColumnText(stmt, 9);
+  std::string file_paths = ColumnText(stmt, 10);
   if (!file_paths.empty()) {
     audit.file_items = json_helper::JsonArrayToFileItems(file_paths);
   }
@@ -104,13 +116,12 @@ Audit ReadAudit(sqlite3_stmt* stmt) {
 
 Message ReadMessage(sqlite3_stmt* stmt) {
   Message msg;
-  msg.id = sqlite3_column_int64(stmt, 0);
-  msg.recipient = ColumnText(stmt, 1);
-  msg.message_code = ColumnText(stmt, 2);
-  msg.content = ColumnText(stmt, 3);
-  msg.read = sqlite3_column_int(stmt, 4) == 1;
-  msg.created_at = ColumnText(stmt, 5);
-  msg.extra_info = ColumnText(stmt, 6);
+  msg.recipient = ColumnText(stmt, 0);
+  msg.message_code = ColumnText(stmt, 1);
+  msg.content = ColumnText(stmt, 2);
+  msg.read = sqlite3_column_int(stmt, 3) == 1;
+  msg.created_at = ColumnText(stmt, 4);
+  msg.extra_info = ColumnText(stmt, 5);
   return msg;
 }
 }  // namespace
@@ -313,7 +324,7 @@ std::unique_ptr<User> Database::LoginUser(const std::string& username,
   if (!is_open_) return nullptr;
 
   std::string sql =
-      "SELECT id, username, created_at, token, refresh_token, auth_user_id, "
+      "SELECT username, created_at, token, refresh_token, auth_user_id, "
       "auth_user_name, phone, email, avatar, last_login_time, is_set_password "
       "FROM \"user\" WHERE username = '" +
       EscapeString(username) + "' AND password = '" + EscapeString(password) + "'";
@@ -325,28 +336,7 @@ std::unique_ptr<User> Database::LoginUser(const std::string& username,
 
   std::unique_ptr<User> user;
   if (sqlite3_step(stmt) == SQLITE_ROW) {
-    user = std::make_unique<User>();
-    user->id = sqlite3_column_int(stmt, 0);
-    user->username = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 1));
-    const char* created_at = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 2));
-    user->created_at = created_at ? created_at : "";
-    const char* token = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 3));
-    user->token = token ? token : "";
-    const char* refresh_token = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 4));
-    user->refresh_token = refresh_token ? refresh_token : "";
-    const char* auth_user_id = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 5));
-    user->auth_user_id = auth_user_id ? auth_user_id : "";
-    const char* auth_user_name = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 6));
-    user->auth_user_name = auth_user_name ? auth_user_name : "";
-    const char* phone = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 7));
-    user->phone = phone ? phone : "";
-    const char* email = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 8));
-    user->email = email ? email : "";
-    const char* avatar = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 9));
-    user->avatar = avatar ? avatar : "";
-    const char* last_login_time = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 10));
-    user->last_login_time = last_login_time ? last_login_time : "";
-    user->is_set_password = sqlite3_column_int(stmt, 11) == 1;
+    user = std::make_unique<User>(ReadUser(stmt));
   }
 
   sqlite3_finalize(stmt);
@@ -357,10 +347,11 @@ std::unique_ptr<User> Database::GetUserByUsername(const std::string& username) {
   if (!is_open_) return nullptr;
 
   std::string sql =
-      "SELECT id, username, created_at, token, refresh_token, auth_user_id, "
+      "SELECT username, created_at, token, refresh_token, auth_user_id, "
       "auth_user_name, phone, email, avatar, last_login_time, is_set_password "
       "FROM \"user\" WHERE username = '" +
-      EscapeString(username) + "' ORDER BY id DESC LIMIT 1";
+      EscapeString(username) +
+      "' ORDER BY COALESCE(updated_at, created_at) DESC, created_at DESC, username DESC LIMIT 1";
 
   sqlite3_stmt* stmt;
   if (sqlite3_prepare_v2(db_, sql.c_str(), -1, &stmt, nullptr) != SQLITE_OK) {
@@ -369,28 +360,7 @@ std::unique_ptr<User> Database::GetUserByUsername(const std::string& username) {
 
   std::unique_ptr<User> user;
   if (sqlite3_step(stmt) == SQLITE_ROW) {
-    user = std::make_unique<User>();
-    user->id = sqlite3_column_int(stmt, 0);
-    user->username = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 1));
-    const char* created_at = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 2));
-    user->created_at = created_at ? created_at : "";
-    const char* token = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 3));
-    user->token = token ? token : "";
-    const char* refresh_token = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 4));
-    user->refresh_token = refresh_token ? refresh_token : "";
-    const char* auth_user_id = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 5));
-    user->auth_user_id = auth_user_id ? auth_user_id : "";
-    const char* auth_user_name = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 6));
-    user->auth_user_name = auth_user_name ? auth_user_name : "";
-    const char* phone = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 7));
-    user->phone = phone ? phone : "";
-    const char* email = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 8));
-    user->email = email ? email : "";
-    const char* avatar = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 9));
-    user->avatar = avatar ? avatar : "";
-    const char* last_login_time = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 10));
-    user->last_login_time = last_login_time ? last_login_time : "";
-    user->is_set_password = sqlite3_column_int(stmt, 11) == 1;
+    user = std::make_unique<User>(ReadUser(stmt));
   }
 
   sqlite3_finalize(stmt);
@@ -400,7 +370,7 @@ std::unique_ptr<User> Database::GetUserByUsername(const std::string& username) {
 bool Database::UserExists(const std::string& username) {
   if (!is_open_) return false;
 
-  std::string sql = "SELECT id FROM \"user\" WHERE LOWER(username) = LOWER('" +
+  std::string sql = "SELECT 1 FROM \"user\" WHERE LOWER(username) = LOWER('" +
                     EscapeString(username) + "') LIMIT 1";
 
   sqlite3_stmt* stmt;
@@ -413,19 +383,20 @@ bool Database::UserExists(const std::string& username) {
   return exists;
 }
 
-bool Database::UpdateUserTokens(int user_id, const std::string& token,
+bool Database::UpdateUserTokens(const std::string& username, const std::string& token,
                                 const std::string& refresh_token) {
-  if (!is_open_ || user_id <= 0) return false;
+  if (!is_open_ || username.empty()) return false;
 
   std::string sql =
       "UPDATE \"user\" SET token = '" + EscapeString(token) + "', refresh_token = '" +
       EscapeString(refresh_token) +
-      "', updated_at = strftime('%Y-%m-%d %H:%M:%f','now') WHERE id = " + std::to_string(user_id);
+      "', updated_at = strftime('%Y-%m-%d %H:%M:%f','now') WHERE username = '" +
+      EscapeString(username) + "'";
   return ExecuteSql(sql);
 }
 
-bool Database::UpdateUserInfo(int user_id, const User& user) {
-  if (!is_open_ || user_id <= 0) return false;
+bool Database::UpdateUserInfo(const std::string& username, const User& user) {
+  if (!is_open_ || username.empty()) return false;
 
   std::string sql =
       "UPDATE \"user\" SET auth_user_id = '" + EscapeString(user.auth_user_id) +
@@ -433,7 +404,8 @@ bool Database::UpdateUserInfo(int user_id, const User& user) {
       EscapeString(user.phone) + "', email = '" + EscapeString(user.email) + "', avatar = '" +
       EscapeString(user.avatar) + "', last_login_time = '" + EscapeString(user.last_login_time) +
       "', is_set_password = " + std::string(user.is_set_password ? "1" : "0") +
-      ", updated_at = strftime('%Y-%m-%d %H:%M:%f','now') WHERE id = " + std::to_string(user_id);
+      ", updated_at = strftime('%Y-%m-%d %H:%M:%f','now') WHERE username = '" +
+      EscapeString(username) + "'";
   return ExecuteSql(sql);
 }
 
@@ -619,7 +591,7 @@ std::vector<Domain> Database::GetDomains(const std::string& status_filter) {
   if (!is_open_) return domains;
 
   std::string sql =
-      "SELECT id, domain_code, name, creator, status, payer, description, "
+      "SELECT domain_code, name, creator, status, payer, description, "
       "public_key, private_key, created_at, updated_at FROM domain";
   if (!status_filter.empty()) {
     sql += " WHERE status = '" + EscapeString(status_filter) + "'";
@@ -636,7 +608,7 @@ std::vector<Domain> Database::GetDomains(const std::string& status_filter) {
 
     if (!domain.domain_code.empty()) {
       std::string vu_sql =
-          "SELECT id, domain_code, account, auth_user_id, auth_user_name FROM visible_user "
+          "SELECT domain_code, account, auth_user_id, auth_user_name FROM visible_user "
           "WHERE domain_code = '" +
           EscapeString(domain.domain_code) + "'";
       sqlite3_stmt* vu_stmt;
@@ -666,16 +638,12 @@ std::unique_ptr<Domain> Database::FindDomainByIdentifier(const std::string& iden
   }
 
   std::string exact_sql =
-      "SELECT id, domain_code, name, creator, status, payer, description, "
+      "SELECT domain_code, name, creator, status, payer, description, "
       "public_key, private_key, created_at, updated_at FROM domain WHERE "
-      "id = '" +
-      EscapeString(identifier) + "' OR domain_code = '" + EscapeString(identifier) +
-      "' OR public_key = '" + EscapeString(identifier) +
+      "domain_code = '" + EscapeString(identifier) + "' OR public_key = '" + EscapeString(identifier) +
       "' ORDER BY CASE "
-      "WHEN id = '" +
-      EscapeString(identifier) + "' THEN 1 "
-      "WHEN domain_code = '" + EscapeString(identifier) + "' THEN 2 "
-      "ELSE 3 END LIMIT 1";
+      "WHEN domain_code = '" + EscapeString(identifier) + "' THEN 1 "
+      "ELSE 2 END LIMIT 1";
 
   sqlite3_stmt* stmt = nullptr;
   if (sqlite3_prepare_v2(db_, exact_sql.c_str(), -1, &stmt, nullptr) != SQLITE_OK) {
@@ -692,9 +660,9 @@ std::unique_ptr<Domain> Database::FindDomainByIdentifier(const std::string& iden
   }
 
   std::string name_sql =
-      "SELECT id, domain_code, name, creator, status, payer, description, "
+      "SELECT domain_code, name, creator, status, payer, description, "
       "public_key, private_key, created_at, updated_at FROM domain WHERE name = '" +
-      EscapeString(identifier) + "' ORDER BY created_at DESC, id DESC";
+      EscapeString(identifier) + "' ORDER BY created_at DESC, domain_code DESC";
   if (sqlite3_prepare_v2(db_, name_sql.c_str(), -1, &stmt, nullptr) != SQLITE_OK) {
     return nullptr;
   }
@@ -728,7 +696,7 @@ std::unique_ptr<Domain> Database::GetDomain(const std::string& identifier) {
   // Load visible users
   {
     std::string vu_sql =
-        "SELECT id, domain_code, account, auth_user_id, auth_user_name FROM visible_user "
+        "SELECT domain_code, account, auth_user_id, auth_user_name FROM visible_user "
         "WHERE domain_code = '" +
         EscapeString(domain_code) + "'";
     sqlite3_stmt* vu_stmt;
@@ -746,7 +714,7 @@ std::unique_ptr<Domain> Database::GetDomain(const std::string& identifier) {
   // Load audits
   {
     std::string sql =
-        "SELECT id, apply_code, apply_type, instance_code, domain_code, "
+        "SELECT apply_code, apply_type, instance_code, domain_code, "
         "applicant, file_count, total_file_size, status, apply_time, reason, "
         "file_paths "
         "FROM audit WHERE domain_code = '" +
@@ -806,16 +774,8 @@ bool Database::SaveDomainInstance(DomainInstance& detail) {
 
   std::string extra_json = detail.extra;
   std::string sql =
-      "INSERT INTO \"instance\" (";
-  if (detail.id > 0) {
-    sql += "id, ";
-  }
-  sql +=
-      "instance_code, domain_code, status, name, creator, disk_partition, "
+      "INSERT INTO \"instance\" (instance_code, domain_code, status, name, creator, disk_partition, "
       "created_at, volumn_id, volumn_size, auth_file, acl, extra) VALUES (";
-  if (detail.id > 0) {
-    sql += std::to_string(detail.id) + ", ";
-  }
   sql += "'" + EscapeString(detail.instance_code) + "', '" + EscapeString(detail.domain_code) +
          "', '" + EscapeString(detail.status) + "', '" + EscapeString(detail.name) + "', '" +
          EscapeString(detail.creator) + "', '" + EscapeString(detail.disk_partition) + "', '" +
@@ -838,34 +798,17 @@ bool Database::SaveDomainInstance(DomainInstance& detail) {
   if (!ExecuteSql(sql)) {
     return false;
   }
-  if (detail.id <= 0) {
-    sqlite3_stmt* stmt = nullptr;
-    std::string id_sql =
-        "SELECT id FROM \"instance\" WHERE instance_code = '" + EscapeString(detail.instance_code) +
-        "' LIMIT 1";
-    if (sqlite3_prepare_v2(db_, id_sql.c_str(), -1, &stmt, nullptr) == SQLITE_OK) {
-      if (sqlite3_step(stmt) == SQLITE_ROW) {
-        detail.id = sqlite3_column_int64(stmt, 0);
-      }
-      sqlite3_finalize(stmt);
-    }
-  }
   return true;
 }
 
-bool Database::UpdateDomainInstanceAuthFileAndAcl(const std::string& identifier,
-                                                  const std::string& auth_file,
-                                                  const std::string& acl) {
-  if (!is_open_) return false;
-
-  auto instance = GetDomainInstance(identifier);
-  if (!instance) {
-    return false;
-  }
+bool Database::UpdateDomainInstanceAuthFileAndAclByCode(const std::string& instance_code,
+                                                        const std::string& auth_file,
+                                                        const std::string& acl) {
+  if (!is_open_ || instance_code.empty()) return false;
 
   std::string sql = "UPDATE \"instance\" SET auth_file = '" + EscapeString(auth_file) +
                     "', acl = '" + EscapeString(acl) + "' WHERE instance_code = '" +
-                    EscapeString(instance->instance_code) + "'";
+                    EscapeString(instance_code) + "'";
   return ExecuteSql(sql);
 }
 
@@ -880,12 +823,9 @@ std::unique_ptr<DomainInstance> Database::GetDomainInstance(const std::string& i
   }
 
   std::string exact_sql =
-      "SELECT id, instance_code, domain_code, status, name, creator, disk_partition, "
+      "SELECT instance_code, domain_code, status, name, creator, disk_partition, "
       "created_at, volumn_id, volumn_size, auth_file, acl, extra FROM \"instance\" WHERE "
-      "id = '" +
-      EscapeString(identifier) + "' OR instance_code = '" + EscapeString(identifier) +
-      "' ORDER BY CASE WHEN id = '" + EscapeString(identifier) +
-      "' THEN 1 ELSE 2 END LIMIT 1";
+      "instance_code = '" + EscapeString(identifier) + "' LIMIT 1";
 
   sqlite3_stmt* stmt = nullptr;
   if (sqlite3_prepare_v2(db_, exact_sql.c_str(), -1, &stmt, nullptr) != SQLITE_OK) {
@@ -900,9 +840,9 @@ std::unique_ptr<DomainInstance> Database::GetDomainInstance(const std::string& i
 
   if (!detail) {
     std::string name_sql =
-        "SELECT id, instance_code, domain_code, status, name, creator, disk_partition, "
+        "SELECT instance_code, domain_code, status, name, creator, disk_partition, "
         "created_at, volumn_id, volumn_size, auth_file, acl, extra FROM \"instance\" WHERE name = '" +
-        EscapeString(identifier) + "' ORDER BY created_at DESC, id DESC";
+        EscapeString(identifier) + "' ORDER BY created_at DESC, instance_code DESC";
     if (sqlite3_prepare_v2(db_, name_sql.c_str(), -1, &stmt, nullptr) != SQLITE_OK) {
       return nullptr;
     }
@@ -935,7 +875,7 @@ std::vector<DomainInstance> Database::GetDomainInstances(const std::string& doma
   if (!is_open_) return instances;
 
   std::string sql =
-      "SELECT id, instance_code, domain_code, status, name, creator, disk_partition, "
+      "SELECT instance_code, domain_code, status, name, creator, disk_partition, "
       "created_at, volumn_id, volumn_size, auth_file, acl, extra FROM \"instance\"";
 
   std::vector<std::string> conditions;
@@ -988,11 +928,11 @@ bool Database::IsVolumeIdUsed(const std::string& volume_id, bool* query_ok) {
   return used;
 }
 
-std::string Database::GetInstanceIdByVolumeId(const std::string& volume_id) {
+std::string Database::GetInstanceCodeByVolumeId(const std::string& volume_id) {
   if (!is_open_ || volume_id.empty()) return "";
 
   const char* sql =
-      "SELECT id FROM \"instance\" WHERE volumn_id = ? ORDER BY created_at "
+      "SELECT instance_code FROM \"instance\" WHERE volumn_id = ? ORDER BY created_at "
       "DESC LIMIT 1";
   sqlite3_stmt* stmt = nullptr;
   if (sqlite3_prepare_v2(db_, sql, -1, &stmt, nullptr) != SQLITE_OK) {
@@ -1000,13 +940,13 @@ std::string Database::GetInstanceIdByVolumeId(const std::string& volume_id) {
   }
 
   sqlite3_bind_text(stmt, 1, volume_id.c_str(), -1, SQLITE_TRANSIENT);
-  std::string instance_id;
+  std::string instance_code;
   if (sqlite3_step(stmt) == SQLITE_ROW) {
     const char* val = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 0));
-    instance_id = val ? val : "";
+    instance_code = val ? val : "";
   }
   sqlite3_finalize(stmt);
-  return instance_id;
+  return instance_code;
 }
 
 std::string Database::GetDiskPartitionByVolumeId(const std::string& volume_id) {
@@ -1030,23 +970,18 @@ std::string Database::GetDiskPartitionByVolumeId(const std::string& volume_id) {
   return disk_partition;
 }
 
-bool Database::UpdateInstanceStatus(const std::string& instance_id, const std::string& status) {
-  if (!is_open_) return false;
+bool Database::UpdateInstanceStatusByCode(const std::string& instance_code,
+                                          const std::string& status) {
+  if (!is_open_ || instance_code.empty()) return false;
 
   std::string sql = "UPDATE \"instance\" SET status = '" + EscapeString(status) +
-                    "' WHERE id = '" + EscapeString(instance_id) + "' OR instance_code = '" +
-                    EscapeString(instance_id) + "'";
+                    "' WHERE instance_code = '" + EscapeString(instance_code) + "'";
   return ExecuteSql(sql);
 }
 
-bool Database::DeleteInstance(const std::string& identifier) {
-  if (!is_open_) return false;
+bool Database::DeleteInstanceByCode(const std::string& instance_code) {
+  if (!is_open_ || instance_code.empty()) return false;
 
-  // Get instance detail first
-  auto detail = GetDomainInstance(identifier);
-  if (!detail) return false;
-
-  std::string instance_code = detail->instance_code;
   std::string sql1 =
       "DELETE FROM \"instance\" WHERE instance_code = '" + EscapeString(instance_code) + "'";
   std::string sql3 = "DELETE FROM audit WHERE instance_code = '" + EscapeString(instance_code) +
@@ -1082,16 +1017,9 @@ bool Database::CreateAudit(Audit& audit) {
   std::string file_paths_json = json_helper::FileItemsToJsonArray(audit.file_items);
   std::string reason_value = NormalizeNullableText(audit.reason);
 
-  std::string sql = "INSERT INTO audit (";
-  if (audit.id > 0) {
-    sql += "id, ";
-  }
-  sql +=
-      "apply_code, apply_type, instance_code, domain_code, applicant, file_count, "
+  std::string sql =
+      "INSERT INTO audit (apply_code, apply_type, instance_code, domain_code, applicant, file_count, "
       "total_file_size, status, apply_time, reason, file_paths) VALUES (";
-  if (audit.id > 0) {
-    sql += std::to_string(audit.id) + ", ";
-  }
   sql += "'" + EscapeString(audit.apply_code) + "', " + std::to_string(audit.apply_type) + ", '" +
          EscapeString(audit.instance_code) + "', '" + EscapeString(domain_code_val) + "', '" +
          EscapeString(applicant_val) + "', " + std::to_string(audit.file_count) + ", " +
@@ -1113,55 +1041,20 @@ bool Database::CreateAudit(Audit& audit) {
   if (!ExecuteSql(sql)) {
     return false;
   }
-  if (audit.id <= 0) {
-    sqlite3_stmt* stmt = nullptr;
-    std::string id_sql =
-        "SELECT id FROM audit WHERE apply_code = '" + EscapeString(audit.apply_code) + "' LIMIT 1";
-    if (sqlite3_prepare_v2(db_, id_sql.c_str(), -1, &stmt, nullptr) == SQLITE_OK) {
-      if (sqlite3_step(stmt) == SQLITE_ROW) {
-        audit.id = sqlite3_column_int64(stmt, 0);
-      }
-      sqlite3_finalize(stmt);
-    }
-  }
   audit.domain_code = domain_code_val;
   audit.applicant = applicant_val;
   return true;
-}
-
-std::unique_ptr<Audit> Database::GetAudit(const std::string& audit_id) {
-  if (!is_open_) return nullptr;
-
-  std::string sql =
-      "SELECT id, apply_code, apply_type, instance_code, domain_code, "
-      "applicant, file_count, total_file_size, status, apply_time, reason, "
-      "file_paths "
-      "FROM audit WHERE id = '" +
-      EscapeString(audit_id) + "'";
-
-  sqlite3_stmt* stmt;
-  if (sqlite3_prepare_v2(db_, sql.c_str(), -1, &stmt, nullptr) != SQLITE_OK) {
-    return nullptr;
-  }
-
-  std::unique_ptr<Audit> request;
-  if (sqlite3_step(stmt) == SQLITE_ROW) {
-    request = std::make_unique<Audit>(ReadAudit(stmt));
-  }
-
-  sqlite3_finalize(stmt);
-  return request;
 }
 
 std::unique_ptr<Audit> Database::GetAuditByApplyCode(const std::string& apply_code) {
   if (!is_open_ || apply_code.empty()) return nullptr;
 
   std::string sql =
-      "SELECT id, apply_code, apply_type, instance_code, domain_code, "
+      "SELECT apply_code, apply_type, instance_code, domain_code, "
       "applicant, file_count, total_file_size, status, apply_time, reason, "
       "file_paths "
       "FROM audit WHERE apply_code = '" +
-      EscapeString(apply_code) + "' ORDER BY id DESC LIMIT 1";
+      EscapeString(apply_code) + "' LIMIT 1";
 
   sqlite3_stmt* stmt;
   if (sqlite3_prepare_v2(db_, sql.c_str(), -1, &stmt, nullptr) != SQLITE_OK) {
@@ -1182,7 +1075,7 @@ std::vector<Audit> Database::GetAudits(const std::string& instance_code, int app
   if (!is_open_) return requests;
 
   std::string sql =
-      "SELECT id, apply_code, apply_type, instance_code, domain_code, "
+      "SELECT apply_code, apply_type, instance_code, domain_code, "
       "applicant, file_count, total_file_size, status, apply_time, reason, "
       "file_paths "
       "FROM audit";
@@ -1217,31 +1110,22 @@ std::vector<Audit> Database::GetAudits(const std::string& instance_code, int app
   return requests;
 }
 
-bool Database::UpdateAuditStatus(const std::string& audit_id, const std::string& status) {
-  if (!is_open_) return false;
+bool Database::UpdateAuditStatusByApplyCode(const std::string& apply_code,
+                                            const std::string& status) {
+  if (!is_open_ || apply_code.empty()) return false;
 
-  std::string sql = "UPDATE audit SET status = '" + EscapeString(status) + "' WHERE id = '" +
-                    EscapeString(audit_id) + "'";
+  std::string sql = "UPDATE audit SET status = '" + EscapeString(status) +
+                    "' WHERE apply_code = '" + EscapeString(apply_code) + "'";
   return ExecuteSql(sql);
 }
 
-bool Database::UpdateAuditApplyInfo(const std::string& audit_id, const std::string& apply_code,
-                                    int apply_type) {
-  if (!is_open_) return false;
-
-  std::string sql = "UPDATE audit SET apply_code = '" + EscapeString(apply_code) +
-                    "', apply_type = " + std::to_string(apply_type) + " WHERE id = '" +
-                    EscapeString(audit_id) + "'";
-  return ExecuteSql(sql);
-}
-
-bool Database::UpdateAuditFileItems(const std::string& audit_id,
-                                    const std::vector<FileItem>& items) {
-  if (!is_open_) return false;
+bool Database::UpdateAuditFileItemsByApplyCode(const std::string& apply_code,
+                                               const std::vector<FileItem>& items) {
+  if (!is_open_ || apply_code.empty()) return false;
 
   std::string file_paths_json = json_helper::FileItemsToJsonArray(items);
   std::string sql = "UPDATE audit SET file_paths = '" + EscapeString(file_paths_json) +
-                    "' WHERE id = '" + EscapeString(audit_id) + "'";
+                    "' WHERE apply_code = '" + EscapeString(apply_code) + "'";
   return ExecuteSql(sql);
 }
 
@@ -1250,7 +1134,7 @@ std::vector<Audit> Database::GetPendingAudits(const std::string& domain_code) {
   if (!is_open_) return requests;
 
   std::string sql =
-      "SELECT id, apply_code, apply_type, instance_code, domain_code, "
+      "SELECT apply_code, apply_type, instance_code, domain_code, "
       "applicant, file_count, total_file_size, status, apply_time, reason, "
       "file_paths "
       "FROM audit WHERE status = '待审核'";
@@ -1300,7 +1184,7 @@ std::vector<Message> Database::GetMessages(const std::string& recipient, const s
   if (!is_open_) return messages;
 
   std::string sql =
-      "SELECT id, recipient, message_code, content, read, created_at, extra_info "
+      "SELECT recipient, message_code, content, read, created_at, extra_info "
       "FROM message WHERE recipient = '" +
       EscapeString(recipient) + "'";
   if (filter == "unread") {
@@ -1320,32 +1204,11 @@ std::vector<Message> Database::GetMessages(const std::string& recipient, const s
   return messages;
 }
 
-std::unique_ptr<Message> Database::GetMessage(const std::string& message_id) {
-  if (!is_open_) return nullptr;
-
-  std::string sql =
-      "SELECT id, recipient, message_code, content, read, created_at, extra_info "
-      "FROM message WHERE id = '" +
-      EscapeString(message_id) + "'";
-
-  sqlite3_stmt* stmt = nullptr;
-  if (sqlite3_prepare_v2(db_, sql.c_str(), -1, &stmt, nullptr) != SQLITE_OK) {
-    return nullptr;
-  }
-
-  std::unique_ptr<Message> msg;
-  if (sqlite3_step(stmt) == SQLITE_ROW) {
-    msg = std::make_unique<Message>(ReadMessage(stmt));
-  }
-  sqlite3_finalize(stmt);
-  return msg;
-}
-
 std::unique_ptr<Message> Database::GetMessageByCode(const std::string& message_code) {
   if (!is_open_ || message_code.empty()) return nullptr;
 
   std::string sql =
-      "SELECT id, recipient, message_code, content, read, created_at, extra_info "
+      "SELECT recipient, message_code, content, read, created_at, extra_info "
       "FROM message WHERE message_code = '" +
       EscapeString(message_code) + "' LIMIT 1";
 
@@ -1374,10 +1237,11 @@ std::unique_ptr<Message> Database::GetMessageByCode(const std::string& recipient
   return msg;
 }
 
-bool Database::MarkMessageAsRead(const std::string& message_id) {
-  if (!is_open_) return false;
+bool Database::MarkMessageAsReadByCode(const std::string& message_code) {
+  if (!is_open_ || message_code.empty()) return false;
 
-  std::string sql = "UPDATE message SET read = 1 WHERE id = '" + EscapeString(message_id) + "'";
+  std::string sql =
+      "UPDATE message SET read = 1 WHERE message_code = '" + EscapeString(message_code) + "'";
   return ExecuteSql(sql);
 }
 
@@ -1400,10 +1264,11 @@ int Database::MarkAllMessagesAsRead(const std::string& recipient) {
   return count;
 }
 
-bool Database::DeleteMessage(const std::string& message_id) {
-  if (!is_open_) return false;
+bool Database::DeleteMessageByCode(const std::string& message_code) {
+  if (!is_open_ || message_code.empty()) return false;
 
-  std::string sql = "DELETE FROM message WHERE id = '" + EscapeString(message_id) + "'";
+  std::string sql =
+      "DELETE FROM message WHERE message_code = '" + EscapeString(message_code) + "'";
   return ExecuteSql(sql);
 }
 
@@ -1430,7 +1295,7 @@ std::vector<DomainInstance> Database::GetPendingInstances(const std::string& cre
   if (!is_open_) return instances;
 
   std::string sql =
-      "SELECT i.id, i.instance_code, i.domain_code, i.status, i.name, i.creator, "
+      "SELECT i.instance_code, i.domain_code, i.status, i.name, i.creator, "
       "i.disk_partition, i.created_at, i.volumn_id, i.volumn_size, i.auth_file, i.acl, i.extra "
       "FROM \"instance\" i JOIN domain d ON i.domain_code = d.domain_code "
       "WHERE i.status = '待审核' AND d.creator = '" +
@@ -1454,7 +1319,7 @@ std::vector<Audit> Database::GetPendingApplyAuditsForCreator(const std::string& 
   if (!is_open_) return requests;
 
   std::string sql =
-      "SELECT e.id, e.apply_code, e.apply_type, e.instance_code, e.domain_code, e.applicant, "
+      "SELECT e.apply_code, e.apply_type, e.instance_code, e.domain_code, e.applicant, "
       "e.file_count, e.total_file_size, e.status, e.apply_time, e.reason, e.file_paths "
       "FROM audit e JOIN domain d ON e.domain_code = d.domain_code "
       "WHERE e.status = '待审核' AND d.creator = '" +

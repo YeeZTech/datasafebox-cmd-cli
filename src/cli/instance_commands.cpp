@@ -95,14 +95,14 @@ void RefreshApplyAuditFromBackend(Database& db, api_client::Client& api, const s
 
   std::string refreshed_status = ExportApplyStatusFromBackend(aggregated_status);
   if (!refreshed_status.empty() && refreshed_status != audit.status) {
-    if (!db.UpdateAuditStatus(std::to_string(audit.id), refreshed_status)) {
+    if (!db.UpdateAuditStatusByApplyCode(audit.apply_code, refreshed_status)) {
       output::PrintWarning("更新本地" + apply_label + "状态失败: " + audit.apply_code);
     } else {
       audit.status = refreshed_status;
     }
   }
   if (file_items_changed) {
-    if (!db.UpdateAuditFileItems(std::to_string(audit.id), audit.file_items)) {
+    if (!db.UpdateAuditFileItemsByApplyCode(audit.apply_code, audit.file_items)) {
       output::PrintWarning("更新本地" + apply_label + " approveSign 失败: " + audit.apply_code);
     }
   }
@@ -833,27 +833,24 @@ bool IsInstanceMissingOnBackend(const api_client::Client::InstanceDetailResult& 
 
 bool UpdateExistingInstanceStatus(Database& db, const DomainInstance& local,
                                   const std::string& status, std::string& error) {
-  if (local.id <= 0) {
-    error = "本地实例记录无效";
+  if (local.instance_code.empty()) {
+    error = "本地实例缺少实例编码";
     return false;
   }
   if (status.empty() || local.status == status) {
     return true;
   }
-  if (!db.UpdateInstanceStatus(std::to_string(local.id), status)) {
-    error = "更新本地实例状态失败: " +
-            (local.instance_code.empty() ? std::to_string(local.id) : local.instance_code);
+  if (!db.UpdateInstanceStatusByCode(local.instance_code, status)) {
+    error = "更新本地实例状态失败: " + local.instance_code;
     return false;
   }
   return true;
 }
 
 void DeleteStaleLocalInstance(Database& db, const DomainInstance& instance) {
-  const std::string InstanceId = std::to_string(instance.id);
-  if (!db.DeleteInstance(InstanceId)) {
+  if (!db.DeleteInstanceByCode(instance.instance_code)) {
     std::cerr << "删除本地不存在的实例缓存失败: "
-              << (instance.instance_code.empty() ? InstanceId : instance.instance_code)
-              << std::endl;
+              << (instance.instance_code.empty() ? "未知" : instance.instance_code) << std::endl;
   }
 }
 
@@ -901,9 +898,6 @@ bool SyncCreatorDomainsForInstanceList(Database& db, api_client::Client& api,
         }
       }
 
-      if (!has_existing || domain.id <= 0) {
-        domain.id = 0;
-      }
       domain.public_key = remote.domain_public_key;
       domain.domain_code = remote.domain_code;
       if (!remote.domain_name.empty()) {
@@ -1060,7 +1054,6 @@ bool SyncInstancesForCreatorDomains(Database& db, api_client::Client& api, const
       }
 
       DomainInstance merged;
-      merged.id = 0;
       merged.instance_code = remote.instance_code;
       merged.domain_code = domain->domain_code;
       if (!remote.instance_name.empty()) {
@@ -1261,15 +1254,15 @@ int Create(const CommandOptions& options) {
   }
   bool volume_check_ok = false;
   if (db.IsVolumeIdUsed(volume_id, &volume_check_ok)) {
-    std::string occupied_instance_id = db.GetInstanceIdByVolumeId(volume_id);
+    std::string occupied_instance_code = db.GetInstanceCodeByVolumeId(volume_id);
     std::string occupied_mount = db.GetDiskPartitionByVolumeId(volume_id);
-    if (occupied_instance_id.empty()) {
-      occupied_instance_id = "未知";
+    if (occupied_instance_code.empty()) {
+      occupied_instance_code = "未知";
     }
     if (occupied_mount.empty()) {
       occupied_mount = disk;
     }
-    output::PrintError("设备已被安全域实例 \"" + occupied_instance_id +
+    output::PrintError("设备已被安全域实例 \"" + occupied_instance_code +
                        "\" 占用，无法创建安全域实例。设备UUID: \"" + volume_id + "\"，挂载点: \"" +
                        occupied_mount + "\"");
     return 2;
@@ -1585,7 +1578,7 @@ int Show(const CommandOptions& options) {
     std::string refreshed_status =
         InstanceStatusFromBackend(detail_result.instance.instance_status);
     if (!refreshed_status.empty() && refreshed_status != instance->status) {
-      if (!db.UpdateInstanceStatus(std::to_string(instance->id), refreshed_status)) {
+      if (!db.UpdateInstanceStatusByCode(instance->instance_code, refreshed_status)) {
         output::PrintError("更新本地实例状态失败");
         return 1;
       }
@@ -1909,7 +1902,7 @@ int DeleteInstance(const CommandOptions& options) {
     return 1;
   }
 
-  if (!db.DeleteInstance(std::to_string(instance->id))) {
+  if (!db.DeleteInstanceByCode(instance->instance_code)) {
     output::PrintError("删除实例失败");
     return 1;
   }
@@ -2058,8 +2051,8 @@ int AddWhitelist(const CommandOptions& options) {
     }
   }
 
-  if (!db.UpdateDomainInstanceAuthFileAndAcl(std::to_string(instance->id), instance->auth_file,
-                                             instance->acl)) {
+  if (!db.UpdateDomainInstanceAuthFileAndAclByCode(instance->instance_code, instance->auth_file,
+                                                   instance->acl)) {
     output::PrintError("保存白名单失败");
     return 1;
   }
@@ -2131,8 +2124,8 @@ int RemoveWhitelist(const CommandOptions& options) {
   }
   instance->acl = BuildAclJson(remaining);
   UpdateWhitelistFromAcl(*instance, remaining);
-  if (!db.UpdateDomainInstanceAuthFileAndAcl(std::to_string(instance->id), instance->auth_file,
-                                             instance->acl)) {
+  if (!db.UpdateDomainInstanceAuthFileAndAclByCode(instance->instance_code, instance->auth_file,
+                                                   instance->acl)) {
     output::PrintError("移除白名单失败");
     return 1;
   }

@@ -276,7 +276,7 @@ int AuditApplyCommon(const CommandOptions& options, int expected_apply_type) {
     }
   }
 
-  if (!db.UpdateAuditStatus(std::to_string(ctx.request->id), new_status)) {
+  if (!db.UpdateAuditStatusByApplyCode(ctx.request->apply_code, new_status)) {
     output::PrintError("审核操作失败");
     return 1;
   }
@@ -1065,7 +1065,7 @@ int AuditInstance(const CommandOptions& options) {
     }
   }
 
-  if (!db.UpdateInstanceStatus(std::to_string(instance->id), new_status)) {
+  if (!db.UpdateInstanceStatusByCode(instance->instance_code, new_status)) {
     output::PrintError("审核操作失败");
     return 1;
   }

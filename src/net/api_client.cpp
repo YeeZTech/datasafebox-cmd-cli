@@ -880,9 +880,12 @@ Client::InstanceCreateResult Client::CreateDomainInstance(
     result.error = "token/domainCode required";
     return result;
   }
+  if (instance.volume_id.empty()) {
+    result.error = "instance volume_id required";
+    return result;
+  }
 
-  std::string volume_id =
-      instance.volume_id.empty() ? std::to_string(instance.id) : instance.volume_id;
+  std::string volume_id = instance.volume_id;
   long long volume_size_bytes = instance.volume_size >= 0 ? instance.volume_size : 0;
 
   std::stringstream ss;

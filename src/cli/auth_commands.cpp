@@ -112,7 +112,7 @@ int Login(const CommandOptions& options) {
     return 1;
   }
 
-  if (!db.UpdateUserTokens(user->id, login_result.token, login_result.refresh_token)) {
+  if (!db.UpdateUserTokens(username, login_result.token, login_result.refresh_token)) {
     output::PrintWarning("无法保存token信息");
   }
 
@@ -131,7 +131,7 @@ int Login(const CommandOptions& options) {
     return 1;
   }
 
-  if (!db.UpdateUserInfo(user->id, profile)) {
+  if (!db.UpdateUserInfo(username, profile)) {
     output::PrintWarning("无法保存用户信息");
   }
 
@@ -170,7 +170,7 @@ int Logout(const CommandOptions& options) {
         return 1;
       }
     }
-    db.UpdateUserTokens(user->id, "", "");
+    db.UpdateUserTokens(user->username, "", "");
   }
 
   db.ClearSession();
