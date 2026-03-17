@@ -9,6 +9,8 @@ namespace AuditCommands {
     int list(const CommandOptions& options);
     int instanceDetail(const CommandOptions& options);
     int auditInstance(const CommandOptions& options);
+    int whitelistDetail(const CommandOptions& options);
+    int auditWhitelist(const CommandOptions& options);
     int exportDetail(const CommandOptions& options);
     int auditExport(const CommandOptions& options);
     
