@@ -11,8 +11,6 @@
 #include "utils/json_helper.h"
 
 namespace {
-constexpr int kSchemaVersion = 2;
-
 bool IsNullLiteral(const std::string& value) { return value == "null"; }
 
 std::string NormalizeNullableText(const std::string& value) {
@@ -207,92 +205,9 @@ std::string Database::EscapeString(const std::string& str) {
 }
 
 bool Database::InitTables() {
-  if (NeedsSchemaReset()) {
-    return ResetSchema();
-  }
-  return true;
-}
-
-bool Database::TableExists(const std::string& table) {
-  if (!db_ || table.empty()) return false;
-
-  const char* sql = "SELECT 1 FROM sqlite_master WHERE type='table' AND name = ? LIMIT 1";
-  sqlite3_stmt* stmt = nullptr;
-  if (sqlite3_prepare_v2(db_, sql, -1, &stmt, nullptr) != SQLITE_OK) {
-    return false;
-  }
-
-  sqlite3_bind_text(stmt, 1, table.c_str(), -1, SQLITE_TRANSIENT);
-  bool exists = (sqlite3_step(stmt) == SQLITE_ROW);
-  sqlite3_finalize(stmt);
-  return exists;
-}
-
-int Database::GetSchemaVersion() {
-  if (!db_) return 0;
-
-  sqlite3_stmt* stmt = nullptr;
-  if (sqlite3_prepare_v2(db_, "PRAGMA user_version", -1, &stmt, nullptr) != SQLITE_OK) {
-    return 0;
-  }
-
-  int version = 0;
-  if (sqlite3_step(stmt) == SQLITE_ROW) {
-    version = sqlite3_column_int(stmt, 0);
-  }
-  sqlite3_finalize(stmt);
-  return version;
-}
-
-bool Database::SetSchemaVersion(int version) {
-  return ExecuteSql("PRAGMA user_version = " + std::to_string(version));
-}
-
-bool Database::NeedsSchemaReset() {
-  if (!db_) return false;
-
-  if (GetSchemaVersion() != kSchemaVersion) {
-    return true;
-  }
-
-  const std::vector<std::string> old_tables = {
-      "domain_instance", "users", "export_audit", "messages",
-      "sync_state",      "sync_object_version", "sync_outbox"};
-  for (const auto& table : old_tables) {
-    if (TableExists(table)) {
-      return true;
-    }
-  }
-
-  const std::vector<std::string> required_tables = {
-      "domain", "visible_user", "instance", "user", "audit", "message"};
-  for (const auto& table : required_tables) {
-    if (!TableExists(table)) {
-      return true;
-    }
-  }
-
-  return false;
-}
-
-bool Database::ResetSchema() {
   const char* schema_sql = R"(
         BEGIN IMMEDIATE;
-        DROP TABLE IF EXISTS domain;
-        DROP TABLE IF EXISTS visible_user;
-        DROP TABLE IF EXISTS domain_instance;
-        DROP TABLE IF EXISTS "instance";
-        DROP TABLE IF EXISTS users;
-        DROP TABLE IF EXISTS "user";
-        DROP TABLE IF EXISTS export_audit;
-        DROP TABLE IF EXISTS audit;
-        DROP TABLE IF EXISTS messages;
-        DROP TABLE IF EXISTS message;
-        DROP TABLE IF EXISTS sync_state;
-        DROP TABLE IF EXISTS sync_object_version;
-        DROP TABLE IF EXISTS sync_outbox;
-
-        CREATE TABLE domain(
+        CREATE TABLE IF NOT EXISTS domain(
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             domain_code TEXT NOT NULL UNIQUE,
             name TEXT NOT NULL,
@@ -306,7 +221,7 @@ bool Database::ResetSchema() {
             updated_at TEXT NOT NULL
         );
 
-        CREATE TABLE visible_user(
+        CREATE TABLE IF NOT EXISTS visible_user(
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             domain_code TEXT NOT NULL,
             account TEXT NOT NULL,
@@ -315,7 +230,7 @@ bool Database::ResetSchema() {
             UNIQUE(domain_code, account)
         );
 
-        CREATE TABLE "instance"(
+        CREATE TABLE IF NOT EXISTS "instance"(
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             instance_code TEXT NOT NULL UNIQUE,
             domain_code TEXT NOT NULL,
@@ -331,7 +246,7 @@ bool Database::ResetSchema() {
             extra TEXT
         );
 
-        CREATE TABLE "user"(
+        CREATE TABLE IF NOT EXISTS "user"(
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             username TEXT NOT NULL,
             password TEXT NOT NULL,
@@ -348,7 +263,7 @@ bool Database::ResetSchema() {
             updated_at TEXT
         );
 
-        CREATE TABLE audit(
+        CREATE TABLE IF NOT EXISTS audit(
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             apply_code TEXT NOT NULL UNIQUE,
             apply_type INTEGER NOT NULL,
@@ -363,7 +278,7 @@ bool Database::ResetSchema() {
             file_paths TEXT NOT NULL
         );
 
-        CREATE TABLE message(
+        CREATE TABLE IF NOT EXISTS message(
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             recipient TEXT NOT NULL,
             message_code TEXT NOT NULL UNIQUE,
@@ -380,7 +295,7 @@ bool Database::ResetSchema() {
     return false;
   }
 
-  return SetSchemaVersion(kSchemaVersion);
+  return true;
 }
 
 // User operations
@@ -826,7 +741,7 @@ std::unique_ptr<Domain> Database::GetDomain(const std::string& identifier) {
   }
 
   // Load instances
-  domain->domain_instances = GetDomainInstances(domain_code);
+  domain->instances = GetDomainInstances(domain_code);
 
   // Load export audits
   {
@@ -839,7 +754,7 @@ std::unique_ptr<Domain> Database::GetDomain(const std::string& identifier) {
     sqlite3_stmt* stmt;
     if (sqlite3_prepare_v2(db_, sql.c_str(), -1, &stmt, nullptr) == SQLITE_OK) {
       while (sqlite3_step(stmt) == SQLITE_ROW) {
-        domain->export_audits.push_back(ReadExportAudit(stmt));
+        domain->audits.push_back(ReadExportAudit(stmt));
       }
       sqlite3_finalize(stmt);
     }
@@ -940,7 +855,7 @@ bool Database::SaveDomainInstance(DomainInstance& detail) {
 
 bool Database::UpdateDomainInstanceAuthFileAndAcl(const std::string& identifier,
                                                   const std::string& auth_file,
-  const std::string& acl) {
+                                                  const std::string& acl) {
   if (!is_open_) return false;
 
   auto instance = GetDomainInstance(identifier);
@@ -1009,7 +924,7 @@ std::unique_ptr<DomainInstance> Database::GetDomainInstance(const std::string& i
   }
 
   if (detail) {
-    detail->export_audits = GetExportAudits(detail->instance_code, -1);
+    detail->audits = GetExportAudits(detail->instance_code, -1);
   }
   return detail;
 }

@@ -1,19 +1,15 @@
-# 数据安全柜命令行客户端 SQLite 数据库说明
+# 数据安全柜命令行客户端 SQLite 说明
 
-命令行客户端 `datasafebox-cmd-cli` 与 Qt 客户端共用同一个 SQLite 数据库，主要用于：
-
-- 本地保存安全域、实例、审核、消息等业务数据
-- 保存登录态、同步状态、对象版本和待推送 mutation
+`datasafebox-cmd-cli` 在本地使用 SQLite 保存登录态与缓存数据。当前版本只支持现行 schema，不提供旧库迁移、探测或自动清洗。
 
 相关实现文件：
 
-- 表结构与 CRUD：`src/db/database.cpp`
-- 业务数据结构：`src/db/database.h`
-- 数据库路径与命名：`src/db/database_path.h`、`src/db/database_path.cpp`
+- `src/db/database.cpp`
+- `src/db/database.h`
+- `src/db/database_path.cpp`
+- `src/db/database_path.h`
 
-## 1. 数据库文件位置与命名
-
-### 1.1 目录位置
+## 数据库文件位置
 
 数据库目录与 Qt LocalStorage 保持一致：
 
@@ -23,126 +19,98 @@
 | Linux | `~/.local/share/yeeztech/datasafebox-client/QML/OfflineStorage/Databases/` |
 | macOS | `~/Library/Application Support/yeeztech/datasafebox-client/QML/OfflineStorage/Databases/` |
 
-Windows 上优先使用 roaming 的 `%APPDATA%`（对应 `CSIDL_APPDATA`），以对齐 Qt Quick
-LocalStorage 的行为。
+数据库名固定为 `SecurityDomainsDB`，文件名按 Qt LocalStorage 规则生成：
 
-### 1.2 数据库文件名
-
-数据库名固定为 `SecurityDomainsDB`，数据库文件名采用 Qt LocalStorage 规则：
-
-- `md5(SecurityDomainsDB)`：`ac4b375ce02b9fa17cceb5ecd7c082f6`
 - SQLite 文件：`ac4b375ce02b9fa17cceb5ecd7c082f6.sqlite`
 - 元数据文件：`ac4b375ce02b9fa17cceb5ecd7c082f6.ini`
 
-命令行启动时会自动补齐 `.ini` 文件，以保持与 Qt 客户端兼容。
+启动时会自动补齐 `.ini` 文件，并在数据库中确保当前表结构存在。
 
-## 2. 表结构（Schema）
+## 初始化规则
 
-以下表结构来自 `Database::InitTables()` 中的 `CREATE TABLE IF NOT EXISTS ...`。
+- `Database::Open()` 打开 SQLite 文件后会调用 `Database::InitTables()`
+- `InitTables()` 只执行当前 schema 的 `CREATE TABLE IF NOT EXISTS`
+- 当前受支持的表只有 6 张：`domain`、`visible_user`、`instance`、`user`、`audit`、`message`
+- 不做 schema 版本判断
+- 不做旧表探测
+- 不做旧库迁移
+- 如果本地 SQLite 文件结构与当前版本不匹配，处理方式是手动删除 `.sqlite` 文件后重新启动
 
-### 2.1 `domain`
+## 当前表结构
 
-用途：存储安全域主数据，通过 `public_key` 作为稳定业务标识。
+以下结构与 `src/db/database.cpp` 中 `Database::InitTables()` 保持一致。
+
+### `domain`
+
+用途：保存安全域主数据。
 
 | 字段 | 类型 | 约束 | 说明 |
 |---|---|---|---|
 | `id` | INTEGER | `PRIMARY KEY AUTOINCREMENT` | 本地自增主键 |
-| `domain_code` | TEXT |  | 安全域编码 |
-| `name` | TEXT |  | 安全域名称 |
-| `creator` | TEXT |  | 创建者账号 |
-| `status` | TEXT |  | 状态字符串 |
-| `payer` | TEXT |  | 费用承担方 |
+| `domain_code` | TEXT | `NOT NULL UNIQUE` | 安全域编码 |
+| `name` | TEXT | `NOT NULL` | 安全域名称 |
+| `creator` | TEXT | `NOT NULL` | 创建者账号 |
+| `status` | TEXT | `NOT NULL` | 状态 |
+| `payer` | TEXT | `NOT NULL` | 费用承担方 |
 | `description` | TEXT |  | 描述 |
 | `public_key` | TEXT | `NOT NULL UNIQUE` | 安全域公钥 |
 | `private_key` | TEXT |  | 安全域私钥 |
-| `created_at` | TEXT |  | 创建时间 |
-| `updated_at` | TEXT |  | 更新时间 |
-| `version` | INTEGER | `DEFAULT 0` | 同步版本号 |
+| `created_at` | TEXT | `NOT NULL` | 创建时间 |
+| `updated_at` | TEXT | `NOT NULL` | 更新时间 |
 
-### 2.2 `visible_user`
+### `visible_user`
 
-用途：记录安全域的可见用户列表。
+用途：保存安全域可见用户。
 
 | 字段 | 类型 | 约束 | 说明 |
 |---|---|---|---|
 | `id` | INTEGER | `PRIMARY KEY AUTOINCREMENT` | 本地自增主键 |
-| `public_key` | TEXT | `NOT NULL` | 所属安全域公钥 |
-| `account` | TEXT | `NOT NULL` | 用户账号 |
-| `auth_user_id` | TEXT |  | 认证系统用户 ID |
-| `auth_user_name` | TEXT |  | 认证系统用户名 |
-| `version` | INTEGER | `DEFAULT 0` | 同步版本号 |
+| `domain_code` | TEXT | `NOT NULL` | 所属安全域编码 |
+| `account` | TEXT | `NOT NULL` | 账号 |
+| `auth_user_id` | TEXT | `NOT NULL` | 认证系统用户 ID |
+| `auth_user_name` | TEXT | `NOT NULL` | 认证系统用户名 |
 
 唯一约束：
 
-- `UNIQUE (public_key, account)`
+- `UNIQUE(domain_code, account)`
 
-### 2.3 `export_audit`
+### `instance`
 
-用途：保存两类申请数据：
-
-- `apply_type = 1`：进程白名单申请
-- `apply_type = 2`：文件导出申请
+用途：保存实例主数据、授权文件、白名单与扩展信息。
 
 | 字段 | 类型 | 约束 | 说明 |
 |---|---|---|---|
 | `id` | INTEGER | `PRIMARY KEY AUTOINCREMENT` | 本地自增主键 |
-| `apply_code` | TEXT |  | 申请编码 |
-| `apply_type` | INTEGER |  | 申请类型 |
-| `instance_code` | TEXT | `NOT NULL` | 关联实例编码 |
-| `public_key` | TEXT | `NOT NULL` | 所属安全域公钥 |
-| `applicant` | TEXT |  | 申请方 |
-| `file_count` | INTEGER | `NOT NULL` | 文件数量 |
-| `total_file_size` | INTEGER | `NOT NULL` | 总文件大小 |
-| `status` | TEXT | `NOT NULL` | 申请状态 |
-| `apply_time` | TEXT | `NOT NULL` | 申请时间 |
-| `reason` | TEXT |  | 申请原因 |
-| `file_paths` | TEXT |  | 文件列表 JSON |
-| `version` | INTEGER | `DEFAULT 0` | 同步版本号 |
-
-补充说明：
-
-- `file_paths` 持久化的是 `ExportFileItem[]` 的 JSON 数组。
-- `instance_code` 是业务编码，不是本地自增 `id`。
-
-### 2.4 `domain_instance`
-
-用途：存储安全域实例主数据、ACL 和扩展信息。
-
-| 字段 | 类型 | 约束 | 说明 |
-|---|---|---|---|
-| `id` | INTEGER | `PRIMARY KEY AUTOINCREMENT` | 本地自增主键 |
-| `instance_code` | TEXT |  | 实例编码 |
-| `domain_pub_key` | TEXT |  | 所属安全域公钥 |
-| `status` | TEXT |  | 实例状态 |
-| `name` | TEXT |  | 实例名称 |
-| `creator` | TEXT |  | 实例创建者 |
+| `instance_code` | TEXT | `NOT NULL UNIQUE` | 实例编码 |
+| `domain_code` | TEXT | `NOT NULL` | 所属安全域编码 |
+| `status` | TEXT | `NOT NULL` | 实例状态 |
+| `name` | TEXT | `NOT NULL` | 实例名称 |
+| `creator` | TEXT | `NOT NULL` | 创建者 |
 | `disk_partition` | TEXT |  | 磁盘分区路径 |
 | `created_at` | TEXT |  | 创建时间 |
-| `duration` | TEXT |  | 时长（月），以字符串存储 |
 | `volumn_id` | TEXT |  | 卷 ID |
 | `volumn_size` | INTEGER |  | 卷大小 |
 | `auth_file` | TEXT |  | 授权文件 |
-| `acl` | TEXT |  | ACL JSON |
+| `acl` | TEXT |  | 白名单 JSON |
 | `extra` | TEXT |  | 扩展字段 JSON |
-| `version` | INTEGER | `DEFAULT 0` | 同步版本号 |
 
-补充说明：
+说明：
 
-- SQLite 列名仍为 `volumn_id` / `volumn_size`。
-- C++ 内部字段名已统一为 `volume_id` / `volume_size`。
+- SQLite 列名保持为 `volumn_id` 和 `volumn_size`
+- C++ 结构字段使用 `volume_id` 和 `volume_size`
 
-### 2.5 `users`
+### `user`
 
-用途：保存本地用户、后端 token 和用户资料。
+用途：保存本地登录用户与 token。
 
 | 字段 | 类型 | 约束 | 说明 |
 |---|---|---|---|
 | `id` | INTEGER | `PRIMARY KEY AUTOINCREMENT` | 本地自增主键 |
 | `username` | TEXT | `NOT NULL` | 用户名 |
-| `password` | TEXT | `NOT NULL` | 本地保存的密码占位；OAuth 登录时写入占位值 |
+| `password` | TEXT | `NOT NULL` | 本地保存的密码或占位值 |
 | `created_at` | TEXT | `DEFAULT CURRENT_TIMESTAMP` | 创建时间 |
-| `token` | TEXT |  | Access token |
-| `refresh_token` | TEXT |  | Refresh token |
+| `token` | TEXT |  | access token |
+| `refresh_token` | TEXT |  | refresh token |
 | `auth_user_id` | TEXT | `UNIQUE` | 认证系统用户 ID |
 | `auth_user_name` | TEXT |  | 认证系统用户名 |
 | `phone` | TEXT |  | 手机号 |
@@ -152,228 +120,64 @@ LocalStorage 的行为。
 | `is_set_password` | INTEGER | `DEFAULT 0` | 是否已设置密码 |
 | `updated_at` | TEXT |  | 更新时间 |
 
-### 2.6 `messages`
+### `audit`
 
-用途：本地消息中心。
+用途：保存实例相关的审核申请，包括白名单申请和文件导出申请。
+
+| 字段 | 类型 | 约束 | 说明 |
+|---|---|---|---|
+| `id` | INTEGER | `PRIMARY KEY AUTOINCREMENT` | 本地自增主键 |
+| `apply_code` | TEXT | `NOT NULL UNIQUE` | 申请编码 |
+| `apply_type` | INTEGER | `NOT NULL` | 申请类型 |
+| `instance_code` | TEXT | `NOT NULL` | 实例编码 |
+| `domain_code` | TEXT | `NOT NULL` | 安全域编码 |
+| `applicant` | TEXT | `NOT NULL` | 申请方 |
+| `file_count` | INTEGER | `NOT NULL` | 文件数量 |
+| `total_file_size` | INTEGER | `NOT NULL` | 总文件大小 |
+| `status` | TEXT | `NOT NULL` | 申请状态 |
+| `apply_time` | TEXT | `NOT NULL` | 申请时间 |
+| `reason` | TEXT |  | 申请原因 |
+| `file_paths` | TEXT | `NOT NULL` | `ExportFileItem[]` 的 JSON 数组 |
+
+### `message`
+
+用途：保存本地消息中心数据。
 
 | 字段 | 类型 | 约束 | 说明 |
 |---|---|---|---|
 | `id` | INTEGER | `PRIMARY KEY AUTOINCREMENT` | 本地自增主键 |
 | `recipient` | TEXT | `NOT NULL` | 接收者账号 |
-| `message_code` | TEXT | `NOT NULL` | 消息编码 |
+| `message_code` | TEXT | `NOT NULL UNIQUE` | 消息编码 |
 | `content` | TEXT | `NOT NULL` | 消息内容 |
-| `read` | INTEGER | `DEFAULT 0` | 已读标记，0/1 |
+| `read` | INTEGER | `NOT NULL DEFAULT 0` | 已读标记，0/1 |
 | `created_at` | TEXT | `NOT NULL` | 消息时间 |
 | `extra_info` | TEXT |  | 扩展信息 JSON |
-| `version` | INTEGER | `DEFAULT 0` | 同步版本号 |
 
-唯一约束：
+## C++ 结构映射
 
-- `UNIQUE(recipient, message_code)`
+当前主要结构定义在 `src/db/database.h`：
 
-### 2.7 `sync_state`
+- `Domain`
+  - 聚合 `visible_users`
+  - 聚合 `instances`
+  - 聚合 `audits`
+- `DomainInstance`
+  - 聚合 `audits`
+  - 从 `acl` 派生 `whitelist`
+- `ExportAudit`
+  - `file_items` 由 `file_paths` JSON 反序列化
+- `Message`
+  - 对应 `message` 表的本地消息记录
 
-用途：保存同步相关的简单键值状态。
+## 调试命令
 
-| 字段 | 类型 | 约束 | 说明 |
-|---|---|---|---|
-| `key` | TEXT | `PRIMARY KEY` | 状态键 |
-| `value` | TEXT |  | 状态值 |
+本地调试仍可使用：
 
-当前代码中常见的键包括：
+- `dv db list-tables`
+- `dv db show domain`
+- `dv db show user`
+- `dv db show instance`
+- `dv db show audit`
+- `dv db show message`
 
-- `device_id`
-- `session_token_<account>`
-- `last_seq_<account>`
-
-### 2.8 `sync_object_version`
-
-用途：记录每个业务对象的本地版本号。
-
-| 字段 | 类型 | 约束 | 说明 |
-|---|---|---|---|
-| `entity_type` | TEXT | `NOT NULL` | 对象类型 |
-| `entity_id` | TEXT | `NOT NULL` | 对象标识 |
-| `version` | INTEGER | `NOT NULL DEFAULT 0` | 当前版本号 |
-| `updated_at` | TEXT |  | 更新时间 |
-
-主键：
-
-- `PRIMARY KEY (entity_type, entity_id)`
-
-### 2.9 `sync_outbox`
-
-用途：保存待推送到后端同步接口的 mutation。
-
-| 字段 | 类型 | 约束 | 说明 |
-|---|---|---|---|
-| `mutation_id` | TEXT | `PRIMARY KEY` | mutation 唯一 ID |
-| `account` | TEXT |  | 所属账号 |
-| `device_id` | TEXT |  | 设备 ID |
-| `entity_type` | TEXT |  | 对象类型 |
-| `entity_id` | TEXT |  | 对象标识 |
-| `op` | TEXT |  | 操作类型，如 `upsert` / `delete` |
-| `payload` | TEXT |  | 变更负载 JSON |
-| `base_version` | INTEGER |  | 推送时基准版本 |
-| `created_at` | TEXT |  | 创建时间 |
-| `status` | TEXT |  | 状态 |
-
-补充说明：
-
-- 当前代码会写入至少两种状态：`pending`、`failed`。
-- `mutation_id` 由本地生成，不是数据库自增主键。
-
-## 3. 业务数据结构与持久化映射
-
-以下映射来自 `src/db/database.h` 中的结构体定义，以及 `src/db/database.cpp`
-中的读写逻辑。
-
-### 3.1 `User` ↔ `users`
-
-`struct User` 的主要映射关系：
-
-- `User.id` ↔ `users.id`
-- `User.username` ↔ `users.username`
-- `User.created_at` ↔ `users.created_at`
-- `User.token` ↔ `users.token`
-- `User.refresh_token` ↔ `users.refresh_token`
-- `User.auth_user_id` ↔ `users.auth_user_id`
-- `User.auth_user_name` ↔ `users.auth_user_name`
-- `User.phone` ↔ `users.phone`
-- `User.email` ↔ `users.email`
-- `User.avatar` ↔ `users.avatar`
-- `User.last_login_time` ↔ `users.last_login_time`
-- `User.is_set_password` ↔ `users.is_set_password`
-
-### 3.2 `VisibleUser` ↔ `visible_user`
-
-`struct VisibleUser` 的主要映射关系：
-
-- `VisibleUser.id` ↔ `visible_user.id`
-- `VisibleUser.public_key` ↔ `visible_user.public_key`
-- `VisibleUser.account` ↔ `visible_user.account`
-- `VisibleUser.auth_user_id` ↔ `visible_user.auth_user_id`
-- `VisibleUser.auth_user_name` ↔ `visible_user.auth_user_name`
-
-### 3.3 `Domain` ↔ `domain` + 聚合字段
-
-`struct Domain` 的基础字段落在 `domain` 表：
-
-- `Domain.id`
-- `Domain.domain_code`
-- `Domain.name`
-- `Domain.creator`
-- `Domain.status`
-- `Domain.payer`
-- `Domain.description`
-- `Domain.public_key`
-- `Domain.private_key`
-- `Domain.created_at`
-- `Domain.updated_at`
-
-聚合字段：
-
-- `Domain.visible_users`：来自 `visible_user`
-- `Domain.domain_instances`：来自 `domain_instance`
-- `Domain.export_audits`：来自 `export_audit`
-
-### 3.4 `DomainInstance` ↔ `domain_instance`
-
-`struct DomainInstance` 的主要映射关系：
-
-- `DomainInstance.id` ↔ `domain_instance.id`
-- `DomainInstance.instance_code` ↔ `domain_instance.instance_code`
-- `DomainInstance.domain_public_key` ↔ `domain_instance.domain_pub_key`
-- `DomainInstance.status` ↔ `domain_instance.status`
-- `DomainInstance.name` ↔ `domain_instance.name`
-- `DomainInstance.creator` ↔ `domain_instance.creator`
-- `DomainInstance.disk_partition` ↔ `domain_instance.disk_partition`
-- `DomainInstance.created_at` ↔ `domain_instance.created_at`
-- `DomainInstance.duration` ↔ `domain_instance.duration`
-- `DomainInstance.volume_id` ↔ `domain_instance.volumn_id`
-- `DomainInstance.volume_size` ↔ `domain_instance.volumn_size`
-- `DomainInstance.auth_file` ↔ `domain_instance.auth_file`
-- `DomainInstance.acl` ↔ `domain_instance.acl`
-- `DomainInstance.extra` ↔ `domain_instance.extra`
-
-派生/聚合字段：
-
-- `DomainInstance.whitelist` 不单独落表，而是由 `acl` JSON 解析得到。
-- `DomainInstance.export_audits` 由 `export_audit` 按 `instance_code` 聚合读取。
-
-### 3.5 `ExportAudit` + `ExportFileItem` ↔ `export_audit`
-
-`struct ExportAudit` 的主要映射关系：
-
-- `ExportAudit.id` ↔ `export_audit.id`
-- `ExportAudit.apply_code` ↔ `export_audit.apply_code`
-- `ExportAudit.apply_type` ↔ `export_audit.apply_type`
-- `ExportAudit.instance_code` ↔ `export_audit.instance_code`
-- `ExportAudit.public_key` ↔ `export_audit.public_key`
-- `ExportAudit.applicant` ↔ `export_audit.applicant`
-- `ExportAudit.file_count` ↔ `export_audit.file_count`
-- `ExportAudit.total_file_size` ↔ `export_audit.total_file_size`
-- `ExportAudit.status` ↔ `export_audit.status`
-- `ExportAudit.apply_time` ↔ `export_audit.apply_time`
-- `ExportAudit.reason` ↔ `export_audit.reason`
-- `ExportAudit.file_items` ↔ `export_audit.file_paths`
-
-`file_paths` 的序列化/反序列化：
-
-- 落库时：`json_helper::FileItemsToJsonArray(items)`
-- 读库时：`json_helper::JsonArrayToFileItems(file_paths)`
-
-`struct ExportFileItem` 在 JSON 中主要包含：
-
-- `file_code`
-- `file_name`
-- `file_path`
-- `file_hash`
-- `approve_sig`
-- `file_size`
-
-### 3.6 `Message` ↔ `messages`
-
-`struct Message` 的主要映射关系：
-
-- `Message.id` ↔ `messages.id`
-- `Message.recipient` ↔ `messages.recipient`
-- `Message.message_code` ↔ `messages.message_code`
-- `Message.content` ↔ `messages.content`
-- `Message.read` ↔ `messages.read`
-- `Message.created_at` ↔ `messages.created_at`
-- `Message.extra_info` ↔ `messages.extra_info`
-
-### 3.7 `SyncObjectVersion` ↔ `sync_object_version`
-
-`struct SyncObjectVersion` 的主要映射关系：
-
-- `SyncObjectVersion.entity_type` ↔ `sync_object_version.entity_type`
-- `SyncObjectVersion.entity_id` ↔ `sync_object_version.entity_id`
-- `SyncObjectVersion.version` ↔ `sync_object_version.version`
-- `SyncObjectVersion.updated_at` ↔ `sync_object_version.updated_at`
-
-### 3.8 `SyncOutboxEntry` ↔ `sync_outbox`
-
-`struct SyncOutboxEntry` 的主要映射关系：
-
-- `SyncOutboxEntry.mutation_id` ↔ `sync_outbox.mutation_id`
-- `SyncOutboxEntry.account` ↔ `sync_outbox.account`
-- `SyncOutboxEntry.device_id` ↔ `sync_outbox.device_id`
-- `SyncOutboxEntry.entity_type` ↔ `sync_outbox.entity_type`
-- `SyncOutboxEntry.entity_id` ↔ `sync_outbox.entity_id`
-- `SyncOutboxEntry.op` ↔ `sync_outbox.op`
-- `SyncOutboxEntry.payload` ↔ `sync_outbox.payload`
-- `SyncOutboxEntry.base_version` ↔ `sync_outbox.base_version`
-- `SyncOutboxEntry.created_at` ↔ `sync_outbox.created_at`
-- `SyncOutboxEntry.status` ↔ `sync_outbox.status`
-
-## 4. 会话文件（非 SQLite）
-
-当前登录用户名单独保存在会话文件中，不属于 SQLite 表结构的一部分：
-
-- Windows：`%APPDATA%\\.dv\\session`
-- Linux/macOS：`~/.dv/session`
-
-相关实现位于 `Database::SaveSession()`、`Database::LoadSession()`、
-`Database::ClearSession()`。
+这些命令只读取当前 SQLite 文件中的实际表与数据，不包含任何 schema 兼容处理。

@@ -610,7 +610,7 @@ int Show(const CommandOptions& options) {
 
   // Instances section (creator only)
   if (section == "all" || section == "instances") {
-    auto instances = detail->domain_instances;
+    auto instances = detail->instances;
 
     output::PrintSectionHeader("安全域实例列表");
     std::cout << "(共 " << instances.size() << " 个)" << std::endl;

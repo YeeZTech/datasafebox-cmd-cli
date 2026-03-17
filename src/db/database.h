@@ -61,7 +61,7 @@ struct DomainInstance {
   std::string auth_file;
   std::string acl;
   std::string extra;
-  std::vector<ExportAudit> export_audits;
+  std::vector<ExportAudit> audits;
   std::vector<std::string> whitelist;
 };
 
@@ -86,8 +86,8 @@ struct Domain {
   std::string created_at;
   std::string updated_at;
   std::vector<VisibleUser> visible_users;
-  std::vector<DomainInstance> domain_instances;
-  std::vector<ExportAudit> export_audits;
+  std::vector<DomainInstance> instances;
+  std::vector<ExportAudit> audits;
 };
 
 struct Message {
@@ -196,11 +196,6 @@ class Database {
 
   bool ExecuteSql(const std::string& sql);
   std::string EscapeString(const std::string& str);
-  bool TableExists(const std::string& table);
-  int GetSchemaVersion();
-  bool SetSchemaVersion(int version);
-  bool NeedsSchemaReset();
-  bool ResetSchema();
 };
 
 #endif  // DATASAFEBOX_CMD_CLI_SRC_DB_DATABASE_H_
