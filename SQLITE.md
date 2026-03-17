@@ -9,7 +9,7 @@
 
 - 表结构与 CRUD：`datasafebox-cmd-cli/src/db/Database.cpp`
 - 业务数据结构：`datasafebox-cmd-cli/src/db/Database.h`
-- 数据库路径与命名：`datasafebox-cmd-cli/src/db/DatabasePath.h`、`datasafebox-cmd-cli/src/db/DatabasePath.cpp`
+- 数据库路径与命名：`datasafebox-cmd-cli/src/db/database_path.h`、`datasafebox-cmd-cli/src/db/database_path.cpp`
 
 ## 1. 数据库文件位置与命名
 
@@ -23,7 +23,7 @@
 | Linux | `~/.local/share/yeeztech/datasafebox-client/QML/OfflineStorage/Databases/` |
 | macOS | `~/Library/Application Support/yeeztech/datasafebox-client/QML/OfflineStorage/Databases/` |
 
-> `DatabasePath` 在 Windows 上优先使用 roaming 的 `%APPDATA%`（对应 `CSIDL_APPDATA`），以对齐 Qt Quick LocalStorage 的行为。
+> `database_path` 在 Windows 上优先使用 roaming 的 `%APPDATA%`（对应 `CSIDL_APPDATA`），以对齐 Qt Quick LocalStorage 的行为。
 
 ### 1.2 数据库文件名
 
@@ -232,14 +232,14 @@
   - `DomainInstance.whitelist` **不落库**，由 `acl`（JSON）解析每项 `file_path` 得到
   - `DomainInstance.exportAudits` 聚合读取：`export_audit WHERE instance_id = domain_instance.id`
 
-### 3.5 `ExporAudit` + `ExportFileItem` ↔ `export_audit`
+### 3.5 `ExportAudit` + `ExportFileItem` ↔ `export_audit`
 
-结构：`struct ExporAudit`、`struct ExportFileItem`
+结构：`struct ExportAudit`、`struct ExportFileItem`
 
-- `ExporAudit` 基础字段 ↔ `export_audit` 对应列
-- `ExporAudit.fileItems` ↔ `export_audit.file_paths`
-  - 落库时：`JsonHelper::fileItemsToJsonArray(fileItems)` 序列化为 JSON 数组字符串写入 `file_paths`
-  - 读库时：`JsonHelper::jsonArrayToFileItems(file_paths)` 解析为 `ExportFileItem[]`
+- `ExportAudit` 基础字段 ↔ `export_audit` 对应列
+- `ExportAudit.fileItems` ↔ `export_audit.file_paths`
+  - 落库时：`json_helper::fileItemsToJsonArray(fileItems)` 序列化为 JSON 数组字符串写入 `file_paths`
+  - 读库时：`json_helper::jsonArrayToFileItems(file_paths)` 解析为 `ExportFileItem[]`
 
 ### 3.6 `Message` ↔ `messages`
 

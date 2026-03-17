@@ -2,6 +2,22 @@
 
 本文档基于当前代码实现整理（`src/cli/*`）。
 
+## C++ 代码规范
+
+`src/` 下的 C++ 代码以 Google C++ Style Guide 为基准，具体规则和本地执行方法见
+[`STYLE.md`](STYLE.md)。
+
+本地格式化与静态检查入口：
+
+```bash
+tools/format_cpp.sh
+cmake --build build --target format_cpp
+
+cmake -S . -B build -DOPENBAO_SERVICE_URL=http://127.0.0.1:8200
+tools/lint_cpp.sh
+cmake --build build --target lint_cpp
+```
+
 ## 1. 命令结构
 
 ```bash

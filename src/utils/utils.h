@@ -1,0 +1,46 @@
+#ifndef DATASAFEBOX_CMD_CLI_SRC_UTILS_UTILS_H_
+#define DATASAFEBOX_CMD_CLI_SRC_UTILS_UTILS_H_
+
+#include <map>
+#include <string>
+#include <vector>
+
+namespace utils {
+// String utilities
+std::string Trim(const std::string& str);
+std::vector<std::string> Split(const std::string& str, char delimiter);
+std::string Join(const std::vector<std::string>& vec, const std::string& delimiter);
+std::string ToLower(const std::string& str);
+
+// Generate public key (mock implementation for CLI)
+std::string GeneratePubKey();
+std::string GenerateDomainId();
+
+// Generate instance ID
+std::string GenerateInstanceId();
+
+// Status conversion
+std::string StatusToDisplay(const std::string& status);
+std::string PayerToDisplay(const std::string& payer);
+
+// Date/time utilities
+std::string GetCurrentTimestamp();
+std::string CalculateExpiryDate(const std::string& created_at, int duration_months);
+
+// File utilities
+bool FileExists(const std::string& path);
+long long GetFileSize(const std::string& path);
+std::string GetFileName(const std::string& path);
+std::string GetFileExtension(const std::string& path);
+std::string Sha256File(const std::string& path);
+bool GetVolumeInfo(const std::string& path, std::string& volume_id, long long& size_bytes);
+
+// Path utilities
+std::string NormalizePath(const std::string& path);
+bool IsAbsolutePath(const std::string& path);
+
+// Console input utilities
+std::string ReadPassword(const std::string& prompt);
+}  // namespace utils
+
+#endif  // DATASAFEBOX_CMD_CLI_SRC_UTILS_UTILS_H_

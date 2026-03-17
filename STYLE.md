@@ -1,0 +1,57 @@
+# C++ Style Guide
+
+本项目 `src/` 下的 C++ 代码以 Google C++ Style Guide 为基准，并通过
+`.clang-format`、`.clang-tidy` 和 `tools/` 下的脚本落地。
+
+## Scope
+
+- 只检查和格式化 `src/`。
+- `tools/` 等其他目录不在本轮风格重构范围内。
+
+## Naming
+
+- namespace: `lower_case`
+- class / struct / enum / type alias: `CamelCase`
+- function / method: `CamelCase`
+- variable / parameter: `lower_case`
+- private / protected member: `lower_case_`
+- constant: `kCamelCase`
+- macro: `ALL_CAPS`
+- file name: `lower_case_with_underscores`
+- header guard: `DATASAFEBOX_CMD_CLI_<PATH>_H_`
+
+## External Interfaces
+
+下面这些外部接口名不因为代码风格重构而改变：
+
+- 后端 API 的 JSON key
+- SQLite 列名和表名
+- CLI 参数名和命令名
+- 与内核 ioctl 协议对齐的结构体、宏和字段名
+
+如果内部 C++ 字段名发生重构，序列化和反序列化仍需保持现有外部协议不变。
+
+`src/cli/trammel_dev.h` 属于 ABI 镜像头文件，只做格式化、include guard 和
+include 顺序整理，不做协议级命名修改。
+
+## Local Commands
+
+格式化：
+
+```bash
+tools/format_cpp.sh
+cmake --build build --target format_cpp
+```
+
+静态检查：
+
+```bash
+tools/lint_cpp.sh
+cmake --build build --target lint_cpp
+```
+
+运行 `tools/lint_cpp.sh` 前，需要先生成 `compile_commands.json`，例如：
+
+```bash
+cmake -S . -B build -DOPENBAO_SERVICE_URL=http://127.0.0.1:8200
+```

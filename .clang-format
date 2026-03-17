@@ -1,0 +1,22 @@
+---
+BasedOnStyle: Google
+Language: Cpp
+Standard: c++17
+SortIncludes: true
+IncludeBlocks: Regroup
+IncludeIsMainRegex: "$"
+IncludeCategories:
+  - Regex: '^<[[:alnum:]_]+\\.h>$'
+    Priority: 2
+  - Regex: '^<[[:alnum:]_]+>$'
+    Priority: 3
+  - Regex: '^<.*>$'
+    Priority: 4
+  - Regex: '^"(cli|crypto|db|net|utils)/'
+    Priority: 5
+  - Regex: '^".*"$'
+    Priority: 5
+DerivePointerAlignment: false
+PointerAlignment: Left
+ColumnLimit: 100
+...

@@ -1,0 +1,35 @@
+#ifndef DATASAFEBOX_CMD_CLI_SRC_DB_DATABASE_PATH_H_
+#define DATASAFEBOX_CMD_CLI_SRC_DB_DATABASE_PATH_H_
+
+#include <string>
+
+namespace database_path {
+// Get the application data directory path (matches Qt client's
+// QStandardPaths::AppLocalDataLocation) Windows:
+// %LOCALAPPDATA%/yeeztech/datasafebox-client/ Linux:
+// ~/.local/share/yeeztech/datasafebox-client/ macOS: ~/Library/Application
+// Support/yeeztech/datasafebox-client/
+std::string GetAppDataPath();
+
+// Get the database directory path (matches Qt LocalStorage path)
+// Appends: QML/OfflineStorage/Databases/
+std::string GetDatabaseDir();
+
+// Get the full database file path
+// The database name hash is computed the same way Qt LocalStorage does
+std::string GetDatabasePath();
+
+// Get the LocalStorage metadata (.ini) path next to the sqlite file
+std::string GetDatabaseInfoPath();
+
+// Ensure all directories in path exist
+bool EnsureDirectoryExists(const std::string& path);
+
+// Get config file path (~/.dv/config.yaml or %LOCALAPPDATA%/dv/config.yaml)
+std::string GetConfigPath();
+
+// Get session file path for storing current login
+std::string GetSessionPath();
+}  // namespace database_path
+
+#endif  // DATASAFEBOX_CMD_CLI_SRC_DB_DATABASE_PATH_H_

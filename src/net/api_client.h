@@ -1,0 +1,289 @@
+#ifndef DATASAFEBOX_CMD_CLI_SRC_NET_API_CLIENT_H_
+#define DATASAFEBOX_CMD_CLI_SRC_NET_API_CLIENT_H_
+
+#include <map>
+#include <string>
+#include <vector>
+
+#include "db/database.h"
+
+namespace api_client {
+
+class Client {
+ public:
+  static Client& Instance();
+
+  bool Enabled() const;
+  const std::string& BaseUrl() const;
+
+  struct DomainCreateResult {
+    bool ok;
+    std::string error;
+    std::string domain_code;
+  };
+
+  struct DomainListItem {
+    std::string domain_code;
+    std::string domain_name;
+    std::string domain_public_key;
+    int domain_status = -1;
+    int audit_count = 0;
+  };
+
+  struct DomainListResult {
+    bool ok;
+    std::string error;
+    std::vector<DomainListItem> domains;
+  };
+
+  struct DomainDetailResult {
+    bool ok = false;
+    std::string error;
+    std::string domain_code;
+    std::string domain_name;
+    std::string domain_public_key;
+    int domain_status = -1;
+    std::string remarks;
+    std::string user_name;
+    int pay_type = 0;
+    std::string create_time;
+    std::vector<VisibleUser> visible_users;
+  };
+
+  struct ApplyFile {
+    std::string file_code;
+    std::string file_name;
+    std::string file_path;
+    std::string file_hash;
+    long long file_size = 0;
+  };
+
+  struct InstanceCreateResult {
+    bool ok;
+    std::string error;
+    std::string instance_code;
+    std::vector<ApplyFile> file_list;
+  };
+
+  struct InstanceApplyCreateResult {
+    bool ok;
+    std::string error;
+    std::string apply_code;
+    std::vector<ApplyFile> file_list;
+  };
+
+  struct InstanceApplyAuditListItem {
+    std::string apply_code;
+    std::string instance_code;
+    std::string instance_name;
+    std::string auth_user_name;
+    std::string user_display_name;
+    std::string file_code;
+    std::string file_name;
+    long long file_size = 0;
+    int is_approved = 0;
+    std::string apply_time;
+  };
+
+  struct InstanceApplyAuditListResult {
+    bool ok = false;
+    std::string error;
+    std::vector<InstanceApplyAuditListItem> items;
+  };
+
+  struct InstanceApplyFileListItem {
+    std::string apply_code;
+    std::string file_code;
+    std::string file_name;
+    std::string file_hash;
+    long long file_size = 0;
+    int is_approved = 0;
+    std::string approve_sign;
+    std::string approve_time;
+    std::string reject_reason;
+  };
+
+  struct InstanceApplyFileListResult {
+    bool ok = false;
+    std::string error;
+    std::vector<InstanceApplyFileListItem> items;
+  };
+
+  struct InstanceListItem {
+    std::string instance_code;
+    std::string instance_name;
+    std::string domain_code;
+    std::string domain_name;
+    std::string user_display_name;
+    std::string auth_user_name;
+    int instance_status = -1;
+    long long volume_size = 0;
+    std::string create_time;
+  };
+
+  struct InstanceListResult {
+    bool ok;
+    std::string error;
+    std::vector<InstanceListItem> instances;
+  };
+
+  struct InstanceDetailResult {
+    bool ok = false;
+    std::string error;
+    int result_code = 0;
+    std::string result_desc;
+    InstanceListItem instance;
+    std::string extra;
+    int total_run_time = 0;
+  };
+
+  DomainCreateResult CreateDomain(const Domain& domain, const std::vector<VisibleUser>& users,
+                                  const std::string& token);
+  DomainListResult ListDomains(const std::string& token, int page_no = 1, int page_size = -1,
+                               int creator_type = 0);
+  DomainDetailResult DetailDomainInfo(const std::string& token, const std::string& domain_code,
+                                      long long version = 1);
+  bool DetailDomain(const std::string& token, const std::string& domain_code,
+                    long long version = 1);
+  bool DisableDomain(const std::string& token, const std::string& domain_code);
+  bool UpdateDomainVisibleUsers(const std::string& token, const std::string& domain_code,
+                                const std::vector<VisibleUser>& users);
+
+  InstanceCreateResult CreateDomainInstance(const DomainInstance& instance,
+                                            const std::vector<ApplyFile>& files,
+                                            const std::string& token,
+                                            const std::string& domain_code);
+  InstanceListResult ListDomainInstances(const std::string& token, const std::string& domain_code,
+                                         int page_no = 1, int page_size = -1);
+  InstanceListResult ListAuditDomainInstances(const std::string& token, int page_no = 1,
+                                              int page_size = -1,
+                                              const std::string& domain_code = "");
+  InstanceDetailResult DetailDomainInstance(const std::string& token,
+                                            const std::string& instance_code);
+  InstanceApplyAuditListResult ListAuditInstanceApplies(const std::string& token, int apply_type,
+                                                        int page_no = 1, int page_size = -1,
+                                                        const std::string& domain_code = "");
+  InstanceApplyFileListResult ListInstanceApplyFiles(const std::string& token,
+                                                     const std::string& apply_code, int page_no = 1,
+                                                     int page_size = -1);
+  InstanceApplyCreateResult CreateInstanceApply(int apply_type, const std::string& apply_reason,
+                                                const std::string& instance_code,
+                                                const std::vector<ApplyFile>& files,
+                                                const std::string& token);
+  bool DeleteDomainInstance(const std::string& token, const std::string& instance_code);
+  bool RunDomainInstance(const std::string& token, const std::string& instance_code);
+  bool ApproveInstance(const std::string& token, const std::string& instance_code, int is_approved,
+                       const std::string& encrypted_domain_pri_key = "");
+  bool ApproveInstanceApply(const std::string& token, const std::string& apply_code,
+                            const std::string& file_code, int is_approved,
+                            const std::string& approve_sign, const std::string& reject_reason);
+  bool ListMessages(const std::string& token, const std::string& recipient, int page_no = 1,
+                    int page_size = 10, int is_read = -1, int message_type = -1);
+
+  // POST /message/update: update read/deleted status by messageCode.
+  // Use -1 to omit a field (leave unchanged).
+  bool UpdateMessage(const std::string& token, const std::string& message_code,
+                     int is_read /* 0/1 or -1 */, int is_deleted /* 0/1 or -1 */);
+
+  // Sync API methods
+  struct SyncSessionResult {
+    bool ok;
+    std::string session_token;
+    std::string error;
+  };
+
+  struct SyncPushResult {
+    bool ok;
+    std::string error;
+    std::vector<std::map<std::string, std::string>> results;
+    int64_t latest_seq;
+  };
+
+  struct SyncPullResult {
+    bool ok;
+    std::string error;
+    std::vector<std::map<std::string, std::string>> changes;
+    int64_t latest_seq;
+  };
+
+  struct UserLoginResult {
+    bool ok;
+    std::string token;
+    std::string refresh_token;
+    std::string error;
+  };
+
+  struct UserInfo {
+    std::string auth_user_id;
+    std::string user_name;
+    std::string auth_user_name;
+    std::string user_display_name;
+    std::string phone;
+    std::string email;
+    std::string avatar;
+    std::string last_login_time;
+    bool is_set_password = false;
+  };
+
+  struct UserInfoResult {
+    bool ok;
+    UserInfo info;
+    std::string error;
+  };
+
+  struct UserSearchInfo {
+    bool exist = false;
+    std::string auth_user_id;
+    std::string auth_user_name;
+    std::string user_display_name;
+  };
+
+  struct UserSearchResult {
+    bool ok;
+    UserSearchInfo info;
+    std::string error;
+  };
+
+  SyncSessionResult CreateSyncSession(const std::string& account, const std::string& device_id);
+  SyncPushResult SyncPush(const std::string& account, const std::string& device_id,
+                          const std::string& session_token,
+                          const std::vector<SyncOutboxEntry>& mutations);
+  SyncPullResult SyncPull(const std::string& account, const std::string& device_id,
+                          const std::string& session_token, int64_t since_seq, int limit = 500);
+
+  UserLoginResult UserLogin(const std::string& code);
+  UserInfoResult UserInfo(const std::string& token);
+  UserSearchResult UserSearch(const std::string& token, const std::string& user_name);
+  bool UserLogout(const std::string& token);
+
+ private:
+  Client();
+
+  struct ApiResponse {
+    bool ok = false;
+    long http_code = 0;
+    std::string body;
+    std::string error;
+  };
+
+  ApiResponse Request(const std::string& method, const std::string& endpoint,
+                      const std::string& body = "",
+                      const std::vector<std::pair<std::string, std::string>>& query = {});
+  ApiResponse RequestWithHeaders(const std::string& method, const std::string& endpoint,
+                                 const std::string& body,
+                                 const std::vector<std::pair<std::string, std::string>>& query,
+                                 const std::vector<std::pair<std::string, std::string>>& headers,
+                                 const std::string& content_type);
+  bool IsResponseSuccess(const ApiResponse& response) const;
+  std::string BuildUrl(const std::string& endpoint,
+                       const std::vector<std::pair<std::string, std::string>>& query,
+                       void* curl_handle) const;
+  std::string BuildDomainInstanceJson(const DomainInstance& instance) const;
+
+  std::string base_url_;
+  bool enabled_;
+};
+
+}  // namespace api_client
+
+#endif  // DATASAFEBOX_CMD_CLI_SRC_NET_API_CLIENT_H_

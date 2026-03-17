@@ -3,6 +3,8 @@ project(dv VERSION 1.0.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
 set(CMAKE_LIBRARY_OUTPUT_DIRECTORY ${PROJECT_SOURCE_DIR}/lib/)
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${PROJECT_SOURCE_DIR}/bin/)
@@ -41,39 +43,39 @@ link_directories(/usr/local/lib)
 # Source files
 set(SOURCES
     src/main.cpp
-    src/db/Database.cpp
-    src/db/DatabasePath.cpp
-    src/cli/CommandParser.cpp
-    src/cli/AuthCommands.cpp
-    src/cli/DomainCommands.cpp
-    src/cli/InstanceCommands.cpp
-    src/cli/AuditCommands.cpp
-    src/cli/MessageCommands.cpp
-    src/cli/DbCommands.cpp
-    src/net/ApiClient.cpp
-    src/net/SyncManager.cpp
-    src/utils/TablePrinter.cpp
-    src/utils/Utils.cpp
-    src/utils/JsonHelper.cpp
-    src/crypto/EncryptUtils.cpp
+    src/db/database.cpp
+    src/db/database_path.cpp
+    src/cli/command_parser.cpp
+    src/cli/auth_commands.cpp
+    src/cli/domain_commands.cpp
+    src/cli/instance_commands.cpp
+    src/cli/audit_commands.cpp
+    src/cli/message_commands.cpp
+    src/cli/db_commands.cpp
+    src/net/api_client.cpp
+    src/net/sync_manager.cpp
+    src/utils/table_printer.cpp
+    src/utils/utils.cpp
+    src/utils/json_helper.cpp
+    src/crypto/encrypt_utils.cpp
 )
 
 set(HEADERS
-    src/db/Database.h
-    src/db/DatabasePath.h
-    src/cli/CommandParser.h
-    src/cli/AuthCommands.h
-    src/cli/DomainCommands.h
-    src/cli/InstanceCommands.h
-    src/cli/AuditCommands.h
-    src/cli/MessageCommands.h
-    src/cli/DbCommands.h
-    src/net/ApiClient.h
-    src/net/SyncManager.h
-    src/utils/TablePrinter.h
-    src/utils/Utils.h
-    src/utils/JsonHelper.h
-    src/crypto/EncryptUtils.h
+    src/db/database.h
+    src/db/database_path.h
+    src/cli/command_parser.h
+    src/cli/auth_commands.h
+    src/cli/domain_commands.h
+    src/cli/instance_commands.h
+    src/cli/audit_commands.h
+    src/cli/message_commands.h
+    src/cli/db_commands.h
+    src/net/api_client.h
+    src/net/sync_manager.h
+    src/utils/table_printer.h
+    src/utils/utils.h
+    src/utils/json_helper.h
+    src/crypto/encrypt_utils.h
 )
 
 # Create executable
@@ -131,3 +133,19 @@ install(TARGETS ${PROJECT_NAME}
 message(STATUS "Building dv CLI tool v${PROJECT_VERSION}")
 message(STATUS "Platform: ${CMAKE_SYSTEM_NAME}")
 message(STATUS "Compiler: ${CMAKE_CXX_COMPILER_ID}")
+
+add_custom_target(
+    format_cpp
+    COMMAND ${CMAKE_COMMAND} -E env ${CMAKE_SOURCE_DIR}/tools/format_cpp.sh
+    WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
+    COMMENT "Format C++ source files under src/"
+    VERBATIM
+)
+
+add_custom_target(
+    lint_cpp
+    COMMAND ${CMAKE_COMMAND} -E env BUILD_DIR=${CMAKE_BINARY_DIR} ${CMAKE_SOURCE_DIR}/tools/lint_cpp.sh
+    WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
+    COMMENT "Run clang-tidy checks for C++ source files under src/"
+    VERBATIM
+)

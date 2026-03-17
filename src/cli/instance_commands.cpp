@@ -1,0 +1,2912 @@
+﻿#include "instance_commands.h"
+#include <chrono>
+#include <cstdlib>
+#include <iostream>
+#include <locale>
+#include <map>
+#include <memory>
+#include <set>
+#include <sstream>
+#include <vector>
+
+#include <core/byte.h>
+#include <crypto/stdeth.h>
+#include <toolkit/terminus.h>
+
+#include "auth_commands.h"
+#include "crypto/encrypt_utils.h"
+#include "db/database.h"
+#include "net/api_client.h"
+#include "net/sync_manager.h"
+#include "utils/json_helper.h"
+#include "utils/table_printer.h"
+#include "utils/utils.h"
+
+#if defined(PLATFORM_LINUX)
+#include <cerrno>
+#include <cstring>
+
+#include <fcntl.h>
+#include <limits.h>
+#include <sys/ioctl.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+#include "trammel_dev.h"
+#endif
+
+namespace {
+const char* k_trammel_domain_id_key = "trammel_domain_id";
+const char* k_forwarded_skey_key = "forwarded_skey";
+
+std::string ExportApplyStatusFromBackend(int is_approved) {
+  switch (is_approved) {
+    case 0:
+      return "待审核";
+    case 1:
+      return "已授权";
+    case 2:
+      return "已拒绝";
+    default:
+      return "";
+  }
+}
+
+int MergeApplyApprovalStatus(int current, int next) {
+  if (current < 0) {
+    return next;
+  }
+  if (current == 0 || next == 0) {
+    return 0;
+  }
+  if (current == 2 || next == 2) {
+    return 2;
+  }
+  return 1;
+}
+
+bool IsNullLiteral(const std::string& value) { return value == "null"; }
+
+void RefreshApplyAuditFromBackend(Database& db, api_client::Client& api, const std::string& token,
+                                  ExportAudit& audit, const std::string& apply_label) {
+  if (audit.apply_code.empty()) {
+    return;
+  }
+
+  auto files_result = api.ListInstanceApplyFiles(token, audit.apply_code, 1, -1);
+  if (!files_result.ok) {
+    output::PrintWarning("调用 /api/instanceApply/files 失败，使用本地" + apply_label +
+                         "状态: " + audit.apply_code);
+    return;
+  }
+
+  int aggregated_status = -1;
+  bool file_items_changed = false;
+  for (const auto& item : files_result.items) {
+    aggregated_status = MergeApplyApprovalStatus(aggregated_status, item.is_approved);
+    if (item.file_code.empty() || item.approve_sign.empty() || IsNullLiteral(item.approve_sign)) {
+      continue;
+    }
+    for (auto& file_item : audit.file_items) {
+      if (file_item.file_code == item.file_code && file_item.approve_sig.empty()) {
+        file_item.approve_sig = item.approve_sign;
+        file_items_changed = true;
+        break;
+      }
+    }
+  }
+
+  std::string refreshed_status = ExportApplyStatusFromBackend(aggregated_status);
+  if (!refreshed_status.empty() && refreshed_status != audit.status) {
+    if (!db.UpdateExportAuditStatus(std::to_string(audit.id), refreshed_status)) {
+      output::PrintWarning("更新本地" + apply_label + "状态失败: " + audit.apply_code);
+    } else {
+      audit.status = refreshed_status;
+    }
+  }
+  if (file_items_changed) {
+    if (!db.UpdateExportAuditFileItems(std::to_string(audit.id), audit.file_items)) {
+      output::PrintWarning("更新本地" + apply_label + " approveSign 失败: " + audit.apply_code);
+    }
+  }
+}
+
+std::string BuildAclJson(const std::vector<api_client::Client::ApplyFile>& files) {
+  std::stringstream ss;
+  ss.imbue(std::locale::classic());
+  ss << "[";
+  for (size_t i = 0; i < files.size(); ++i) {
+    if (i > 0) {
+      ss << ",";
+    }
+    const auto& f = files[i];
+    ss << "{"
+       << "\"file_code\":\"" << json_helper::EscapeJsonString(f.file_code) << "\","
+       << "\"file_name\":\"" << json_helper::EscapeJsonString(f.file_name) << "\","
+       << "\"file_path\":\"" << json_helper::EscapeJsonString(f.file_path) << "\","
+       << "\"file_hash\":\"" << json_helper::EscapeJsonString(f.file_hash) << "\","
+       << "\"file_size\":" << f.file_size << "}";
+  }
+  ss << "]";
+  return ss.str();
+}
+
+std::vector<api_client::Client::ApplyFile> ParseAclFiles(const std::string& acl_json) {
+  std::vector<api_client::Client::ApplyFile> files;
+  if (acl_json.empty()) {
+    return files;
+  }
+  auto items = json_helper::ParseJsonArray(acl_json);
+  for (const auto& item : items) {
+    api_client::Client::ApplyFile f;
+    auto it_code = item.find("file_code");
+    if (it_code != item.end()) {
+      f.file_code = it_code->second;
+    }
+    auto it_name = item.find("file_name");
+    if (it_name != item.end()) {
+      f.file_name = it_name->second;
+    }
+    auto it_path = item.find("file_path");
+    if (it_path != item.end()) {
+      f.file_path = it_path->second;
+    }
+    auto it_hash = item.find("file_hash");
+    if (it_hash != item.end()) {
+      f.file_hash = it_hash->second;
+    }
+    auto it_size = item.find("file_size");
+    if (it_size != item.end() && !it_size->second.empty()) {
+      try {
+        f.file_size = std::stoll(it_size->second);
+      } catch (...) {
+      }
+    }
+    if (!f.file_path.empty()) {
+      files.push_back(f);
+    }
+  }
+  return files;
+}
+
+bool BuildApplyFileFromPath(const std::string& file_path, api_client::Client::ApplyFile& apply_file,
+                            std::string& error) {
+  error.clear();
+  if (!utils::FileExists(file_path)) {
+    error = "文件不存在: " + file_path;
+    return false;
+  }
+
+  long long size = utils::GetFileSize(file_path);
+  if (size < 0) {
+    error = "无法获取文件大小: " + file_path;
+    return false;
+  }
+
+  std::string hash = utils::Sha256File(file_path);
+  if (hash.empty()) {
+    error = "计算文件hash失败: " + file_path;
+    return false;
+  }
+
+  apply_file.file_name = utils::GetFileName(file_path);
+  apply_file.file_path = file_path;
+  apply_file.file_hash = hash;
+  apply_file.file_size = size;
+  return true;
+}
+
+struct WhitelistApplyFilesResult {
+  bool ok = false;
+  std::vector<api_client::Client::ApplyFile> files;
+  std::vector<std::string> skipped_virtual_deps;
+  std::string error;
+};
+
+#if defined(PLATFORM_LINUX)
+bool ResolveWhitelistRealPath(const std::string& path, std::string& resolved_path,
+                              std::string& error) {
+  error.clear();
+  char resolved[PATH_MAX] = {0};
+  if (!realpath(path.c_str(), resolved)) {
+    error = "解析真实路径失败: " + path + ": " + std::string(std::strerror(errno));
+    return false;
+  }
+  resolved_path = utils::NormalizePath(resolved);
+  return true;
+}
+
+bool RunLddCommand(const std::string& path, std::string& output, int& exit_code,
+                   std::string& error) {
+  output.clear();
+  exit_code = -1;
+  error.clear();
+
+  const char* ldd_path = "/usr/bin/ldd";
+  if (!utils::FileExists(ldd_path)) {
+    error = "未找到 /usr/bin/ldd";
+    return false;
+  }
+
+  int pipefd[2] = {-1, -1};
+  if (pipe(pipefd) != 0) {
+    error = "创建管道失败: " + std::string(std::strerror(errno));
+    return false;
+  }
+
+  pid_t pid = fork();
+  if (pid < 0) {
+    int saved_errno = errno;
+    close(pipefd[0]);
+    close(pipefd[1]);
+    error = "创建子进程失败: " + std::string(std::strerror(saved_errno));
+    return false;
+  }
+
+  if (pid == 0) {
+    dup2(pipefd[1], STDOUT_FILENO);
+    dup2(pipefd[1], STDERR_FILENO);
+    close(pipefd[0]);
+    close(pipefd[1]);
+    execl(ldd_path, "ldd", "--", path.c_str(), static_cast<char*>(nullptr));
+    _exit(127);
+  }
+
+  close(pipefd[1]);
+  char buffer[4096];
+  while (true) {
+    ssize_t count = read(pipefd[0], buffer, sizeof(buffer));
+    if (count > 0) {
+      output.append(buffer, static_cast<size_t>(count));
+      continue;
+    }
+    if (count == 0) {
+      break;
+    }
+    if (errno == EINTR) {
+      continue;
+    }
+
+    int saved_errno = errno;
+    close(pipefd[0]);
+    int status = 0;
+    while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {
+    }
+    error = "读取 /usr/bin/ldd 输出失败: " + std::string(std::strerror(saved_errno));
+    return false;
+  }
+  close(pipefd[0]);
+
+  int status = 0;
+  while (waitpid(pid, &status, 0) < 0) {
+    if (errno != EINTR) {
+      error = "等待 /usr/bin/ldd 结束失败: " + std::string(std::strerror(errno));
+      return false;
+    }
+  }
+
+  if (WIFEXITED(status)) {
+    exit_code = WEXITSTATUS(status);
+  } else {
+    error = "/usr/bin/ldd 异常退出";
+    return false;
+  }
+  return true;
+}
+
+std::string ExtractLddPathToken(const std::string& text) {
+  std::string token = utils::Trim(text);
+  size_t marker_pos = token.find(" (");
+  if (marker_pos == std::string::npos) {
+    marker_pos = token.find_first_of(" \t");
+  }
+  if (marker_pos != std::string::npos) {
+    token = token.substr(0, marker_pos);
+  }
+  return utils::Trim(token);
+}
+
+void AppendUniqueEntry(std::vector<std::string>& values, std::set<std::string>& seen,
+                       const std::string& value) {
+  if (!value.empty() && seen.insert(value).second) {
+    values.push_back(value);
+  }
+}
+
+bool CollectLinuxDynamicDependencyPaths(const std::string& executable_path,
+                                        std::vector<std::string>& dependency_paths,
+                                        std::vector<std::string>& skipped_virtual_deps,
+                                        std::string& error) {
+  dependency_paths.clear();
+  skipped_virtual_deps.clear();
+  error.clear();
+
+  std::string ldd_output;
+  int exit_code = 0;
+  if (!RunLddCommand(executable_path, ldd_output, exit_code, error)) {
+    return false;
+  }
+
+  bool no_dependency_executable = false;
+  std::set<std::string> skipped_seen;
+  std::stringstream ss(ldd_output);
+  std::string raw_line;
+  while (std::getline(ss, raw_line)) {
+    if (!raw_line.empty() && raw_line.back() == '\r') {
+      raw_line.pop_back();
+    }
+
+    std::string line = utils::Trim(raw_line);
+    if (line.empty()) {
+      continue;
+    }
+    if (line.rfind("ldd:", 0) == 0) {
+      continue;
+    }
+
+    if (line.find("not a dynamic executable") != std::string::npos ||
+        line.find("statically linked") != std::string::npos) {
+      no_dependency_executable = true;
+      continue;
+    }
+
+    size_t not_found_pos = line.find("=> not found");
+    if (not_found_pos != std::string::npos) {
+      std::string dep_name = utils::Trim(line.substr(0, not_found_pos));
+      error = "动态依赖未找到: " + (dep_name.empty() ? line : dep_name);
+      return false;
+    }
+
+    std::string candidate_path;
+    size_t arrow_pos = line.find("=>");
+    if (arrow_pos != std::string::npos) {
+      std::string dep_name = utils::Trim(line.substr(0, arrow_pos));
+      std::string right = utils::Trim(line.substr(arrow_pos + 2));
+      if (!right.empty() && right[0] == '/') {
+        candidate_path = ExtractLddPathToken(right);
+      } else {
+        AppendUniqueEntry(skipped_virtual_deps, skipped_seen, dep_name.empty() ? line : dep_name);
+        continue;
+      }
+    } else if (!line.empty() && line[0] == '/') {
+      candidate_path = ExtractLddPathToken(line);
+    } else {
+      std::string virtual_name = line;
+      size_t marker_pos = virtual_name.find(" (");
+      if (marker_pos != std::string::npos) {
+        virtual_name = virtual_name.substr(0, marker_pos);
+      }
+      AppendUniqueEntry(skipped_virtual_deps, skipped_seen, utils::Trim(virtual_name));
+      continue;
+    }
+
+    std::string resolved_dep_path;
+    if (!ResolveWhitelistRealPath(candidate_path, resolved_dep_path, error)) {
+      return false;
+    }
+    dependency_paths.push_back(resolved_dep_path);
+  }
+
+  if (exit_code != 0 && !no_dependency_executable) {
+    error = "调用 /usr/bin/ldd 失败(exitCode=" + std::to_string(exit_code) + ")";
+    std::string output_summary = utils::Trim(ldd_output);
+    if (!output_summary.empty()) {
+      error += ": " + output_summary;
+    }
+    return false;
+  }
+
+  return true;
+}
+#endif
+
+WhitelistApplyFilesResult BuildWhitelistApplyFiles(
+    const std::string& main_path, const api_client::Client::ApplyFile& main_acl_file) {
+  WhitelistApplyFilesResult result;
+
+  api_client::Client::ApplyFile main_apply_file = main_acl_file;
+#if defined(PLATFORM_LINUX)
+  std::string resolved_main_path;
+  if (!ResolveWhitelistRealPath(main_path, resolved_main_path, result.error)) {
+    return result;
+  }
+  main_apply_file.file_path = resolved_main_path;
+  main_apply_file.file_name = utils::GetFileName(resolved_main_path);
+#endif
+
+  result.files.push_back(main_apply_file);
+
+  std::set<std::string> seen_paths;
+  seen_paths.insert(main_apply_file.file_path);
+
+#if defined(PLATFORM_LINUX)
+  std::vector<std::string> dependency_paths;
+  if (!CollectLinuxDynamicDependencyPaths(main_apply_file.file_path, dependency_paths,
+                                          result.skipped_virtual_deps, result.error)) {
+    return result;
+  }
+
+  for (const auto& dependency_path : dependency_paths) {
+    if (!seen_paths.insert(dependency_path).second) {
+      continue;
+    }
+
+    api_client::Client::ApplyFile dependency_file;
+    if (!BuildApplyFileFromPath(dependency_path, dependency_file, result.error)) {
+      return result;
+    }
+    result.files.push_back(dependency_file);
+  }
+#endif
+
+  result.ok = true;
+  return result;
+}
+
+void UpdateWhitelistFromAcl(DomainInstance& instance,
+                            const std::vector<api_client::Client::ApplyFile>& files) {
+  instance.whitelist.clear();
+  for (const auto& f : files) {
+    if (!f.file_path.empty()) {
+      instance.whitelist.push_back(f.file_path);
+    }
+  }
+}
+
+std::string BuildSimpleJsonObject(const std::map<std::string, std::string>& kv) {
+  std::stringstream ss;
+  ss << "{";
+  bool first = true;
+  for (const auto& item : kv) {
+    if (!first) {
+      ss << ",";
+    }
+    first = false;
+    ss << "\"" << json_helper::EscapeJsonString(item.first) << "\":"
+       << "\"" << json_helper::EscapeJsonString(item.second) << "\"";
+  }
+  ss << "}";
+  return ss.str();
+}
+
+int ParseTrammelDomainId(const std::string& extra) {
+  if (extra.empty()) {
+    return 0;
+  }
+  auto obj = json_helper::ParseJsonObject(extra);
+  auto it = obj.find(k_trammel_domain_id_key);
+  if (it == obj.end() || it->second.empty()) {
+    return 0;
+  }
+  try {
+    return std::stoi(it->second);
+  } catch (...) {
+    return 0;
+  }
+}
+
+std::string WithTrammelDomainId(const std::string& extra, int domain_id) {
+  std::map<std::string, std::string> obj;
+  if (!extra.empty()) {
+    obj = json_helper::ParseJsonObject(extra);
+  }
+  obj[k_trammel_domain_id_key] = std::to_string(domain_id);
+  return BuildSimpleJsonObject(obj);
+}
+
+std::string WithForwardedSkey(const std::string& extra, const std::string& forwarded_skey) {
+  std::map<std::string, std::string> obj;
+  if (!extra.empty()) {
+    obj = json_helper::ParseJsonObject(extra);
+  }
+  obj[k_forwarded_skey_key] = forwarded_skey;
+  return BuildSimpleJsonObject(obj);
+}
+
+bool ResolveDomainCreatorAuthUserId(api_client::Client& api, const std::string& token,
+                                    const Domain& domain, std::string& auth_user_id,
+                                    std::string& error) {
+  auth_user_id.clear();
+  error.clear();
+
+  if (token.empty()) {
+    error = "token为空";
+    return false;
+  }
+  if (domain.creator.empty()) {
+    error = "安全域创建者为空";
+    return false;
+  }
+
+  auto search_result = api.UserSearch(token, domain.creator);
+  if (!search_result.ok) {
+    error =
+        search_result.error.empty() ? "调用 /api/user/searchUserByName 失败" : search_result.error;
+    return false;
+  }
+  if (!search_result.info.exist) {
+    error = "未找到安全域创建者信息: " + domain.creator;
+    return false;
+  }
+  if (search_result.info.auth_user_id.empty()) {
+    error = "安全域创建者缺少authUserId";
+    return false;
+  }
+  if (domain.domain_code.empty()) {
+    error = "安全域缺少domainCode";
+    return false;
+  }
+
+  auth_user_id = search_result.info.auth_user_id + domain.domain_code;
+  return true;
+}
+struct TrammelResult {
+  bool ok = false;
+  int domain_id = 0;
+  std::string error;
+};
+
+#if defined(PLATFORM_LINUX)
+bool ParseSha256Hex(const std::string& hash_hex, unsigned char out[TRAMMEL_HASH_LEN],
+                    std::string& error) {
+  error.clear();
+
+  std::string normalized_hash = encrypt_utils::StripHexPrefix(hash_hex);
+  if (normalized_hash.size() != TRAMMEL_HASH_LEN * 2) {
+    error = "文件hash长度无效";
+    return false;
+  }
+
+  for (size_t i = 0; i < TRAMMEL_HASH_LEN; ++i) {
+    try {
+      out[i] =
+          static_cast<unsigned char>(std::stoul(normalized_hash.substr(i * 2, 2), nullptr, 16));
+    } catch (...) {
+      error = "文件hash不是有效的十六进制";
+      return false;
+    }
+  }
+
+  return true;
+}
+
+bool VerifyApproveSignatureDirect(const std::string& approve_sig_hex,
+                                  const std::string& file_hash_hex,
+                                  const std::string& public_key_hex, std::string& error) {
+  error.clear();
+
+  if (approve_sig_hex.empty()) {
+    error = "approve_sig为空";
+    return false;
+  }
+  if (file_hash_hex.empty()) {
+    error = "file_hash为空";
+    return false;
+  }
+  if (public_key_hex.empty()) {
+    error = "public_key为空";
+    return false;
+  }
+
+  try {
+    auto crypto_ptr = std::make_shared<ycrypto::crypto_pack_t<ycrypto::eth_crypto>>();
+    std::string normalized_sig = encrypt_utils::StripHexPrefix(approve_sig_hex);
+    std::string normalized_file_hash = encrypt_utils::StripHexPrefix(file_hash_hex);
+    std::string normalized_public_key = encrypt_utils::StripHexPrefix(public_key_hex);
+
+    ycrypto::bytes signature_bytes =
+        ycrypto::hex_bytes(normalized_sig.c_str(), normalized_sig.size()).as<ycrypto::bytes>();
+    ycrypto::bytes file_hash_bytes =
+        ycrypto::hex_bytes(normalized_file_hash.c_str(), normalized_file_hash.size())
+            .as<ycrypto::bytes>();
+    ycrypto::bytes public_key_bytes =
+        ycrypto::hex_bytes(normalized_public_key.c_str(), normalized_public_key.size())
+            .as<ycrypto::bytes>();
+
+    if (signature_bytes.empty()) {
+      error = "approve_sig解析结果为空";
+      return false;
+    }
+    if (file_hash_bytes.empty()) {
+      error = "file_hash解析结果为空";
+      return false;
+    }
+    if (public_key_bytes.empty()) {
+      error = "public_key解析结果为空";
+      return false;
+    }
+    if (!ycrypto::verify_message_signature(crypto_ptr.get(), signature_bytes, file_hash_bytes,
+                                           public_key_bytes)) {
+      error = "签名验证不通过";
+      return false;
+    }
+    return true;
+  } catch (const std::exception& e) {
+    error = e.what();
+    return false;
+  }
+}
+
+TrammelResult TrammelAddDomain(const std::string& path) {
+  TrammelResult result;
+  if (path.empty()) {
+    result.error = "安全域磁盘路径为空";
+    return result;
+  }
+  if (path.size() >= TRAMMEL_PATH_MAX) {
+    result.error = "安全域磁盘路径过长";
+    return result;
+  }
+
+  int fd = open("/dev/trammel", O_RDONLY | O_CLOEXEC);
+  if (fd < 0) {
+    result.error = "打开 /dev/trammel 失败: " + std::string(std::strerror(errno));
+    return result;
+  }
+
+  struct trammel_ioctl_add_domain req {};
+  req.path_len = static_cast<__u32>(path.size());
+  std::memcpy(req.path, path.data(), path.size());
+
+  int rc = ioctl(fd, TRAMMEL_IOCTL_ADD_DOMAIN, &req);
+  int saved_errno = errno;
+  close(fd);
+  if (rc <= 0) {
+    result.error = "调用 TRAMMEL_IOCTL_ADD_DOMAIN 失败: " + std::string(std::strerror(saved_errno));
+    return result;
+  }
+
+  result.ok = true;
+  result.domain_id = rc;
+  return result;
+}
+
+TrammelResult TrammelRemoveDomain(int domain_id) {
+  TrammelResult result;
+  if (domain_id <= 0) {
+    result.error = "内核域ID无效";
+    return result;
+  }
+
+  int fd = open("/dev/trammel", O_RDONLY | O_CLOEXEC);
+  if (fd < 0) {
+    result.error = "打开 /dev/trammel 失败: " + std::string(std::strerror(errno));
+    return result;
+  }
+
+  struct trammel_ioctl_remove_domain req {};
+  req.domain_id = static_cast<__s32>(domain_id);
+  int rc = ioctl(fd, TRAMMEL_IOCTL_REMOVE_DOMAIN, &req);
+  int saved_errno = errno;
+  close(fd);
+  if (rc != 0 && saved_errno != ESRCH) {
+    result.error =
+        "调用 TRAMMEL_IOCTL_REMOVE_DOMAIN 失败: " + std::string(std::strerror(saved_errno));
+    return result;
+  }
+
+  result.ok = true;
+  return result;
+}
+
+bool AddFileWhitelistByIoctl(const std::string& path, const std::string& hash_hex,
+                             std::string& error) {
+  error.clear();
+  if (path.empty()) {
+    error = "文件路径为空";
+    return false;
+  }
+  if (path.size() >= TRAMMEL_PATH_MAX) {
+    error = "文件路径过长";
+    return false;
+  }
+
+  unsigned char hash_bytes[TRAMMEL_HASH_LEN] = {0};
+  if (!ParseSha256Hex(hash_hex, hash_bytes, error)) {
+    return false;
+  }
+
+  int fd = open("/dev/trammel", O_RDONLY | O_CLOEXEC);
+  if (fd < 0) {
+    error = "打开 /dev/trammel 失败: " + std::string(std::strerror(errno));
+    return false;
+  }
+
+  struct trammel_ioctl_add_whitelist req {};
+  req.path_len = static_cast<__u32>(path.size());
+  std::memcpy(req.path, path.data(), path.size());
+  std::memcpy(req.hash, hash_bytes, TRAMMEL_HASH_LEN);
+
+  int rc = ioctl(fd, TRAMMEL_IOCTL_ADD_WHITELIST, &req);
+  int saved_errno = errno;
+  close(fd);
+  if (rc != 0) {
+    error = "调用 TRAMMEL_IOCTL_ADD_WHITELIST 失败: " + std::string(std::strerror(saved_errno));
+    return false;
+  }
+  return true;
+}
+
+bool AddProcWhitelistByIoctl(int domain_id, const std::string& path, const std::string& hash_hex,
+                             std::string& error) {
+  error.clear();
+  if (domain_id <= 0) {
+    error = "内核domain_id无效";
+    return false;
+  }
+  if (path.empty()) {
+    error = "进程白名单路径为空";
+    return false;
+  }
+  if (path.size() >= TRAMMEL_PATH_MAX) {
+    error = "进程白名单路径过长";
+    return false;
+  }
+
+  unsigned char hash_bytes[TRAMMEL_HASH_LEN] = {0};
+  if (!ParseSha256Hex(hash_hex, hash_bytes, error)) {
+    return false;
+  }
+
+  int fd = open("/dev/trammel", O_RDONLY | O_CLOEXEC);
+  if (fd < 0) {
+    error = "打开 /dev/trammel 失败: " + std::string(std::strerror(errno));
+    return false;
+  }
+
+  struct trammel_ioctl_add_proc_whitelist req {};
+  req.domain_id = static_cast<__s32>(domain_id);
+  req.path_len = static_cast<__u32>(path.size());
+  std::memcpy(req.path, path.data(), path.size());
+  std::memcpy(req.hash, hash_bytes, TRAMMEL_HASH_LEN);
+
+  int rc = ioctl(fd, TRAMMEL_IOCTL_ADD_PROC_WHITELIST, &req);
+  int saved_errno = errno;
+  close(fd);
+  if (rc != 0) {
+    error =
+        "调用 TRAMMEL_IOCTL_ADD_PROC_WHITELIST 失败: " + std::string(std::strerror(saved_errno));
+    return false;
+  }
+  return true;
+}
+#else
+TrammelResult TrammelAddDomain(const std::string&) { return TrammelResult{true, 0, ""}; }
+
+TrammelResult TrammelRemoveDomain(int) { return TrammelResult{true, 0, ""}; }
+
+bool AddFileWhitelistByIoctl(const std::string&, const std::string&, std::string&) { return true; }
+
+bool AddProcWhitelistByIoctl(int, const std::string&, const std::string&, std::string&) {
+  return true;
+}
+#endif
+
+std::string InstanceStatusFromBackend(int status) {
+  switch (status) {
+    case 0:
+      return "待审核";
+    case 1:
+      return "已授权";
+    case 2:
+      return "已拒绝";
+    case 3:
+      return "运行中";
+    case 4:
+      return "已结束";
+    case 5:
+      return "已关闭";
+    default:
+      return "未知";
+  }
+}
+
+std::string PayerFromPayType(int pay_type) {
+  if (pay_type == 1) {
+    return "创建者";
+  }
+  if (pay_type == 2) {
+    return "使用者";
+  }
+  return "";
+}
+
+bool IsInstanceMissingOnBackend(const api_client::Client::InstanceDetailResult& detail_result) {
+  return !detail_result.ok && detail_result.result_code == 400 &&
+         detail_result.result_desc.find("实例不存在") != std::string::npos;
+}
+
+bool UpdateExistingInstanceStatus(Database& db, const DomainInstance& local,
+                                  const std::string& status, std::string& error) {
+  if (local.id <= 0) {
+    error = "本地实例记录无效";
+    return false;
+  }
+  if (status.empty() || local.status == status) {
+    return true;
+  }
+  if (!db.UpdateInstanceStatus(std::to_string(local.id), status)) {
+    error = "更新本地实例状态失败: " +
+            (local.instance_code.empty() ? std::to_string(local.id) : local.instance_code);
+    return false;
+  }
+  return true;
+}
+
+void DeleteStaleLocalInstance(Database& db, const DomainInstance& instance) {
+  const std::string InstanceId = std::to_string(instance.id);
+  if (!db.DeleteInstance(InstanceId)) {
+    std::cerr << "删除本地不存在的实例缓存失败: "
+              << (instance.instance_code.empty() ? InstanceId : instance.instance_code)
+              << std::endl;
+  }
+}
+
+bool SyncCreatorDomainsForInstanceList(Database& db, api_client::Client& api,
+                                       const std::string& current_user, const std::string& token,
+                                       std::vector<std::pair<std::string, int>>& synced_domains,
+                                       std::string& error) {
+  synced_domains.clear();
+  std::map<std::string, int> domain_type_by_pub_key;
+
+  for (int creator_type : {1, 2}) {
+    auto list_result = api.ListDomains(token, 1, -1, creator_type);
+    if (!list_result.ok) {
+      error = "调用 /api/domain/list 失败(creatorType=" + std::to_string(creator_type) + ")";
+      if (!list_result.error.empty()) {
+        error += ": " + list_result.error;
+      }
+      return false;
+    }
+
+    for (const auto& remote : list_result.domains) {
+      if (remote.domain_public_key.empty()) {
+        continue;
+      }
+
+      auto type_it = domain_type_by_pub_key.find(remote.domain_public_key);
+      if (type_it == domain_type_by_pub_key.end()) {
+        domain_type_by_pub_key[remote.domain_public_key] = creator_type;
+      } else if (type_it->second != 1 && creator_type == 1) {
+        // If a domain appears in both sets, treat it as creator-owned.
+        type_it->second = 1;
+      }
+
+      Domain domain;
+      bool has_existing = false;
+      auto existing_detail = db.GetDomain(remote.domain_public_key);
+      if (existing_detail) {
+        domain = *existing_detail;
+        has_existing = true;
+      } else {
+        auto existing = db.FindDomainByIdentifier(remote.domain_public_key);
+        if (existing) {
+          domain = *existing;
+          has_existing = true;
+        }
+      }
+
+      if (!has_existing || domain.id <= 0) {
+        domain.id = 0;
+      }
+      domain.public_key = remote.domain_public_key;
+      domain.domain_code = remote.domain_code;
+      if (!remote.domain_name.empty()) {
+        domain.name = remote.domain_name;
+      }
+      if (remote.domain_status == 1) {
+        domain.status = "运行中";
+      } else if (remote.domain_status == 0) {
+        domain.status = "已关闭";
+      } else {
+        domain.status = "未知";
+      }
+      if (domain.created_at.empty()) {
+        domain.created_at = utils::GetCurrentTimestamp();
+      }
+      domain.updated_at = utils::GetCurrentTimestamp();
+
+      // /api/domain/list only has basic fields; use /api/domain/detail to
+      // enrich.
+      std::string detail_code =
+          remote.domain_code.empty() ? domain.domain_code : remote.domain_code;
+      if (!detail_code.empty()) {
+        auto detail_result = api.DetailDomainInfo(token, detail_code, 1);
+        if (detail_result.ok) {
+          if (!detail_result.domain_code.empty()) {
+            domain.domain_code = detail_result.domain_code;
+          }
+          if (!detail_result.domain_name.empty()) {
+            domain.name = detail_result.domain_name;
+          }
+          if (!detail_result.domain_public_key.empty()) {
+            domain.public_key = detail_result.domain_public_key;
+          }
+          if (detail_result.domain_status == 1) {
+            domain.status = "运行中";
+          } else if (detail_result.domain_status == 0) {
+            domain.status = "已关闭";
+          }
+          if (!detail_result.remarks.empty()) {
+            domain.description = detail_result.remarks;
+          }
+          if (!detail_result.user_name.empty()) {
+            domain.creator = detail_result.user_name;
+          } else if (creator_type == 1 && domain.creator.empty()) {
+            domain.creator = current_user;
+          }
+          std::string payer = PayerFromPayType(detail_result.pay_type);
+          if (!payer.empty()) {
+            domain.payer = payer;
+          }
+          if (!detail_result.create_time.empty()) {
+            domain.created_at = detail_result.create_time;
+          }
+          if (!detail_result.visible_users.empty()) {
+            domain.visible_users = detail_result.visible_users;
+            for (auto& vu : domain.visible_users) {
+              vu.public_key = domain.public_key;
+              if (vu.account.empty()) {
+                vu.account = vu.auth_user_name;
+              }
+            }
+          }
+        }
+      } else if (creator_type == 1 && domain.creator.empty()) {
+        domain.creator = current_user;
+      }
+
+      if (!db.AddDomain(domain)) {
+        error = "更新本地安全域缓存失败: " + remote.domain_public_key;
+        return false;
+      }
+    }
+  }
+
+  for (const auto& item : domain_type_by_pub_key) {
+    synced_domains.push_back(item);
+  }
+  return true;
+}
+
+bool SyncInstancesForCreatorDomains(Database& db, api_client::Client& api, const std::string& token,
+                                    const std::set<std::string>& current_user_aliases,
+                                    const std::vector<std::pair<std::string, int>>& synced_domains,
+                                    const std::string& filter_domain_pub_key,
+                                    std::set<std::string>* synced_instance_keys,
+                                    std::string& error) {
+  std::set<std::string> queried_domain_codes;
+
+  for (const auto& item : synced_domains) {
+    const std::string& domain_pub_key = item.first;
+    int creator_type = item.second;
+
+    if (!filter_domain_pub_key.empty() && domain_pub_key != filter_domain_pub_key) {
+      continue;
+    }
+
+    auto domain = db.FindDomainByIdentifier(domain_pub_key);
+    if (!domain || domain->domain_code.empty()) {
+      continue;
+    }
+    if (!queried_domain_codes.insert(domain->domain_code).second) {
+      continue;
+    }
+
+    auto list_result = api.ListDomainInstances(token, domain->domain_code, 1, -1);
+    if (!list_result.ok) {
+      error = "调用 /api/instance/list 失败(domainCode=" + domain->domain_code + ")";
+      if (!list_result.error.empty()) {
+        error += ": " + list_result.error;
+      }
+      return false;
+    }
+
+    for (const auto& remote : list_result.instances) {
+      bool keep = true;
+      if (creator_type == 2) {
+        keep = false;
+        if (!remote.user_display_name.empty() &&
+            current_user_aliases.find(remote.user_display_name) != current_user_aliases.end()) {
+          keep = true;
+        } else if (!remote.auth_user_name.empty() &&
+                   current_user_aliases.find(remote.auth_user_name) != current_user_aliases.end()) {
+          keep = true;
+        }
+      }
+      if (!keep) {
+        continue;
+      }
+
+      if (remote.instance_code.empty()) {
+        continue;
+      }
+      if (synced_instance_keys) {
+        synced_instance_keys->insert(remote.instance_code);
+      }
+
+      auto existing = db.GetDomainInstance(remote.instance_code);
+      if (existing) {
+        std::string remote_status = InstanceStatusFromBackend(remote.instance_status);
+        auto detail_result = api.DetailDomainInstance(token, remote.instance_code);
+        if (detail_result.ok) {
+          remote_status = InstanceStatusFromBackend(detail_result.instance.instance_status);
+        } else if (IsInstanceMissingOnBackend(detail_result)) {
+          DeleteStaleLocalInstance(db, *existing);
+          continue;
+        }
+
+        std::string update_error;
+        if (!UpdateExistingInstanceStatus(db, *existing, remote_status, update_error)) {
+          error = update_error;
+          return false;
+        }
+        continue;
+      }
+
+      DomainInstance merged;
+      merged.id = 0;
+      merged.instance_code = remote.instance_code;
+      merged.domain_public_key = domain_pub_key;
+      if (!remote.instance_name.empty()) {
+        merged.name = remote.instance_name;
+      }
+      merged.status = InstanceStatusFromBackend(remote.instance_status);
+      if (!remote.auth_user_name.empty()) {
+        merged.creator = remote.auth_user_name;
+      } else if (!remote.user_display_name.empty()) {
+        merged.creator = remote.user_display_name;
+      }
+      if (!remote.create_time.empty()) {
+        merged.created_at = remote.create_time;
+      } else if (merged.created_at.empty()) {
+        merged.created_at = utils::GetCurrentTimestamp();
+      }
+      if (remote.volume_size > 0) {
+        merged.volume_size = remote.volume_size;
+      }
+
+      // Enrich each instance by /api/instance/detail before saving to local
+      // sqlite.
+      if (!remote.instance_code.empty()) {
+        auto detail_result = api.DetailDomainInstance(token, remote.instance_code);
+        if (detail_result.ok) {
+          if (!detail_result.instance.instance_code.empty()) {
+            merged.instance_code = detail_result.instance.instance_code;
+          }
+          if (!detail_result.instance.instance_name.empty()) {
+            merged.name = detail_result.instance.instance_name;
+          }
+          merged.status = InstanceStatusFromBackend(detail_result.instance.instance_status);
+          if (!detail_result.instance.auth_user_name.empty()) {
+            merged.creator = detail_result.instance.auth_user_name;
+          } else if (!detail_result.instance.user_display_name.empty()) {
+            merged.creator = detail_result.instance.user_display_name;
+          }
+          if (!detail_result.instance.create_time.empty()) {
+            merged.created_at = detail_result.instance.create_time;
+          }
+          if (detail_result.instance.volume_size > 0) {
+            merged.volume_size = detail_result.instance.volume_size;
+          }
+          if (detail_result.total_run_time > 0) {
+            merged.duration = std::to_string(detail_result.total_run_time);
+          }
+          if (!detail_result.extra.empty()) {
+            merged.extra = detail_result.extra;
+          }
+        }
+      }
+
+      if (!db.SaveDomainInstance(merged)) {
+        error = "保存本地实例缓存失败: " + remote.instance_code;
+        return false;
+      }
+    }
+  }
+
+  return true;
+}
+
+bool RefreshMissingLocalInstancesByDetail(
+    Database& db, api_client::Client& api, const std::string& token,
+    const std::vector<std::pair<std::string, int>>& synced_domains,
+    const std::string& filter_domain_pub_key, const std::set<std::string>& synced_instance_keys) {
+  std::set<std::string> accessible_domain_pub_keys;
+  for (const auto& item : synced_domains) {
+    if (!item.first.empty()) {
+      accessible_domain_pub_keys.insert(item.first);
+    }
+  }
+
+  auto local_instances = db.GetDomainInstances(filter_domain_pub_key, "");
+  for (const auto& local : local_instances) {
+    if (local.instance_code.empty()) {
+      continue;
+    }
+    if (!filter_domain_pub_key.empty() && local.domain_public_key != filter_domain_pub_key) {
+      continue;
+    }
+    if (!accessible_domain_pub_keys.empty() &&
+        accessible_domain_pub_keys.find(local.domain_public_key) ==
+            accessible_domain_pub_keys.end()) {
+      continue;
+    }
+    if (synced_instance_keys.find(local.instance_code) != synced_instance_keys.end()) {
+      continue;
+    }
+
+    auto detail_result = api.DetailDomainInstance(token, local.instance_code);
+    if (!detail_result.ok) {
+      if (IsInstanceMissingOnBackend(detail_result)) {
+        DeleteStaleLocalInstance(db, local);
+      }
+      continue;
+    }
+
+    std::string update_error;
+    UpdateExistingInstanceStatus(
+        db, local, InstanceStatusFromBackend(detail_result.instance.instance_status), update_error);
+  }
+
+  return true;
+}
+}  // namespace
+
+namespace instance_commands {
+
+int Execute(const std::string& action, const CommandOptions& options) {
+  if (action.empty()) {
+    PrintHelp();
+    return 0;
+  }
+
+  if (options.help) {
+    PrintActionHelp(action);
+    return 0;
+  }
+
+  if (!auth_commands::IsLoggedIn()) {
+    output::PrintError("请先登录。使用 'dv auth login' 登录。");
+    return 3;
+  }
+
+  if (action == "create") {
+    return Create(options);
+  } else if (action == "list") {
+    return List(options);
+  } else if (action == "show") {
+    return Show(options);
+  } else if (action == "start") {
+    return Start(options);
+  } else if (action == "delete") {
+    return DeleteInstance(options);
+  } else if (action == "add-whitelist") {
+    return AddWhitelist(options);
+  } else if (action == "remove-whitelist") {
+    return RemoveWhitelist(options);
+  } else if (action == "import") {
+    return ImportFile(options);
+  } else if (action == "export") {
+    return ExportFile(options);
+  } else if (action == "submit") {
+    return Submit(options);
+  } else {
+    output::PrintError("未知操作: " + action);
+    PrintHelp();
+    return 2;
+  }
+}
+
+int Create(const CommandOptions& options) {
+  std::string domain_id = options.GetOption("d", options.GetOption("domain"));
+  std::string name = options.GetOption("n", options.GetOption("name"));
+  std::string duration_str = options.GetOption("duration");
+  std::string disk = options.GetOption("disk");
+  std::string whitelist = options.GetOption("whitelist", "");
+
+  if (domain_id.empty()) {
+    output::PrintError("请提供所属安全域 (-d 或 --domain)");
+    return 2;
+  }
+  if (name.empty()) {
+    output::PrintError("请提供实例名称 (-n 或 --name)");
+    return 2;
+  }
+  if (duration_str.empty()) {
+    output::PrintError("请提供实例时长 (--duration)，单位为月");
+    return 2;
+  }
+  if (disk.empty()) {
+    output::PrintError("请提供磁盘分区路径 (--disk)");
+    return 2;
+  }
+
+  int duration = std::stoi(duration_str);
+  if (duration <= 0) {
+    output::PrintError("实例时长必须大于0");
+    return 2;
+  }
+
+  Database& db = Database::GetInstance();
+  if (!db.Open()) {
+    output::PrintError("无法连接到数据库");
+    return 1;
+  }
+
+  auto domain = db.FindDomainByIdentifier(domain_id);
+  if (!domain) {
+    output::PrintError("未找到安全域: " + domain_id);
+    return 5;
+  }
+
+  auto domain_detail = db.GetDomain(domain->public_key);
+  if (!domain_detail) {
+    output::PrintError("无法获取安全域详情");
+    return 5;
+  }
+
+  if (domain_detail->status != "运行中") {
+    output::PrintError("安全域 \"" + domain_detail->name + "\" 不在运行状态，无法创建实例");
+    return 7;
+  }
+
+  std::string current_user = auth_commands::GetCurrentUser();
+  std::string created_at = utils::GetCurrentTimestamp();
+  std::string volume_id;
+  long long volume_size_bytes = 0;
+  if (!utils::GetVolumeInfo(disk, volume_id, volume_size_bytes)) {
+    output::PrintError("无法获取磁盘分区信息: " + disk);
+    return 2;
+  }
+  bool volume_check_ok = false;
+  if (db.IsVolumeIdUsed(volume_id, &volume_check_ok)) {
+    std::string occupied_instance_id = db.GetInstanceIdByVolumeId(volume_id);
+    std::string occupied_mount = db.GetDiskPartitionByVolumeId(volume_id);
+    if (occupied_instance_id.empty()) {
+      occupied_instance_id = "未知";
+    }
+    if (occupied_mount.empty()) {
+      occupied_mount = disk;
+    }
+    output::PrintError("设备已被安全域实例 \"" + occupied_instance_id +
+                       "\" 占用，无法创建安全域实例。设备UUID: \"" + volume_id + "\"，挂载点: \"" +
+                       occupied_mount + "\"");
+    return 2;
+  }
+  if (!volume_check_ok) {
+    output::PrintError("无法校验设备是否被占用，请稍后重试。");
+    return 1;
+  }
+
+  // Create instance detail
+  DomainInstance instance;
+  instance.domain_public_key = domain->public_key;
+  instance.status = "待审核";
+  instance.name = name;
+  instance.creator = current_user;
+  instance.disk_partition = disk;
+  instance.created_at = created_at;
+  instance.duration = duration_str;
+  instance.volume_id = volume_id;
+  instance.volume_size = volume_size_bytes;
+
+  std::vector<api_client::Client::ApplyFile> apply_files;
+  if (!whitelist.empty()) {
+    auto file_paths = utils::Split(whitelist, ',');
+    for (const auto& raw_path : file_paths) {
+      std::string path = utils::NormalizePath(raw_path);
+      if (!utils::FileExists(path)) {
+        output::PrintError("文件不存在: " + path);
+        return 2;
+      }
+      long long size = utils::GetFileSize(path);
+      if (size < 0) {
+        output::PrintError("无法获取文件大小: " + path);
+        return 2;
+      }
+      std::string hash = utils::Sha256File(path);
+      if (hash.empty()) {
+        output::PrintError("计算文件hash失败: " + path);
+        return 2;
+      }
+
+      api_client::Client::ApplyFile f;
+      f.file_name = utils::GetFileName(path);
+      f.file_path = path;
+      f.file_hash = hash;
+      f.file_size = size;
+      apply_files.push_back(f);
+    }
+  }
+
+  instance.acl = BuildAclJson(apply_files);
+  UpdateWhitelistFromAcl(instance, apply_files);
+
+  if (!db.SaveDomainInstance(instance)) {
+    output::PrintError("创建安全域实例失败");
+    return 1;
+  }
+
+  std::string token;
+  auto current_user_info = db.GetUserByUsername(current_user);
+  if (current_user_info) {
+    token = current_user_info->token;
+  }
+  std::string domain_code =
+      domain_detail->domain_code.empty() ? domain->domain_code : domain_detail->domain_code;
+  if (domain_code.empty()) {
+    domain_code = domain->public_key;
+  }
+
+  // Direct API call to /api/instance/create
+  auto& api = api_client::Client::Instance();
+  if (api.Enabled()) {
+    if (token.empty()) {
+      output::PrintError("未获取到token，无法调用 /api/instance/create");
+      return 1;
+    }
+    auto create_result = api.CreateDomainInstance(instance, apply_files, token, domain_code);
+    if (!create_result.ok) {
+      output::PrintError("调用后端接口失败: 创建安全域实例");
+      return 1;
+    }
+    if (!create_result.instance_code.empty()) {
+      instance.instance_code = create_result.instance_code;
+    }
+    if (!create_result.file_list.empty() && !apply_files.empty()) {
+      size_t count = std::min(apply_files.size(), create_result.file_list.size());
+      for (size_t i = 0; i < count; ++i) {
+        apply_files[i].file_code = create_result.file_list[i].file_code;
+      }
+      instance.acl = BuildAclJson(apply_files);
+      UpdateWhitelistFromAcl(instance, apply_files);
+    }
+    db.SaveDomainInstance(instance);
+  }
+
+  // Enqueue mutation to outbox
+  auto& sync_mgr = SyncManager::GetInstance();
+  sync_mgr.SetAccount(current_user);
+
+  std::stringstream inst_payload;
+  inst_payload << "{\"id\":\"" << json_helper::EscapeJsonString(std::to_string(instance.id))
+               << "\",\"instanceCode\":\"" << json_helper::EscapeJsonString(instance.instance_code)
+               << "\",\"pubKey\":\"" << json_helper::EscapeJsonString(instance.domain_public_key)
+               << "\",\"status\":\"" << json_helper::EscapeJsonString(instance.status)
+               << "\",\"name\":\"" << json_helper::EscapeJsonString(instance.name)
+               << "\",\"creator\":\"" << json_helper::EscapeJsonString(instance.creator)
+               << "\",\"diskPartition\":\""
+               << json_helper::EscapeJsonString(instance.disk_partition) << "\",\"createdAt\":\""
+               << json_helper::EscapeJsonString(instance.created_at) << "\",\"duration\":\""
+               << json_helper::EscapeJsonString(instance.duration) << "\"}";
+  sync_mgr.EnqueueMutation("domain_instance", std::to_string(instance.id), "upsert",
+                           inst_payload.str());
+
+  std::cout << std::endl;
+  output::PrintSuccess("安全域实例创建成功！实例需等待安全域创建者审核。");
+
+  std::string display_instance_code =
+      instance.instance_code.empty() ? std::to_string(instance.id) : instance.instance_code;
+  std::vector<std::pair<std::string, std::string>> items = {{"实例编码", display_instance_code},
+                                                            {"实例名称", name},
+                                                            {"所属安全域", domain_detail->name},
+                                                            {"状态", "待审核"},
+                                                            {"创建者", current_user},
+                                                            {"申请时长", duration_str + "个月"},
+                                                            {"磁盘分区", disk},
+                                                            {"申请时间", created_at}};
+  output::PrintDetailBox("实例详情", items);
+
+  if (!apply_files.empty()) {
+    std::cout << std::endl << "申请文件列表:" << std::endl;
+    for (size_t i = 0; i < apply_files.size(); ++i) {
+      std::cout << "  " << (i + 1) << ". " << apply_files[i].file_name << " ("
+                << apply_files[i].file_path << ")" << std::endl;
+    }
+  }
+
+  return 0;
+}
+
+int List(const CommandOptions& options) {
+  std::string domain_id = options.GetOption("d", options.GetOption("domain", ""));
+  std::string status_filter = options.GetOption("status", "");
+  std::string format = options.format;
+
+  // Convert status filter
+  if (status_filter == "pending") {
+    status_filter = "待审核";
+  } else if (status_filter == "authorized") {
+    status_filter = "已授权";
+  } else if (status_filter == "running") {
+    status_filter = "运行中";
+  } else if (status_filter == "expired") {
+    status_filter = "已结束";
+  } else if (status_filter == "closed") {
+    status_filter = "已关闭";
+  } else if (status_filter == "rejected") {
+    status_filter = "已拒绝";
+  }
+
+  Database& db = Database::GetInstance();
+  if (!db.Open()) {
+    output::PrintError("无法连接到数据库");
+    return 1;
+  }
+
+  std::string current_user = auth_commands::GetCurrentUser();
+  auto current_user_info = db.GetUserByUsername(current_user);
+  std::set<std::string> current_user_aliases;
+  if (!current_user.empty()) {
+    current_user_aliases.insert(current_user);
+  }
+  if (current_user_info) {
+    if (!current_user_info->username.empty()) {
+      current_user_aliases.insert(current_user_info->username);
+    }
+    if (!current_user_info->auth_user_name.empty()) {
+      current_user_aliases.insert(current_user_info->auth_user_name);
+    }
+  }
+
+  auto& api = api_client::Client::Instance();
+  std::string token;
+  std::vector<std::pair<std::string, int>> synced_domains;
+  if (api.Enabled()) {
+    if (current_user_info) {
+      token = current_user_info->token;
+    }
+    if (token.empty()) {
+      output::PrintError("未获取到token，无法调用 /api/domain/list 和 /api/instance/list");
+      return 1;
+    }
+
+    std::string sync_err;
+    if (!SyncCreatorDomainsForInstanceList(db, api, current_user, token, synced_domains,
+                                           sync_err)) {
+      output::PrintError(sync_err);
+      return 1;
+    }
+  }
+
+  std::string domain_pub_key;
+  if (!domain_id.empty()) {
+    auto domain = db.FindDomainByIdentifier(domain_id);
+    if (!domain) {
+      output::PrintError("未找到安全域: " + domain_id);
+      return 5;
+    }
+    domain_pub_key = domain->public_key;
+  }
+
+  std::set<std::string> synced_instance_keys;
+  if (api.Enabled()) {
+    std::string sync_err;
+    if (!SyncInstancesForCreatorDomains(db, api, token, current_user_aliases, synced_domains,
+                                        domain_pub_key, &synced_instance_keys, sync_err)) {
+      output::PrintError(sync_err);
+      return 1;
+    }
+
+    RefreshMissingLocalInstancesByDetail(db, api, token, synced_domains, domain_pub_key,
+                                         synced_instance_keys);
+  }
+
+  auto instances = db.GetDomainInstances(domain_pub_key, status_filter);
+
+  // Filter by current user:
+  // 1) instances created by current user
+  // 2) instances under domains created by current user
+  std::vector<DomainInstance> filtered_instances;
+  std::set<std::string> seen_instance_names;
+  for (const auto& inst : instances) {
+    bool is_own_instance = current_user_aliases.find(inst.creator) != current_user_aliases.end();
+
+    bool in_own_domain = false;
+    auto domain = db.FindDomainByIdentifier(inst.domain_public_key);
+    if (domain && current_user_aliases.find(domain->creator) != current_user_aliases.end()) {
+      in_own_domain = true;
+    }
+
+    if (!is_own_instance && !in_own_domain) {
+      continue;
+    }
+
+    std::string dedup_key =
+        inst.name.empty()
+            ? (inst.instance_code.empty() ? std::to_string(inst.id) : inst.instance_code)
+            : inst.name;
+    if (!dedup_key.empty() && !seen_instance_names.insert(dedup_key).second) {
+      continue;
+    }
+    filtered_instances.push_back(inst);
+  }
+
+  std::cout << std::endl;
+  std::cout << "安全域实例列表 (共 " << filtered_instances.size() << " 个)" << std::endl;
+
+  if (filtered_instances.empty()) {
+    output::PrintInfo("暂无安全域实例。");
+    return 0;
+  }
+
+  TablePrinter table;
+  table.SetHeaders({"#", "安全域实例编码", "实例名称", "所属安全域", "状态", "创建时间"});
+
+  int index = 1;
+  for (const auto& inst : filtered_instances) {
+    auto domain = db.FindDomainByIdentifier(inst.domain_public_key);
+    std::string domain_name = domain ? domain->name : inst.domain_public_key;
+
+    table.AddRow({std::to_string(index++), inst.instance_code, inst.name, domain_name, inst.status,
+                  inst.created_at});
+  }
+
+  if (format == "json") {
+    table.PrintJson();
+  } else {
+    table.Print();
+  }
+
+  return 0;
+}
+
+int Show(const CommandOptions& options) {
+  std::string identifier = options.GetPositionalArg(0);
+  std::string section = options.GetOption("section", "all");
+
+  if (identifier.empty()) {
+    output::PrintError("请提供实例名称或编码");
+    return 2;
+  }
+
+  Database& db = Database::GetInstance();
+  if (!db.Open()) {
+    output::PrintError("无法连接到数据库");
+    return 1;
+  }
+
+  auto instance = db.GetDomainInstance(identifier);
+  if (!instance) {
+    output::PrintError("未找到安全域实例: " + identifier);
+    return 5;
+  }
+
+  auto& api = api_client::Client::Instance();
+  std::string token;
+
+  {
+    if (!api.Enabled()) {
+      output::PrintError("后端接口未启用，无法调用 /api/instance/detail");
+      return 1;
+    }
+
+    auto current_user_info = db.GetUserByUsername(auth_commands::GetCurrentUser());
+    token = current_user_info ? current_user_info->token : "";
+    if (token.empty()) {
+      output::PrintError("未获取到token，无法调用 /api/instance/detail");
+      return 1;
+    }
+
+    std::string instance_code =
+        instance->instance_code.empty() ? std::to_string(instance->id) : instance->instance_code;
+    auto detail_result = api.DetailDomainInstance(token, instance_code);
+    if (!detail_result.ok) {
+      output::PrintError("调用后端接口失败: 获取实例详情");
+      return 1;
+    }
+
+    std::string refreshed_status =
+        InstanceStatusFromBackend(detail_result.instance.instance_status);
+    if (!refreshed_status.empty() && refreshed_status != instance->status) {
+      if (!db.UpdateInstanceStatus(std::to_string(instance->id), refreshed_status)) {
+        output::PrintError("更新本地实例状态失败");
+        return 1;
+      }
+      instance->status = refreshed_status;
+    }
+  }
+
+  auto domain = db.FindDomainByIdentifier(instance->domain_public_key);
+  std::string domain_name = domain ? domain->name : instance->domain_public_key;
+
+  std::cout << std::endl;
+  std::cout << "═══════════════════════════════════════════════════════════════" << std::endl;
+  std::cout << "                      安全域实例详情" << std::endl;
+  std::cout << "═══════════════════════════════════════════════════════════════" << std::endl;
+
+  if (section == "all" || section == "info") {
+    output::PrintSectionHeader("基本信息");
+
+    std::string expiry_date = utils::CalculateExpiryDate(
+        instance->created_at, std::stoi(instance->duration.empty() ? "0" : instance->duration));
+
+    std::vector<std::pair<std::string, std::string>> items = {
+        {"实例编码",
+         instance->instance_code.empty() ? std::to_string(instance->id) : instance->instance_code},
+        {"实例名称", instance->name},
+        {"所属安全域", domain_name},
+        {"状态", instance->status},
+        {"创建者", instance->creator},
+        {"路径", instance->disk_partition},
+        {"创建时间", instance->created_at},
+        {"到期时间", expiry_date.empty() ? "-" : expiry_date}};
+    output::PrintDetailBox("基本信息", items);
+  }
+
+  if (section == "all" || section == "whitelist") {
+    std::string instance_code =
+        instance->instance_code.empty() ? std::to_string(instance->id) : instance->instance_code;
+    auto whitelist_audits = db.GetExportAudits(instance_code, 1);
+
+    for (auto& audit : whitelist_audits) {
+      RefreshApplyAuditFromBackend(db, api, token, audit, "白名单申请");
+    }
+
+    struct WhitelistRow {
+      std::string apply_code;
+      std::string file_name;
+      std::string file_path;
+      std::string status;
+      std::string apply_time;
+    };
+    std::vector<WhitelistRow> whitelist_rows;
+    for (const auto& audit : whitelist_audits) {
+      std::string apply_code =
+          audit.apply_code.empty() ? std::to_string(audit.id) : audit.apply_code;
+      std::string apply_time = audit.apply_time.empty() ? "-" : audit.apply_time;
+      if (audit.file_items.empty()) {
+        whitelist_rows.push_back({apply_code, "-", "-", audit.status, apply_time});
+        continue;
+      }
+      const auto& main_item = audit.file_items.front();
+      std::string file_path = main_item.file_path.empty() ? "-" : main_item.file_path;
+      std::string file_name =
+          main_item.file_name.empty()
+              ? (main_item.file_path.empty() ? "-" : utils::GetFileName(main_item.file_path))
+              : main_item.file_name;
+      whitelist_rows.push_back({apply_code, file_name, file_path, audit.status, apply_time});
+    }
+
+    output::PrintSectionHeader("应用白名单");
+    std::cout << "(共 " << whitelist_rows.size() << " 个)" << std::endl;
+
+    if (whitelist_rows.empty()) {
+      output::PrintInfo("暂无应用白名单。");
+    } else {
+      TablePrinter table;
+      table.SetHeaders({"#", "申请编号", "应用名称", "路径", "状态", "申请时间"});
+      for (size_t i = 0; i < whitelist_rows.size(); ++i) {
+        table.AddRow({std::to_string(i + 1), whitelist_rows[i].apply_code,
+                      whitelist_rows[i].file_name, whitelist_rows[i].file_path,
+                      whitelist_rows[i].status, whitelist_rows[i].apply_time});
+      }
+      table.Print();
+    }
+  }
+
+  if (section == "all" || section == "exports") {
+    auto exports = db.GetExportAudits(
+        instance->instance_code.empty() ? std::to_string(instance->id) : instance->instance_code,
+        2);
+
+    for (auto& exp : exports) {
+      RefreshApplyAuditFromBackend(db, api, token, exp, "导出申请");
+    }
+
+    output::PrintSectionHeader("文件导出申请");
+    std::cout << "(共 " << exports.size() << " 个)" << std::endl;
+
+    if (exports.empty()) {
+      output::PrintInfo("暂无文件导出申请。");
+    } else {
+      TablePrinter table;
+      table.SetHeaders({"#", "申请编号", "文件数量", "文件大小", "状态", "申请时间"});
+      for (size_t i = 0; i < exports.size(); ++i) {
+        table.AddRow(
+            {std::to_string(i + 1),
+             exports[i].apply_code.empty() ? std::to_string(exports[i].id) : exports[i].apply_code,
+             std::to_string(exports[i].file_count),
+             output::FormatFileSize(exports[i].total_file_size), exports[i].status,
+             exports[i].apply_time});
+      }
+      table.Print();
+    }
+  }
+
+  return 0;
+}
+
+int Start(const CommandOptions& options) {
+  std::string identifier = options.GetPositionalArg(0);
+  std::string forwarded_skey = options.GetOption("domain-key");
+  bool force = options.force;
+
+  if (identifier.empty()) {
+    output::PrintError("请提供实例名称或编码");
+    return 2;
+  }
+
+  Database& db = Database::GetInstance();
+  if (!db.Open()) {
+    output::PrintError("无法连接到数据库");
+    return 1;
+  }
+
+  auto instance = db.GetDomainInstance(identifier);
+  if (!instance) {
+    output::PrintError("未找到安全域实例: " + identifier);
+    return 5;
+  }
+
+  std::string current_user = auth_commands::GetCurrentUser();
+  if (instance->creator != current_user) {
+    output::PrintError("只有实例创建者才能启动实例");
+    return 4;
+  }
+
+  auto domain_detail = db.GetDomain(instance->domain_public_key);
+  if (!domain_detail) {
+    output::PrintError("无法获取安全域详情");
+    return 5;
+  }
+
+  if (instance->status != "已授权") {
+    if (instance->status == "待审核") {
+      output::PrintError("实例尚未审核通过，请等待安全域创建者审核");
+    } else if (instance->status == "运行中") {
+      output::PrintInfo("实例已经在运行中。");
+      return 0;
+    } else {
+      output::PrintError("实例当前状态为 \"" + instance->status + "\"，无法启动");
+    }
+    return 7;
+  }
+
+  // Show cost confirmation
+  int duration = std::stoi(instance->duration.empty() ? "0" : instance->duration);
+  long long storage_gb = 50;  // Mock storage
+  long long cost_per_gb_month = 30;
+  long long total_cost = storage_gb * duration * cost_per_gb_month;
+
+  std::cout << std::endl;
+  std::cout << "正在启动安全域实例..." << std::endl;
+
+  std::vector<std::pair<std::string, std::string>> cost_items = {
+      {"实例名称", instance->name},
+      {"存储空间", std::to_string(storage_gb) + " GB"},
+      {"实例时长", std::to_string(duration) + "个月"},
+      {"计费规则", std::to_string(cost_per_gb_month) + "元/GB/月"},
+      {"预计费用", std::to_string(total_cost) + ".00 元"}};
+  output::PrintDetailBox("实例化费用确认", cost_items);
+
+  if (!force) {
+    if (!output::Confirm("确认启动并支付？", false)) {
+      output::PrintInfo("操作已取消。");
+      return 0;
+    }
+  }
+
+  auto& api = api_client::Client::Instance();
+  std::string token;
+  if (api.Enabled()) {
+    auto current_user_info = db.GetUserByUsername(current_user);
+    if (current_user_info) {
+      token = current_user_info->token;
+    }
+  }
+  std::string instance_code =
+      instance->instance_code.empty() ? std::to_string(instance->id) : instance->instance_code;
+  ycrypto::bytes decrypted_forwarded_skey;
+  if (!forwarded_skey.empty()) {
+    if (!api.Enabled()) {
+      output::PrintError("后端接口未启用，无法解密 domain-key");
+      return 1;
+    }
+    if (token.empty()) {
+      output::PrintError("未获取到token，无法解密 domain-key");
+      return 1;
+    }
+    if (domain_detail->domain_code.empty()) {
+      output::PrintError("解密 domain-key 失败: 安全域缺少domainCode");
+      return 1;
+    }
+    if (domain_detail->creator.empty()) {
+      output::PrintError("解密 domain-key 失败: 安全域创建者为空");
+      return 1;
+    }
+
+    std::string auth_user_id;
+    std::string resolve_error;
+    if (!ResolveDomainCreatorAuthUserId(api, token, *domain_detail, auth_user_id, resolve_error)) {
+      output::PrintError("查询安全域创建者失败: " + resolve_error);
+      return 1;
+    }
+
+    std::string decrypted_forwarded_skey_text;
+    std::string decrypt_error;
+    if (!encrypt_utils::DecryptTextForAuthUserId(forwarded_skey, auth_user_id,
+                                                 decrypted_forwarded_skey_text, decrypt_error)) {
+      output::PrintError("解密 domain-key 失败: " + decrypt_error);
+      return 1;
+    }
+  }
+  (void)decrypted_forwarded_skey;
+
+  auto trammel_add_result = TrammelAddDomain(instance->disk_partition);
+  if (!trammel_add_result.ok) {
+    output::PrintError("启动实例失败：内核注册安全域失败。原因: " + trammel_add_result.error);
+    return 1;
+  }
+  int trammel_domain_id = trammel_add_result.domain_id;
+
+  // Direct API call to /api/instance/run
+  if (api.Enabled()) {
+    if (token.empty()) {
+      TrammelRemoveDomain(trammel_domain_id);
+      output::PrintError("未获取到token，无法调用 /api/instance/run");
+      return 1;
+    }
+    if (!api.RunDomainInstance(token, instance_code)) {
+      TrammelRemoveDomain(trammel_domain_id);
+      output::PrintError("调用后端接口失败: 启动实例");
+      return 1;
+    }
+  }
+
+  // Update status and persist kernel domain_id
+  instance->status = "运行中";
+  if (trammel_domain_id > 0) {
+    instance->extra = WithTrammelDomainId(instance->extra, trammel_domain_id);
+  }
+  if (!forwarded_skey.empty()) {
+    instance->extra = WithForwardedSkey(instance->extra, forwarded_skey);
+  }
+  if (!db.SaveDomainInstance(*instance)) {
+    TrammelRemoveDomain(trammel_domain_id);
+    output::PrintError("启动实例失败");
+    return 1;
+  }
+
+  // Enqueue mutation to outbox
+  auto& sync_mgr = SyncManager::GetInstance();
+  sync_mgr.SetAccount(current_user);
+
+  std::stringstream inst_payload;
+  inst_payload << "{\"id\":\"" << json_helper::EscapeJsonString(std::to_string(instance->id))
+               << "\",\"status\":\"运行中\"}";
+  sync_mgr.EnqueueMutation("domain_instance", std::to_string(instance->id), "upsert",
+                           inst_payload.str());
+
+#if ENABLE_SYNC_API
+  sync_mgr.StartSync();
+#endif
+
+  std::string expiry_date = utils::CalculateExpiryDate(utils::GetCurrentTimestamp(), duration);
+
+  std::cout << std::endl;
+  output::PrintSuccess("安全域实例 \"" + instance->name + "\" 已启动！");
+  std::cout << "状态: 运行中" << std::endl;
+  std::cout << "到期时间: " << expiry_date << std::endl;
+
+  return 0;
+}
+
+int DeleteInstance(const CommandOptions& options) {
+  std::string identifier = options.GetPositionalArg(0);
+  bool force = options.force;
+
+  if (identifier.empty()) {
+    output::PrintError("请提供实例名称或编码");
+    return 2;
+  }
+
+  Database& db = Database::GetInstance();
+  if (!db.Open()) {
+    output::PrintError("无法连接到数据库");
+    return 1;
+  }
+
+  auto instance = db.GetDomainInstance(identifier);
+  if (!instance) {
+    output::PrintError("未找到安全域实例: " + identifier);
+    return 5;
+  }
+
+  std::string current_user = auth_commands::GetCurrentUser();
+  if (instance->creator != current_user) {
+    output::PrintError("只有实例创建者才能删除实例");
+    return 4;
+  }
+
+  if (!force) {
+    std::cout << std::endl;
+    output::PrintWarning("删除安全域实例后，实例内的所有数据将无法恢复。");
+    if (!output::Confirm("确认删除实例 \"" + instance->name + "\"？", false)) {
+      output::PrintInfo("操作已取消。");
+      return 0;
+    }
+  }
+
+  // Direct API call
+  auto& api = api_client::Client::Instance();
+  if (api.Enabled()) {
+    std::string token;
+    auto current_user_info = db.GetUserByUsername(current_user);
+    if (current_user_info) {
+      token = current_user_info->token;
+    }
+    std::string instance_code =
+        instance->instance_code.empty() ? std::to_string(instance->id) : instance->instance_code;
+    if (token.empty()) {
+      output::PrintError("未获取到token，无法调用 /api/instance/delete");
+      return 1;
+    }
+    if (!api.DeleteDomainInstance(token, instance_code)) {
+      output::PrintError("调用后端接口失败: 删除实例");
+      return 1;
+    }
+  }
+
+  int trammel_domain_id = ParseTrammelDomainId(instance->extra);
+  if (trammel_domain_id > 0) {
+    auto trammel_remove_result = TrammelRemoveDomain(trammel_domain_id);
+    if (!trammel_remove_result.ok) {
+      output::PrintError("删除实例失败：内核移除安全域失败。原因: " + trammel_remove_result.error);
+      return 1;
+    }
+  }
+#if defined(PLATFORM_LINUX)
+  else if (instance->status == "运行中") {
+    output::PrintError("删除实例失败：实例处于运行中，但未找到内核domain_id。");
+    return 1;
+  }
+#endif
+
+  if (!db.DeleteInstance(std::to_string(instance->id))) {
+    output::PrintError("删除实例失败");
+    return 1;
+  }
+
+  // Enqueue delete mutation to outbox
+  auto& sync_mgr = SyncManager::GetInstance();
+  sync_mgr.SetAccount(current_user);
+
+  std::stringstream inst_payload;
+  inst_payload << "{\"id\":\"" << json_helper::EscapeJsonString(std::to_string(instance->id))
+               << "\"}";
+  sync_mgr.EnqueueMutation("domain_instance", std::to_string(instance->id), "delete",
+                           inst_payload.str());
+
+#if ENABLE_SYNC_API
+  sync_mgr.StartSync();
+#endif
+
+  std::cout << std::endl;
+  output::PrintSuccess("安全域实例 \"" + instance->name + "\" 已删除。");
+
+  return 0;
+}
+
+int AddWhitelist(const CommandOptions& options) {
+  std::string identifier = options.GetPositionalArg(0);
+  std::string app_path = options.GetOption("p", options.GetOption("path"));
+  std::string reason = options.GetOption("reason", "");
+
+  if (identifier.empty()) {
+    output::PrintError("请提供实例名称或编码");
+    return 2;
+  }
+  if (app_path.empty()) {
+    output::PrintError("请提供应用程序路径 (-p 或 --path)");
+    return 2;
+  }
+
+  Database& db = Database::GetInstance();
+  if (!db.Open()) {
+    output::PrintError("无法连接到数据库");
+    return 1;
+  }
+
+  auto instance = db.GetDomainInstance(identifier);
+  if (!instance) {
+    output::PrintError("未找到安全域实例: " + identifier);
+    return 5;
+  }
+
+  std::string current_user = auth_commands::GetCurrentUser();
+  if (instance->creator != current_user) {
+    output::PrintError("只有实例创建者才能修改白名单");
+    return 4;
+  }
+  if (instance->status != "运行中") {
+    output::PrintError("实例 \"" + instance->name + "\" 不在运行状态，无法添加白名单");
+    return 7;
+  }
+
+  std::string normalized_path = utils::NormalizePath(app_path);
+  if (!utils::FileExists(normalized_path)) {
+    output::PrintError("文件不存在: " + normalized_path);
+    return 2;
+  }
+
+  api_client::Client::ApplyFile acl_file;
+  std::string apply_file_error;
+  if (!BuildApplyFileFromPath(normalized_path, acl_file, apply_file_error)) {
+    output::PrintError(apply_file_error);
+    return 2;
+  }
+
+  auto existing_files = ParseAclFiles(instance->acl);
+  for (const auto& f : existing_files) {
+    if (f.file_path == normalized_path) {
+      output::PrintError("应用 \"" + utils::GetFileName(app_path) + "\" 已在白名单中");
+      return 6;
+    }
+  }
+
+  existing_files.push_back(acl_file);
+  size_t new_acl_file_index = existing_files.size() - 1;
+  instance->acl = BuildAclJson(existing_files);
+  UpdateWhitelistFromAcl(*instance, existing_files);
+
+  std::string token;
+  auto current_user_info = db.GetUserByUsername(current_user);
+  if (current_user_info) {
+    token = current_user_info->token;
+  }
+  std::string apply_reason = reason.empty() ? "申请白名单" : reason;
+  std::string instance_code =
+      instance->instance_code.empty() ? std::to_string(instance->id) : instance->instance_code;
+
+  // Direct API call
+  auto& api = api_client::Client::Instance();
+  if (api.Enabled()) {
+    if (token.empty()) {
+      output::PrintError("未获取到token，无法调用 /api/instanceApply/create");
+      return 1;
+    }
+
+    auto apply_files_result = BuildWhitelistApplyFiles(normalized_path, acl_file);
+    if (!apply_files_result.ok) {
+      output::PrintError("构建白名单申请文件列表失败: " + apply_files_result.error);
+      return 1;
+    }
+    if (!apply_files_result.skipped_virtual_deps.empty()) {
+      output::PrintWarning("已跳过无真实路径的动态依赖项: " +
+                           utils::Join(apply_files_result.skipped_virtual_deps, ", "));
+    }
+
+    auto apply_files = apply_files_result.files;
+    auto apply_result = api.CreateInstanceApply(1, apply_reason, instance_code, apply_files, token);
+    if (!apply_result.ok) {
+      output::PrintError("调用后端接口失败: 添加白名单申请");
+      return 1;
+    }
+    if (apply_result.apply_code.empty()) {
+      output::PrintError("后端未返回applyCode，无法写入申请记录");
+      return 1;
+    }
+    if (apply_result.file_list.size() != apply_files.size()) {
+      output::PrintError("后端返回的fileList数量与申请文件数量不一致");
+      return 1;
+    }
+
+    for (size_t i = 0; i < apply_files.size(); ++i) {
+      apply_files[i].file_code = apply_result.file_list[i].file_code;
+    }
+    existing_files[new_acl_file_index].file_code = apply_files.front().file_code;
+    instance->acl = BuildAclJson(existing_files);
+    UpdateWhitelistFromAcl(*instance, existing_files);
+
+    ExportAudit audit;
+    audit.apply_code = apply_result.apply_code;
+    audit.apply_type = 1;
+    audit.instance_code = instance_code;
+    audit.public_key = instance->domain_public_key;
+    audit.applicant = current_user;
+    audit.file_count = static_cast<int>(apply_files.size());
+    audit.total_file_size = 0;
+    audit.status = "待审核";
+    audit.apply_time = utils::GetCurrentTimestamp();
+    audit.reason = apply_reason;
+    audit.file_items.reserve(apply_files.size());
+    for (const auto& apply_file : apply_files) {
+      ExportFileItem file_item;
+      file_item.file_code = apply_file.file_code;
+      file_item.file_name = apply_file.file_name;
+      file_item.file_path = apply_file.file_path;
+      file_item.file_hash = apply_file.file_hash;
+      file_item.file_size = apply_file.file_size;
+      audit.total_file_size += apply_file.file_size;
+      audit.file_items.push_back(file_item);
+    }
+    if (!db.CreateExportAudit(audit)) {
+      output::PrintError("写入申请记录失败");
+      return 1;
+    }
+  }
+
+  if (!db.UpdateDomainInstanceAuthFileAndAcl(std::to_string(instance->id), instance->auth_file,
+                                             instance->acl)) {
+    output::PrintError("保存白名单失败");
+    return 1;
+  }
+
+  std::cout << std::endl;
+  output::PrintSuccess("已将应用 \"" + utils::GetFileName(app_path) + "\" 添加到实例 \"" +
+                       instance->name + "\" 的白名单。");
+
+  std::cout << std::endl << "当前应用白名单:" << std::endl;
+  for (size_t i = 0; i < existing_files.size(); ++i) {
+    std::cout << "  " << (i + 1) << ". " << utils::GetFileName(existing_files[i].file_path) << " ("
+              << existing_files[i].file_path << ")" << std::endl;
+  }
+
+  return 0;
+}
+
+int RemoveWhitelist(const CommandOptions& options) {
+  std::string identifier = options.GetPositionalArg(0);
+  std::string app_path = options.GetOption("p", options.GetOption("path"));
+
+  if (identifier.empty()) {
+    output::PrintError("请提供实例名称或编码");
+    return 2;
+  }
+  if (app_path.empty()) {
+    output::PrintError("请提供应用程序路径或名称 (-p 或 --path)");
+    return 2;
+  }
+
+  Database& db = Database::GetInstance();
+  if (!db.Open()) {
+    output::PrintError("无法连接到数据库");
+    return 1;
+  }
+
+  auto instance = db.GetDomainInstance(identifier);
+  if (!instance) {
+    output::PrintError("未找到安全域实例: " + identifier);
+    return 5;
+  }
+
+  std::string current_user = auth_commands::GetCurrentUser();
+  if (instance->creator != current_user) {
+    output::PrintError("只有实例创建者才能修改白名单");
+    return 4;
+  }
+  if (instance->status != "运行中") {
+    output::PrintError("实例 \"" + instance->name + "\" 不在运行状态，无法移除白名单");
+    return 7;
+  }
+
+  auto existing_files = ParseAclFiles(instance->acl);
+  bool removed = false;
+  std::string removed_name;
+  std::vector<api_client::Client::ApplyFile> remaining;
+  remaining.reserve(existing_files.size());
+  for (const auto& f : existing_files) {
+    if (!removed && (f.file_path == app_path || utils::GetFileName(f.file_path) == app_path)) {
+      removed = true;
+      removed_name = utils::GetFileName(f.file_path);
+      continue;
+    }
+    remaining.push_back(f);
+  }
+  if (!removed) {
+    output::PrintError("应用 \"" + app_path + "\" 不在白名单中");
+    return 5;
+  }
+  instance->acl = BuildAclJson(remaining);
+  UpdateWhitelistFromAcl(*instance, remaining);
+  if (!db.UpdateDomainInstanceAuthFileAndAcl(std::to_string(instance->id), instance->auth_file,
+                                             instance->acl)) {
+    output::PrintError("移除白名单失败");
+    return 1;
+  }
+
+  std::cout << std::endl;
+  output::PrintSuccess("已将应用 \"" + removed_name + "\" 从实例 \"" + instance->name +
+                       "\" 的白名单中移除。");
+
+  std::cout << std::endl << "当前应用白名单:" << std::endl;
+  if (remaining.empty()) {
+    std::cout << "  (无)" << std::endl;
+  } else {
+    for (size_t i = 0; i < remaining.size(); ++i) {
+      std::cout << "  " << (i + 1) << ". " << utils::GetFileName(remaining[i].file_path) << " ("
+                << remaining[i].file_path << ")" << std::endl;
+    }
+  }
+
+  return 0;
+}
+
+int ImportFile(const CommandOptions& options) {
+  std::string identifier = options.GetPositionalArg(0);
+  std::string file_path = options.GetOption("f", options.GetOption("file"));
+
+  if (identifier.empty()) {
+    output::PrintError("请提供实例名称或编码");
+    return 2;
+  }
+  if (file_path.empty()) {
+    output::PrintError("请提供要导入的文件路径 (-f 或 --file)");
+    return 2;
+  }
+
+  Database& db = Database::GetInstance();
+  if (!db.Open()) {
+    output::PrintError("无法连接到数据库");
+    return 1;
+  }
+
+  auto instance = db.GetDomainInstance(identifier);
+  if (!instance) {
+    output::PrintError("未找到安全域实例: " + identifier);
+    return 5;
+  }
+
+  if (instance->status != "运行中") {
+    output::PrintError("实例 \"" + instance->name + "\" 不在运行状态，无法导入文件");
+    return 7;
+  }
+
+  if (!utils::FileExists(file_path)) {
+    output::PrintError("文件不存在: " + file_path);
+    return 9;
+  }
+
+  // Get domain detail to retrieve private key for decryption
+  auto domain_detail = db.GetDomain(instance->domain_public_key);
+  if (!domain_detail) {
+    output::PrintError("无法获取安全域详情");
+    return 5;
+  }
+
+  auto& api = api_client::Client::Instance();
+  std::string token;
+  if (api.Enabled()) {
+    auto current_user_info = db.GetUserByUsername(auth_commands::GetCurrentUser());
+    if (current_user_info) {
+      token = current_user_info->token;
+    }
+  }
+
+  std::string file_name = utils::GetFileName(file_path);
+  std::string dest_dir = instance->disk_partition;
+  if (!dest_dir.empty() && dest_dir.back() != '/' && dest_dir.back() != '\\') {
+    dest_dir += "/";
+  }
+
+  // Check if it's a sealed file (encrypted)
+  bool is_sealed_file =
+      file_name.length() > 7 && file_name.substr(file_name.length() - 7) == ".sealed";
+
+  // Determine destination file name
+  std::string dest_file_name = file_name;
+  if (is_sealed_file) {
+    dest_file_name = file_name.substr(0, file_name.length() - 7);
+  }
+  std::string dest_path = dest_dir + dest_file_name;
+  dest_path = encrypt_utils::EnsureUniquePath(dest_path);
+
+  std::cout << std::endl;
+
+  int result = 0;
+  if (is_sealed_file) {
+    std::string private_key_hex = domain_detail->private_key;
+    if (!instance->extra.empty()) {
+      auto extra_obj = json_helper::ParseJsonObject(instance->extra);
+      auto forwarded_it = extra_obj.find(k_forwarded_skey_key);
+      if (forwarded_it != extra_obj.end() && !forwarded_it->second.empty()) {
+        if (!api.Enabled()) {
+          output::PrintError("后端接口未启用，无法解析 forwarded_skey");
+          return 1;
+        }
+        if (token.empty()) {
+          output::PrintError("未获取到token，无法解析 forwarded_skey");
+          return 1;
+        }
+
+        std::string auth_user_id;
+        std::string resolve_error;
+        if (!ResolveDomainCreatorAuthUserId(api, token, *domain_detail, auth_user_id,
+                                            resolve_error)) {
+          output::PrintError("查询安全域创建者失败: " + resolve_error);
+          return 1;
+        }
+
+        std::string decrypted_private_key;
+        std::string decrypt_error;
+        if (!encrypt_utils::DecryptTextForAuthUserId(forwarded_it->second, auth_user_id,
+                                                     decrypted_private_key, decrypt_error)) {
+          output::PrintError("解析 forwarded_skey 失败: " + decrypt_error);
+          return 1;
+        }
+
+        ycrypto::bytes decrypted_private_key_bytes(decrypted_private_key.data(),
+                                                   decrypted_private_key.size());
+        auto decrypted_private_key_hex = decrypted_private_key_bytes.as<ycrypto::hex_bytes>();
+        private_key_hex.assign(reinterpret_cast<const char*>(decrypted_private_key_hex.data()),
+                               decrypted_private_key_hex.size());
+      }
+    }
+
+    if (private_key_hex.empty()) {
+      output::PrintError("未找到安全域私钥，无法解密文件");
+      return 5;
+    }
+
+    std::cout << "正在解密并导入文件..." << std::endl;
+    result = encrypt_utils::DecryptFile(file_path, dest_path, private_key_hex);
+
+    if (result != 0) {
+      output::PrintError("文件解密失败，错误码: " + std::to_string(result));
+      return 1;
+    }
+
+    std::cout << "████████████████████████████████████████ 100%" << std::endl;
+    std::cout << std::endl;
+    output::PrintSuccess("解密导入成功！");
+  } else {
+    // Unencrypted file - just copy
+    std::cout << "正在导入文件..." << std::endl;
+    result = encrypt_utils::CopyFile(file_path, dest_path);
+
+    if (result != 0) {
+      output::PrintError("文件复制失败");
+      return 1;
+    }
+
+    std::cout << "████████████████████████████████████████ 100%" << std::endl;
+    std::cout << std::endl;
+    output::PrintSuccess("导入成功！");
+  }
+
+  std::cout << "源文件: " << file_path << std::endl;
+  std::cout << "目标实例: " << instance->name << std::endl;
+  std::cout << "目标文件: " << dest_path << std::endl;
+
+  return 0;
+}
+
+int ExportFile(const CommandOptions& options) {
+  std::string identifier = options.GetPositionalArg(0);
+  std::string files_str = options.GetOption("f", options.GetOption("files"));
+  std::string reason = options.GetOption("reason", "");
+  std::string apply_reason = reason.empty() ? "无" : reason;
+
+  if (identifier.empty()) {
+    output::PrintError("请提供实例名称或编码");
+    return 2;
+  }
+  if (files_str.empty()) {
+    output::PrintError("请提供要导出的文件路径 (-f 或 --files)");
+    return 2;
+  }
+
+  Database& db = Database::GetInstance();
+  if (!db.Open()) {
+    output::PrintError("无法连接到数据库");
+    return 1;
+  }
+
+  auto instance = db.GetDomainInstance(identifier);
+  if (!instance) {
+    output::PrintError("未找到安全域实例: " + identifier);
+    return 5;
+  }
+
+  if (instance->status != "运行中") {
+    output::PrintError("实例 \"" + instance->name + "\" 不在运行状态，无法导出文件");
+    return 7;
+  }
+
+  auto file_paths = utils::Split(files_str, ',');
+  if (file_paths.empty()) {
+    output::PrintError("请至少提供一个文件路径");
+    return 2;
+  }
+
+  std::vector<ExportFileItem> file_items;
+  file_items.reserve(file_paths.size());
+  long long total_size = 0;
+  for (const auto& path : file_paths) {
+    if (!utils::FileExists(path)) {
+      output::PrintError("文件不存在: " + path);
+      return 9;
+    }
+    long long size = utils::GetFileSize(path);
+    if (size < 0) {
+      output::PrintError("无法获取文件大小: " + path);
+      return 2;
+    }
+    std::string hash = utils::Sha256File(path);
+    if (hash.empty()) {
+      output::PrintError("计算文件hash失败: " + path);
+      return 2;
+    }
+    ExportFileItem item;
+    item.file_name = utils::GetFileName(path);
+    item.file_path = path;
+    item.file_hash = hash;
+    item.file_size = size;
+    file_items.push_back(item);
+    total_size += size;
+  }
+
+  // Create export request
+  ExportAudit request;
+  request.apply_type = 2;
+  request.instance_code =
+      instance->instance_code.empty() ? std::to_string(instance->id) : instance->instance_code;
+  request.file_count = static_cast<int>(file_items.size());
+  request.total_file_size = total_size;
+  request.status = "待审核";
+  request.apply_time = utils::GetCurrentTimestamp();
+  request.reason = apply_reason;
+  request.file_items = file_items;
+
+  if (!db.CreateExportAudit(request)) {
+    output::PrintError("创建导出申请失败");
+    return 1;
+  }
+  if (request.apply_code.empty()) {
+    request.apply_code = std::to_string(request.id);
+    db.UpdateExportAuditApplyInfo(std::to_string(request.id), request.apply_code,
+                                  request.apply_type);
+  }
+
+  request.public_key = instance->domain_public_key;
+  request.applicant = instance->creator;
+
+  std::string token;
+  auto current_user_info = db.GetUserByUsername(instance->creator);
+  if (current_user_info) {
+    token = current_user_info->token;
+  }
+
+  // Direct API call to /api/instanceApply/create (applyType=2)
+  auto& api = api_client::Client::Instance();
+  if (api.Enabled()) {
+    std::string instance_code =
+        instance->instance_code.empty() ? std::to_string(instance->id) : instance->instance_code;
+    std::vector<api_client::Client::ApplyFile> apply_files;
+    apply_files.reserve(file_items.size());
+    for (const auto& item : file_items) {
+      api_client::Client::ApplyFile f;
+      f.file_name = item.file_name;
+      f.file_path = item.file_path;
+      f.file_hash = item.file_hash;
+      f.file_size = item.file_size;
+      apply_files.push_back(f);
+    }
+    if (token.empty()) {
+      output::PrintError("未获取到token，无法调用 /api/instanceApply/create");
+      return 1;
+    }
+    auto apply_result = api.CreateInstanceApply(2, apply_reason, instance_code, apply_files, token);
+    if (!apply_result.ok) {
+      output::PrintError("调用后端接口失败: 创建导出申请");
+      return 1;
+    }
+    if (apply_result.apply_code.empty()) {
+      output::PrintError("后端未返回applyCode，无法创建导出申请");
+      return 1;
+    }
+    request.apply_code = apply_result.apply_code;
+    request.apply_type = 2;
+    db.UpdateExportAuditApplyInfo(std::to_string(request.id), request.apply_code,
+                                  request.apply_type);
+
+    if (!apply_result.file_list.empty() && !request.file_items.empty()) {
+      size_t count = std::min(request.file_items.size(), apply_result.file_list.size());
+      for (size_t i = 0; i < count; ++i) {
+        request.file_items[i].file_code = apply_result.file_list[i].file_code;
+      }
+      db.UpdateExportAuditFileItems(std::to_string(request.id), request.file_items);
+    }
+  }
+
+  // Enqueue mutation to outbox
+  auto& sync_mgr = SyncManager::GetInstance();
+  sync_mgr.SetAccount(instance->creator);
+
+  std::stringstream audit_payload;
+  audit_payload << "{\"id\":\"" << json_helper::EscapeJsonString(std::to_string(request.id))
+                << "\",\"applyCode\":\"" << json_helper::EscapeJsonString(request.apply_code)
+                << "\",\"applyType\":" << request.apply_type << "\",\"instanceCode\":\""
+                << json_helper::EscapeJsonString(request.instance_code) << "\",\"publicKey\":\""
+                << json_helper::EscapeJsonString(request.public_key) << "\",\"applicant\":\""
+                << json_helper::EscapeJsonString(request.applicant)
+                << "\",\"fileCount\":" << request.file_count
+                << ",\"totalFileSize\":" << request.total_file_size << ",\"status\":\""
+                << json_helper::EscapeJsonString(request.status) << "\",\"applyTime\":\""
+                << json_helper::EscapeJsonString(request.apply_time) << "\",\"reason\":\""
+                << json_helper::EscapeJsonString(request.reason) << "\",\"filePaths\":\""
+                << json_helper::EscapeJsonString(
+                       json_helper::FileItemsToJsonArray(request.file_items))
+                << "\"}";
+  sync_mgr.EnqueueMutation("export_audit", std::to_string(request.id), "upsert",
+                           audit_payload.str());
+
+  auto domain_detail = db.GetDomain(instance->domain_public_key);
+
+#if ENABLE_SYNC_API
+  sync_mgr.StartSync();
+#endif
+
+  std::cout << std::endl;
+  output::PrintSuccess("文件导出申请已提交！");
+
+  std::vector<std::pair<std::string, std::string>> items = {
+      {"申请编号", request.apply_code.empty() ? std::to_string(request.id) : request.apply_code},
+      {"实例名称", instance->name},
+      {"文件数量", std::to_string(request.file_count)},
+      {"文件大小", output::FormatFileSize(request.total_file_size)},
+      {"状态", request.status},
+      {"申请时间", request.apply_time},
+      {"导出原因", reason.empty() ? "-" : reason}};
+  output::PrintDetailBox("导出申请详情", items);
+
+  std::cout << std::endl << "申请导出的文件:" << std::endl;
+  for (size_t i = 0; i < file_items.size(); ++i) {
+    std::cout << "  " << (i + 1) << ". " << file_items[i].file_name << std::endl;
+  }
+
+  std::cout << std::endl << "请等待安全域创建者审核。" << std::endl;
+
+  return 0;
+}
+
+int Submit(const CommandOptions& options) {
+  std::string instance_code = options.GetPositionalArg(0);
+  std::string apply_code = options.GetOption("apply-code");
+
+  if (instance_code.empty()) {
+    output::PrintError("请提供实例编码");
+    return 2;
+  }
+  if (apply_code.empty()) {
+    output::PrintError("请提供申请编码 (--apply-code)");
+    return 2;
+  }
+
+  Database& db = Database::GetInstance();
+  if (!db.Open()) {
+    output::PrintError("无法连接到数据库");
+    return 1;
+  }
+
+  auto instance = db.GetDomainInstance(instance_code);
+  if (!instance) {
+    output::PrintError("未找到安全域实例: " + instance_code);
+    return 5;
+  }
+  if (!instance->instance_code.empty() && instance->instance_code != instance_code) {
+    output::PrintError("请使用实例编码执行 submit 命令");
+    return 2;
+  }
+
+  auto request = db.GetExportAuditByApplyCode(apply_code);
+  if (!request) {
+    output::PrintError("未找到申请: " + apply_code);
+    return 5;
+  }
+
+  std::string apply_label;
+  if (request->apply_type == 1) {
+    apply_label = "进程白名单申请";
+  } else if (request->apply_type == 2) {
+    apply_label = "文件导出申请";
+  } else {
+    output::PrintError("申请 \"" + apply_code +
+                       "\" 类型不受支持: " + std::to_string(request->apply_type));
+    return 7;
+  }
+
+  if (request->instance_code != instance->instance_code) {
+    output::PrintError(apply_label + " \"" + apply_code + "\" 不属于实例 \"" + instance_code +
+                       "\"");
+    return 7;
+  }
+  if (request->status != "已授权") {
+    output::PrintError(apply_label + " \"" + apply_code + "\" 状态为 \"" + request->status +
+                       "\"，无法提交");
+    return 7;
+  }
+  if (request->file_items.empty()) {
+    output::PrintError(apply_label + "未包含文件列表");
+    return 7;
+  }
+
+  auto domain = db.GetDomain(instance->domain_public_key);
+  if (!domain) {
+    output::PrintError("未找到实例所属安全域");
+    return 5;
+  }
+  if (domain->public_key.empty()) {
+    output::PrintError("安全域公钥为空，无法验证签名");
+    return 7;
+  }
+
+  if (request->apply_type == 1) {
+    for (const auto& item : request->file_items) {
+      std::string file_display =
+          item.file_path.empty() ? (item.file_name.empty() ? "-" : item.file_name) : item.file_path;
+      if (item.file_hash.empty()) {
+        output::PrintError("进程白名单申请中存在空的 file_hash: " + file_display);
+        return 7;
+      }
+      if (item.approve_sig.empty()) {
+        output::PrintError("进程白名单申请中存在空的 approve_sig: " + file_display);
+        return 7;
+      }
+
+      std::string verify_error;
+      if (!VerifyApproveSignatureDirect(item.approve_sig, item.file_hash, domain->public_key,
+                                        verify_error)) {
+        output::PrintError("签名验证不通过: " + file_display + " (" + verify_error + ")");
+        return 1;
+      }
+    }
+
+    int trammel_domain_id = ParseTrammelDomainId(instance->extra);
+    if (trammel_domain_id <= 0) {
+      output::PrintError("实例缺少有效的 trammel_domain_id，无法提交进程白名单");
+      return 7;
+    }
+
+    const auto& main_item = request->file_items.front();
+    if (main_item.file_path.empty()) {
+      output::PrintError("进程白名单申请首项缺少 file_path");
+      return 7;
+    }
+
+    std::string ioctl_error;
+    if (!AddProcWhitelistByIoctl(trammel_domain_id, main_item.file_path, main_item.file_hash,
+                                 ioctl_error)) {
+      output::PrintError("提交内核进程白名单失败: " + main_item.file_path + " (" + ioctl_error +
+                         ")");
+      return 1;
+    }
+
+    std::cout << std::endl;
+    output::PrintSuccess("进程白名单申请已提交到内核进程白名单。");
+    std::cout << "实例编码: " << instance->instance_code << std::endl;
+    std::cout << "申请编号: " << apply_code << std::endl;
+    std::cout << "文件数量: " << request->file_items.size() << std::endl;
+    std::cout << "进程路径: " << main_item.file_path << std::endl;
+    return 0;
+  }
+
+  for (const auto& item : request->file_items) {
+    if (item.file_path.empty()) {
+      output::PrintError("文件导出申请中存在空的 file_path");
+      return 7;
+    }
+    if (item.file_hash.empty()) {
+      output::PrintError("文件导出申请中存在空的 file_hash: " + item.file_path);
+      return 7;
+    }
+    if (item.approve_sig.empty()) {
+      output::PrintError("文件导出申请中存在空的 approve_sig: " + item.file_path);
+      return 7;
+    }
+
+    std::string verify_error;
+    if (!encrypt_utils::VerifyApproveSign(item.approve_sig, item.file_hash, domain->public_key,
+                                          verify_error)) {
+      output::PrintError("签名验证不通过: " + item.file_path + " (" + verify_error + ")");
+      return 1;
+    }
+  }
+
+  for (const auto& item : request->file_items) {
+    std::string ioctl_error;
+    if (!AddFileWhitelistByIoctl(item.file_path, item.file_hash, ioctl_error)) {
+      output::PrintError("提交内核白名单失败: " + item.file_path + " (" + ioctl_error + ")");
+      return 1;
+    }
+  }
+
+  std::cout << std::endl;
+  output::PrintSuccess("文件导出申请已提交到内核文件白名单。");
+  std::cout << "实例编码: " << instance->instance_code << std::endl;
+  std::cout << "申请编号: " << apply_code << std::endl;
+  std::cout << "文件数量: " << request->file_items.size() << std::endl;
+
+  return 0;
+}
+
+void PrintHelp() {
+  std::cout << "安全域实例管理命令 (dv instance)" << std::endl;
+  std::cout << std::endl;
+  std::cout << "操作:" << std::endl;
+  std::cout << "  create           创建安全域实例" << std::endl;
+  std::cout << "  list             查看实例列表" << std::endl;
+  std::cout << "  show             查看实例详情" << std::endl;
+  std::cout << "  start            启动安全域实例" << std::endl;
+  std::cout << "  delete           删除安全域实例" << std::endl;
+  std::cout << "  add-whitelist    添加应用白名单" << std::endl;
+  std::cout << "  remove-whitelist 移除应用白名单" << std::endl;
+  std::cout << "  import           导入文件至实例" << std::endl;
+  std::cout << "  export           申请导出文件" << std::endl;
+  std::cout << "  submit           提交已授权申请到内核白名单" << std::endl;
+  std::cout << std::endl;
+  std::cout << "create 选项:" << std::endl;
+  std::cout << "  -d, --domain <安全域>  所属安全域 (必填)" << std::endl;
+  std::cout << "  -n, --name <名称>      实例名称 (必填)" << std::endl;
+  std::cout << "  --duration <时长>      实例时长，单位为月 (必填)" << std::endl;
+  std::cout << "  --disk <路径>          磁盘分区路径 (必填)" << std::endl;
+  std::cout << "  --whitelist <路径>     申请文件路径列表，逗号分隔" << std::endl;
+  std::cout << std::endl;
+  std::cout << "list 选项:" << std::endl;
+  std::cout << "  -d, --domain <安全域>  筛选指定安全域" << std::endl;
+  std::cout << "  --status <状态>        按状态筛选" << std::endl;
+  std::cout << std::endl;
+  std::cout << "示例:" << std::endl;
+  std::cout << "  dv instance create -d \"研发数据域\" -n \"开发实例1\" "
+               "--duration 3 --disk /data/safebox"
+            << std::endl;
+  std::cout << "  dv instance list" << std::endl;
+  std::cout << "  dv instance show \"开发实例1\"" << std::endl;
+  std::cout << "  dv instance start \"开发实例1\"" << std::endl;
+  std::cout << "  dv instance start \"开发实例1\" --domain-key \"BASE64_SKEY\"" << std::endl;
+  std::cout << "  dv instance export \"开发实例1\" -f \"/data/report.pdf\" "
+               "--reason \"项目汇报\""
+            << std::endl;
+  std::cout << "  dv instance submit I17736332200549411 --apply-code "
+               "A17736445887554824"
+            << std::endl;
+}
+
+void PrintActionHelp(const std::string& action) {
+  if (action == "create") {
+    std::cout << "创建安全域实例 (dv instance create)" << std::endl;
+    std::cout << std::endl;
+    std::cout << "用法: dv instance create [选项]" << std::endl;
+    std::cout << std::endl;
+    std::cout << "选项:" << std::endl;
+    std::cout << "  -d, --domain <安全域>  所属安全域名称或公钥 (必填)" << std::endl;
+    std::cout << "  -n, --name <名称>      实例名称 (必填)" << std::endl;
+    std::cout << "  --duration <时长>      实例时长，单位为月 (必填)" << std::endl;
+    std::cout << "  --disk <路径>          磁盘分区路径 (必填)" << std::endl;
+    std::cout << "  --whitelist <路径>     申请文件路径列表，逗号分隔" << std::endl;
+    std::cout << std::endl;
+    std::cout << "示例:" << std::endl;
+    std::cout << "  dv instance create -d \"研发数据域\" -n \"开发实例1\" "
+                 "--duration 3 --disk /data/safebox"
+              << std::endl;
+    std::cout << "  dv instance create -d \"财务域\" -n \"财务实例\" --duration 6 "
+                 "--disk D:\\safebox --whitelist D:\\files\\a.xlsx,D:\\files\\b.docx"
+              << std::endl;
+  } else if (action == "list") {
+    std::cout << "查看实例列表 (dv instance list)" << std::endl;
+    std::cout << std::endl;
+    std::cout << "用法: dv instance list [选项]" << std::endl;
+    std::cout << std::endl;
+    std::cout << "选项:" << std::endl;
+    std::cout << "  -d, --domain <安全域>  筛选指定安全域" << std::endl;
+    std::cout << "  --status <状态>        按状态筛选: running/closed/pending" << std::endl;
+    std::cout << "  --format <格式>        输出格式: table/json" << std::endl;
+    std::cout << std::endl;
+    std::cout << "示例:" << std::endl;
+    std::cout << "  dv instance list" << std::endl;
+    std::cout << "  dv instance list -d \"研发数据域\"" << std::endl;
+    std::cout << "  dv instance list --status running" << std::endl;
+  } else if (action == "show") {
+    std::cout << "查看实例详情 (dv instance show)" << std::endl;
+    std::cout << std::endl;
+    std::cout << "用法: dv instance show <实例名称或编码> [选项]" << std::endl;
+    std::cout << std::endl;
+    std::cout << "示例:" << std::endl;
+    std::cout << "  dv instance show \"开发实例1\"" << std::endl;
+  } else if (action == "start") {
+    std::cout << "启动安全域实例 (dv instance start)" << std::endl;
+    std::cout << std::endl;
+    std::cout << "用法: dv instance start <实例名称或编码> [选项]" << std::endl;
+    std::cout << std::endl;
+    std::cout << "选项:" << std::endl;
+    std::cout << "  --domain-key <base64>  保存到实例 extra.forwarded_skey 的 "
+                 "base64 字符串"
+              << std::endl;
+    std::cout << std::endl;
+    std::cout << "说明: --domain-key "
+                 "为密文，启动期间会解密到内存中，明文不会落盘保存。"
+              << std::endl;
+    std::cout << std::endl;
+    std::cout << "注意: 只有状态为\"已授权\"的实例才能启动。" << std::endl;
+    std::cout << std::endl;
+    std::cout << "示例:" << std::endl;
+    std::cout << "  dv instance start \"开发实例1\"" << std::endl;
+    std::cout << "  dv instance start \"开发实例1\" --domain-key \"BASE64_SKEY\"" << std::endl;
+  } else if (action == "delete") {
+    std::cout << "删除安全域实例 (dv instance delete)" << std::endl;
+    std::cout << std::endl;
+    std::cout << "用法: dv instance delete <实例名称或编码> [选项]" << std::endl;
+    std::cout << std::endl;
+    std::cout << "选项:" << std::endl;
+    std::cout << "  --force  跳过确认提示" << std::endl;
+    std::cout << std::endl;
+    std::cout << "示例:" << std::endl;
+    std::cout << "  dv instance delete \"开发实例1\"" << std::endl;
+    std::cout << "  dv instance delete \"开发实例1\" --force" << std::endl;
+  } else if (action == "add-whitelist") {
+    std::cout << "添加应用白名单 (dv instance add-whitelist)" << std::endl;
+    std::cout << std::endl;
+    std::cout << "用法: dv instance add-whitelist <实例名称或编码> [选项]" << std::endl;
+    std::cout << std::endl;
+    std::cout << "选项:" << std::endl;
+    std::cout << "  -p, --path <路径>  要添加的应用程序路径 (必填)" << std::endl;
+    std::cout << "  --reason <原因>    申请原因 (可选)" << std::endl;
+    std::cout << std::endl;
+    std::cout << "示例:" << std::endl;
+    std::cout << "  dv instance add-whitelist \"开发实例1\" --path "
+                 "\"C:\\\\Program Files\\\\App\\\\app.exe\""
+              << std::endl;
+  } else if (action == "remove-whitelist") {
+    std::cout << "移除应用白名单 (dv instance remove-whitelist)" << std::endl;
+    std::cout << std::endl;
+    std::cout << "用法: dv instance remove-whitelist <实例名称或编码> [选项]" << std::endl;
+    std::cout << std::endl;
+    std::cout << "选项:" << std::endl;
+    std::cout << "  -p, --path <路径>  要移除的应用程序路径或名称 (必填)" << std::endl;
+    std::cout << std::endl;
+    std::cout << "示例:" << std::endl;
+    std::cout << "  dv instance remove-whitelist \"开发实例1\" --path "
+                 "\"C:\\\\Program Files\\\\App\\\\app.exe\""
+              << std::endl;
+  } else if (action == "import") {
+    std::cout << "导入文件至实例 (dv instance import)" << std::endl;
+    std::cout << std::endl;
+    std::cout << "用法: dv instance import <实例名称或编码> [选项]" << std::endl;
+    std::cout << std::endl;
+    std::cout << "选项:" << std::endl;
+    std::cout << "  -f, --file <文件路径>  要导入的文件路径 (必填，可多次指定)" << std::endl;
+    std::cout << std::endl;
+    std::cout << "示例:" << std::endl;
+    std::cout << "  dv instance import \"开发实例1\" -f /path/to/file.docx" << std::endl;
+    std::cout << "  dv instance import \"开发实例1\" -f file1.xlsx -f file2.pdf" << std::endl;
+  } else if (action == "export") {
+    std::cout << "申请导出文件 (dv instance export)" << std::endl;
+    std::cout << std::endl;
+    std::cout << "用法: dv instance export <实例名称或编码> [选项]" << std::endl;
+    std::cout << std::endl;
+    std::cout << "选项:" << std::endl;
+    std::cout << "  -f, --file <文件路径>  要导出的文件路径 (必填，可多次指定)" << std::endl;
+    std::cout << "  --reason <原因>        导出原因" << std::endl;
+    std::cout << std::endl;
+    std::cout << "注意: 文件导出需要安全域创建者审核。" << std::endl;
+    std::cout << std::endl;
+    std::cout << "示例:" << std::endl;
+    std::cout << "  dv instance export \"开发实例1\" -f /data/report.pdf "
+                 "--reason \"项目汇报\""
+              << std::endl;
+  } else if (action == "submit") {
+    std::cout << "提交已授权申请到内核白名单 (dv instance submit)" << std::endl;
+    std::cout << std::endl;
+    std::cout << "用法: dv instance submit <实例编码> --apply-code <申请编码>" << std::endl;
+    std::cout << std::endl;
+    std::cout << "选项:" << std::endl;
+    std::cout << "  --apply-code <申请编码>  已授权的申请编码 "
+                 "(支持文件导出/进程白名单) (必填)"
+              << std::endl;
+    std::cout << std::endl;
+    std::cout << "说明: 命令会校验 file_paths 中的 "
+                 "approve_sig；文件导出申请会逐项写入文件白名单，"
+              << "进程白名单申请只对首项写入进程白名单。" << std::endl;
+    std::cout << std::endl;
+    std::cout << "示例:" << std::endl;
+    std::cout << "  dv instance submit I17736332200549411 --apply-code "
+                 "A17736445887554824"
+              << std::endl;
+  } else {
+    PrintHelp();
+  }
+}
+
+}  // namespace instance_commands
