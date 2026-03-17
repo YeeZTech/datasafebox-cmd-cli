@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+PKG_NAME="datasafebox-cmd-cli"
+DEB_PATH="${ROOT_DIR}/dist/datasafebox-cmd-cli_1.0.0_amd64.deb"
+
+echo "[1/3] Build deb package"
+"${ROOT_DIR}/tools/build_deb.sh"
+
+echo "[2/3] Remove existing package"
+apt remove -y "${PKG_NAME}"
+
+echo "[3/3] Install deb package"
+if [[ ! -f "${DEB_PATH}" ]]; then
+  echo "ERROR: deb package not found: ${DEB_PATH}" >&2
+  exit 1
+fi
+dpkg -i "${DEB_PATH}"
+
+echo "Done."
