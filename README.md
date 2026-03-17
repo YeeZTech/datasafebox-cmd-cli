@@ -1,6 +1,7 @@
 # 数据安全柜命令行工具（dv）使用说明
 
-本文档基于当前代码实现整理（`src/cli/*`）。
+本文档基于当前代码实现整理，命令真值来源为 `src/cli/*.cpp`，数据库真值来源为
+`src/db/database.cpp` 与 `src/db/database.h`。
 
 ## C++ 代码规范
 
@@ -24,7 +25,7 @@ cmake --build build --target lint_cpp
 dv <子命令组> <操作> [参数] [选项]
 ```
 
-### 子命令组
+子命令组：
 
 - `auth`：用户认证
 - `domain`：安全域管理
@@ -34,153 +35,1112 @@ dv <子命令组> <操作> [参数] [选项]
 
 ## 2. 全局选项
 
-- `-h, --help`：显示帮助
-- `-v, --version`：显示版本
-- `--format <table|json>`：输出格式（默认 `table`）
+所有命令都支持以下全局选项；其中部分选项只对特定命令生效：
+
+- `-h, --help`：显示帮助信息
+- `-v, --version`：显示版本信息
+- `--format <table|json>`：输出格式，默认 `table`
 - `--no-color`：禁用彩色输出
 - `-q, --quiet`：静默模式
 - `--debug`：调试模式
-- `--force`：强制模式（对支持该选项的命令生效）
+- `--force`：跳过确认提示，仅对使用确认交互的命令生效
 
 ## 3. 通用行为
 
 - 除 `dv auth ...` 外，其余命令都要求先登录。
-- 当前登录方式为 OAuth 授权码登录：`dv auth login` 会输出登录链接并提示输入授权码。
-- 已登录时再次执行 `dv auth login` 会提示已登录并直接返回。
-- 调用后端接口时：若 HTTP/业务返回码（`resultCode`）异常，命令会中止并返回错误。
+- 多数涉及后端同步、详情刷新或审核流的命令都依赖后端接口和当前登录 token。
+- 列表命令默认输出表格；支持 `--format json` 的命令可切换为 JSON。
+- 文档中的示例使用占位值说明参数格式，字段名、参数名和筛选值与当前实现一致。
 
-## 4. 命令总览
+## 4. 用户认证（`dv auth`）
 
-### auth
-
-- `dv auth login`
-- `dv auth logout`
-- `dv auth whoami`
-
-### domain
-
-- `dv domain create -n <name> --payer <创建者|使用者> [--desc <desc>] [--users <u1,u2>]`
-- `dv domain list [--status <running|closed>] [--format <table|json>]`
-- `dv domain show <name_or_pubkey> [--section <info|users|instances|exports|all>]`
-- `dv domain close <name_or_pubkey> [--force]`
-- `dv domain add-user <name_or_pubkey> -u <user>`
-- `dv domain remove-user <name_or_pubkey> -u <user>`
-- `dv domain encrypt <name_or_pubkey> -f <file> [-o <output>]`
-
-### instance
-
-- `dv instance create -d <domain> -n <name> --duration <month> --disk <path> [--whitelist <p1,p2>]`
-- `dv instance list [-d <domain>] [--status <pending|authorized|running|expired|closed|rejected>] [--format <table|json>]`
-- `dv instance show <name_or_id> [--section <info|whitelist|exports|all>]`
-- `dv instance start <name_or_id> [--force]`
-- `dv instance delete <name_or_id> [--force]`
-- `dv instance add-whitelist <name_or_id> -p <path> [--reason <reason>]`
-- `dv instance remove-whitelist <name_or_id> -p <path_or_name>`
-- `dv instance import <name_or_id> -f <file>`
-- `dv instance export <name_or_id> -f <file1,file2> [--reason <reason>]`
-
-### audit
-
-- `dv audit list [--type <instance|export|all>] [--domain <domain>]`
-- `dv audit instance-detail <instance_id>`
-- `dv audit instance <instance_id> --action <approve|reject>`
-- `dv audit export-detail <export_id>`
-- `dv audit export <export_id> --action <approve|reject>`
-
-### message
-
-- `dv message list [--filter <all|unread>] [--page <n>] [--size <n>] [--format <table|json>]`
-- `dv message show <message_id>`
-- `dv message read <message_id>`
-- `dv message read-all`
-- `dv message delete <message_id> [--force]`
-
-## 5. 关键约束与状态
-
-### 安全域状态
-
-- `运行中`
-- `已关闭`
-
-### 安全域实例状态
-
-- `待审核`
-- `已授权`
-- `已拒绝`
-- `运行中`
-- `已结束`
-- `已关闭`
-
-### 关键约束
-
-- `domain create`：`--payer` 必须是 `创建者` 或 `使用者`。
-- `instance create`：
-  - 所属安全域必须为 `运行中`。
-  - `--disk` 会解析到底层设备 UUID（`volumnId`）。
-  - 若该设备 UUID 已被其他实例占用，会拒绝创建。
-- `instance start`：仅 `已授权` 状态可启动，且会调用后端 `/instance/run`。
-- `instance add-whitelist/remove-whitelist`：仅 `运行中` 实例可执行。
-- `instance import`：仅 `运行中` 实例可导入；支持普通文件和 `.sealed` 文件。
-- `instance export`：仅 `运行中` 实例可申请导出。
-
-## 6. 典型示例
-
-### 登录
+### 4.1 用户登录
 
 ```bash
 dv auth login
+```
+
+**参数说明：**
+
+- 无额外参数。
+
+**必要说明：**
+
+- 命令会先输出三方登录链接。
+- 在浏览器完成登录后，需要把授权码输入命令行。
+- 如果当前已经登录，命令会提示无需重复登录并直接返回。
+
+**示例：**
+
+```bash
+dv auth login
+```
+
+**代表性输出：**
+
+```text
+请在浏览器打开以下链接完成登录:
+https://test-sso.dianshudata.com/login/oauth/authorize?...
+输入授权码: <auth_code>
+
+登录成功！
+用户名: alice
+登录时间: 2026-03-17 08:00:00
+```
+
+### 4.2 用户登出
+
+```bash
+dv auth logout
+```
+
+**参数说明：**
+
+- 无额外参数。
+
+**必要说明：**
+
+- 若当前未登录，命令会提示“当前未登录”并直接返回。
+
+**示例：**
+
+```bash
+dv auth logout
+```
+
+**代表性输出：**
+
+```text
+已退出登录。
+```
+
+### 4.3 查看当前用户
+
+```bash
 dv auth whoami
 ```
 
-### 创建安全域并加密文件
+**参数说明：**
+
+- 无额外参数。
+
+**必要说明：**
+
+- 若当前未登录，命令会提示使用 `dv auth login` 登录。
+
+**示例：**
 
 ```bash
-dv domain create -n "研发数据域" --payer 创建者 --desc "研发数据" --users "alice,bob"
-dv domain encrypt "研发数据域" -f /path/to/data.xlsx
+dv auth whoami
 ```
 
-### 创建并启动实例
+**代表性输出：**
+
+```text
+当前用户: alice
+登录时间: 2026-03-17 08:05:00
+```
+
+## 5. 安全域管理（`dv domain`）
+
+### 5.1 创建安全域
 
 ```bash
-dv instance create -d "研发数据域" -n "研发实例1" --duration 3 --disk /mnt/sdb1
-dv audit instance "研发实例1" --action approve
-# 实例创建者执行
-dv instance start "研发实例1" --force
+dv domain create -n <名称> --payer <创建者|使用者> [--desc <描述>] [--users <u1,u2>]
 ```
 
-### 白名单、导入、导出
+**参数说明：**
+
+- `-n, --name <名称>`：安全域名称，必填。
+- `--payer <创建者|使用者>`：费用承担方，必填。
+- `--desc <描述>`：安全域描述，可选。
+- `--description <描述>`：`--desc` 的别名，可选。
+- `--users <u1,u2>`：可见用户列表，逗号分隔，可选。
+
+**必要说明：**
+
+- 命令会生成安全域密钥对。
+- 若后端接口启用，会先校验并补全可见用户信息，再调用后端创建安全域。
+- 同名安全域会直接报错。
+
+**示例：**
 
 ```bash
-dv instance add-whitelist "研发实例1" -p /usr/bin/python3 --reason "业务需要"
-dv instance import "研发实例1" -f /tmp/input.txt
-dv instance import "研发实例1" -f /tmp/input.txt.sealed
-dv instance export "研发实例1" -f /tmp/output.csv --reason "报表导出"
+dv domain create -n "研发数据域" --payer 创建者 --desc "研发敏感数据" --users "alice,bob"
 ```
 
-### 审核导出
+**代表性输出：**
+
+```text
+安全域创建成功！
+
+安全域详情
+- 安全域编码: D17736000000000001
+- 名称: 研发数据域
+- 公钥: 04ab...cdef
+- 创建者: alice
+- 状态: 运行中
+- 费用承担方: 创建者
+- 创建时间: 2026-03-17 08:10:00
+- 描述: 研发敏感数据
+- 可见用户: alice, bob
+```
+
+### 5.2 查看安全域列表
 
 ```bash
-dv audit list --type export
-dv audit export-detail E1770xxxx
-dv audit export E1770xxxx --action approve
+dv domain list [--status <running|closed>] [--format <table|json>]
 ```
 
-### 消息列表
+**参数说明：**
+
+- `--status <running|closed>`：按状态筛选，可选。
+- `--format <table|json>`：输出格式，可选；默认 `table`。
+
+**必要说明：**
+
+- 列表会尝试从后端刷新安全域状态和可见范围。
+
+**示例：**
+
+```bash
+dv domain list --status running
+```
+
+**代表性输出：**
+
+```text
+安全域列表 (共 2 个)
+# | 安全域编码 | 名称       | 公钥         | 状态   | 创建时间
+1 | D1773...   | 研发数据域 | 04ab...cdef  | 运行中 | 2026-03-17 08:10:00
+2 | D1774...   | 财务数据域 | 04ff...9abc  | 运行中 | 2026-03-16 14:20:00
+```
+
+### 5.3 查看安全域详情
+
+```bash
+dv domain show <安全域名称或公钥> [--section <info|users|instances|exports|all>]
+```
+
+**参数说明：**
+
+- `<安全域名称或公钥>`：安全域名称或公钥，必填。
+- `--section <info|users|instances|exports|all>`：只显示指定部分，默认 `all`。
+
+**必要说明：**
+
+- `info` 显示基本信息。
+- `users` 显示可见用户列表。
+- `instances` 显示安全域实例列表。
+- `exports` 显示文件导出申请列表。
+
+**示例：**
+
+```bash
+dv domain show "研发数据域" --section all
+```
+
+**代表性输出：**
+
+```text
+安全域详情
+
+【基本信息】
+- 安全域编码: D17736000000000001
+- 名称: 研发数据域
+- 公钥: 04ab...cdef
+- 创建者: alice
+- 状态: 运行中
+- 费用承担方: 创建者
+- 创建时间: 2026-03-17 08:10:00
+- 描述: 研发敏感数据
+
+【可见用户列表】(共 2 人)
+# | 账号
+1 | alice
+2 | bob
+
+【安全域实例列表】(共 1 个)
+# | 实例编码       | 实例名称 | 状态   | 创建时间
+1 | I177365432100 | 研发实例1 | 运行中 | 2026-03-17 09:00:00
+
+【文件导出申请列表】(共 1 个)
+# | 申请编号       | 申请方 | 文件数量 | 状态   | 申请时间
+1 | A177366789000 | bob   | 2        | 待审核 | 2026-03-17 09:30:00
+```
+
+### 5.4 关闭安全域
+
+```bash
+dv domain close <安全域名称或公钥> [--force]
+```
+
+**参数说明：**
+
+- `<安全域名称或公钥>`：安全域名称或公钥，必填。
+- `--force`：跳过确认提示，可选。
+
+**必要说明：**
+
+- 只有安全域创建者才能关闭安全域。
+- 若安全域已经是“已关闭”状态，命令会直接提示并返回。
+
+**示例：**
+
+```bash
+dv domain close "研发数据域" --force
+```
+
+**代表性输出：**
+
+```text
+安全域 "研发数据域" 已关闭。
+```
+
+### 5.5 添加可见用户
+
+```bash
+dv domain add-user <安全域名称或公钥> -u <用户账号>
+```
+
+**参数说明：**
+
+- `<安全域名称或公钥>`：安全域名称或公钥，必填。
+- `-u, --user <用户账号>`：要添加的用户账号，必填。
+
+**必要说明：**
+
+- 只有安全域创建者才能添加可见用户。
+- 命令会优先从本地查用户信息；本地没有时，若后端启用，会调用后端用户搜索接口。
+
+**示例：**
+
+```bash
+dv domain add-user "研发数据域" -u charlie
+```
+
+**代表性输出：**
+
+```text
+已将用户 "charlie" 添加到安全域 "研发数据域" 的可见用户列表。
+
+当前可见用户: alice, bob, charlie
+```
+
+### 5.6 移除可见用户
+
+```bash
+dv domain remove-user <安全域名称或公钥> -u <用户账号>
+```
+
+**参数说明：**
+
+- `<安全域名称或公钥>`：安全域名称或公钥，必填。
+- `-u, --user <用户账号>`：要移除的用户账号，必填。
+
+**必要说明：**
+
+- 只有安全域创建者才能移除可见用户。
+
+**示例：**
+
+```bash
+dv domain remove-user "研发数据域" -u bob
+```
+
+**代表性输出：**
+
+```text
+已将用户 "bob" 从安全域 "研发数据域" 的可见用户列表中移除。
+
+当前可见用户: alice, charlie
+```
+
+### 5.7 加密文件至安全域
+
+```bash
+dv domain encrypt <安全域名称或公钥> -f <文件路径> [-o <输出路径>]
+```
+
+**参数说明：**
+
+- `<安全域名称或公钥>`：目标安全域名称或公钥，必填。
+- `-f, --file <文件路径>`：要加密的文件路径，必填。
+- `-o, --output <输出路径>`：加密后文件的输出路径，可选。
+
+**必要说明：**
+
+- 目标安全域必须处于“运行中”状态。
+- 若不指定 `-o/--output`，命令会生成唯一的 `.sealed` 输出文件名。
+
+**示例：**
+
+```bash
+dv domain encrypt "研发数据域" -f /data/report.xlsx -o /data/report.xlsx.sealed
+```
+
+**代表性输出：**
+
+```text
+正在加密文件...
+######################################## 100%
+
+加密成功！
+原文件: /data/report.xlsx
+加密文件: /data/report.xlsx.sealed
+目标安全域: 研发数据域
+```
+
+## 6. 安全域实例管理（`dv instance`）
+
+### 6.1 创建安全域实例
+
+```bash
+dv instance create -d <安全域名称或公钥> -n <实例名称> --duration <月数> --disk <磁盘路径> [--whitelist <路径1,路径2>]
+```
+
+**参数说明：**
+
+- `-d, --domain <安全域名称或公钥>`：所属安全域，必填。
+- `-n, --name <实例名称>`：实例名称，必填。
+- `--duration <月数>`：实例时长，单位为月，必填。
+- `--disk <磁盘路径>`：磁盘分区路径，必填。
+- `--whitelist <路径1,路径2>`：初始申请文件列表，逗号分隔，可选。
+
+**必要说明：**
+
+- 所属安全域必须处于“运行中”状态。
+- 命令会解析磁盘分区信息并检查底层卷是否已被其他实例占用。
+- 创建成功后的实例初始状态为“待审核”。
+
+**示例：**
+
+```bash
+dv instance create -d "研发数据域" -n "研发实例1" --duration 3 --disk /mnt/sdb1 --whitelist "/usr/bin/python3,/usr/bin/bash"
+```
+
+**代表性输出：**
+
+```text
+安全域实例创建成功！实例需等待安全域创建者审核。
+
+实例详情
+- 实例编码: I177365432100
+- 实例名称: 研发实例1
+- 所属安全域: 研发数据域
+- 状态: 待审核
+- 创建者: alice
+- 申请时长: 3个月
+- 磁盘分区: /mnt/sdb1
+- 申请时间: 2026-03-17 09:00:00
+
+申请文件列表:
+1. python3 (/usr/bin/python3)
+2. bash (/usr/bin/bash)
+```
+
+### 6.2 查看实例列表
+
+```bash
+dv instance list [-d <安全域>] [--status <pending|authorized|rejected|running|expired|closed>] [--format <table|json>]
+```
+
+**参数说明：**
+
+- `-d, --domain <安全域>`：按安全域筛选，可选。
+- `--status <pending|authorized|rejected|running|expired|closed>`：按实例状态筛选，可选。
+- `--format <table|json>`：输出格式，可选；默认 `table`。
+
+**必要说明：**
+
+- `pending` 对应“待审核”。
+- `authorized` 对应“已授权”。
+- `rejected` 对应“已拒绝”。
+- `running` 对应“运行中”。
+- `expired` 对应“已结束”。
+- `closed` 对应“已关闭”。
+
+**示例：**
+
+```bash
+dv instance list --status running
+```
+
+**代表性输出：**
+
+```text
+安全域实例列表 (共 2 个)
+# | 安全域实例编码 | 实例名称 | 所属安全域 | 状态   | 创建时间
+1 | I177365432100  | 研发实例1 | 研发数据域 | 运行中 | 2026-03-17 09:00:00
+2 | I177365499900  | 财务实例1 | 财务数据域 | 运行中 | 2026-03-17 09:20:00
+```
+
+### 6.3 查看实例详情
+
+```bash
+dv instance show <实例名称或编码> [--section <info|whitelist|exports|all>]
+```
+
+**参数说明：**
+
+- `<实例名称或编码>`：实例名称或实例编码，必填。
+- `--section <info|whitelist|exports|all>`：只显示指定部分，默认 `all`。
+
+**必要说明：**
+
+- 命令会调用后端实例详情接口刷新当前状态。
+- `info` 显示基本信息。
+- `whitelist` 显示应用白名单申请列表。
+- `exports` 显示文件导出申请列表。
+
+**示例：**
+
+```bash
+dv instance show "研发实例1" --section all
+```
+
+**代表性输出：**
+
+```text
+安全域实例详情
+
+【基本信息】
+- 实例编码: I177365432100
+- 实例名称: 研发实例1
+- 所属安全域: 研发数据域
+- 状态: 运行中
+- 创建者: alice
+- 路径: /mnt/sdb1
+- 创建时间: 2026-03-17 09:00:00
+- 到期时间: 2026-06-17 09:00:00
+
+【应用白名单】(共 1 个)
+# | 申请编号       | 应用名称 | 路径             | 状态   | 申请时间
+1 | A177367207706 | python3 | /usr/bin/python3 | 已授权 | 2026-03-17 09:10:00
+
+【文件导出申请】(共 1 个)
+# | 申请编号       | 文件数量 | 文件大小 | 状态   | 申请时间
+1 | A177358693391 | 2        | 5.00 MB  | 待审核 | 2026-03-17 09:30:00
+```
+
+### 6.4 启动安全域实例
+
+```bash
+dv instance start <实例名称或编码> [--domain-key <base64>] [--force]
+```
+
+**参数说明：**
+
+- `<实例名称或编码>`：实例名称或实例编码，必填。
+- `--domain-key <base64>`：写入 `extra.forwarded_skey` 的 base64 字符串，可选。
+- `--force`：跳过“确认启动并支付？”提示，可选。
+
+**必要说明：**
+
+- 只有实例创建者才能启动实例。
+- 只有状态为“已授权”的实例才能启动。
+- 命令会先展示实例化费用确认信息。
+- `--domain-key` 仅保存密文，启动期间会解密到内存中使用，明文不会落盘。
+
+**示例：**
+
+```bash
+dv instance start "研发实例1" --domain-key "BASE64_SKEY" --force
+```
+
+**代表性输出：**
+
+```text
+正在启动安全域实例...
+
+实例化费用确认
+- 实例名称: 研发实例1
+- 存储空间: 50 GB
+- 实例时长: 3个月
+- 计费规则: 30元/GB/月
+- 预计费用: 4500.00 元
+
+安全域实例 "研发实例1" 已启动！
+状态: 运行中
+到期时间: 2026-06-17 09:15:00
+```
+
+### 6.5 删除安全域实例
+
+```bash
+dv instance delete <实例名称或编码> [--force]
+```
+
+**参数说明：**
+
+- `<实例名称或编码>`：实例名称或实例编码，必填。
+- `--force`：跳过确认提示，可选。
+
+**必要说明：**
+
+- 只有实例创建者才能删除实例。
+- 删除会提示“实例内的所有数据将无法恢复”。
+
+**示例：**
+
+```bash
+dv instance delete "研发实例1" --force
+```
+
+**代表性输出：**
+
+```text
+安全域实例 "研发实例1" 已删除。
+```
+
+### 6.6 添加应用白名单
+
+```bash
+dv instance add-whitelist <实例名称或编码> -p <应用路径> [--reason <申请原因>]
+```
+
+**参数说明：**
+
+- `<实例名称或编码>`：实例名称或实例编码，必填。
+- `-p, --path <应用路径>`：要添加的应用程序路径，必填。
+- `--reason <申请原因>`：申请原因，可选。
+
+**必要说明：**
+
+- 只有实例创建者才能修改白名单。
+- 实例必须处于“运行中”状态。
+- 命令会更新本地 ACL，并在后端启用时生成“进程白名单申请”记录。
+
+**示例：**
+
+```bash
+dv instance add-whitelist "研发实例1" --path /usr/bin/python3 --reason "研发脚本执行"
+```
+
+**代表性输出：**
+
+```text
+已将应用 "python3" 添加到实例 "研发实例1" 的白名单。
+
+当前应用白名单:
+1. python3 (/usr/bin/python3)
+2. bash (/usr/bin/bash)
+```
+
+### 6.7 移除应用白名单
+
+```bash
+dv instance remove-whitelist <实例名称或编码> -p <应用路径或文件名>
+```
+
+**参数说明：**
+
+- `<实例名称或编码>`：实例名称或实例编码，必填。
+- `-p, --path <应用路径或文件名>`：要移除的应用路径或文件名，必填。
+
+**必要说明：**
+
+- 只有实例创建者才能修改白名单。
+- 实例必须处于“运行中”状态。
+
+**示例：**
+
+```bash
+dv instance remove-whitelist "研发实例1" --path python3
+```
+
+**代表性输出：**
+
+```text
+已将应用 "python3" 从实例 "研发实例1" 的白名单中移除。
+
+当前应用白名单:
+1. bash (/usr/bin/bash)
+```
+
+### 6.8 导入文件至实例
+
+```bash
+dv instance import <实例名称或编码> -f <文件路径>
+```
+
+**参数说明：**
+
+- `<实例名称或编码>`：实例名称或实例编码，必填。
+- `-f, --file <文件路径>`：要导入的单个文件路径，必填。
+
+**必要说明：**
+
+- 当前实现一次只导入一个文件。
+- 若输入文件以 `.sealed` 结尾，命令会先解密再导入。
+- 若输入文件不是 `.sealed`，命令会直接复制到实例路径。
+- 实例必须处于“运行中”状态。
+
+**示例：**
+
+```bash
+dv instance import "研发实例1" -f /tmp/report.xlsx.sealed
+```
+
+**代表性输出：**
+
+```text
+正在解密并导入文件...
+████████████████████████████████████████ 100%
+
+解密导入成功！
+源文件: /tmp/report.xlsx.sealed
+目标实例: 研发实例1
+目标文件: /mnt/sdb1/report.xlsx
+```
+
+### 6.9 申请导出文件
+
+```bash
+dv instance export <实例名称或编码> -f <文件路径1,文件路径2> [--reason <导出原因>]
+```
+
+**参数说明：**
+
+- `<实例名称或编码>`：实例名称或实例编码，必填。
+- `-f <文件路径1,文件路径2>`：要导出的文件路径列表，逗号分隔，必填。
+- `--files <文件路径1,文件路径2>`：`-f` 的长选项形式，必填。
+- `--reason <导出原因>`：导出原因，可选。
+
+**必要说明：**
+
+- 当前实现通过一个逗号分隔参数接收多文件，不支持重复 `-f` 叠加。
+- 实例必须处于“运行中”状态。
+- 导出申请提交后需要安全域创建者审核。
+
+**示例：**
+
+```bash
+dv instance export "研发实例1" -f "/mnt/sdb1/report.pdf,/mnt/sdb1/result.csv" --reason "项目汇报"
+```
+
+**代表性输出：**
+
+```text
+文件导出申请已提交！
+
+导出申请详情
+- 申请编号: A17735869339174558
+- 实例名称: 研发实例1
+- 文件数量: 2
+- 文件大小: 5.00 MB
+- 状态: 待审核
+- 申请时间: 2026-03-17 09:30:00
+- 导出原因: 项目汇报
+
+申请导出的文件:
+1. report.pdf
+2. result.csv
+
+请等待安全域创建者审核。
+```
+
+### 6.10 提交已授权申请到内核白名单
+
+```bash
+dv instance submit <实例编码> --apply-code <申请编码>
+```
+
+**参数说明：**
+
+- `<实例编码>`：实例编码，必填；该命令要求使用实例编码而不是实例名称。
+- `--apply-code <申请编码>`：已授权的申请编码，必填。
+
+**必要说明：**
+
+- 支持两类已授权申请：进程白名单申请、文件导出申请。
+- 命令会校验申请中每个文件项的 `approve_sig`。
+- 进程白名单申请只对首个文件项写入内核进程白名单。
+- 文件导出申请会逐项写入内核文件白名单。
+
+**示例：**
+
+```bash
+dv instance submit I17736332200549411 --apply-code A17736445887554824
+```
+
+**代表性输出：**
+
+```text
+文件导出申请已提交到内核文件白名单。
+实例编码: I17736332200549411
+申请编号: A17736445887554824
+文件数量: 2
+```
+
+## 7. 审核管理（`dv audit`）
+
+### 7.1 查看待审核列表
+
+```bash
+dv audit list [--type <instance|whitelist|export|all>] [--domain <安全域名称或公钥>]
+```
+
+**参数说明：**
+
+- `--type <instance|whitelist|export|all>`：审核类型，默认 `all`。
+- `--domain <安全域名称或公钥>`：按安全域筛选，可选。
+
+**必要说明：**
+
+- `instance`：实例化申请。
+- `whitelist`：进程白名单申请。
+- `export`：文件导出申请。
+- `all`：同时显示三类待审核列表。
+
+**示例：**
+
+```bash
+dv audit list --type all
+```
+
+**代表性输出：**
+
+```text
+待审核列表
+
+【实例化申请】(共 1 个)
+# | 实例编码       | 实例名称 | 申请者 | 申请时长 | 申请时间
+1 | I177365432100  | 研发实例1 | bob   | 3个月    | 2026-03-17 09:00:00
+
+【进程白名单申请】(共 1 个)
+# | 申请编号       | 申请方 | 应用名称 | 申请时间
+1 | A177367207706 | bob   | python3 | 2026-03-17 09:10:00
+
+【文件导出申请】(共 1 个)
+# | 申请编号       | 申请方 | 文件数量 | 文件大小 | 申请时间
+1 | A177358693391 | bob   | 2        | 5.00 MB  | 2026-03-17 09:30:00
+```
+
+### 7.2 查看实例化申请详情
+
+```bash
+dv audit instance-detail <实例编码>
+```
+
+**参数说明：**
+
+- `<实例编码>`：实例编码，必填。
+
+**必要说明：**
+
+- 只有安全域创建者才能查看实例化申请详情。
+
+**示例：**
+
+```bash
+dv audit instance-detail I177365432100
+```
+
+**代表性输出：**
+
+```text
+安全域实例化申请详情
+
+申请详情
+- 实例编码: I177365432100
+- 实例名称: 研发实例1
+- 状态: 待审核
+- 申请者: bob
+- 存储空间: 100.00 GB
+- 申请时长: 3个月
+- 申请时间: 2026-03-17 09:00:00
+```
+
+### 7.3 审核实例化申请
+
+```bash
+dv audit instance <实例编码> --action <approve|reject>
+```
+
+**参数说明：**
+
+- `<实例编码>`：实例编码，必填。
+- `--action <approve|reject>`：审核操作，必填。
+
+**必要说明：**
+
+- 只有安全域创建者才能审核实例化申请。
+- 只有状态为“待审核”的实例才能被审核。
+
+**示例：**
+
+```bash
+dv audit instance I177365432100 --action approve
+```
+
+**代表性输出：**
+
+```text
+实例化申请已通过！
+
+实例 "研发实例1" 状态已更新为: 已授权
+申请者 "bob" 现在可以启动该实例。
+```
+
+### 7.4 查看进程白名单申请详情
+
+```bash
+dv audit whitelist-detail <申请编码>
+```
+
+**参数说明：**
+
+- `<申请编码>`：申请编码，必填。
+
+**必要说明：**
+
+- 详情中的“申请原因”字段对应进程白名单申请。
+
+**示例：**
+
+```bash
+dv audit whitelist-detail A17736720770637258
+```
+
+### 7.5 审核进程白名单申请
+
+```bash
+dv audit whitelist <申请编码> --action <approve|reject>
+```
+
+**参数说明：**
+
+- `<申请编码>`：申请编码，必填。
+- `--action <approve|reject>`：审核操作，必填。
+
+**必要说明：**
+
+- 只有安全域创建者才能审核进程白名单申请。
+
+**示例：**
+
+```bash
+dv audit whitelist A17736720770637258 --action approve
+```
+
+### 7.6 查看导出申请详情
+
+```bash
+dv audit export-detail <申请编码>
+```
+
+**参数说明：**
+
+- `<申请编码>`：申请编码，必填。
+
+**必要说明：**
+
+- 详情中的“导出原因”字段对应文件导出申请。
+- 详情后会继续列出申请中的文件列表。
+
+**示例：**
+
+```bash
+dv audit export-detail A17735869339174558
+```
+
+**代表性输出：**
+
+```text
+文件导出申请详情
+
+申请详情
+- 申请编号: A17735869339174558
+- 状态: 待审核
+- 申请方: bob
+- 申请时间: 2026-03-17 09:30:00
+- 文件数量: 2
+- 文件大小: 5.00 MB
+- 导出原因: 项目汇报
+
+申请导出的文件:
+1. report.pdf (/mnt/sdb1/report.pdf)
+2. result.csv (/mnt/sdb1/result.csv)
+```
+
+### 7.7 审核导出申请
+
+```bash
+dv audit export <申请编码> --action <approve|reject>
+```
+
+**参数说明：**
+
+- `<申请编码>`：申请编码，必填。
+- `--action <approve|reject>`：审核操作，必填。
+
+**必要说明：**
+
+- 只有安全域创建者才能审核导出申请。
+
+**示例：**
+
+```bash
+dv audit export A17735869339174558 --action reject
+```
+
+## 8. 消息中心（`dv message`）
+
+### 8.1 查看消息列表
+
+```bash
+dv message list [--filter <all|unread>] [--page <页码>] [--size <每页数量>] [--format <table|json>]
+```
+
+**参数说明：**
+
+- `--filter <all|unread>`：消息过滤条件，默认 `all`。
+- `--page <页码>`：页码，默认 `1`。
+- `--size <每页数量>`：每页数量，默认 `10`。
+- `--format <table|json>`：输出格式，可选；默认 `table`。
+
+**必要说明：**
+
+- 命令会先调用后端消息列表接口，再从本地数据库读取并展示消息。
+- `unread` 只显示未读消息。
+
+**示例：**
 
 ```bash
 dv message list --filter unread --page 1 --size 10
 ```
 
-`message list` 表格列：`#`、`id`、`状态`、`内容`、`时间`。
+**代表性输出：**
 
-## 7. 常见返回码（CLI）
+```text
+未读消息 (共 2 条)
+# | 消息编码          | 状态 | 内容             | 时间
+1 | M177261194320522 | 未读 | 实例申请已通过   | 2026-03-17 10:00:00
+2 | M177261194320523 | 未读 | 文件导出待审核   | 2026-03-17 10:05:00
+
+页码: 1/1
+```
+
+### 8.2 查看消息详情
+
+```bash
+dv message show <消息编码>
+```
+
+**参数说明：**
+
+- `<消息编码>`：消息编码，必填。
+
+**必要说明：**
+
+- 查看详情后，如果消息原本未读，命令会自动标记为已读。
+- 当消息事件为 `MSG_CREATE_INSTANCE_PASS` 时，详情中会额外显示“转发私钥”。
+
+**示例：**
+
+```bash
+dv message show M17726119432052285
+```
+
+**代表性输出：**
+
+```text
+消息详情
+- 消息编码: M17726119432052285
+- 事件: MSG_CREATE_INSTANCE_PASS
+- 内容: 实例申请已通过，请启动实例
+- 转发私钥: eyJhbGciOi...
+- 时间: 2026-03-17 10:00:00
+```
+
+### 8.3 标记消息为已读
+
+```bash
+dv message read <消息编码>
+```
+
+**参数说明：**
+
+- `<消息编码>`：消息编码，必填。
+
+**必要说明：**
+
+- 若目标消息已经是已读状态，命令会直接提示并返回。
+
+**示例：**
+
+```bash
+dv message read M17726119432052285
+```
+
+**代表性输出：**
+
+```text
+消息 "M17726119432052285" 已标记为已读。
+```
+
+### 8.4 标记所有消息为已读
+
+```bash
+dv message read-all
+```
+
+**参数说明：**
+
+- 无额外参数。
+
+**必要说明：**
+
+- 命令会把当前用户的全部消息标记为已读。
+
+**示例：**
+
+```bash
+dv message read-all
+```
+
+**代表性输出：**
+
+```text
+已将所有消息标记为已读。(共 5 条)
+```
+
+### 8.5 删除消息
+
+```bash
+dv message delete <消息编码> [--force]
+```
+
+**参数说明：**
+
+- `<消息编码>`：消息编码，必填。
+- `--force`：跳过确认提示，可选。
+
+**必要说明：**
+
+- 默认会弹出确认提示；使用 `--force` 可直接删除。
+
+**示例：**
+
+```bash
+dv message delete M17726119432052285 --force
+```
+
+**代表性输出：**
+
+```text
+消息 "M17726119432052285" 已删除。
+```
+
+## 9. 常见返回码（CLI）
 
 - `0`：成功
 - `1`：一般错误
 - `2`：参数错误
-- `3`：未登录/认证错误
+- `3`：未登录或认证错误
 - `4`：权限不足
 - `5`：资源不存在
-- `6`：资源冲突/已存在
-- `7`：状态不允许当前操作
+- `6`：资源冲突或已存在
+- `7`：当前状态不允许执行该操作
 - `9`：文件相关错误
