@@ -154,14 +154,15 @@ bool syncPendingInstancesFromAuditApi(Database& db,
     return true;
 }
 
-bool syncPendingExportAuditsFromAuditApi(Database& db,
-                                         ApiClient::Client& api,
-                                         const std::string& token,
-                                         std::string& error) {
+bool syncPendingApplyAuditsFromAuditApi(Database& db,
+                                        ApiClient::Client& api,
+                                        const std::string& token,
+                                        int applyType,
+                                        const std::string& applyLabel,
+                                        std::string& error) {
     error.clear();
 
-    // TODO: support applyType=1 whitelist apply audit sync in a follow-up change.
-    auto listResult = api.listAuditInstanceApplies(token, 2, 1, -1, "");
+    auto listResult = api.listAuditInstanceApplies(token, applyType, 1, -1, "");
     if (!listResult.ok) {
         error = "调用 /api/instanceApply/listAudit 失败";
         if (!listResult.error.empty()) {
@@ -206,11 +207,11 @@ bool syncPendingExportAuditsFromAuditApi(Database& db,
 
         auto instance = db.getDomainInstance(grouped.instanceCode);
         if (!instance) {
-            Output::printWarning("未找到本地实例，跳过同步导出申请: " + grouped.instanceCode);
+            Output::printWarning("未找到本地实例，跳过同步" + applyLabel + ": " + grouped.instanceCode);
             continue;
         }
         if (instance->domainPubKey.empty()) {
-            Output::printWarning("本地实例缺少所属安全域公钥，跳过同步导出申请: " + grouped.instanceCode);
+            Output::printWarning("本地实例缺少所属安全域公钥，跳过同步" + applyLabel + ": " + grouped.instanceCode);
             continue;
         }
 
@@ -231,7 +232,9 @@ bool syncPendingExportAuditsFromAuditApi(Database& db,
             ExportFileItem item;
             item.fileCode = file.fileCode;
             item.fileName = file.fileName;
-            item.filePath = buildAuditFilePath(*instance, file.fileName);
+            if (applyType == 2) {
+                item.filePath = buildAuditFilePath(*instance, file.fileName);
+            }
             item.fileHash = file.fileHash;
             item.fileSize = file.fileSize;
             totalFileSize += file.fileSize;
@@ -243,7 +246,7 @@ bool syncPendingExportAuditsFromAuditApi(Database& db,
 
         ExporAudit audit;
         audit.applyCode = grouped.applyCode;
-        audit.applyType = 2;
+        audit.applyType = applyType;
         audit.instanceCode = grouped.instanceCode;
         audit.publicKey = instance->domainPubKey;
         audit.applicant = grouped.userDisplayName.empty() ? grouped.authUserName : grouped.userDisplayName;
@@ -255,7 +258,7 @@ bool syncPendingExportAuditsFromAuditApi(Database& db,
         audit.fileItems = fileItems;
 
         if (!db.createExporAudit(audit)) {
-            error = "保存本地导出申请失败: " + grouped.applyCode;
+            error = "保存本地" + applyLabel + "失败: " + grouped.applyCode;
             return false;
         }
     }
@@ -551,7 +554,7 @@ int list(const CommandOptions& options) {
             return 1;
         }
 
-        if (typeFilter == "all" || typeFilter == "instance" || typeFilter == "export") {
+        if (typeFilter == "all" || typeFilter == "instance" || typeFilter == "export" || typeFilter == "whitelist") {
             std::string syncError;
             if (!syncPendingInstancesFromAuditApi(db, api, token, syncError)) {
                 Output::printError(syncError);
@@ -559,9 +562,17 @@ int list(const CommandOptions& options) {
             }
         }
 
+        if (typeFilter == "all" || typeFilter == "whitelist") {
+            std::string syncError;
+            if (!syncPendingApplyAuditsFromAuditApi(db, api, token, 1, "进程白名单申请", syncError)) {
+                Output::printError(syncError);
+                return 1;
+            }
+        }
+
         if (typeFilter == "all" || typeFilter == "export") {
             std::string syncError;
-            if (!syncPendingExportAuditsFromAuditApi(db, api, token, syncError)) {
+            if (!syncPendingApplyAuditsFromAuditApi(db, api, token, 2, "文件导出申请", syncError)) {
                 Output::printError(syncError);
                 return 1;
             }
@@ -613,10 +624,59 @@ int list(const CommandOptions& options) {
             table.print();
         }
     }
+
+    // Process whitelist audit list
+    if (typeFilter == "all" || typeFilter == "whitelist") {
+        auto pendingWhitelists = db.getPendingApplyAuditsForCreator(currentUser, 1);
+
+        // Filter by domain if specified
+        if (!domainId.empty()) {
+            auto domain = db.findDomainByIdentifier(domainId);
+            if (domain) {
+                std::vector<ExporAudit> filtered;
+                for (const auto& audit : pendingWhitelists) {
+                    if (audit.publicKey == domain->publicKey) {
+                        filtered.push_back(audit);
+                    }
+                }
+                pendingWhitelists = filtered;
+            }
+        }
+
+        Output::printSectionHeader("进程白名单申请");
+        std::cout << "(共 " << pendingWhitelists.size() << " 个)" << std::endl;
+
+        if (pendingWhitelists.empty()) {
+            Output::printInfo("暂无待审核的进程白名单申请。");
+        } else {
+            TablePrinter table;
+            table.setHeaders({"#", "申请编号", "申请方", "应用名称", "申请时间"});
+
+            int idx = 1;
+            for (const auto& audit : pendingWhitelists) {
+                std::string appName = "-";
+                if (!audit.fileItems.empty()) {
+                    const auto& mainItem = audit.fileItems.front();
+                    appName = mainItem.fileName.empty()
+                              ? (mainItem.filePath.empty() ? "-" : Utils::getFileName(mainItem.filePath))
+                              : mainItem.fileName;
+                }
+
+                table.addRow({
+                    std::to_string(idx++),
+                    audit.applyCode.empty() ? std::to_string(audit.id) : audit.applyCode,
+                    audit.applicant.empty() ? "-" : audit.applicant,
+                    appName,
+                    audit.applyTime
+                });
+            }
+            table.print();
+        }
+    }
     
     // Export audit list
     if (typeFilter == "all" || typeFilter == "export") {
-        auto pendingExports = db.getPendingExportsForCreator(currentUser);
+        auto pendingExports = db.getPendingApplyAuditsForCreator(currentUser, 2);
         
         // Filter by domain if specified
         if (!domainId.empty()) {
@@ -1038,7 +1098,7 @@ void printHelp() {
     std::cout << "  export          审核导出申请" << std::endl;
     std::cout << std::endl;
     std::cout << "list 选项:" << std::endl;
-    std::cout << "  --type <类型>   审核类型: instance/export/all (默认)" << std::endl;
+    std::cout << "  --type <类型>   审核类型: instance/whitelist/export/all (默认)" << std::endl;
     std::cout << "  --domain <安全域> 筛选指定安全域" << std::endl;
     std::cout << std::endl;
     std::cout << "审核选项:" << std::endl;
@@ -1060,7 +1120,7 @@ void printActionHelp(const std::string& action) {
         std::cout << "用法: dv audit list [选项]" << std::endl;
         std::cout << std::endl;
         std::cout << "选项:" << std::endl;
-        std::cout << "  --type <类型>     审核类型: instance/export/all (默认: all)" << std::endl;
+        std::cout << "  --type <类型>     审核类型: instance/whitelist/export/all (默认: all)" << std::endl;
         std::cout << "  --domain <安全域> 筛选指定安全域" << std::endl;
         std::cout << std::endl;
         std::cout << "示例:" << std::endl;

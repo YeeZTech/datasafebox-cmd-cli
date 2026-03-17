@@ -390,7 +390,7 @@ std::vector<ExportFileItem> jsonArrayToFileItems(const std::string& json) {
         if (!sizeStr.empty()) {
             try { item.fileSize = std::stoll(sizeStr); } catch (...) {}
         }
-        if (!item.filePath.empty()) {
+        if (!item.filePath.empty() || !item.fileName.empty() || !item.fileCode.empty()) {
             items.push_back(item);
         }
     }

@@ -1470,13 +1470,18 @@ std::vector<DomainInstance> Database::getPendingInstances(const std::string& cre
     return instances;
 }
 
-std::vector<ExporAudit> Database::getPendingExportsForCreator(const std::string& creatorUsername) {
+std::vector<ExporAudit> Database::getPendingApplyAuditsForCreator(const std::string& creatorUsername,
+                                                                  int applyType) {
     std::vector<ExporAudit> requests;
     if (!m_isOpen) return requests;
 
     std::string sql = "SELECT e.id, e.apply_code, e.apply_type, e.instance_code, e.public_key, e.applicant, e.file_count, e.total_file_size, e.status, e.apply_time, e.reason, e.file_paths "
                       "FROM export_audit e JOIN domain d ON e.public_key = d.public_key "
-                      "WHERE e.status = '待审核' AND d.creator = '" + escapeString(creatorUsername) + "' ORDER BY e.apply_time DESC";
+                      "WHERE e.status = '待审核' AND d.creator = '" + escapeString(creatorUsername) + "'";
+    if (applyType >= 0) {
+        sql += " AND e.apply_type = " + std::to_string(applyType);
+    }
+    sql += " ORDER BY e.apply_time DESC";
 
     sqlite3_stmt* stmt;
     if (sqlite3_prepare_v2(m_db, sql.c_str(), -1, &stmt, nullptr) != SQLITE_OK) {

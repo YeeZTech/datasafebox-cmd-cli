@@ -192,7 +192,8 @@ public:
 
     // Audit operations - get pending items for domain creators
     std::vector<DomainInstance> getPendingInstances(const std::string& creatorUsername);
-    std::vector<ExporAudit> getPendingExportsForCreator(const std::string& creatorUsername);
+    std::vector<ExporAudit> getPendingApplyAuditsForCreator(const std::string& creatorUsername,
+                                                            int applyType = -1);
     
     // Sync state operations
     std::string getSyncState(const std::string& key);
