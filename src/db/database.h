@@ -23,7 +23,7 @@ struct User {
   bool is_set_password = false;
 };
 
-struct ExportFileItem {
+struct FileItem {
   std::string file_code;
   std::string file_name;
   std::string file_path;
@@ -32,7 +32,7 @@ struct ExportFileItem {
   long long file_size = 0;
 };
 
-struct ExportAudit {
+struct Audit {
   long long id = 0;
   std::string apply_code;
   int apply_type = 0;
@@ -44,7 +44,7 @@ struct ExportAudit {
   std::string status;
   std::string apply_time;
   std::string reason;
-  std::vector<ExportFileItem> file_items;
+  std::vector<FileItem> file_items;
 };
 
 struct DomainInstance {
@@ -61,7 +61,7 @@ struct DomainInstance {
   std::string auth_file;
   std::string acl;
   std::string extra;
-  std::vector<ExportAudit> audits;
+  std::vector<Audit> audits;
   std::vector<std::string> whitelist;
 };
 
@@ -87,7 +87,7 @@ struct Domain {
   std::string updated_at;
   std::vector<VisibleUser> visible_users;
   std::vector<DomainInstance> instances;
-  std::vector<ExportAudit> audits;
+  std::vector<Audit> audits;
 };
 
 struct Message {
@@ -150,18 +150,16 @@ class Database {
   bool UpdateInstanceStatus(const std::string& instance_id, const std::string& status);
   bool DeleteInstance(const std::string& identifier);
 
-  // Export audit operations
-  bool CreateExportAudit(ExportAudit& audit);
-  std::unique_ptr<ExportAudit> GetExportAudit(const std::string& audit_id);
-  std::unique_ptr<ExportAudit> GetExportAuditByApplyCode(const std::string& apply_code);
-  std::vector<ExportAudit> GetExportAudits(const std::string& instance_code = "",
-                                           int apply_type = -1);
-  bool UpdateExportAuditStatus(const std::string& audit_id, const std::string& status);
-  bool UpdateExportAuditApplyInfo(const std::string& audit_id, const std::string& apply_code,
-                                  int apply_type);
-  bool UpdateExportAuditFileItems(const std::string& audit_id,
-                                  const std::vector<ExportFileItem>& items);
-  std::vector<ExportAudit> GetPendingExportAudits(const std::string& domain_code = "");
+  // Audit operations
+  bool CreateAudit(Audit& audit);
+  std::unique_ptr<Audit> GetAudit(const std::string& audit_id);
+  std::unique_ptr<Audit> GetAuditByApplyCode(const std::string& apply_code);
+  std::vector<Audit> GetAudits(const std::string& instance_code = "", int apply_type = -1);
+  bool UpdateAuditStatus(const std::string& audit_id, const std::string& status);
+  bool UpdateAuditApplyInfo(const std::string& audit_id, const std::string& apply_code,
+                            int apply_type);
+  bool UpdateAuditFileItems(const std::string& audit_id, const std::vector<FileItem>& items);
+  std::vector<Audit> GetPendingAudits(const std::string& domain_code = "");
 
   // Message operations
   bool AddMessage(const Message& message);
@@ -177,8 +175,8 @@ class Database {
 
   // Audit operations - get pending items for domain creators
   std::vector<DomainInstance> GetPendingInstances(const std::string& creator_username);
-  std::vector<ExportAudit> GetPendingApplyAuditsForCreator(const std::string& creator_username,
-                                                           int apply_type = -1);
+  std::vector<Audit> GetPendingApplyAuditsForCreator(const std::string& creator_username,
+                                                     int apply_type = -1);
 
   // Debug utilities
   bool GetTableData(const std::string& table, std::vector<std::string>& columns,

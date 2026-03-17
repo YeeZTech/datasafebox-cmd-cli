@@ -67,7 +67,7 @@ int MergeApplyApprovalStatus(int current, int next) {
 bool IsNullLiteral(const std::string& value) { return value == "null"; }
 
 void RefreshApplyAuditFromBackend(Database& db, api_client::Client& api, const std::string& token,
-                                  ExportAudit& audit, const std::string& apply_label) {
+                                  Audit& audit, const std::string& apply_label) {
   if (audit.apply_code.empty()) {
     return;
   }
@@ -97,14 +97,14 @@ void RefreshApplyAuditFromBackend(Database& db, api_client::Client& api, const s
 
   std::string refreshed_status = ExportApplyStatusFromBackend(aggregated_status);
   if (!refreshed_status.empty() && refreshed_status != audit.status) {
-    if (!db.UpdateExportAuditStatus(std::to_string(audit.id), refreshed_status)) {
+    if (!db.UpdateAuditStatus(std::to_string(audit.id), refreshed_status)) {
       output::PrintWarning("更新本地" + apply_label + "状态失败: " + audit.apply_code);
     } else {
       audit.status = refreshed_status;
     }
   }
   if (file_items_changed) {
-    if (!db.UpdateExportAuditFileItems(std::to_string(audit.id), audit.file_items)) {
+    if (!db.UpdateAuditFileItems(std::to_string(audit.id), audit.file_items)) {
       output::PrintWarning("更新本地" + apply_label + " approveSign 失败: " + audit.apply_code);
     }
   }
@@ -1637,7 +1637,7 @@ int Show(const CommandOptions& options) {
 
   if (section == "all" || section == "whitelist") {
     std::string instance_code = instance->instance_code;
-    auto whitelist_audits = db.GetExportAudits(instance_code, 1);
+    auto whitelist_audits = db.GetAudits(instance_code, 1);
 
     for (auto& audit : whitelist_audits) {
       RefreshApplyAuditFromBackend(db, api, token, audit, "白名单申请");
@@ -1685,7 +1685,7 @@ int Show(const CommandOptions& options) {
   }
 
   if (section == "all" || section == "exports") {
-    auto exports = db.GetExportAudits(instance->instance_code, 2);
+    auto exports = db.GetAudits(instance->instance_code, 2);
 
     for (auto& exp : exports) {
       RefreshApplyAuditFromBackend(db, api, token, exp, "导出申请");
@@ -2053,7 +2053,7 @@ int AddWhitelist(const CommandOptions& options) {
     instance->acl = BuildAclJson(existing_files);
     UpdateWhitelistFromAcl(*instance, existing_files);
 
-    ExportAudit audit;
+    Audit audit;
     audit.apply_code = apply_result.apply_code;
     audit.apply_type = 1;
     audit.instance_code = instance_code;
@@ -2066,7 +2066,7 @@ int AddWhitelist(const CommandOptions& options) {
     audit.reason = apply_reason;
     audit.file_items.reserve(apply_files.size());
     for (const auto& apply_file : apply_files) {
-      ExportFileItem file_item;
+      FileItem file_item;
       file_item.file_code = apply_file.file_code;
       file_item.file_name = apply_file.file_name;
       file_item.file_path = apply_file.file_path;
@@ -2075,7 +2075,7 @@ int AddWhitelist(const CommandOptions& options) {
       audit.total_file_size += apply_file.file_size;
       audit.file_items.push_back(file_item);
     }
-    if (!db.CreateExportAudit(audit)) {
+    if (!db.CreateAudit(audit)) {
       output::PrintError("写入申请记录失败");
       return 1;
     }
@@ -2364,7 +2364,7 @@ int ExportFile(const CommandOptions& options) {
     return 2;
   }
 
-  std::vector<ExportFileItem> file_items;
+  std::vector<FileItem> file_items;
   file_items.reserve(file_paths.size());
   long long total_size = 0;
   for (const auto& path : file_paths) {
@@ -2382,7 +2382,7 @@ int ExportFile(const CommandOptions& options) {
       output::PrintError("计算文件hash失败: " + path);
       return 2;
     }
-    ExportFileItem item;
+    FileItem item;
     item.file_name = utils::GetFileName(path);
     item.file_path = path;
     item.file_hash = hash;
@@ -2437,7 +2437,7 @@ int ExportFile(const CommandOptions& options) {
     file_items[i].file_code = apply_result.file_list[i].file_code;
   }
 
-  ExportAudit request;
+  Audit request;
   request.apply_code = apply_result.apply_code;
   request.apply_type = 2;
   request.instance_code = instance_code;
@@ -2450,7 +2450,7 @@ int ExportFile(const CommandOptions& options) {
   request.reason = apply_reason;
   request.file_items = file_items;
 
-  if (!db.CreateExportAudit(request)) {
+  if (!db.CreateAudit(request)) {
     output::PrintError("创建导出申请失败");
     return 1;
   }
@@ -2507,7 +2507,7 @@ int Submit(const CommandOptions& options) {
     return 2;
   }
 
-  auto request = db.GetExportAuditByApplyCode(apply_code);
+  auto request = db.GetAuditByApplyCode(apply_code);
   if (!request) {
     output::PrintError("未找到申请: " + apply_code);
     return 5;

@@ -629,9 +629,9 @@ int Show(const CommandOptions& options) {
     }
   }
 
-  // Export requests section (creator only)
+  // Pending export requests section (creator only)
   if (section == "all" || section == "exports") {
-    auto exports = db.GetPendingExportAudits(detail->domain_code);
+    auto exports = db.GetPendingAudits(detail->domain_code);
 
     output::PrintSectionHeader("文件导出申请列表");
     std::cout << "(共 " << exports.size() << " 个)" << std::endl;

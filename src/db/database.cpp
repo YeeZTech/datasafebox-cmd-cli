@@ -82,8 +82,8 @@ DomainInstance ReadDomainInstance(sqlite3_stmt* stmt) {
   return instance;
 }
 
-ExportAudit ReadExportAudit(sqlite3_stmt* stmt) {
-  ExportAudit audit;
+Audit ReadAudit(sqlite3_stmt* stmt) {
+  Audit audit;
   audit.id = sqlite3_column_int64(stmt, 0);
   audit.apply_code = ColumnText(stmt, 1);
   audit.apply_type = sqlite3_column_int(stmt, 2);
@@ -743,7 +743,7 @@ std::unique_ptr<Domain> Database::GetDomain(const std::string& identifier) {
   // Load instances
   domain->instances = GetDomainInstances(domain_code);
 
-  // Load export audits
+  // Load audits
   {
     std::string sql =
         "SELECT id, apply_code, apply_type, instance_code, domain_code, "
@@ -754,7 +754,7 @@ std::unique_ptr<Domain> Database::GetDomain(const std::string& identifier) {
     sqlite3_stmt* stmt;
     if (sqlite3_prepare_v2(db_, sql.c_str(), -1, &stmt, nullptr) == SQLITE_OK) {
       while (sqlite3_step(stmt) == SQLITE_ROW) {
-        domain->audits.push_back(ReadExportAudit(stmt));
+        domain->audits.push_back(ReadAudit(stmt));
       }
       sqlite3_finalize(stmt);
     }
@@ -924,7 +924,7 @@ std::unique_ptr<DomainInstance> Database::GetDomainInstance(const std::string& i
   }
 
   if (detail) {
-    detail->audits = GetExportAudits(detail->instance_code, -1);
+    detail->audits = GetAudits(detail->instance_code, -1);
   }
   return detail;
 }
@@ -1055,8 +1055,8 @@ bool Database::DeleteInstance(const std::string& identifier) {
   return ExecuteSql(sql1) && ExecuteSql(sql3);
 }
 
-// Export request operations
-bool Database::CreateExportAudit(ExportAudit& audit) {
+// Audit operations
+bool Database::CreateAudit(Audit& audit) {
   if (!is_open_) return false;
 
   std::string domain_code_val = audit.domain_code;
@@ -1129,7 +1129,7 @@ bool Database::CreateExportAudit(ExportAudit& audit) {
   return true;
 }
 
-std::unique_ptr<ExportAudit> Database::GetExportAudit(const std::string& audit_id) {
+std::unique_ptr<Audit> Database::GetAudit(const std::string& audit_id) {
   if (!is_open_) return nullptr;
 
   std::string sql =
@@ -1144,16 +1144,16 @@ std::unique_ptr<ExportAudit> Database::GetExportAudit(const std::string& audit_i
     return nullptr;
   }
 
-  std::unique_ptr<ExportAudit> request;
+  std::unique_ptr<Audit> request;
   if (sqlite3_step(stmt) == SQLITE_ROW) {
-    request = std::make_unique<ExportAudit>(ReadExportAudit(stmt));
+    request = std::make_unique<Audit>(ReadAudit(stmt));
   }
 
   sqlite3_finalize(stmt);
   return request;
 }
 
-std::unique_ptr<ExportAudit> Database::GetExportAuditByApplyCode(const std::string& apply_code) {
+std::unique_ptr<Audit> Database::GetAuditByApplyCode(const std::string& apply_code) {
   if (!is_open_ || apply_code.empty()) return nullptr;
 
   std::string sql =
@@ -1168,18 +1168,17 @@ std::unique_ptr<ExportAudit> Database::GetExportAuditByApplyCode(const std::stri
     return nullptr;
   }
 
-  std::unique_ptr<ExportAudit> request;
+  std::unique_ptr<Audit> request;
   if (sqlite3_step(stmt) == SQLITE_ROW) {
-    request = std::make_unique<ExportAudit>(ReadExportAudit(stmt));
+    request = std::make_unique<Audit>(ReadAudit(stmt));
   }
 
   sqlite3_finalize(stmt);
   return request;
 }
 
-std::vector<ExportAudit> Database::GetExportAudits(const std::string& instance_code,
-                                                   int apply_type) {
-  std::vector<ExportAudit> requests;
+std::vector<Audit> Database::GetAudits(const std::string& instance_code, int apply_type) {
+  std::vector<Audit> requests;
   if (!is_open_) return requests;
 
   std::string sql =
@@ -1211,14 +1210,14 @@ std::vector<ExportAudit> Database::GetExportAudits(const std::string& instance_c
   }
 
   while (sqlite3_step(stmt) == SQLITE_ROW) {
-    requests.push_back(ReadExportAudit(stmt));
+    requests.push_back(ReadAudit(stmt));
   }
 
   sqlite3_finalize(stmt);
   return requests;
 }
 
-bool Database::UpdateExportAuditStatus(const std::string& audit_id, const std::string& status) {
+bool Database::UpdateAuditStatus(const std::string& audit_id, const std::string& status) {
   if (!is_open_) return false;
 
   std::string sql = "UPDATE audit SET status = '" + EscapeString(status) + "' WHERE id = '" +
@@ -1226,8 +1225,8 @@ bool Database::UpdateExportAuditStatus(const std::string& audit_id, const std::s
   return ExecuteSql(sql);
 }
 
-bool Database::UpdateExportAuditApplyInfo(const std::string& audit_id,
-                                          const std::string& apply_code, int apply_type) {
+bool Database::UpdateAuditApplyInfo(const std::string& audit_id, const std::string& apply_code,
+                                    int apply_type) {
   if (!is_open_) return false;
 
   std::string sql = "UPDATE audit SET apply_code = '" + EscapeString(apply_code) +
@@ -1236,8 +1235,8 @@ bool Database::UpdateExportAuditApplyInfo(const std::string& audit_id,
   return ExecuteSql(sql);
 }
 
-bool Database::UpdateExportAuditFileItems(const std::string& audit_id,
-                                          const std::vector<ExportFileItem>& items) {
+bool Database::UpdateAuditFileItems(const std::string& audit_id,
+                                    const std::vector<FileItem>& items) {
   if (!is_open_) return false;
 
   std::string file_paths_json = json_helper::FileItemsToJsonArray(items);
@@ -1246,8 +1245,8 @@ bool Database::UpdateExportAuditFileItems(const std::string& audit_id,
   return ExecuteSql(sql);
 }
 
-std::vector<ExportAudit> Database::GetPendingExportAudits(const std::string& domain_code) {
-  std::vector<ExportAudit> requests;
+std::vector<Audit> Database::GetPendingAudits(const std::string& domain_code) {
+  std::vector<Audit> requests;
   if (!is_open_) return requests;
 
   std::string sql =
@@ -1266,7 +1265,7 @@ std::vector<ExportAudit> Database::GetPendingExportAudits(const std::string& dom
   }
 
   while (sqlite3_step(stmt) == SQLITE_ROW) {
-    requests.push_back(ReadExportAudit(stmt));
+    requests.push_back(ReadAudit(stmt));
   }
 
   sqlite3_finalize(stmt);
@@ -1449,9 +1448,9 @@ std::vector<DomainInstance> Database::GetPendingInstances(const std::string& cre
   return instances;
 }
 
-std::vector<ExportAudit> Database::GetPendingApplyAuditsForCreator(
-    const std::string& creator_username, int apply_type) {
-  std::vector<ExportAudit> requests;
+std::vector<Audit> Database::GetPendingApplyAuditsForCreator(const std::string& creator_username,
+                                                             int apply_type) {
+  std::vector<Audit> requests;
   if (!is_open_) return requests;
 
   std::string sql =
@@ -1471,7 +1470,7 @@ std::vector<ExportAudit> Database::GetPendingApplyAuditsForCreator(
   }
 
   while (sqlite3_step(stmt) == SQLITE_ROW) {
-    requests.push_back(ReadExportAudit(stmt));
+    requests.push_back(ReadAudit(stmt));
   }
   sqlite3_finalize(stmt);
   return requests;

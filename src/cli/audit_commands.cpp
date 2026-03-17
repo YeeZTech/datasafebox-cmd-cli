@@ -99,7 +99,7 @@ std::string ApplyAuditFilesTitle(int apply_type) {
   return apply_type == 1 ? "申请白名单的文件:" : "申请导出的文件:";
 }
 
-std::string FormatApplyFileItem(const ExportFileItem& item) {
+std::string FormatApplyFileItem(const FileItem& item) {
   if (!item.file_name.empty() && !item.file_path.empty()) {
     return item.file_name + " (" + item.file_path + ")";
   }
@@ -113,7 +113,7 @@ std::string FormatApplyFileItem(const ExportFileItem& item) {
 }
 
 struct ApplyAuditContext {
-  std::unique_ptr<ExportAudit> request;
+  std::unique_ptr<Audit> request;
   std::unique_ptr<DomainInstance> instance;
   std::unique_ptr<Domain> domain_detail;
   std::string current_user;
@@ -122,7 +122,7 @@ struct ApplyAuditContext {
 int LoadApplyAuditContext(Database& db, const std::string& apply_code, int expected_apply_type,
                           const std::string& permission_action, ApplyAuditContext& ctx) {
   ctx.current_user = auth_commands::GetCurrentUser();
-  ctx.request = db.GetExportAuditByApplyCode(apply_code);
+  ctx.request = db.GetAuditByApplyCode(apply_code);
   if (!ctx.request) {
     output::PrintError("未找到" + ApplyAuditLabel(expected_apply_type) + ": " + apply_code);
     return 5;
@@ -278,7 +278,7 @@ int AuditApplyCommon(const CommandOptions& options, int expected_apply_type) {
     }
   }
 
-  if (!db.UpdateExportAuditStatus(std::to_string(ctx.request->id), new_status)) {
+  if (!db.UpdateAuditStatus(std::to_string(ctx.request->id), new_status)) {
     output::PrintError("审核操作失败");
     return 1;
   }
@@ -415,7 +415,7 @@ bool SyncPendingApplyAuditsFromAuditApi(Database& db, api_client::Client& api,
   }
 
   for (const auto& grouped : grouped_items) {
-    if (db.GetExportAuditByApplyCode(grouped.apply_code)) {
+    if (db.GetAuditByApplyCode(grouped.apply_code)) {
       continue;
     }
 
@@ -439,12 +439,12 @@ bool SyncPendingApplyAuditsFromAuditApi(Database& db, api_client::Client& api,
       return false;
     }
 
-    std::vector<ExportFileItem> file_items;
+    std::vector<FileItem> file_items;
     file_items.reserve(files_result.items.size());
     long long total_file_size = 0;
     std::string reject_reason;
     for (const auto& file : files_result.items) {
-      ExportFileItem item;
+      FileItem item;
       item.file_code = file.file_code;
       item.file_name = file.file_name;
       if (apply_type == 2) {
@@ -460,7 +460,7 @@ bool SyncPendingApplyAuditsFromAuditApi(Database& db, api_client::Client& api,
       }
     }
 
-    ExportAudit audit;
+    Audit audit;
     audit.apply_code = grouped.apply_code;
     audit.apply_type = apply_type;
     audit.instance_code = grouped.instance_code;
@@ -474,7 +474,7 @@ bool SyncPendingApplyAuditsFromAuditApi(Database& db, api_client::Client& api,
     audit.reason = reject_reason;
     audit.file_items = file_items;
 
-    if (!db.CreateExportAudit(audit)) {
+    if (!db.CreateAudit(audit)) {
       error = "保存本地" + apply_label + "失败: " + grouped.apply_code;
       return false;
     }
@@ -602,7 +602,7 @@ bool AddFileWhitelistByIoctl(const std::string& path, const std::string& hash_he
   return true;
 }
 
-bool ApproveWhitelistToKernel(const DomainInstance& instance, const ExportAudit& request,
+bool ApproveWhitelistToKernel(const DomainInstance& instance, const Audit& request,
                               std::string& error) {
   int domain_id = ParseTrammelDomainId(instance.extra);
   if (domain_id <= 0) {
@@ -632,7 +632,7 @@ bool ApproveWhitelistToKernel(const DomainInstance& instance, const ExportAudit&
   return true;
 }
 
-bool ApproveExportFilesToKernel(const ExportAudit& request, std::string& error) {
+bool ApproveExportFilesToKernel(const Audit& request, std::string& error) {
   if (request.file_items.empty()) {
     error = "导出申请不包含文件项";
     return false;
@@ -656,11 +656,11 @@ bool ApproveExportFilesToKernel(const ExportAudit& request, std::string& error) 
   return true;
 }
 #else
-bool ApproveWhitelistToKernel(const DomainInstance&, const ExportAudit&, std::string&) {
+bool ApproveWhitelistToKernel(const DomainInstance&, const Audit&, std::string&) {
   return true;
 }
 
-bool ApproveExportFilesToKernel(const ExportAudit&, std::string&) { return true; }
+bool ApproveExportFilesToKernel(const Audit&, std::string&) { return true; }
 #endif
 
 bool ResolveDomainCreatorAuthUserId(api_client::Client& api, const std::string& token,
@@ -846,7 +846,7 @@ int List(const CommandOptions& options) {
     if (!domain_id.empty()) {
       auto domain = db.FindDomainByIdentifier(domain_id);
       if (domain) {
-        std::vector<ExportAudit> filtered;
+        std::vector<Audit> filtered;
         for (const auto& audit : pending_whitelists) {
           if (audit.domain_code == domain->domain_code) {
             filtered.push_back(audit);
@@ -892,7 +892,7 @@ int List(const CommandOptions& options) {
     if (!domain_id.empty()) {
       auto domain = db.FindDomainByIdentifier(domain_id);
       if (domain) {
-        std::vector<ExportAudit> filtered;
+        std::vector<Audit> filtered;
         for (const auto& exp : pending_exports) {
           if (exp.domain_code == domain->domain_code) {
             filtered.push_back(exp);

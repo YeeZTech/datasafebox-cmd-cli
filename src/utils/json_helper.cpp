@@ -402,7 +402,7 @@ std::string GenerateTimestamp() {
   return ss.str();
 }
 
-std::string FileItemsToJsonArray(const std::vector<ExportFileItem>& items) {
+std::string FileItemsToJsonArray(const std::vector<FileItem>& items) {
   std::stringstream ss;
   ss.imbue(std::locale::classic());
   ss << "[";
@@ -421,11 +421,11 @@ std::string FileItemsToJsonArray(const std::vector<ExportFileItem>& items) {
   return ss.str();
 }
 
-std::vector<ExportFileItem> JsonArrayToFileItems(const std::string& json) {
-  std::vector<ExportFileItem> items;
+std::vector<FileItem> JsonArrayToFileItems(const std::string& json) {
+  std::vector<FileItem> items;
   auto objs = ParseJsonArray(json);
   for (const auto& obj : objs) {
-    ExportFileItem item;
+    FileItem item;
     auto pick = [&obj](const std::string& key, const std::string& alt) -> std::string {
       auto it = obj.find(key);
       if (it != obj.end()) return it->second;

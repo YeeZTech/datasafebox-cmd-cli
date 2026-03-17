@@ -12,8 +12,8 @@ namespace json_helper {
 std::string VectorToJsonArray(const std::vector<std::string>& vec);
 std::vector<std::string> JsonArrayToVector(const std::string& json);
 
-std::string FileItemsToJsonArray(const std::vector<ExportFileItem>& items);
-std::vector<ExportFileItem> JsonArrayToFileItems(const std::string& json);
+std::string FileItemsToJsonArray(const std::vector<FileItem>& items);
+std::vector<FileItem> JsonArrayToFileItems(const std::string& json);
 
 std::vector<std::string> ParseWhitelistFromExtra(const std::string& extra);
 

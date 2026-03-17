@@ -137,7 +137,7 @@
 | `status` | TEXT | `NOT NULL` | 申请状态 |
 | `apply_time` | TEXT | `NOT NULL` | 申请时间 |
 | `reason` | TEXT |  | 申请原因 |
-| `file_paths` | TEXT | `NOT NULL` | `ExportFileItem[]` 的 JSON 数组 |
+| `file_paths` | TEXT | `NOT NULL` | `FileItem[]` 的 JSON 数组 |
 
 ### `message`
 
@@ -164,7 +164,7 @@
 - `DomainInstance`
   - 聚合 `audits`
   - 从 `acl` 派生 `whitelist`
-- `ExportAudit`
+- `Audit`
   - `file_items` 由 `file_paths` JSON 反序列化
 - `Message`
   - 对应 `message` 表的本地消息记录
