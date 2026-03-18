@@ -785,7 +785,7 @@ dv audit list [--type <instance|whitelist|export|all>] [--domain <安全域名�
 
 - `instance`：实例化申请。
 - `whitelist`：进程白名单申请。
-- `export`：文件导出申请。
+- `export`：文件导出申请，按待审核文件逐行展示。
 - `all`：同时显示三类待审核列表。
 
 **示例：**
@@ -807,9 +807,10 @@ dv audit list --type all
 # | 申请编号       | 申请方 | 应用名称 | 申请时间
 1 | A177367207706 | bob   | python3 | 2026-03-17 09:10:00
 
-【文件导出申请】(共 1 个)
-# | 申请编号       | 申请方 | 文件数量 | 文件大小 | 申请时间
-1 | A177358693391 | bob   | 2        | 5.00 MB  | 2026-03-17 09:30:00
+【文件导出申请】(共 2 个)
+# | 申请编号       | 文件编号           | 申请方 | 文件名称    | 文件大小 | 申请时间            | 安全域实例名称
+1 | A177358693391 | F1773586933917001 | bob   | report.pdf | 4.50 MB  | 2026-03-17 09:30:00 | 研发实例1
+2 | A177358693391 | F1773586933917002 | bob   | result.csv | 0.50 MB  | 2026-03-17 09:30:00 | 研发实例1
 ```
 
 ### 7.2 查看实例化申请详情
@@ -921,22 +922,23 @@ dv audit whitelist A17736720770637258 --action approve
 ### 7.6 查看导出申请详情
 
 ```bash
-dv audit export-detail <申请编码>
+dv audit export-detail <申请编码> --file-code <文件编码>
 ```
 
 **参数说明：**
 
 - `<申请编码>`：申请编码，必填。
+- `--file-code <文件编码>`：指定要查看的文件编码，必填。
 
 **必要说明：**
 
 - 详情中的“导出原因”字段对应文件导出申请。
-- 详情后会继续列出申请中的文件列表。
+- 详情按单个文件展示，不再列出整单文件清单。
 
 **示例：**
 
 ```bash
-dv audit export-detail A17735869339174558
+dv audit export-detail A17735869339174558 --file-code F17735869339170001
 ```
 
 **代表性输出：**
@@ -946,37 +948,36 @@ dv audit export-detail A17735869339174558
 
 申请详情
 - 申请编号: A17735869339174558
+- 文件编号: F17735869339170001
 - 状态: 待审核
 - 申请方: bob
 - 申请时间: 2026-03-17 09:30:00
-- 文件数量: 2
-- 文件大小: 5.00 MB
+- 文件名称: report.pdf
+- 文件大小: 4.50 MB
 - 导出原因: 项目汇报
-
-申请导出的文件:
-1. report.pdf (/mnt/sdb1/report.pdf)
-2. result.csv (/mnt/sdb1/result.csv)
 ```
 
 ### 7.7 审核导出申请
 
 ```bash
-dv audit export <申请编码> --action <approve|reject>
+dv audit export <申请编码> --file-code <文件编码> --action <approve|reject>
 ```
 
 **参数说明：**
 
 - `<申请编码>`：申请编码，必填。
+- `--file-code <文件编码>`：指定要审核的文件编码，必填。
 - `--action <approve|reject>`：审核操作，必填。
 
 **必要说明：**
 
 - 只有安全域创建者才能审核导出申请。
+- 每次仅审核一个文件，申请整体状态会根据全部文件的审核结果自动聚合。
 
 **示例：**
 
 ```bash
-dv audit export A17735869339174558 --action reject
+dv audit export A17735869339174558 --file-code F17735869339170001 --action reject
 ```
 
 ## 8. 消息中心（`dv message`）

@@ -17,6 +17,7 @@
 #include "crypto/encrypt_utils.h"
 #include "db/database.h"
 #include "net/api_client.h"
+#include "utils/export_audit_utils.h"
 #include "utils/json_helper.h"
 #include "utils/table_printer.h"
 #include "utils/utils.h"
@@ -36,32 +37,6 @@ namespace {
 const char* k_trammel_domain_id_key = "trammel_domain_id";
 const char* k_forwarded_skey_key = "forwarded_skey";
 
-std::string ExportApplyStatusFromBackend(int is_approved) {
-  switch (is_approved) {
-    case 0:
-      return "待审核";
-    case 1:
-      return "已授权";
-    case 2:
-      return "已拒绝";
-    default:
-      return "";
-  }
-}
-
-int MergeApplyApprovalStatus(int current, int next) {
-  if (current < 0) {
-    return next;
-  }
-  if (current == 0 || next == 0) {
-    return 0;
-  }
-  if (current == 2 || next == 2) {
-    return 2;
-  }
-  return 1;
-}
-
 bool IsNullLiteral(const std::string& value) { return value == "null"; }
 
 void RefreshApplyAuditFromBackend(Database& db, api_client::Client& api, const std::string& token,
@@ -77,33 +52,60 @@ void RefreshApplyAuditFromBackend(Database& db, api_client::Client& api, const s
     return;
   }
 
-  int aggregated_status = -1;
+  bool audit_changed = false;
   bool file_items_changed = false;
-  for (const auto& item : files_result.items) {
-    aggregated_status = MergeApplyApprovalStatus(aggregated_status, item.is_approved);
-    if (item.file_code.empty() || item.approve_sign.empty() || IsNullLiteral(item.approve_sign)) {
-      continue;
+
+  if (audit.apply_type == 2) {
+    if (export_audit_utils::MergeBackendFileStatuses(audit.file_items, files_result.items)) {
+      file_items_changed = true;
     }
-    for (auto& file_item : audit.file_items) {
-      if (file_item.file_code == item.file_code && file_item.approve_sig.empty()) {
-        file_item.approve_sig = item.approve_sign;
-        file_items_changed = true;
-        break;
+    std::string refreshed_status = export_audit_utils::AggregateApplyStatus(audit.file_items);
+    if (refreshed_status != audit.status) {
+      audit.status = refreshed_status;
+      audit_changed = true;
+    }
+  } else {
+    int aggregated_status = -1;
+    for (const auto& item : files_result.items) {
+      if (aggregated_status < 0) {
+        aggregated_status = item.is_approved;
+      } else if (aggregated_status == 0 || item.is_approved == 0) {
+        aggregated_status = 0;
+      } else if (aggregated_status == 2 || item.is_approved == 2) {
+        aggregated_status = 2;
+      } else {
+        aggregated_status = 1;
       }
+
+      if (item.file_code.empty() || item.approve_sign.empty() || IsNullLiteral(item.approve_sign)) {
+        continue;
+      }
+      for (auto& file_item : audit.file_items) {
+        if (file_item.file_code == item.file_code && file_item.approve_sig.empty()) {
+          file_item.approve_sig = item.approve_sign;
+          file_items_changed = true;
+          break;
+        }
+      }
+    }
+
+    std::string refreshed_status;
+    if (aggregated_status == 0) {
+      refreshed_status = "待审核";
+    } else if (aggregated_status == 1) {
+      refreshed_status = "已授权";
+    } else if (aggregated_status == 2) {
+      refreshed_status = "已拒绝";
+    }
+    if (!refreshed_status.empty() && refreshed_status != audit.status) {
+      audit.status = refreshed_status;
+      audit_changed = true;
     }
   }
 
-  std::string refreshed_status = ExportApplyStatusFromBackend(aggregated_status);
-  if (!refreshed_status.empty() && refreshed_status != audit.status) {
-    if (!db.UpdateAuditStatusByApplyCode(audit.apply_code, refreshed_status)) {
-      output::PrintWarning("更新本地" + apply_label + "状态失败: " + audit.apply_code);
-    } else {
-      audit.status = refreshed_status;
-    }
-  }
-  if (file_items_changed) {
-    if (!db.UpdateAuditFileItemsByApplyCode(audit.apply_code, audit.file_items)) {
-      output::PrintWarning("更新本地" + apply_label + " approveSign 失败: " + audit.apply_code);
+  if (audit_changed || file_items_changed) {
+    if (!db.CreateAudit(audit)) {
+      output::PrintWarning("更新本地" + apply_label + "失败: " + audit.apply_code);
     }
   }
 }
@@ -2419,6 +2421,7 @@ int ExportFile(const CommandOptions& options) {
 
   for (size_t i = 0; i < file_items.size(); ++i) {
     file_items[i].file_code = apply_result.file_list[i].file_code;
+    file_items[i].status = "待审核";
   }
 
   Audit request;

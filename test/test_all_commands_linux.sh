@@ -111,7 +111,14 @@ extract_export_id() {
   local out
   out="$("$DV" audit list --type export --domain "$DOMAIN_NAME" 2>/dev/null || true)"
   echo "$out" | tee -a "$LOG_FILE" >/dev/null
-  echo "$out" | grep -oE 'E[0-9]{10,}' | head -n1
+  echo "$out" | grep -oE 'A[0-9]{10,}' | head -n1
+}
+
+extract_export_file_code() {
+  local out
+  out="$("$DV" audit list --type export --domain "$DOMAIN_NAME" 2>/dev/null || true)"
+  echo "$out" | tee -a "$LOG_FILE" >/dev/null
+  echo "$out" | grep -oE 'F[0-9]{10,}' | head -n1
 }
 
 extract_message_id() {
@@ -193,12 +200,13 @@ run_cmd COVER "\"$DV\" instance export \"$INSTANCE_NAME_APPROVE\" -f \"$EXPORT_F
 section "Audit Commands (Export)"
 run_cmd COVER "\"$DV\" audit list --type export --domain \"$DOMAIN_NAME\""
 EXPORT_ID="$(extract_export_id)"
-if [[ -n "$EXPORT_ID" ]]; then
-  run_cmd COVER "\"$DV\" audit export-detail \"$EXPORT_ID\""
-  run_cmd COVER "\"$DV\" audit export \"$EXPORT_ID\" --action approve"
+EXPORT_FILE_CODE="$(extract_export_file_code)"
+if [[ -n "$EXPORT_ID" && -n "$EXPORT_FILE_CODE" ]]; then
+  run_cmd COVER "\"$DV\" audit export-detail \"$EXPORT_ID\" --file-code \"$EXPORT_FILE_CODE\""
+  run_cmd COVER "\"$DV\" audit export \"$EXPORT_ID\" --file-code \"$EXPORT_FILE_CODE\" --action approve"
 else
-  run_cmd COVER "\"$DV\" audit export-detail E00000000000000000"
-  run_cmd COVER "\"$DV\" audit export E00000000000000000 --action reject"
+  run_cmd COVER "\"$DV\" audit export-detail A00000000000000000 --file-code F00000000000000000"
+  run_cmd COVER "\"$DV\" audit export A00000000000000000 --file-code F00000000000000000 --action reject"
 fi
 
 section "Message Commands"

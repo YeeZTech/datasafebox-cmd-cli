@@ -12,6 +12,7 @@
 #include "crypto/encrypt_utils.h"
 #include "db/database.h"
 #include "net/api_client.h"
+#include "utils/export_audit_utils.h"
 #include "utils/json_helper.h"
 #include "utils/table_printer.h"
 #include "utils/utils.h"
@@ -120,6 +121,91 @@ std::string FormatApplyFileItem(const FileItem& item) {
     return item.file_path;
   }
   return "-";
+}
+
+std::string DisplayFileName(const FileItem& item) {
+  if (!item.file_name.empty()) {
+    return item.file_name;
+  }
+  if (!item.file_path.empty()) {
+    return utils::GetFileName(item.file_path);
+  }
+  return "-";
+}
+
+const FileItem* FindFileItemByCode(const std::vector<FileItem>& items, const std::string& file_code) {
+  for (const auto& item : items) {
+    if (item.file_code == file_code) {
+      return &item;
+    }
+  }
+  return nullptr;
+}
+
+FileItem* FindFileItemByCode(std::vector<FileItem>& items, const std::string& file_code) {
+  for (auto& item : items) {
+    if (item.file_code == file_code) {
+      return &item;
+    }
+  }
+  return nullptr;
+}
+
+void BuildSyncedApplyFileItems(
+    const Audit* existing_request, const DomainInstance& instance, int apply_type,
+    const std::vector<api_client::Client::InstanceApplyFileListItem>& remote_files,
+    std::vector<FileItem>& file_items, long long& total_file_size, std::string& reject_reason) {
+  std::map<std::string, const FileItem*> local_by_code;
+  if (existing_request) {
+    for (const auto& item : existing_request->file_items) {
+      if (!item.file_code.empty()) {
+        local_by_code[item.file_code] = &item;
+      }
+    }
+  }
+
+  file_items.clear();
+  file_items.reserve(remote_files.size());
+  total_file_size = 0;
+  reject_reason.clear();
+
+  for (const auto& remote_file : remote_files) {
+    FileItem item;
+    item.file_code = remote_file.file_code;
+    item.file_name = remote_file.file_name;
+    item.file_hash = remote_file.file_hash;
+    item.file_size = remote_file.file_size;
+    total_file_size += remote_file.file_size;
+
+    auto local_it = local_by_code.find(remote_file.file_code);
+    if (local_it != local_by_code.end()) {
+      const auto& local_item = *local_it->second;
+      item.file_path = local_item.file_path;
+      item.approve_sig = local_item.approve_sig;
+      item.status = local_item.status;
+    }
+
+    if (apply_type == 2 && item.file_path.empty()) {
+      item.file_path = BuildAuditFilePath(instance, remote_file.file_name);
+    }
+    if (!remote_file.approve_sign.empty() && !IsNullLiteral(remote_file.approve_sign)) {
+      item.approve_sig = remote_file.approve_sign;
+    }
+    if (apply_type == 2) {
+      item.status = export_audit_utils::FileStatusFromBackend(remote_file.is_approved);
+    }
+
+    file_items.push_back(item);
+
+    if (reject_reason.empty() && !remote_file.reject_reason.empty() &&
+        !IsNullLiteral(remote_file.reject_reason)) {
+      reject_reason = remote_file.reject_reason;
+    }
+  }
+
+  if (apply_type == 2) {
+    export_audit_utils::EnsurePendingFileStatuses(file_items);
+  }
 }
 
 struct ApplyAuditContext {
@@ -429,9 +515,7 @@ bool SyncPendingApplyAuditsFromAuditApi(Database& db, api_client::Client& api,
   }
 
   for (const auto& grouped : grouped_items) {
-    if (db.GetAuditByApplyCode(grouped.apply_code)) {
-      continue;
-    }
+    auto local_audit = db.GetAuditByApplyCode(grouped.apply_code);
 
     auto instance = db.GetDomainInstance(grouped.instance_code);
     if (!instance) {
@@ -454,24 +538,13 @@ bool SyncPendingApplyAuditsFromAuditApi(Database& db, api_client::Client& api,
     }
 
     std::vector<FileItem> file_items;
-    file_items.reserve(files_result.items.size());
     long long total_file_size = 0;
     std::string reject_reason;
-    for (const auto& file : files_result.items) {
-      FileItem item;
-      item.file_code = file.file_code;
-      item.file_name = file.file_name;
-      if (apply_type == 2) {
-        item.file_path = BuildAuditFilePath(*instance, file.file_name);
-      }
-      item.file_hash = file.file_hash;
-      item.file_size = file.file_size;
-      total_file_size += file.file_size;
-      file_items.push_back(item);
-      if (reject_reason.empty() && !file.reject_reason.empty() &&
-          !IsNullLiteral(file.reject_reason)) {
-        reject_reason = file.reject_reason;
-      }
+    BuildSyncedApplyFileItems(local_audit.get(), *instance, apply_type, files_result.items,
+                              file_items, total_file_size, reject_reason);
+    if (reject_reason.empty() && local_audit &&
+        !local_audit->reason.empty() && !IsNullLiteral(local_audit->reason)) {
+      reject_reason = local_audit->reason;
     }
 
     Audit audit;
@@ -483,7 +556,8 @@ bool SyncPendingApplyAuditsFromAuditApi(Database& db, api_client::Client& api,
         grouped.user_display_name.empty() ? grouped.auth_user_name : grouped.user_display_name;
     audit.file_count = static_cast<int>(file_items.size());
     audit.total_file_size = total_file_size;
-    audit.status = ExportApplyStatusFromBackend(grouped.is_approved);
+    audit.status = (apply_type == 2) ? export_audit_utils::AggregateApplyStatus(file_items)
+                                     : ExportApplyStatusFromBackend(grouped.is_approved);
     audit.apply_time = grouped.apply_time;
     audit.reason = reject_reason;
     audit.file_items = file_items;
@@ -909,20 +983,58 @@ int List(const CommandOptions& options) {
     }
 
     output::PrintSectionHeader("文件导出申请");
-    std::cout << "(共 " << pending_exports.size() << " 个)" << std::endl;
+    struct ExportAuditRow {
+      std::string apply_code;
+      std::string file_code;
+      std::string applicant;
+      std::string file_name;
+      std::string file_size;
+      std::string apply_time;
+      std::string instance_name;
+    };
 
-    if (pending_exports.empty()) {
+    std::map<std::string, std::string> instance_name_by_code;
+    std::vector<ExportAuditRow> export_rows;
+    for (const auto& exp : pending_exports) {
+      std::string instance_name = "-";
+      auto instance_it = instance_name_by_code.find(exp.instance_code);
+      if (instance_it != instance_name_by_code.end()) {
+        instance_name = instance_it->second;
+      } else {
+        auto instance = db.GetDomainInstance(exp.instance_code);
+        if (instance && !instance->name.empty()) {
+          instance_name = instance->name;
+        }
+        instance_name_by_code[exp.instance_code] = instance_name;
+      }
+
+      for (const auto& item : exp.file_items) {
+        if (!export_audit_utils::IsPendingFileStatus(item.status)) {
+          continue;
+        }
+        export_rows.push_back({exp.apply_code,
+                               item.file_code.empty() ? "-" : item.file_code,
+                               exp.applicant.empty() ? "-" : exp.applicant,
+                               DisplayFileName(item),
+                               output::FormatFileSize(item.file_size),
+                               exp.apply_time,
+                               instance_name});
+      }
+    }
+
+    std::cout << "(共 " << export_rows.size() << " 个)" << std::endl;
+
+    if (export_rows.empty()) {
       output::PrintInfo("暂无待审核的文件导出申请。");
     } else {
       TablePrinter table;
-      table.SetHeaders({"#", "申请编号", "申请方", "文件数量", "文件大小", "申请时间"});
+      table.SetHeaders(
+          {"#", "申请编号", "文件编号", "申请方", "文件名称", "文件大小", "申请时间", "安全域实例名称"});
 
       int idx = 1;
-      for (const auto& exp : pending_exports) {
-        table.AddRow({std::to_string(idx++),
-                      exp.apply_code,
-                      exp.applicant.empty() ? "-" : exp.applicant, std::to_string(exp.file_count),
-                      output::FormatFileSize(exp.total_file_size), exp.apply_time});
+      for (const auto& row : export_rows) {
+        table.AddRow({std::to_string(idx++), row.apply_code, row.file_code, row.applicant,
+                      row.file_name, row.file_size, row.apply_time, row.instance_name});
       }
       table.Print();
     }
@@ -1104,9 +1216,184 @@ int AuditInstance(const CommandOptions& options) {
   return 0;
 }
 
-int ExportDetail(const CommandOptions& options) { return ShowApplyDetailCommon(options, 2); }
+int ExportDetail(const CommandOptions& options) {
+  std::string apply_code = options.GetPositionalArg(0);
+  std::string file_code = options.GetOption("file-code");
 
-int AuditExport(const CommandOptions& options) { return AuditApplyCommon(options, 2); }
+  if (apply_code.empty()) {
+    output::PrintError("请提供申请编码");
+    return 2;
+  }
+  if (file_code.empty()) {
+    output::PrintError("请提供文件编码 (--file-code)");
+    return 2;
+  }
+
+  Database& db = Database::GetInstance();
+  if (!db.Open()) {
+    output::PrintError("无法连接到数据库");
+    return 1;
+  }
+
+  ApplyAuditContext ctx;
+  int rc = LoadApplyAuditContext(db, apply_code, 2, "查看", ctx);
+  if (rc != 0) {
+    return rc;
+  }
+
+  export_audit_utils::EnsurePendingFileStatuses(ctx.request->file_items);
+  const FileItem* target_item = FindFileItemByCode(ctx.request->file_items, file_code);
+  if (!target_item) {
+    output::PrintError("文件导出申请 \"" + ctx.request->apply_code +
+                       "\" 中未找到文件编码: " + file_code);
+    return 5;
+  }
+
+  std::cout << std::endl;
+  std::cout << "文件导出申请详情" << std::endl;
+
+  std::vector<std::pair<std::string, std::string>> items = {
+      {"申请编号", ctx.request->apply_code},
+      {"文件编号", target_item->file_code.empty() ? "-" : target_item->file_code},
+      {"状态", export_audit_utils::NormalizeFileStatus(target_item->status)},
+      {"申请方", ctx.request->applicant.empty() ? ctx.instance->creator : ctx.request->applicant},
+      {"申请时间", ctx.request->apply_time},
+      {"文件名称", DisplayFileName(*target_item)},
+      {"文件大小", output::FormatFileSize(target_item->file_size)},
+      {"导出原因", DisplayNullableText(ctx.request->reason)}};
+  output::PrintDetailBox("申请详情", items);
+
+  return 0;
+}
+
+int AuditExport(const CommandOptions& options) {
+  std::string apply_code = options.GetPositionalArg(0);
+  std::string file_code = options.GetOption("file-code");
+  std::string action = options.GetOption("action");
+
+  if (apply_code.empty()) {
+    output::PrintError("请提供申请编码");
+    return 2;
+  }
+  if (file_code.empty()) {
+    output::PrintError("请提供文件编码 (--file-code)");
+    return 2;
+  }
+  if (action.empty()) {
+    output::PrintError("请提供审核操作 (--action): approve 或 reject");
+    return 2;
+  }
+  if (action != "approve" && action != "reject") {
+    output::PrintError("审核操作必须是 'approve' 或 'reject'");
+    return 2;
+  }
+
+  Database& db = Database::GetInstance();
+  if (!db.Open()) {
+    output::PrintError("无法连接到数据库");
+    return 1;
+  }
+
+  ApplyAuditContext ctx;
+  int rc = LoadApplyAuditContext(db, apply_code, 2, "审核", ctx);
+  if (rc != 0) {
+    return rc;
+  }
+  if (!EnsureDomainNotClosedForAudit(*ctx.domain_detail, "审核文件导出申请")) {
+    return 7;
+  }
+  if (ctx.request->status != "待审核") {
+    output::PrintError("文件导出申请 \"" + ctx.request->apply_code + "\" 状态为 \"" +
+                       ctx.request->status + "\"，无法审核");
+    return 7;
+  }
+
+  export_audit_utils::EnsurePendingFileStatuses(ctx.request->file_items);
+  FileItem* target_item = FindFileItemByCode(ctx.request->file_items, file_code);
+  if (!target_item) {
+    output::PrintError("文件导出申请 \"" + ctx.request->apply_code +
+                       "\" 中未找到文件编码: " + file_code);
+    return 5;
+  }
+
+  std::string current_file_status = export_audit_utils::NormalizeFileStatus(target_item->status);
+  if (!export_audit_utils::IsPendingFileStatus(current_file_status)) {
+    output::PrintError("文件编号 \"" + file_code + "\" 状态为 \"" + current_file_status +
+                       "\"，无法审核");
+    return 7;
+  }
+  if (target_item->file_hash.empty() && action == "approve") {
+    output::PrintError("文件编号 \"" + file_code + "\" 缺少 file_hash，无法生成 approveSign");
+    return 7;
+  }
+
+  std::string approve_sign;
+  if (action == "approve") {
+    if (ctx.domain_detail->private_key.empty()) {
+      output::PrintError("读取安全域私钥失败: privateKey为空");
+      return 1;
+    }
+
+    std::string sign_error;
+    if (!encrypt_utils::BuildApproveSign(ctx.domain_detail->private_key, target_item->file_hash,
+                                         approve_sign, sign_error)) {
+      output::PrintError("生成 approveSign 失败(fileCode=" + target_item->file_code +
+                         "): " + sign_error);
+      return 1;
+    }
+  }
+
+  auto& api = api_client::Client::Instance();
+  if (api.Enabled()) {
+    auto current_user_info = db.GetUserByUsername(ctx.current_user);
+    std::string token = current_user_info ? current_user_info->token : "";
+    if (token.empty()) {
+      output::PrintError("未获取到token，无法调用 /api/instanceApply/approve");
+      return 1;
+    }
+
+    int is_approved = (action == "approve") ? 1 : 2;
+    if (!api.ApproveInstanceApply(token, ctx.request->apply_code, target_item->file_code,
+                                  is_approved, approve_sign, "")) {
+      output::PrintError("调用后端接口失败: 审核文件导出申请(fileCode=" +
+                         target_item->file_code + ")");
+      return 1;
+    }
+  }
+
+  target_item->status = (action == "approve") ? "已授权" : "已拒绝";
+  if (action == "approve") {
+    target_item->approve_sig = approve_sign;
+  } else {
+    target_item->approve_sig.clear();
+  }
+  ctx.request->status = export_audit_utils::AggregateApplyStatus(ctx.request->file_items);
+
+  if (!db.CreateAudit(*ctx.request)) {
+    output::PrintError("审核操作失败");
+    return 1;
+  }
+
+  std::cout << std::endl;
+  if (action == "approve") {
+    output::PrintSuccess("文件导出申请已通过！");
+    std::cout << std::endl;
+    std::cout << "申请编号 \"" << ctx.request->apply_code << "\" 文件编号 \"" << file_code
+              << "\" 状态已更新为: 已授权" << std::endl;
+  } else {
+    output::PrintSuccess("文件导出申请已拒绝。");
+    std::cout << std::endl;
+    std::cout << "申请编号 \"" << ctx.request->apply_code << "\" 文件编号 \"" << file_code
+              << "\" 状态已更新为: 已拒绝" << std::endl;
+  }
+  std::cout << "申请编号 \"" << ctx.request->apply_code << "\" 当前整体状态: "
+            << ctx.request->status << std::endl;
+  if (action == "approve" && ctx.request->status == "已授权") {
+    std::cout << "申请者 \"" << ctx.instance->creator << "\" 现在可以导出相关文件。" << std::endl;
+  }
+
+  return 0;
+}
 
 int WhitelistDetail(const CommandOptions& options) { return ShowApplyDetailCommon(options, 1); }
 
@@ -1130,6 +1417,7 @@ void PrintHelp() {
   std::cout << std::endl;
   std::cout << "审核选项:" << std::endl;
   std::cout << "  --action <操作>  审核操作: approve (同意) / reject (拒绝)" << std::endl;
+  std::cout << "  --file-code <编码> 导出申请详情/审核时指定文件编码" << std::endl;
   std::cout << std::endl;
   std::cout << "示例:" << std::endl;
   std::cout << "  dv audit list" << std::endl;
@@ -1138,8 +1426,10 @@ void PrintHelp() {
   std::cout << "  dv audit instance inst_12345 --action approve" << std::endl;
   std::cout << "  dv audit whitelist-detail A17736720770637258" << std::endl;
   std::cout << "  dv audit whitelist A17736720770637258 --action approve" << std::endl;
-  std::cout << "  dv audit export-detail A17735869339174558" << std::endl;
-  std::cout << "  dv audit export A17735869339174558 --action reject" << std::endl;
+  std::cout << "  dv audit export-detail A17735869339174558 --file-code F17735869339170001"
+            << std::endl;
+  std::cout << "  dv audit export A17735869339174558 --file-code F17735869339170001 --action reject"
+            << std::endl;
 }
 
 void PrintActionHelp(const std::string& action) {
@@ -1197,21 +1487,28 @@ void PrintActionHelp(const std::string& action) {
   } else if (action == "export-detail") {
     std::cout << "查看导出申请详情 (dv audit export-detail)" << std::endl;
     std::cout << std::endl;
-    std::cout << "用法: dv audit export-detail <申请编码>" << std::endl;
+    std::cout << "用法: dv audit export-detail <申请编码> --file-code <文件编码>" << std::endl;
+    std::cout << std::endl;
+    std::cout << "选项:" << std::endl;
+    std::cout << "  --file-code <文件编码>  指定要查看的文件编码 (必填)" << std::endl;
     std::cout << std::endl;
     std::cout << "示例:" << std::endl;
-    std::cout << "  dv audit export-detail A17735869339174558" << std::endl;
+    std::cout << "  dv audit export-detail A17735869339174558 --file-code F17735869339170001"
+              << std::endl;
   } else if (action == "export") {
     std::cout << "审核导出申请 (dv audit export)" << std::endl;
     std::cout << std::endl;
-    std::cout << "用法: dv audit export <申请编码> [选项]" << std::endl;
+    std::cout << "用法: dv audit export <申请编码> --file-code <文件编码> [选项]" << std::endl;
     std::cout << std::endl;
     std::cout << "选项:" << std::endl;
+    std::cout << "  --file-code <文件编码>  指定要审核的文件编码 (必填)" << std::endl;
     std::cout << "  --action <操作>  审核操作: approve (同意) / reject (拒绝) (必填)" << std::endl;
     std::cout << std::endl;
     std::cout << "示例:" << std::endl;
-    std::cout << "  dv audit export A17735869339174558 --action approve" << std::endl;
-    std::cout << "  dv audit export A17735869339174558 --action reject" << std::endl;
+    std::cout << "  dv audit export A17735869339174558 --file-code F17735869339170001 --action approve"
+              << std::endl;
+    std::cout << "  dv audit export A17735869339174558 --file-code F17735869339170001 --action reject"
+              << std::endl;
   } else {
     PrintHelp();
   }

@@ -28,6 +28,7 @@ struct FileItem {
   std::string file_path;
   std::string file_hash;
   std::string approve_sig;
+  std::string status;
   long long file_size = 0;
 };
 
