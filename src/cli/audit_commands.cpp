@@ -955,7 +955,7 @@ int List(const CommandOptions& options) {
       output::PrintInfo("暂无待审核的进程白名单申请。");
     } else {
       TablePrinter table;
-      table.SetHeaders({"#", "申请编号", "申请方", "应用名称", "申请时间"});
+      table.SetHeaders({"#", "申请编号", "申请方", "应用名称", "申请时间", "安全域实例名称"});
 
       int idx = 1;
       for (const auto& audit : pending_whitelists) {
@@ -967,10 +967,18 @@ int List(const CommandOptions& options) {
                   ? (main_item.file_path.empty() ? "-" : utils::GetFileName(main_item.file_path))
                   : main_item.file_name;
         }
+        std::string instance_name = "-";
+        auto instance = db.GetDomainInstance(audit.instance_code);
+        if (instance && !instance->name.empty()) {
+          instance_name = instance->name;
+        }
 
         table.AddRow({std::to_string(idx++),
                       audit.apply_code,
-                      audit.applicant.empty() ? "-" : audit.applicant, app_name, audit.apply_time});
+                      audit.applicant.empty() ? "-" : audit.applicant,
+                      app_name,
+                      audit.apply_time,
+                      instance_name});
       }
       table.Print();
     }
@@ -1005,19 +1013,12 @@ int List(const CommandOptions& options) {
       std::string instance_name;
     };
 
-    std::map<std::string, std::string> instance_name_by_code;
     std::vector<ExportAuditRow> export_rows;
     for (const auto& exp : pending_exports) {
       std::string instance_name = "-";
-      auto instance_it = instance_name_by_code.find(exp.instance_code);
-      if (instance_it != instance_name_by_code.end()) {
-        instance_name = instance_it->second;
-      } else {
-        auto instance = db.GetDomainInstance(exp.instance_code);
-        if (instance && !instance->name.empty()) {
-          instance_name = instance->name;
-        }
-        instance_name_by_code[exp.instance_code] = instance_name;
+      auto instance = db.GetDomainInstance(exp.instance_code);
+      if (instance && !instance->name.empty()) {
+        instance_name = instance->name;
       }
 
       for (const auto& item : exp.file_items) {

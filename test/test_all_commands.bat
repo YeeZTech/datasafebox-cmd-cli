@@ -120,6 +120,8 @@ call :run_cmd "%DV% domain list --format json"
 call :run_cmd "%DV% domain show %DOMAIN1%"
 call :run_cmd "%DV% domain show %DOMAIN1% --section info"
 call :run_cmd "%DV% domain show %DOMAIN1% --section users"
+call :run_cmd "%DV% domain show %DOMAIN1% --section whitelist"
+call :run_cmd "%DV% domain show %DOMAIN1% --section exports"
 
 :: update domain
 call :run_cmd "%DV% domain update %DOMAIN1% --desc 更新后的描述"

@@ -5,6 +5,7 @@
 #include <chrono>
 #include <filesystem>
 #include <iostream>
+#include <map>
 #include <set>
 #include <sstream>
 #include <thread>
@@ -13,6 +14,7 @@
 #include "crypto/encrypt_utils.h"
 #include "db/database.h"
 #include "net/api_client.h"
+#include "utils/export_audit_utils.h"
 #include "utils/table_printer.h"
 #include "utils/utils.h"
 
@@ -96,6 +98,227 @@ bool PrintAccountArrearsBlock(const api_client::Client::BackendResultMeta& backe
   }
   output::PrintError(backend_result.result_desc);
   return true;
+}
+
+std::string ApplyStatusFromBackend(int is_approved) {
+  switch (is_approved) {
+    case 0:
+      return "待审核";
+    case 1:
+      return "已授权";
+    case 2:
+      return "已拒绝";
+    default:
+      return "待审核";
+  }
+}
+
+std::string DisplayApplicant(const std::string& user_display_name,
+                             const std::string& auth_user_name) {
+  if (!user_display_name.empty()) {
+    return user_display_name;
+  }
+  if (!auth_user_name.empty()) {
+    return auth_user_name;
+  }
+  return "-";
+}
+
+std::string DisplayAuditApplicant(const Audit& audit) {
+  return audit.applicant.empty() ? "-" : audit.applicant;
+}
+
+std::string DisplayAuditFileName(const FileItem& item) {
+  if (!item.file_name.empty()) {
+    return item.file_name;
+  }
+  if (!item.file_path.empty()) {
+    return utils::GetFileName(item.file_path);
+  }
+  return "-";
+}
+
+std::string ResolveInstanceName(Database& db, const std::map<std::string, std::string>& instances,
+                                const std::string& instance_code) {
+  auto it = instances.find(instance_code);
+  if (it != instances.end() && !it->second.empty()) {
+    return it->second;
+  }
+  auto instance = db.GetDomainInstance(instance_code);
+  if (instance && !instance->name.empty()) {
+    return instance->name;
+  }
+  return "-";
+}
+
+struct DomainWhitelistRow {
+  std::string apply_code;
+  std::string applicant;
+  std::string app_name;
+  std::string status;
+  std::string apply_time;
+  std::string instance_name;
+};
+
+struct DomainExportRow {
+  std::string apply_code;
+  std::string applicant;
+  std::string file_name;
+  std::string file_size;
+  std::string status;
+  std::string apply_time;
+  std::string instance_name;
+};
+
+std::string AggregateGroupedApplyStatus(const std::vector<int>& is_approved_values) {
+  bool has_rejected = false;
+  bool has_authorized = false;
+  for (int is_approved : is_approved_values) {
+    std::string status = ApplyStatusFromBackend(is_approved);
+    if (status == "待审核") {
+      return status;
+    }
+    if (status == "已拒绝") {
+      has_rejected = true;
+    } else if (status == "已授权") {
+      has_authorized = true;
+    } else {
+      return "待审核";
+    }
+  }
+  if (has_rejected) {
+    return "已拒绝";
+  }
+  if (has_authorized) {
+    return "已授权";
+  }
+  return "待审核";
+}
+
+std::vector<DomainWhitelistRow> BuildWhitelistRowsFromBackend(
+    const std::vector<api_client::Client::InstanceApplyListItem>& items) {
+  struct GroupedWhitelistApply {
+    DomainWhitelistRow row;
+    std::vector<int> states;
+  };
+
+  std::vector<GroupedWhitelistApply> grouped_rows;
+  std::map<std::string, size_t> group_index_by_apply_code;
+  for (const auto& item : items) {
+    if (item.apply_code.empty()) {
+      continue;
+    }
+
+    auto it = group_index_by_apply_code.find(item.apply_code);
+    if (it == group_index_by_apply_code.end()) {
+      GroupedWhitelistApply grouped;
+      grouped.row.apply_code = item.apply_code;
+      grouped.row.applicant = DisplayApplicant(item.user_display_name, item.auth_user_name);
+      grouped.row.app_name = item.file_name.empty() ? "-" : item.file_name;
+      grouped.row.apply_time = item.apply_time.empty() ? "-" : item.apply_time;
+      grouped.row.instance_name = item.instance_name.empty() ? "-" : item.instance_name;
+      grouped.states.push_back(item.is_approved);
+      group_index_by_apply_code[item.apply_code] = grouped_rows.size();
+      grouped_rows.push_back(grouped);
+      continue;
+    }
+
+    auto& grouped = grouped_rows[it->second];
+    grouped.states.push_back(item.is_approved);
+    if (grouped.row.applicant == "-" &&
+        DisplayApplicant(item.user_display_name, item.auth_user_name) != "-") {
+      grouped.row.applicant = DisplayApplicant(item.user_display_name, item.auth_user_name);
+    }
+    if (grouped.row.app_name == "-" && !item.file_name.empty()) {
+      grouped.row.app_name = item.file_name;
+    }
+    if (grouped.row.apply_time == "-" && !item.apply_time.empty()) {
+      grouped.row.apply_time = item.apply_time;
+    }
+    if (grouped.row.instance_name == "-" && !item.instance_name.empty()) {
+      grouped.row.instance_name = item.instance_name;
+    }
+  }
+
+  std::vector<DomainWhitelistRow> rows;
+  rows.reserve(grouped_rows.size());
+  for (auto& grouped : grouped_rows) {
+    grouped.row.status = AggregateGroupedApplyStatus(grouped.states);
+    rows.push_back(grouped.row);
+  }
+  return rows;
+}
+
+std::vector<DomainExportRow> BuildExportRowsFromBackend(
+    const std::vector<api_client::Client::InstanceApplyListItem>& items) {
+  std::vector<DomainExportRow> rows;
+  rows.reserve(items.size());
+  for (const auto& item : items) {
+    if (item.apply_code.empty()) {
+      continue;
+    }
+    rows.push_back({item.apply_code,
+                    DisplayApplicant(item.user_display_name, item.auth_user_name),
+                    item.file_name.empty() ? "-" : item.file_name,
+                    output::FormatFileSize(item.file_size),
+                    ApplyStatusFromBackend(item.is_approved),
+                    item.apply_time.empty() ? "-" : item.apply_time,
+                    item.instance_name.empty() ? "-" : item.instance_name});
+  }
+  return rows;
+}
+
+std::vector<DomainWhitelistRow> BuildWhitelistRowsFromLocal(
+    Database& db, const Domain& detail, const std::map<std::string, std::string>& instances) {
+  std::vector<DomainWhitelistRow> rows;
+  for (const auto& audit : detail.audits) {
+    if (audit.apply_type != 1) {
+      continue;
+    }
+
+    std::string app_name = "-";
+    if (!audit.file_items.empty()) {
+      app_name = DisplayAuditFileName(audit.file_items.front());
+    }
+
+    rows.push_back({audit.apply_code,
+                    DisplayAuditApplicant(audit),
+                    app_name,
+                    audit.status.empty() ? "待审核" : audit.status,
+                    audit.apply_time.empty() ? "-" : audit.apply_time,
+                    ResolveInstanceName(db, instances, audit.instance_code)});
+  }
+  return rows;
+}
+
+std::vector<DomainExportRow> BuildExportRowsFromLocal(
+    Database& db, const Domain& detail, const std::map<std::string, std::string>& instances) {
+  std::vector<DomainExportRow> rows;
+  for (const auto& audit : detail.audits) {
+    if (audit.apply_type != 2) {
+      continue;
+    }
+
+    std::string instance_name = ResolveInstanceName(db, instances, audit.instance_code);
+    std::string applicant = DisplayAuditApplicant(audit);
+    std::string apply_time = audit.apply_time.empty() ? "-" : audit.apply_time;
+    if (audit.file_items.empty()) {
+      rows.push_back({audit.apply_code, applicant, "-", output::FormatFileSize(0),
+                      audit.status.empty() ? "待审核" : audit.status, apply_time, instance_name});
+      continue;
+    }
+
+    for (const auto& item : audit.file_items) {
+      rows.push_back({audit.apply_code,
+                      applicant,
+                      DisplayAuditFileName(item),
+                      output::FormatFileSize(item.file_size),
+                      export_audit_utils::NormalizeFileStatus(item.status),
+                      apply_time,
+                      instance_name});
+    }
+  }
+  return rows;
 }
 }  // namespace
 
@@ -560,10 +783,11 @@ int Show(const CommandOptions& options) {
     section = "info";
   }
 
+  std::string token;
+
   // Probe backend /api/domain/detail and only refresh local status/description.
   auto& api = api_client::Client::Instance();
   if (api.Enabled()) {
-    std::string token;
     auto user_info = db.GetUserByUsername(auth_commands::GetCurrentUser());
     if (user_info) {
       token = user_info->token;
@@ -589,6 +813,44 @@ int Show(const CommandOptions& options) {
         db.UpdateDomainStatusAndDescription(detail->domain_code, detail->status,
                                             detail->description);
       }
+    }
+  }
+
+  std::map<std::string, std::string> instance_names;
+  for (const auto& instance : detail->instances) {
+    instance_names[instance.instance_code] = instance.name.empty() ? "-" : instance.name;
+  }
+
+  std::vector<DomainWhitelistRow> whitelist_rows;
+  std::vector<DomainExportRow> export_rows;
+  bool show_whitelist_section = is_creator && (section == "all" || section == "whitelist");
+  bool show_export_section = is_creator && (section == "all" || section == "exports");
+  if (show_whitelist_section || show_export_section) {
+    bool whitelist_loaded_from_backend = false;
+    bool exports_loaded_from_backend = false;
+    if (api.Enabled() && !token.empty() && !detail->domain_code.empty()) {
+      if (show_whitelist_section) {
+        auto whitelist_result = api.ListInstanceApplies(token, 1, detail->domain_code, 1, -1);
+        if (whitelist_result.ok) {
+          whitelist_rows = BuildWhitelistRowsFromBackend(whitelist_result.items);
+          whitelist_loaded_from_backend = true;
+        }
+      }
+
+      if (show_export_section) {
+        auto export_result = api.ListInstanceApplies(token, 2, detail->domain_code, 1, -1);
+        if (export_result.ok) {
+          export_rows = BuildExportRowsFromBackend(export_result.items);
+          exports_loaded_from_backend = true;
+        }
+      }
+    }
+
+    if (show_whitelist_section && !whitelist_loaded_from_backend) {
+      whitelist_rows = BuildWhitelistRowsFromLocal(db, *detail, instance_names);
+    }
+    if (show_export_section && !exports_loaded_from_backend) {
+      export_rows = BuildExportRowsFromLocal(db, *detail, instance_names);
     }
   }
 
@@ -655,23 +917,38 @@ int Show(const CommandOptions& options) {
     }
   }
 
-  // Pending export requests section (creator only)
+  if (section == "all" || section == "whitelist") {
+    output::PrintSectionHeader("应用白名单列表");
+    std::cout << "(共 " << whitelist_rows.size() << " 个)" << std::endl;
+
+    if (whitelist_rows.empty()) {
+      output::PrintInfo("暂无应用白名单。");
+    } else {
+      TablePrinter table;
+      table.SetHeaders({"#", "申请编号", "申请方", "应用名称", "状态", "申请时间", "安全域实例名称"});
+      for (size_t i = 0; i < whitelist_rows.size(); ++i) {
+        const auto& row = whitelist_rows[i];
+        table.AddRow({std::to_string(i + 1), row.apply_code, row.applicant, row.app_name,
+                      row.status, row.apply_time, row.instance_name});
+      }
+      table.Print();
+    }
+  }
+
   if (section == "all" || section == "exports") {
-    auto exports = db.GetPendingAudits(detail->domain_code);
-
     output::PrintSectionHeader("文件导出申请列表");
-    std::cout << "(共 " << exports.size() << " 个)" << std::endl;
+    std::cout << "(共 " << export_rows.size() << " 个)" << std::endl;
 
-    if (exports.empty()) {
+    if (export_rows.empty()) {
       output::PrintInfo("暂无文件导出申请。");
     } else {
       TablePrinter table;
-      table.SetHeaders({"#", "申请编号", "申请方", "文件数量", "状态", "申请时间"});
-      int idx = 1;
-      for (const auto& exp : exports) {
-        table.AddRow({std::to_string(idx++), exp.apply_code,
-                      exp.applicant.empty() ? "-" : exp.applicant,
-                      std::to_string(exp.file_count), exp.status, exp.apply_time});
+      table.SetHeaders({"#", "申请编号", "申请方", "文件名称", "文件大小", "状态", "申请时间",
+                        "安全域实例名称"});
+      for (size_t i = 0; i < export_rows.size(); ++i) {
+        const auto& row = export_rows[i];
+        table.AddRow({std::to_string(i + 1), row.apply_code, row.applicant, row.file_name,
+                      row.file_size, row.status, row.apply_time, row.instance_name});
       }
       table.Print();
     }
@@ -1141,7 +1418,8 @@ void PrintHelp() {
   std::cout << "  --format <格式>  输出格式: table/json" << std::endl;
   std::cout << std::endl;
   std::cout << "show 选项:" << std::endl;
-  std::cout << "  --section <部分>  显示部分: info/users/instances/exports/all" << std::endl;
+  std::cout << "  --section <部分>  显示部分: info/users/instances/whitelist/exports/all"
+            << std::endl;
   std::cout << std::endl;
   std::cout << "示例:" << std::endl;
   std::cout << "  dv domain create -n \"研发数据域\" --payer 创建者 --desc "
@@ -1191,7 +1469,7 @@ void PrintActionHelp(const std::string& action) {
     std::cout << std::endl;
     std::cout << "选项:" << std::endl;
     std::cout << "  --section <部分>  显示部分: "
-                 "info/users/instances/exports/all (默认: all)"
+                 "info/users/instances/whitelist/exports/all (默认: all)"
               << std::endl;
     std::cout << std::endl;
     std::cout << "示例:" << std::endl;

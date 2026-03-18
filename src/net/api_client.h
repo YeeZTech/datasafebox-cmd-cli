@@ -103,6 +103,25 @@ class Client {
     std::vector<InstanceApplyAuditListItem> items;
   };
 
+  struct InstanceApplyListItem {
+    std::string apply_code;
+    std::string instance_code;
+    std::string instance_name;
+    std::string auth_user_name;
+    std::string user_display_name;
+    std::string file_code;
+    std::string file_name;
+    long long file_size = 0;
+    int is_approved = 0;
+    std::string apply_time;
+  };
+
+  struct InstanceApplyListResult {
+    bool ok = false;
+    std::string error;
+    std::vector<InstanceApplyListItem> items;
+  };
+
   struct InstanceApplyFileListItem {
     std::string apply_code;
     std::string file_code;
@@ -175,6 +194,10 @@ class Client {
   InstanceApplyAuditListResult ListAuditInstanceApplies(const std::string& token, int apply_type,
                                                         int page_no = 1, int page_size = -1,
                                                         const std::string& domain_code = "");
+  InstanceApplyListResult ListInstanceApplies(const std::string& token, int apply_type,
+                                              const std::string& domain_code, int page_no = 1,
+                                              int page_size = -1,
+                                              const std::string& instance_code = "");
   InstanceApplyFileListResult ListInstanceApplyFiles(const std::string& token,
                                                      const std::string& apply_code, int page_no = 1,
                                                      int page_size = -1);

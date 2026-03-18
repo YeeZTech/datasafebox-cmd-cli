@@ -1288,6 +1288,85 @@ Client::InstanceApplyAuditListResult Client::ListAuditInstanceApplies(
   return result;
 }
 
+Client::InstanceApplyListResult Client::ListInstanceApplies(const std::string& token,
+                                                            int apply_type,
+                                                            const std::string& domain_code,
+                                                            int page_no, int page_size,
+                                                            const std::string& instance_code) {
+  InstanceApplyListResult result;
+  if (token.empty() || apply_type <= 0 || domain_code.empty()) {
+    result.error = "token/applyType/domainCode required";
+    return result;
+  }
+
+  std::stringstream ss;
+  ss.imbue(std::locale::classic());
+  ss << "{"
+     << "\"pageSize\":" << page_size << ","
+     << "\"pageNo\":" << page_no << ","
+     << "\"applyType\":" << apply_type << ","
+     << "\"domainCode\":\"" << json_helper::EscapeJsonString(domain_code) << "\"";
+  if (!instance_code.empty()) {
+    ss << ",\"instanceCode\":\"" << json_helper::EscapeJsonString(instance_code) << "\"";
+  }
+  ss << "}";
+
+  std::vector<std::pair<std::string, std::string>> headers;
+  headers.push_back({"token", token});
+  auto resp = RequestWithHeaders("POST", "/api/instanceApply/list", ss.str(), {}, headers,
+                                 "application/json");
+  if (!resp.ok) {
+    result.error = resp.error.empty() ? "instanceApply list failed" : resp.error;
+    return result;
+  }
+
+  auto parsed = json_helper::ParseJsonObject(resp.body);
+  auto data_it = parsed.find("data");
+  if (data_it != parsed.end() && !data_it->second.empty()) {
+    auto arr = json_helper::ParseJsonArray(data_it->second);
+    for (const auto& item : arr) {
+      InstanceApplyListItem row;
+      auto it = item.find("applyCode");
+      if (it != item.end()) row.apply_code = it->second;
+      it = item.find("instanceCode");
+      if (it != item.end()) row.instance_code = it->second;
+      it = item.find("instanceName");
+      if (it != item.end()) row.instance_name = it->second;
+      it = item.find("authUserName");
+      if (it != item.end()) row.auth_user_name = it->second;
+      it = item.find("userDisplayName");
+      if (it != item.end()) row.user_display_name = it->second;
+      it = item.find("fileCode");
+      if (it != item.end()) row.file_code = it->second;
+      it = item.find("fileName");
+      if (it != item.end()) row.file_name = it->second;
+      it = item.find("fileSize");
+      if (it != item.end() && !it->second.empty()) {
+        try {
+          row.file_size = std::stoll(it->second);
+        } catch (...) {
+          row.file_size = 0;
+        }
+      }
+      it = item.find("isApproved");
+      if (it != item.end() && !it->second.empty()) {
+        try {
+          row.is_approved = std::stoi(it->second);
+        } catch (...) {
+          row.is_approved = 0;
+        }
+      }
+      it = item.find("applyTime");
+      if (it != item.end()) row.apply_time = it->second;
+
+      result.items.push_back(row);
+    }
+  }
+
+  result.ok = true;
+  return result;
+}
+
 Client::InstanceApplyFileListResult Client::ListInstanceApplyFiles(const std::string& token,
                                                                    const std::string& apply_code,
                                                                    int page_no, int page_size) {
