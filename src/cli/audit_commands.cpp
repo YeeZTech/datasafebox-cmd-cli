@@ -97,6 +97,18 @@ std::string ApplyAuditFilesTitle(int apply_type) {
   return apply_type == 1 ? "申请白名单的文件:" : "申请导出的文件:";
 }
 
+std::string ApplyAuditReadOnlyAction(int apply_type) {
+  return apply_type == 1 ? "审核进程白名单申请" : "审核文件导出申请";
+}
+
+bool EnsureDomainNotClosedForAudit(const Domain& detail, const std::string& action_text) {
+  if (detail.status != "已关闭") {
+    return true;
+  }
+  output::PrintError("安全域 \"" + detail.name + "\" 已关闭，处于只读状态，无法" + action_text);
+  return false;
+}
+
 std::string FormatApplyFileItem(const FileItem& item) {
   if (!item.file_name.empty() && !item.file_path.empty()) {
     return item.file_name + " (" + item.file_path + ")";
@@ -221,6 +233,10 @@ int AuditApplyCommon(const CommandOptions& options, int expected_apply_type) {
   int rc = LoadApplyAuditContext(db, apply_code, expected_apply_type, "审核", ctx);
   if (rc != 0) {
     return rc;
+  }
+  if (!EnsureDomainNotClosedForAudit(*ctx.domain_detail,
+                                     ApplyAuditReadOnlyAction(expected_apply_type))) {
+    return 7;
   }
 
   std::string request_apply_code = ctx.request->apply_code;
@@ -1004,6 +1020,9 @@ int AuditInstance(const CommandOptions& options) {
   if (!domain_detail || domain_detail->creator != current_user) {
     output::PrintError("只有安全域创建者才能审核实例化申请");
     return 4;
+  }
+  if (!EnsureDomainNotClosedForAudit(*domain_detail, "审核实例化申请")) {
+    return 7;
   }
 
   std::string new_status = (action == "approve") ? "已授权" : "已拒绝";

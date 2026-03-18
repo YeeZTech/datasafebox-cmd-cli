@@ -81,6 +81,14 @@ std::unique_ptr<Domain> ResolveDomain(Database& db, const std::string& identifie
   }
   return nullptr;
 }
+
+bool EnsureDomainWritable(const Domain& detail, const std::string& action_text) {
+  if (detail.status != "已关闭") {
+    return true;
+  }
+  output::PrintError("安全域 \"" + detail.name + "\" 已关闭，处于只读状态，无法" + action_text);
+  return false;
+}
 }  // namespace
 
 int Execute(const std::string& action, const CommandOptions& options) {
@@ -782,6 +790,9 @@ int AddUser(const CommandOptions& options) {
     output::PrintError("只有安全域创建者才能添加可见用户");
     return 4;
   }
+  if (!EnsureDomainWritable(*detail, "添加可见用户")) {
+    return 7;
+  }
 
   // Check if user already exists
   for (const auto& vu : detail->visible_users) {
@@ -915,6 +926,9 @@ int RemoveUser(const CommandOptions& options) {
     output::PrintError("只有安全域创建者才能移除可见用户");
     return 4;
   }
+  if (!EnsureDomainWritable(*detail, "移除可见用户")) {
+    return 7;
+  }
 
   // Find and remove user
   bool found = false;
@@ -1017,6 +1031,10 @@ int Encrypt(const CommandOptions& options) {
     return 5;
   }
 
+  if (detail->status == "已关闭") {
+    output::PrintError("安全域 \"" + detail->name + "\" 已关闭，处于只读状态，无法加密文件至安全域");
+    return 7;
+  }
   if (detail->status != "运行中") {
     output::PrintError("安全域 \"" + detail->name + "\" 不在运行状态，无法加密文件");
     return 7;
