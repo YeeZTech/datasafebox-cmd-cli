@@ -547,6 +547,12 @@ struct TrammelResult {
   std::string error;
 };
 
+struct RemoveProcWhitelistResult {
+  bool ok = false;
+  bool already_absent = false;
+  std::string error;
+};
+
 bool ParseSha256Hex(const std::string& hash_hex, unsigned char out[TRAMMEL_HASH_LEN],
                     std::string& error) {
   error.clear();
@@ -769,6 +775,57 @@ bool AddProcWhitelistByIoctl(int domain_id, const std::string& path, const std::
     return false;
   }
   return true;
+}
+
+RemoveProcWhitelistResult RemoveProcWhitelistByIoctl(int domain_id, const std::string& path,
+                                                     const std::string& hash_hex) {
+  RemoveProcWhitelistResult result;
+  if (domain_id <= 0) {
+    result.error = "内核domain_id无效";
+    return result;
+  }
+  if (path.empty()) {
+    result.error = "应用白名单路径为空";
+    return result;
+  }
+  if (path.size() >= TRAMMEL_PATH_MAX) {
+    result.error = "应用白名单路径过长";
+    return result;
+  }
+
+  unsigned char hash_bytes[TRAMMEL_HASH_LEN] = {0};
+  if (!ParseSha256Hex(hash_hex, hash_bytes, result.error)) {
+    return result;
+  }
+
+  int fd = open("/dev/trammel", O_RDONLY | O_CLOEXEC);
+  if (fd < 0) {
+    result.error = "打开 /dev/trammel 失败: " + std::string(std::strerror(errno));
+    return result;
+  }
+
+  struct trammel_ioctl_remove_proc_whitelist req {};
+  req.domain_id = static_cast<__s32>(domain_id);
+  req.path_len = static_cast<__u32>(path.size());
+  std::memcpy(req.path, path.data(), path.size());
+  std::memcpy(req.hash, hash_bytes, TRAMMEL_HASH_LEN);
+
+  int rc = ioctl(fd, TRAMMEL_IOCTL_REMOVE_PROC_WHITELIST, &req);
+  int saved_errno = errno;
+  close(fd);
+  if (rc != 0) {
+    if (saved_errno == EIO) {
+      result.ok = true;
+      result.already_absent = true;
+      return result;
+    }
+    result.error = "调用 TRAMMEL_IOCTL_REMOVE_PROC_WHITELIST 失败: " +
+                   std::string(std::strerror(saved_errno));
+    return result;
+  }
+
+  result.ok = true;
+  return result;
 }
 
 std::string InstanceStatusFromBackend(int status) {
@@ -2139,12 +2196,14 @@ int RemoveWhitelist(const CommandOptions& options) {
   auto existing_files = ParseAclFiles(instance->acl);
   bool removed = false;
   std::string removed_name;
+  api_client::Client::ApplyFile removed_file;
   std::vector<api_client::Client::ApplyFile> remaining;
   remaining.reserve(existing_files.size());
   for (const auto& f : existing_files) {
     if (!removed && (f.file_path == app_path || utils::GetFileName(f.file_path) == app_path)) {
       removed = true;
       removed_name = utils::GetFileName(f.file_path);
+      removed_file = f;
       continue;
     }
     remaining.push_back(f);
@@ -2153,6 +2212,29 @@ int RemoveWhitelist(const CommandOptions& options) {
     output::PrintError("应用 \"" + app_path + "\" 不在应用白名单中");
     return 5;
   }
+
+  int trammel_domain_id = ParseTrammelDomainId(instance->extra);
+  if (trammel_domain_id <= 0) {
+    output::PrintError("实例缺少有效的 trammel_domain_id，无法同步移除内核应用白名单");
+    return 7;
+  }
+  if (removed_file.file_hash.empty()) {
+    output::PrintError("应用白名单记录缺少 file_hash，无法同步移除内核应用白名单: " +
+                       removed_file.file_path);
+    return 7;
+  }
+
+  auto ioctl_result =
+      RemoveProcWhitelistByIoctl(trammel_domain_id, removed_file.file_path, removed_file.file_hash);
+  if (!ioctl_result.ok) {
+    output::PrintError("移除内核应用白名单失败: " + removed_file.file_path + " (" +
+                       ioctl_result.error + ")");
+    return 1;
+  }
+  if (ioctl_result.already_absent) {
+    output::PrintWarning("内核中未找到该应用白名单，继续清理本地记录: " + removed_file.file_path);
+  }
+
   instance->acl = BuildAclJson(remaining);
   UpdateWhitelistFromAcl(*instance, remaining);
   if (!db.UpdateDomainInstanceAuthFileAndAclByCode(instance->instance_code, instance->auth_file,
