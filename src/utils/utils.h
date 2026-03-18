@@ -1,6 +1,7 @@
 #ifndef DATASAFEBOX_CMD_CLI_SRC_UTILS_UTILS_H_
 #define DATASAFEBOX_CMD_CLI_SRC_UTILS_UTILS_H_
 
+#include <cstddef>
 #include <map>
 #include <string>
 #include <vector>
@@ -11,6 +12,10 @@ std::string Trim(const std::string& str);
 std::vector<std::string> Split(const std::string& str, char delimiter);
 std::string Join(const std::vector<std::string>& vec, const std::string& delimiter);
 std::string ToLower(const std::string& str);
+size_t Utf8CodePointCount(const std::string& str);
+bool ValidateMaxUtf8Length(const std::string& value, size_t max_chars,
+                           const std::string& error_message, std::string* error = nullptr);
+bool ValidateDomainName(const std::string& name, std::string* error = nullptr);
 
 // Generate public key (mock implementation for CLI)
 std::string GeneratePubKey();

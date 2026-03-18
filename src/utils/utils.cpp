@@ -1,6 +1,7 @@
 #include "utils.h"
 
 #include <algorithm>
+#include <cstdint>
 #include <chrono>
 #include <cstring>
 #include <ctime>
@@ -110,6 +111,87 @@ std::string UuidFromDevicePath(const std::string& device_path) {
   closedir(dir);
   return found_uuid;
 }
+
+bool DecodeNextUtf8CodePoint(const std::string& str, size_t* index, uint32_t* code_point,
+                             bool* valid) {
+  if (!index || !code_point || *index >= str.size()) {
+    return false;
+  }
+
+  size_t i = *index;
+  unsigned char lead = static_cast<unsigned char>(str[i]);
+  auto consume_invalid = [&]() {
+    *code_point = static_cast<uint32_t>(lead);
+    *index = i + 1;
+    if (valid) {
+      *valid = false;
+    }
+    return true;
+  };
+
+  if (lead < 0x80) {
+    *code_point = static_cast<uint32_t>(lead);
+    *index = i + 1;
+    if (valid) {
+      *valid = true;
+    }
+    return true;
+  }
+
+  int byte_count = 0;
+  uint32_t value = 0;
+  if ((lead & 0xE0) == 0xC0) {
+    byte_count = 2;
+    value = static_cast<uint32_t>(lead & 0x1F);
+  } else if ((lead & 0xF0) == 0xE0) {
+    byte_count = 3;
+    value = static_cast<uint32_t>(lead & 0x0F);
+  } else if ((lead & 0xF8) == 0xF0) {
+    byte_count = 4;
+    value = static_cast<uint32_t>(lead & 0x07);
+  } else {
+    return consume_invalid();
+  }
+
+  if (i + static_cast<size_t>(byte_count) > str.size()) {
+    return consume_invalid();
+  }
+
+  for (int offset = 1; offset < byte_count; ++offset) {
+    unsigned char continuation = static_cast<unsigned char>(str[i + static_cast<size_t>(offset)]);
+    if ((continuation & 0xC0) != 0x80) {
+      return consume_invalid();
+    }
+    value = (value << 6) | static_cast<uint32_t>(continuation & 0x3F);
+  }
+
+  bool is_overlong = (byte_count == 2 && value < 0x80) || (byte_count == 3 && value < 0x800) ||
+                     (byte_count == 4 && value < 0x10000);
+  bool is_surrogate = value >= 0xD800 && value <= 0xDFFF;
+  if (is_overlong || is_surrogate || value > 0x10FFFF) {
+    return consume_invalid();
+  }
+
+  *code_point = value;
+  *index = i + static_cast<size_t>(byte_count);
+  if (valid) {
+    *valid = true;
+  }
+  return true;
+}
+
+bool IsAllowedDomainNameCodePoint(uint32_t code_point) {
+  bool is_alpha =
+      (code_point >= static_cast<uint32_t>('a') && code_point <= static_cast<uint32_t>('z')) ||
+      (code_point >= static_cast<uint32_t>('A') && code_point <= static_cast<uint32_t>('Z'));
+  bool is_digit =
+      code_point >= static_cast<uint32_t>('0') && code_point <= static_cast<uint32_t>('9');
+  if (is_alpha || is_digit || code_point == static_cast<uint32_t>('_') ||
+      code_point == static_cast<uint32_t>('-')) {
+    return true;
+  }
+  return code_point >= 0x4E00 && code_point <= 0x9FFF;
+}
 }  // namespace
 
 std::string Trim(const std::string& str) {
@@ -144,6 +226,65 @@ std::string ToLower(const std::string& str) {
   std::string result = str;
   std::transform(result.begin(), result.end(), result.begin(), ::tolower);
   return result;
+}
+
+size_t Utf8CodePointCount(const std::string& str) {
+  size_t count = 0;
+  size_t index = 0;
+  while (index < str.size()) {
+    uint32_t code_point = 0;
+    bool valid = false;
+    if (!DecodeNextUtf8CodePoint(str, &index, &code_point, &valid)) {
+      break;
+    }
+    ++count;
+  }
+  return count;
+}
+
+bool ValidateMaxUtf8Length(const std::string& value, size_t max_chars,
+                           const std::string& error_message, std::string* error) {
+  if (error) {
+    error->clear();
+  }
+  if (Utf8CodePointCount(value) <= max_chars) {
+    return true;
+  }
+  if (error) {
+    *error = error_message;
+  }
+  return false;
+}
+
+bool ValidateDomainName(const std::string& name, std::string* error) {
+  if (error) {
+    error->clear();
+  }
+
+  size_t name_length = Utf8CodePointCount(name);
+  if (name_length < 2 || name_length > 32) {
+    if (error) {
+      *error = "名称需在2~32个字符之间";
+    }
+    return false;
+  }
+
+  size_t index = 0;
+  while (index < name.size()) {
+    uint32_t code_point = 0;
+    bool valid = false;
+    if (!DecodeNextUtf8CodePoint(name, &index, &code_point, &valid)) {
+      break;
+    }
+    if (!valid || !IsAllowedDomainNameCodePoint(code_point)) {
+      if (error) {
+        *error = "名称包含非法字符，仅支持中文、英文、数字、_ 和 -";
+      }
+      return false;
+    }
+  }
+
+  return true;
 }
 
 std::string GeneratePubKey() {

@@ -1927,6 +1927,13 @@ int AddWhitelist(const CommandOptions& options) {
     return 2;
   }
 
+  std::string validation_error;
+  if (!utils::ValidateMaxUtf8Length(reason, 500, "申请原因不能超过500个字符",
+                                    &validation_error)) {
+    output::PrintError(validation_error);
+    return 2;
+  }
+
   Database& db = Database::GetInstance();
   if (!db.Open()) {
     output::PrintError("无法连接到数据库");
@@ -2311,6 +2318,13 @@ int ExportFile(const CommandOptions& options) {
     return 2;
   }
 
+  std::string validation_error;
+  if (!utils::ValidateMaxUtf8Length(reason, 500, "申请原因不能超过500个字符",
+                                    &validation_error)) {
+    output::PrintError(validation_error);
+    return 2;
+  }
+
   Database& db = Database::GetInstance();
   if (!db.Open()) {
     output::PrintError("无法连接到数据库");
@@ -2641,6 +2655,7 @@ void PrintHelp() {
   std::cout << "  dv instance show \"开发实例1\"" << std::endl;
   std::cout << "  dv instance start \"开发实例1\"" << std::endl;
   std::cout << "  dv instance start \"开发实例1\" --domain-key \"BASE64_SKEY\"" << std::endl;
+  std::cout << "  说明: instance add-whitelist/export 的 --reason 最多500字符" << std::endl;
   std::cout << "  dv instance export \"开发实例1\" -f \"/data/report.pdf\" "
                "--reason \"项目汇报\""
             << std::endl;
@@ -2726,7 +2741,7 @@ void PrintActionHelp(const std::string& action) {
     std::cout << std::endl;
     std::cout << "选项:" << std::endl;
     std::cout << "  -p, --path <路径>  要添加的应用程序路径 (必填)" << std::endl;
-    std::cout << "  --reason <原因>    申请原因 (可选)" << std::endl;
+    std::cout << "  --reason <原因>    申请原因 (可选，最多500字符)" << std::endl;
     std::cout << std::endl;
     std::cout << "示例:" << std::endl;
     std::cout << "  dv instance add-whitelist \"开发实例1\" --path "
@@ -2762,7 +2777,7 @@ void PrintActionHelp(const std::string& action) {
     std::cout << std::endl;
     std::cout << "选项:" << std::endl;
     std::cout << "  -f, --file <文件路径>  要导出的文件路径 (必填，可多次指定)" << std::endl;
-    std::cout << "  --reason <原因>        导出原因" << std::endl;
+    std::cout << "  --reason <原因>        导出原因 (可选，最多500字符)" << std::endl;
     std::cout << std::endl;
     std::cout << "注意: 文件导出需要安全域创建者审核。" << std::endl;
     std::cout << std::endl;

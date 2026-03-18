@@ -124,6 +124,7 @@ class Database {
   bool UpdateDomain(const std::string& identifier, const Domain& domain);
   bool RemoveDomain(const std::string& identifier);
   std::vector<Domain> GetDomains(const std::string& status_filter = "");
+  bool DomainNameExists(const std::string& name);
   std::unique_ptr<Domain> FindDomainByIdentifier(const std::string& identifier,
                                                  std::string* error = nullptr);
   std::unique_ptr<Domain> GetDomain(const std::string& identifier);

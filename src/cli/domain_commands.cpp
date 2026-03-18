@@ -140,6 +140,17 @@ int Create(const CommandOptions& options) {
     return 2;
   }
 
+  std::string validation_error;
+  if (!utils::ValidateDomainName(name, &validation_error)) {
+    output::PrintError(validation_error);
+    return 2;
+  }
+  if (!utils::ValidateMaxUtf8Length(desc, 500, "安全域描述不能超过500个字符",
+                                    &validation_error)) {
+    output::PrintError(validation_error);
+    return 2;
+  }
+
   std::string current_user = auth_commands::GetCurrentUser();
 
   Database& db = Database::GetInstance();
@@ -148,10 +159,8 @@ int Create(const CommandOptions& options) {
     return 1;
   }
 
-  // Check if domain with same name exists
-  auto existing_domain = db.FindDomainByIdentifier(name);
-  if (existing_domain) {
-    output::PrintError("安全域名称 \"" + name + "\" 已存在");
+  if (db.DomainNameExists(name)) {
+    output::PrintError("该名称已被使用，请尝试其他名称");
     return 6;
   }
 
@@ -1080,9 +1089,10 @@ void PrintHelp() {
   std::cout << "  encrypt     加密文件至安全域" << std::endl;
   std::cout << std::endl;
   std::cout << "create 选项:" << std::endl;
-  std::cout << "  -n, --name <名称>    安全域名称 (必填)" << std::endl;
+  std::cout << "  -n, --name <名称>    安全域名称 (2~32字符，仅支持中文、英文、数字、_、-，必填)"
+            << std::endl;
   std::cout << "  --payer <承担方>     费用承担方: 创建者/使用者 (必填)" << std::endl;
-  std::cout << "  --desc <描述>        安全域描述" << std::endl;
+  std::cout << "  --desc <描述>        安全域描述 (可选，最多500字符)" << std::endl;
   std::cout << "  --users <用户列表>   可见用户，逗号分隔" << std::endl;
   std::cout << std::endl;
   std::cout << "list 选项:" << std::endl;
@@ -1109,9 +1119,10 @@ void PrintActionHelp(const std::string& action) {
     std::cout << "用法: dv domain create [选项]" << std::endl;
     std::cout << std::endl;
     std::cout << "选项:" << std::endl;
-    std::cout << "  -n, --name <名称>    安全域名称 (必填)" << std::endl;
+    std::cout << "  -n, --name <名称>    安全域名称 (2~32字符，仅支持中文、英文、数字、_、-，必填)"
+              << std::endl;
     std::cout << "  --payer <承担方>     费用承担方: 创建者/使用者 (必填)" << std::endl;
-    std::cout << "  --desc <描述>        安全域描述" << std::endl;
+    std::cout << "  --desc <描述>        安全域描述 (可选，最多500字符)" << std::endl;
     std::cout << "  --users <用户列表>   可见用户，逗号分隔" << std::endl;
     std::cout << std::endl;
     std::cout << "示例:" << std::endl;

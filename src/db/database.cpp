@@ -383,6 +383,21 @@ bool Database::UserExists(const std::string& username) {
   return exists;
 }
 
+bool Database::DomainNameExists(const std::string& name) {
+  if (!is_open_ || name.empty()) return false;
+
+  std::string sql = "SELECT 1 FROM domain WHERE name = '" + EscapeString(name) + "' LIMIT 1";
+
+  sqlite3_stmt* stmt;
+  if (sqlite3_prepare_v2(db_, sql.c_str(), -1, &stmt, nullptr) != SQLITE_OK) {
+    return false;
+  }
+
+  bool exists = (sqlite3_step(stmt) == SQLITE_ROW);
+  sqlite3_finalize(stmt);
+  return exists;
+}
+
 bool Database::UpdateUserTokens(const std::string& username, const std::string& token,
                                 const std::string& refresh_token) {
   if (!is_open_ || username.empty()) return false;
