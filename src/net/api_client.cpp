@@ -44,6 +44,37 @@ bool ShouldLogBackendResponse(const std::string& endpoint) {
            path.rfind("/api/sync/", 0) == 0);
 }
 
+Client::BackendResultMeta ParseBackendResultMeta(const std::string& body) {
+  Client::BackendResultMeta meta;
+  if (body.empty()) {
+    return meta;
+  }
+
+  auto parsed = json_helper::ParseJsonObject(body);
+  auto code_it = parsed.find("resultCode");
+  if (code_it != parsed.end() && !code_it->second.empty()) {
+    try {
+      meta.result_code = std::stoi(code_it->second);
+    } catch (...) {
+      meta.result_code = 0;
+    }
+  }
+
+  auto desc_it = parsed.find("resultDesc");
+  if (desc_it != parsed.end()) {
+    meta.result_desc = desc_it->second;
+  }
+
+  return meta;
+}
+
+void AssignBackendResultMeta(const Client::BackendResultMeta& meta,
+                             Client::BackendResultMeta* out) {
+  if (out) {
+    *out = meta;
+  }
+}
+
 struct SimpleHttpResponse {
   bool ok = false;
   long http_code = 0;
@@ -484,6 +515,7 @@ Client::ApiResponse Client::RequestWithHeaders(
     std::cout << endpoint << " 返回: " << (resp.body.empty() ? "{}" : resp.body) << std::endl;
   }
 
+  resp.backend_result = ParseBackendResultMeta(resp.body);
   resp.ok = IsResponseSuccess(resp);
   return resp;
 }
@@ -495,12 +527,10 @@ bool Client::IsResponseSuccess(const ApiResponse& response) const {
   if (response.body.empty()) {
     return true;
   }
-  auto parsed = json_helper::ParseJsonObject(response.body);
-  auto it = parsed.find("resultCode");
-  if (it == parsed.end()) {
+  if (response.backend_result.result_code == 0) {
     return false;
   }
-  return it->second == "200";
+  return response.backend_result.result_code == 200;
 }
 
 std::string Client::BuildUrl(const std::string& endpoint,
@@ -641,6 +671,7 @@ Client::DomainCreateResult Client::CreateDomain(const Domain& domain,
   headers.push_back({"token", token});
   auto resp =
       RequestWithHeaders("POST", "/api/domain/create", ss.str(), {}, headers, "application/json");
+  result.backend_result = resp.backend_result;
   if (!resp.ok) {
     result.error = resp.error.empty() ? "domain create failed" : resp.error;
     return result;
@@ -826,7 +857,9 @@ bool Client::DetailDomain(const std::string& token, const std::string& domain_co
   return result.ok;
 }
 
-bool Client::DisableDomain(const std::string& token, const std::string& domain_code) {
+bool Client::DisableDomain(const std::string& token, const std::string& domain_code,
+                           BackendResultMeta* backend_result) {
+  AssignBackendResultMeta({}, backend_result);
   if (token.empty() || domain_code.empty()) return false;
 
   std::stringstream ss;
@@ -837,11 +870,14 @@ bool Client::DisableDomain(const std::string& token, const std::string& domain_c
   headers.push_back({"token", token});
   auto resp =
       RequestWithHeaders("POST", "/api/domain/disable", ss.str(), {}, headers, "application/json");
+  AssignBackendResultMeta(resp.backend_result, backend_result);
   return resp.ok;
 }
 
 bool Client::UpdateDomainVisibleUsers(const std::string& token, const std::string& domain_code,
-                                      const std::vector<VisibleUser>& users) {
+                                      const std::vector<VisibleUser>& users,
+                                      BackendResultMeta* backend_result) {
+  AssignBackendResultMeta({}, backend_result);
   if (token.empty() || domain_code.empty()) return false;
 
   std::stringstream ss;
@@ -868,6 +904,7 @@ bool Client::UpdateDomainVisibleUsers(const std::string& token, const std::strin
   headers.push_back({"token", token});
   auto resp =
       RequestWithHeaders("POST", "/api/domain/update", ss.str(), {}, headers, "application/json");
+  AssignBackendResultMeta(resp.backend_result, backend_result);
   return resp.ok;
 }
 
@@ -924,6 +961,7 @@ Client::InstanceCreateResult Client::CreateDomainInstance(
   headers.push_back({"token", token});
   auto resp =
       RequestWithHeaders("POST", "/api/instance/create", ss.str(), {}, headers, "application/json");
+  result.backend_result = resp.backend_result;
   if (!resp.ok) {
     result.error = resp.error.empty() ? "instance create failed" : resp.error;
     return result;
@@ -1117,19 +1155,9 @@ Client::InstanceDetailResult Client::DetailDomainInstance(const std::string& tok
   headers.push_back({"token", token});
   auto resp =
       RequestWithHeaders("POST", "/api/instance/detail", ss.str(), {}, headers, "application/json");
+  result.result_code = resp.backend_result.result_code;
+  result.result_desc = resp.backend_result.result_desc;
   auto parsed = json_helper::ParseJsonObject(resp.body);
-  auto code_it = parsed.find("resultCode");
-  if (code_it != parsed.end() && !code_it->second.empty()) {
-    try {
-      result.result_code = std::stoi(code_it->second);
-    } catch (...) {
-      result.result_code = 0;
-    }
-  }
-  auto desc_it = parsed.find("resultDesc");
-  if (desc_it != parsed.end()) {
-    result.result_desc = desc_it->second;
-  }
   if (!resp.ok) {
     if (!result.result_desc.empty()) {
       result.error = result.result_desc;
@@ -1368,6 +1396,7 @@ Client::InstanceApplyCreateResult Client::CreateInstanceApply(
   headers.push_back({"token", token});
   auto resp = RequestWithHeaders("POST", "/api/instanceApply/create", ss.str(), {}, headers,
                                  "application/json");
+  result.backend_result = resp.backend_result;
   if (!resp.ok) {
     result.error = resp.error.empty() ? "instance apply create failed" : resp.error;
     return result;
@@ -1405,7 +1434,9 @@ Client::InstanceApplyCreateResult Client::CreateInstanceApply(
   return result;
 }
 
-bool Client::DeleteDomainInstance(const std::string& token, const std::string& instance_code) {
+bool Client::DeleteDomainInstance(const std::string& token, const std::string& instance_code,
+                                  BackendResultMeta* backend_result) {
+  AssignBackendResultMeta({}, backend_result);
   if (token.empty() || instance_code.empty()) return false;
 
   std::stringstream ss;
@@ -1416,10 +1447,13 @@ bool Client::DeleteDomainInstance(const std::string& token, const std::string& i
   headers.push_back({"token", token});
   auto resp =
       RequestWithHeaders("POST", "/api/instance/delete", ss.str(), {}, headers, "application/json");
+  AssignBackendResultMeta(resp.backend_result, backend_result);
   return resp.ok;
 }
 
-bool Client::RunDomainInstance(const std::string& token, const std::string& instance_code) {
+bool Client::RunDomainInstance(const std::string& token, const std::string& instance_code,
+                               BackendResultMeta* backend_result) {
+  AssignBackendResultMeta({}, backend_result);
   if (token.empty() || instance_code.empty()) return false;
 
   std::stringstream ss;
@@ -1430,11 +1464,14 @@ bool Client::RunDomainInstance(const std::string& token, const std::string& inst
   headers.push_back({"token", token});
   auto resp =
       RequestWithHeaders("POST", "/api/instance/run", ss.str(), {}, headers, "application/json");
+  AssignBackendResultMeta(resp.backend_result, backend_result);
   return resp.ok;
 }
 
 bool Client::ApproveInstance(const std::string& token, const std::string& instance_code,
-                             int is_approved, const std::string& encrypted_domain_pri_key) {
+                             int is_approved, const std::string& encrypted_domain_pri_key,
+                             BackendResultMeta* backend_result) {
+  AssignBackendResultMeta({}, backend_result);
   if (token.empty() || instance_code.empty()) return false;
 
   std::stringstream ss;
@@ -1451,13 +1488,16 @@ bool Client::ApproveInstance(const std::string& token, const std::string& instan
   headers.push_back({"token", token});
   auto resp = RequestWithHeaders("POST", "/api/instance/approve", ss.str(), {}, headers,
                                  "application/json");
+  AssignBackendResultMeta(resp.backend_result, backend_result);
   return resp.ok;
 }
 
 bool Client::ApproveInstanceApply(const std::string& token, const std::string& apply_code,
                                   const std::string& file_code, int is_approved,
                                   const std::string& approve_sign,
-                                  const std::string& reject_reason) {
+                                  const std::string& reject_reason,
+                                  BackendResultMeta* backend_result) {
+  AssignBackendResultMeta({}, backend_result);
   if (token.empty() || apply_code.empty()) return false;
 
   std::stringstream ss;
@@ -1478,6 +1518,7 @@ bool Client::ApproveInstanceApply(const std::string& token, const std::string& a
   headers.push_back({"token", token});
   auto resp = RequestWithHeaders("POST", "/api/instanceApply/approve", ss.str(), {}, headers,
                                  "application/json");
+  AssignBackendResultMeta(resp.backend_result, backend_result);
   return resp.ok;
 }
 

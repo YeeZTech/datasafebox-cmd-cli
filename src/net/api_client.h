@@ -16,9 +16,19 @@ class Client {
   bool Enabled() const;
   const std::string& BaseUrl() const;
 
+  struct BackendResultMeta {
+    int result_code = 0;
+    std::string result_desc;
+
+    bool IsAccountArrearsBlock() const {
+      return result_code == 602 && !result_desc.empty();
+    }
+  };
+
   struct DomainCreateResult {
-    bool ok;
+    bool ok = false;
     std::string error;
+    BackendResultMeta backend_result;
     std::string domain_code;
   };
 
@@ -59,15 +69,17 @@ class Client {
   };
 
   struct InstanceCreateResult {
-    bool ok;
+    bool ok = false;
     std::string error;
+    BackendResultMeta backend_result;
     std::string instance_code;
     std::vector<ApplyFile> file_list;
   };
 
   struct InstanceApplyCreateResult {
-    bool ok;
+    bool ok = false;
     std::string error;
+    BackendResultMeta backend_result;
     std::string apply_code;
     std::vector<ApplyFile> file_list;
   };
@@ -143,9 +155,11 @@ class Client {
                                int creator_type = 0);
   DomainDetailResult DetailDomainInfo(const std::string& token, const std::string& domain_code);
   bool DetailDomain(const std::string& token, const std::string& domain_code);
-  bool DisableDomain(const std::string& token, const std::string& domain_code);
+  bool DisableDomain(const std::string& token, const std::string& domain_code,
+                     BackendResultMeta* backend_result = nullptr);
   bool UpdateDomainVisibleUsers(const std::string& token, const std::string& domain_code,
-                                const std::vector<VisibleUser>& users);
+                                const std::vector<VisibleUser>& users,
+                                BackendResultMeta* backend_result = nullptr);
 
   InstanceCreateResult CreateDomainInstance(const DomainInstance& instance,
                                             const std::vector<ApplyFile>& files,
@@ -168,13 +182,17 @@ class Client {
                                                 const std::string& instance_code,
                                                 const std::vector<ApplyFile>& files,
                                                 const std::string& token);
-  bool DeleteDomainInstance(const std::string& token, const std::string& instance_code);
-  bool RunDomainInstance(const std::string& token, const std::string& instance_code);
+  bool DeleteDomainInstance(const std::string& token, const std::string& instance_code,
+                            BackendResultMeta* backend_result = nullptr);
+  bool RunDomainInstance(const std::string& token, const std::string& instance_code,
+                         BackendResultMeta* backend_result = nullptr);
   bool ApproveInstance(const std::string& token, const std::string& instance_code, int is_approved,
-                       const std::string& encrypted_domain_pri_key = "");
+                       const std::string& encrypted_domain_pri_key = "",
+                       BackendResultMeta* backend_result = nullptr);
   bool ApproveInstanceApply(const std::string& token, const std::string& apply_code,
                             const std::string& file_code, int is_approved,
-                            const std::string& approve_sign, const std::string& reject_reason);
+                            const std::string& approve_sign, const std::string& reject_reason,
+                            BackendResultMeta* backend_result = nullptr);
   bool ListMessages(const std::string& token, const std::string& recipient, int page_no = 1,
                     int page_size = 10, int is_read = -1, int message_type = -1);
 
@@ -234,6 +252,7 @@ class Client {
     long http_code = 0;
     std::string body;
     std::string error;
+    BackendResultMeta backend_result;
   };
 
   ApiResponse Request(const std::string& method, const std::string& endpoint,

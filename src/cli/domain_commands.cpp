@@ -89,6 +89,14 @@ bool EnsureDomainWritable(const Domain& detail, const std::string& action_text) 
   output::PrintError("安全域 \"" + detail.name + "\" 已关闭，处于只读状态，无法" + action_text);
   return false;
 }
+
+bool PrintAccountArrearsBlock(const api_client::Client::BackendResultMeta& backend_result) {
+  if (!backend_result.IsAccountArrearsBlock()) {
+    return false;
+  }
+  output::PrintError(backend_result.result_desc);
+  return true;
+}
 }  // namespace
 
 int Execute(const std::string& action, const CommandOptions& options) {
@@ -233,6 +241,9 @@ int Create(const CommandOptions& options) {
 
   auto create_result = api.CreateDomain(domain, domain.visible_users, token);
   if (!create_result.ok) {
+    if (PrintAccountArrearsBlock(create_result.backend_result)) {
+      return 1;
+    }
     std::string err = create_result.error.empty() ? "" : (": " + create_result.error);
     output::PrintError("调用后端接口失败: 创建安全域" + err);
     return 1;
@@ -720,6 +731,7 @@ int Close(const CommandOptions& options) {
   // Direct API call to /api/domain/disable
   auto& api = api_client::Client::Instance();
   if (api.Enabled()) {
+    api_client::Client::BackendResultMeta backend_result;
     std::string token;
     auto user_info = db.GetUserByUsername(current_user);
     if (user_info) {
@@ -735,7 +747,10 @@ int Close(const CommandOptions& options) {
       output::PrintError("domainCode为空，无法调用 /api/domain/disable");
       return 1;
     }
-    if (!api.DisableDomain(token, domain_code)) {
+    if (!api.DisableDomain(token, domain_code, &backend_result)) {
+      if (PrintAccountArrearsBlock(backend_result)) {
+        return 1;
+      }
       output::PrintError("调用后端接口失败: 关闭安全域");
       return 1;
     }
@@ -852,6 +867,7 @@ int AddUser(const CommandOptions& options) {
 
   // Direct API call to /api/domain/update with full visible users
   if (api.Enabled()) {
+    api_client::Client::BackendResultMeta backend_result;
     std::string domain_code =
         detail->domain_code.empty() ? domain->domain_code : detail->domain_code;
     if (token.empty()) {
@@ -862,7 +878,10 @@ int AddUser(const CommandOptions& options) {
       output::PrintError("domainCode为空，无法调用 /api/domain/update");
       return 1;
     }
-    if (!api.UpdateDomainVisibleUsers(token, domain_code, detail->visible_users)) {
+    if (!api.UpdateDomainVisibleUsers(token, domain_code, detail->visible_users, &backend_result)) {
+      if (PrintAccountArrearsBlock(backend_result)) {
+        return 1;
+      }
       output::PrintError("调用后端接口失败: 添加可见用户");
       return 1;
     }
@@ -948,6 +967,7 @@ int RemoveUser(const CommandOptions& options) {
   // Direct API call to /api/domain/update with full visible users
   auto& api = api_client::Client::Instance();
   if (api.Enabled()) {
+    api_client::Client::BackendResultMeta backend_result;
     std::string token;
     auto current_user_info = db.GetUserByUsername(current_user);
     if (current_user_info) {
@@ -963,7 +983,10 @@ int RemoveUser(const CommandOptions& options) {
       output::PrintError("domainCode为空，无法调用 /api/domain/update");
       return 1;
     }
-    if (!api.UpdateDomainVisibleUsers(token, domain_code, detail->visible_users)) {
+    if (!api.UpdateDomainVisibleUsers(token, domain_code, detail->visible_users, &backend_result)) {
+      if (PrintAccountArrearsBlock(backend_result)) {
+        return 1;
+      }
       output::PrintError("调用后端接口失败: 移除可见用户");
       return 1;
     }

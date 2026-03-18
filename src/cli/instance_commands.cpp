@@ -39,6 +39,14 @@ const char* k_forwarded_skey_key = "forwarded_skey";
 
 bool IsNullLiteral(const std::string& value) { return value == "null"; }
 
+bool PrintAccountArrearsBlock(const api_client::Client::BackendResultMeta& backend_result) {
+  if (!backend_result.IsAccountArrearsBlock()) {
+    return false;
+  }
+  output::PrintError(backend_result.result_desc);
+  return true;
+}
+
 void RefreshApplyAuditFromBackend(Database& db, api_client::Client& api, const std::string& token,
                                   Audit& audit, const std::string& apply_label) {
   if (audit.apply_code.empty()) {
@@ -1342,6 +1350,9 @@ int Create(const CommandOptions& options) {
 
   auto create_result = api.CreateDomainInstance(instance, apply_files, token, domain_code);
   if (!create_result.ok) {
+    if (PrintAccountArrearsBlock(create_result.backend_result)) {
+      return 1;
+    }
     output::PrintError("调用后端接口失败: 创建安全域实例");
     return 1;
   }
@@ -1804,13 +1815,17 @@ int Start(const CommandOptions& options) {
 
   // Direct API call to /api/instance/run
   if (api.Enabled()) {
+    api_client::Client::BackendResultMeta backend_result;
     if (token.empty()) {
       TrammelRemoveDomain(trammel_domain_id);
       output::PrintError("未获取到token，无法调用 /api/instance/run");
       return 1;
     }
-    if (!api.RunDomainInstance(token, instance_code)) {
+    if (!api.RunDomainInstance(token, instance_code, &backend_result)) {
       TrammelRemoveDomain(trammel_domain_id);
+      if (PrintAccountArrearsBlock(backend_result)) {
+        return 1;
+      }
       output::PrintError("调用后端接口失败: 启动实例");
       return 1;
     }
@@ -1876,6 +1891,7 @@ int DeleteInstance(const CommandOptions& options) {
   // Direct API call
   auto& api = api_client::Client::Instance();
   if (api.Enabled()) {
+    api_client::Client::BackendResultMeta backend_result;
     std::string token;
     auto current_user_info = db.GetUserByUsername(current_user);
     if (current_user_info) {
@@ -1886,7 +1902,10 @@ int DeleteInstance(const CommandOptions& options) {
       output::PrintError("未获取到token，无法调用 /api/instance/delete");
       return 1;
     }
-    if (!api.DeleteDomainInstance(token, instance_code)) {
+    if (!api.DeleteDomainInstance(token, instance_code, &backend_result)) {
+      if (PrintAccountArrearsBlock(backend_result)) {
+        return 1;
+      }
       output::PrintError("调用后端接口失败: 删除实例");
       return 1;
     }
@@ -2013,6 +2032,9 @@ int AddWhitelist(const CommandOptions& options) {
     auto apply_files = apply_files_result.files;
     auto apply_result = api.CreateInstanceApply(1, apply_reason, instance_code, apply_files, token);
     if (!apply_result.ok) {
+      if (PrintAccountArrearsBlock(apply_result.backend_result)) {
+        return 1;
+      }
       output::PrintError("调用后端接口失败: 添加白名单申请");
       return 1;
     }
@@ -2407,6 +2429,9 @@ int ExportFile(const CommandOptions& options) {
 
   auto apply_result = api.CreateInstanceApply(2, apply_reason, instance_code, apply_files, token);
   if (!apply_result.ok) {
+    if (PrintAccountArrearsBlock(apply_result.backend_result)) {
+      return 1;
+    }
     output::PrintError("调用后端接口失败: 创建导出申请");
     return 1;
   }

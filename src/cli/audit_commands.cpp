@@ -110,6 +110,14 @@ bool EnsureDomainNotClosedForAudit(const Domain& detail, const std::string& acti
   return false;
 }
 
+bool PrintAccountArrearsBlock(const api_client::Client::BackendResultMeta& backend_result) {
+  if (!backend_result.IsAccountArrearsBlock()) {
+    return false;
+  }
+  output::PrintError(backend_result.result_desc);
+  return true;
+}
+
 std::string FormatApplyFileItem(const FileItem& item) {
   if (!item.file_name.empty() && !item.file_path.empty()) {
     return item.file_name + " (" + item.file_path + ")";
@@ -336,6 +344,7 @@ int AuditApplyCommon(const CommandOptions& options, int expected_apply_type) {
 
   auto& api = api_client::Client::Instance();
   if (api.Enabled()) {
+    api_client::Client::BackendResultMeta backend_result;
     std::string token;
     auto current_user_info = db.GetUserByUsername(ctx.current_user);
     if (current_user_info) {
@@ -370,7 +379,10 @@ int AuditApplyCommon(const CommandOptions& options, int expected_apply_type) {
       }
 
       if (!api.ApproveInstanceApply(token, request_apply_code, item.file_code, is_approved,
-                                    approve_sign, "")) {
+                                    approve_sign, "", &backend_result)) {
+        if (PrintAccountArrearsBlock(backend_result)) {
+          return 1;
+        }
         output::PrintError("调用后端接口失败: 审核" + ApplyAuditLabel(expected_apply_type) +
                            "(fileCode=" + item.file_code + ")");
         return 1;
@@ -1142,6 +1154,7 @@ int AuditInstance(const CommandOptions& options) {
   // Direct API call
   auto& api = api_client::Client::Instance();
   if (api.Enabled()) {
+    api_client::Client::BackendResultMeta backend_result;
     std::string token;
     auto current_user_info = db.GetUserByUsername(current_user);
     if (current_user_info) {
@@ -1190,7 +1203,11 @@ int AuditInstance(const CommandOptions& options) {
       }
     }
 
-    if (!api.ApproveInstance(token, instance_code, is_approved, encrypted_domain_pri_key)) {
+    if (!api.ApproveInstance(token, instance_code, is_approved, encrypted_domain_pri_key,
+                             &backend_result)) {
+      if (PrintAccountArrearsBlock(backend_result)) {
+        return 1;
+      }
       output::PrintError("调用后端接口失败: 审核实例");
       return 1;
     }
@@ -1345,6 +1362,7 @@ int AuditExport(const CommandOptions& options) {
 
   auto& api = api_client::Client::Instance();
   if (api.Enabled()) {
+    api_client::Client::BackendResultMeta backend_result;
     auto current_user_info = db.GetUserByUsername(ctx.current_user);
     std::string token = current_user_info ? current_user_info->token : "";
     if (token.empty()) {
@@ -1354,7 +1372,10 @@ int AuditExport(const CommandOptions& options) {
 
     int is_approved = (action == "approve") ? 1 : 2;
     if (!api.ApproveInstanceApply(token, ctx.request->apply_code, target_item->file_code,
-                                  is_approved, approve_sign, "")) {
+                                  is_approved, approve_sign, "", &backend_result)) {
+      if (PrintAccountArrearsBlock(backend_result)) {
+        return 1;
+      }
       output::PrintError("调用后端接口失败: 审核文件导出申请(fileCode=" +
                          target_item->file_code + ")");
       return 1;
