@@ -492,7 +492,7 @@ int Create(const CommandOptions& options) {
   std::string display_domain_code = domain.domain_code.empty() ? pub_key : domain.domain_code;
 
   std::vector<std::pair<std::string, std::string>> items = {
-      {"安全域编码", display_domain_code},
+      {"安全域编号", display_domain_code},
       {"名称", name},
       {"公钥", pub_key},
       {"创建者", current_user},
@@ -732,7 +732,7 @@ int List(const CommandOptions& options) {
   }
 
   TablePrinter table;
-  table.SetHeaders({"#", "安全域编码", "名称", "公钥", "状态", "创建时间"});
+  table.SetHeaders({"#", "安全域编号", "名称", "公钥", "状态", "创建时间"});
 
   int index = 1;
   for (const auto& domain : filtered_domains) {
@@ -756,7 +756,7 @@ int Show(const CommandOptions& options) {
   std::string current_user = auth_commands::GetCurrentUser();
 
   if (identifier.empty()) {
-    output::PrintError("请提供安全域名称、安全域编码或公钥");
+    output::PrintError("请提供安全域名称、安全域编号或公钥");
     return 2;
   }
 
@@ -867,7 +867,7 @@ int Show(const CommandOptions& options) {
         detail->domain_code.empty() ? detail->public_key : detail->domain_code;
 
     std::vector<std::pair<std::string, std::string>> items = {
-        {"安全域编码", display_domain_code},
+        {"安全域编号", display_domain_code},
         {"名称", detail->name},
         {"公钥", detail->public_key},
         {"创建者", detail->creator},
@@ -907,7 +907,7 @@ int Show(const CommandOptions& options) {
       output::PrintInfo("暂无安全域实例。");
     } else {
       TablePrinter table;
-      table.SetHeaders({"#", "实例编码", "实例名称", "状态", "创建时间"});
+      table.SetHeaders({"#", "实例编号", "实例名称", "状态", "创建时间"});
       int idx = 1;
       for (const auto& inst : instances) {
         table.AddRow(
@@ -962,7 +962,7 @@ int Close(const CommandOptions& options) {
   bool force = options.force;
 
   if (identifier.empty()) {
-    output::PrintError("请提供安全域名称、安全域编码或公钥");
+    output::PrintError("请提供安全域名称、安全域编号或公钥");
     return 2;
   }
 
@@ -1050,7 +1050,7 @@ int AddUser(const CommandOptions& options) {
   std::string user = options.GetOption("u", options.GetOption("user"));
 
   if (identifier.empty()) {
-    output::PrintError("请提供安全域名称、安全域编码或公钥");
+    output::PrintError("请提供安全域名称、安全域编号或公钥");
     return 2;
   }
   if (user.empty()) {
@@ -1190,7 +1190,7 @@ int RemoveUser(const CommandOptions& options) {
   std::string user = options.GetOption("u", options.GetOption("user"));
 
   if (identifier.empty()) {
-    output::PrintError("请提供安全域名称、安全域编码或公钥");
+    output::PrintError("请提供安全域名称、安全域编号或公钥");
     return 2;
   }
   if (user.empty()) {
@@ -1300,7 +1300,7 @@ int Encrypt(const CommandOptions& options) {
   std::string output_path = options.GetOption("o", options.GetOption("output", ""));
 
   if (identifier.empty()) {
-    output::PrintError("请提供目标安全域名称、安全域编码或公钥");
+    output::PrintError("请提供目标安全域名称、安全域编号或公钥");
     return 2;
   }
   if (file_path.empty()) {
@@ -1465,7 +1465,7 @@ void PrintActionHelp(const std::string& action) {
   } else if (action == "show") {
     std::cout << "查看安全域详情 (dv domain show)" << std::endl;
     std::cout << std::endl;
-    std::cout << "用法: dv domain show <安全域名称|安全域编码|公钥> [选项]" << std::endl;
+    std::cout << "用法: dv domain show <安全域名称|安全域编号|公钥> [选项]" << std::endl;
     std::cout << std::endl;
     std::cout << "选项:" << std::endl;
     std::cout << "  --section <部分>  显示部分: "
@@ -1478,7 +1478,7 @@ void PrintActionHelp(const std::string& action) {
   } else if (action == "close") {
     std::cout << "关闭安全域 (dv domain close)" << std::endl;
     std::cout << std::endl;
-    std::cout << "用法: dv domain close <安全域名称|安全域编码|公钥> [选项]" << std::endl;
+    std::cout << "用法: dv domain close <安全域名称|安全域编号|公钥> [选项]" << std::endl;
     std::cout << std::endl;
     std::cout << "选项:" << std::endl;
     std::cout << "  --force  跳过确认提示" << std::endl;
@@ -1491,7 +1491,7 @@ void PrintActionHelp(const std::string& action) {
   } else if (action == "add-user") {
     std::cout << "添加可见用户 (dv domain add-user)" << std::endl;
     std::cout << std::endl;
-    std::cout << "用法: dv domain add-user <安全域名称|安全域编码|公钥> [选项]" << std::endl;
+    std::cout << "用法: dv domain add-user <安全域名称|安全域编号|公钥> [选项]" << std::endl;
     std::cout << std::endl;
     std::cout << "选项:" << std::endl;
     std::cout << "  -u, --user <用户账号>  要添加的用户账号 (必填)" << std::endl;
@@ -1501,7 +1501,7 @@ void PrintActionHelp(const std::string& action) {
   } else if (action == "remove-user") {
     std::cout << "移除可见用户 (dv domain remove-user)" << std::endl;
     std::cout << std::endl;
-    std::cout << "用法: dv domain remove-user <安全域名称|安全域编码|公钥> [选项]" << std::endl;
+    std::cout << "用法: dv domain remove-user <安全域名称|安全域编号|公钥> [选项]" << std::endl;
     std::cout << std::endl;
     std::cout << "选项:" << std::endl;
     std::cout << "  -u, --user <用户账号>  要移除的用户账号 (必填)" << std::endl;
@@ -1511,7 +1511,7 @@ void PrintActionHelp(const std::string& action) {
   } else if (action == "encrypt") {
     std::cout << "加密文件至安全域 (dv domain encrypt)" << std::endl;
     std::cout << std::endl;
-    std::cout << "用法: dv domain encrypt <安全域名称|安全域编码|公钥> [选项]" << std::endl;
+    std::cout << "用法: dv domain encrypt <安全域名称|安全域编号|公钥> [选项]" << std::endl;
     std::cout << std::endl;
     std::cout << "选项:" << std::endl;
     std::cout << "  -f, --file <文件路径>    要加密的文件路径 (必填)" << std::endl;

@@ -82,7 +82,7 @@ std::string BuildAuditFilePath(const DomainInstance& instance, const std::string
 std::string ApplyAuditLabel(int apply_type) {
   switch (apply_type) {
     case 1:
-      return "进程白名单申请";
+      return "应用白名单申请";
     case 2:
       return "文件导出申请";
     default:
@@ -95,11 +95,11 @@ std::string ApplyAuditReasonLabel(int apply_type) {
 }
 
 std::string ApplyAuditFilesTitle(int apply_type) {
-  return apply_type == 1 ? "申请白名单的文件:" : "申请导出的文件:";
+  return apply_type == 1 ? "申请应用白名单的文件:" : "申请导出的文件:";
 }
 
 std::string ApplyAuditReadOnlyAction(int apply_type) {
-  return apply_type == 1 ? "审核进程白名单申请" : "审核文件导出申请";
+  return apply_type == 1 ? "审核应用白名单申请" : "审核文件导出申请";
 }
 
 bool EnsureDomainNotClosedForAudit(const Domain& detail, const std::string& action_text) {
@@ -257,7 +257,7 @@ int LoadApplyAuditContext(Database& db, const std::string& apply_code, int expec
 int ShowApplyDetailCommon(const CommandOptions& options, int expected_apply_type) {
   std::string apply_code = options.GetPositionalArg(0);
   if (apply_code.empty()) {
-    output::PrintError("请提供申请编码");
+    output::PrintError("请提供申请编号");
     return 2;
   }
 
@@ -305,7 +305,7 @@ int AuditApplyCommon(const CommandOptions& options, int expected_apply_type) {
   std::string action = options.GetOption("action");
 
   if (apply_code.empty()) {
-    output::PrintError("请提供申请编码");
+    output::PrintError("请提供申请编号");
     return 2;
   }
   if (action.empty()) {
@@ -535,7 +535,7 @@ bool SyncPendingApplyAuditsFromAuditApi(Database& db, api_client::Client& api,
       continue;
     }
     if (instance->domain_code.empty()) {
-      output::PrintWarning("本地实例缺少所属安全域编码，跳过同步" + apply_label + ": " +
+      output::PrintWarning("本地实例缺少所属安全域编号，跳过同步" + apply_label + ": " +
                            grouped.instance_code);
       continue;
     }
@@ -709,17 +709,17 @@ bool ApproveWhitelistToKernel(const DomainInstance& instance, const Audit& reque
     return false;
   }
   if (request.file_items.empty()) {
-    error = "白名单申请不包含文件项";
+    error = "应用白名单申请不包含文件项";
     return false;
   }
 
   for (const auto& item : request.file_items) {
     if (item.file_path.empty()) {
-      error = "白名单申请包含空路径";
+      error = "应用白名单申请包含空路径";
       return false;
     }
     if (item.file_hash.empty()) {
-      error = "白名单申请缺少文件hash: " + item.file_path;
+      error = "应用白名单申请缺少文件hash: " + item.file_path;
       return false;
     }
     std::string ioctl_err;
@@ -875,7 +875,7 @@ int List(const CommandOptions& options) {
 
     if (type_filter == "all" || type_filter == "whitelist") {
       std::string sync_error;
-      if (!SyncPendingApplyAuditsFromAuditApi(db, api, token, 1, "进程白名单申请", sync_error)) {
+      if (!SyncPendingApplyAuditsFromAuditApi(db, api, token, 1, "应用白名单申请", sync_error)) {
         output::PrintError(sync_error);
         return 1;
       }
@@ -919,7 +919,7 @@ int List(const CommandOptions& options) {
       output::PrintInfo("暂无待审核的实例化申请。");
     } else {
       TablePrinter table;
-      table.SetHeaders({"#", "实例编码", "实例名称", "申请者", "申请时间"});
+      table.SetHeaders({"#", "实例编号", "实例名称", "申请者", "申请时间"});
 
       int idx = 1;
       for (const auto& inst : pending_instances) {
@@ -948,11 +948,11 @@ int List(const CommandOptions& options) {
       }
     }
 
-    output::PrintSectionHeader("进程白名单申请");
+    output::PrintSectionHeader("应用白名单申请");
     std::cout << "(共 " << pending_whitelists.size() << " 个)" << std::endl;
 
     if (pending_whitelists.empty()) {
-      output::PrintInfo("暂无待审核的进程白名单申请。");
+      output::PrintInfo("暂无待审核的应用白名单申请。");
     } else {
       TablePrinter table;
       table.SetHeaders({"#", "申请编号", "申请方", "应用名称", "申请时间", "安全域实例名称"});
@@ -1060,7 +1060,7 @@ int InstanceDetail(const CommandOptions& options) {
   std::string instance_code = options.GetPositionalArg(0);
 
   if (instance_code.empty()) {
-    output::PrintError("请提供实例编码");
+    output::PrintError("请提供实例编号");
     return 2;
   }
 
@@ -1093,7 +1093,7 @@ int InstanceDetail(const CommandOptions& options) {
   storage_ss << std::setprecision(2) << storage_gb << " GB";
 
   std::vector<std::pair<std::string, std::string>> items = {
-      {"实例编码", instance->instance_code},
+      {"实例编号", instance->instance_code},
       {"实例名称", instance->name},
       {"状态", instance->status},
       {"申请者", instance->creator},
@@ -1109,7 +1109,7 @@ int AuditInstance(const CommandOptions& options) {
   std::string action = options.GetOption("action");
 
   if (instance_id.empty()) {
-    output::PrintError("请提供实例编码");
+    output::PrintError("请提供实例编号");
     return 2;
   }
   if (action.empty()) {
@@ -1239,11 +1239,11 @@ int ExportDetail(const CommandOptions& options) {
   std::string file_code = options.GetOption("file-code");
 
   if (apply_code.empty()) {
-    output::PrintError("请提供申请编码");
+    output::PrintError("请提供申请编号");
     return 2;
   }
   if (file_code.empty()) {
-    output::PrintError("请提供文件编码 (--file-code)");
+    output::PrintError("请提供文件编号 (--file-code)");
     return 2;
   }
 
@@ -1263,7 +1263,7 @@ int ExportDetail(const CommandOptions& options) {
   const FileItem* target_item = FindFileItemByCode(ctx.request->file_items, file_code);
   if (!target_item) {
     output::PrintError("文件导出申请 \"" + ctx.request->apply_code +
-                       "\" 中未找到文件编码: " + file_code);
+                       "\" 中未找到文件编号: " + file_code);
     return 5;
   }
 
@@ -1290,11 +1290,11 @@ int AuditExport(const CommandOptions& options) {
   std::string action = options.GetOption("action");
 
   if (apply_code.empty()) {
-    output::PrintError("请提供申请编码");
+    output::PrintError("请提供申请编号");
     return 2;
   }
   if (file_code.empty()) {
-    output::PrintError("请提供文件编码 (--file-code)");
+    output::PrintError("请提供文件编号 (--file-code)");
     return 2;
   }
   if (action.empty()) {
@@ -1330,7 +1330,7 @@ int AuditExport(const CommandOptions& options) {
   FileItem* target_item = FindFileItemByCode(ctx.request->file_items, file_code);
   if (!target_item) {
     output::PrintError("文件导出申请 \"" + ctx.request->apply_code +
-                       "\" 中未找到文件编码: " + file_code);
+                       "\" 中未找到文件编号: " + file_code);
     return 5;
   }
 
@@ -1428,8 +1428,8 @@ void PrintHelp() {
   std::cout << "  list            查看待审核列表" << std::endl;
   std::cout << "  instance-detail 查看实例化申请详情" << std::endl;
   std::cout << "  instance        审核实例化申请" << std::endl;
-  std::cout << "  whitelist-detail 查看进程白名单申请详情" << std::endl;
-  std::cout << "  whitelist      审核进程白名单申请" << std::endl;
+  std::cout << "  whitelist-detail 查看应用白名单申请详情" << std::endl;
+  std::cout << "  whitelist      审核应用白名单申请" << std::endl;
   std::cout << "  export-detail   查看导出申请详情" << std::endl;
   std::cout << "  export          审核导出申请" << std::endl;
   std::cout << std::endl;
@@ -1439,7 +1439,7 @@ void PrintHelp() {
   std::cout << std::endl;
   std::cout << "审核选项:" << std::endl;
   std::cout << "  --action <操作>  审核操作: approve (同意) / reject (拒绝)" << std::endl;
-  std::cout << "  --file-code <编码> 导出申请详情/审核时指定文件编码" << std::endl;
+  std::cout << "  --file-code <编号> 导出申请详情/审核时指定文件编号" << std::endl;
   std::cout << std::endl;
   std::cout << "示例:" << std::endl;
   std::cout << "  dv audit list" << std::endl;
@@ -1473,14 +1473,14 @@ void PrintActionHelp(const std::string& action) {
   } else if (action == "instance-detail") {
     std::cout << "查看实例化申请详情 (dv audit instance-detail)" << std::endl;
     std::cout << std::endl;
-    std::cout << "用法: dv audit instance-detail <实例编码>" << std::endl;
+    std::cout << "用法: dv audit instance-detail <实例编号>" << std::endl;
     std::cout << std::endl;
     std::cout << "示例:" << std::endl;
     std::cout << "  dv audit instance-detail I17726096359687372" << std::endl;
   } else if (action == "instance") {
     std::cout << "审核实例化申请 (dv audit instance)" << std::endl;
     std::cout << std::endl;
-    std::cout << "用法: dv audit instance <实例编码> [选项]" << std::endl;
+    std::cout << "用法: dv audit instance <实例编号> [选项]" << std::endl;
     std::cout << std::endl;
     std::cout << "选项:" << std::endl;
     std::cout << "  --action <操作>  审核操作: approve (同意) / reject (拒绝) (必填)" << std::endl;
@@ -1489,16 +1489,16 @@ void PrintActionHelp(const std::string& action) {
     std::cout << "  dv audit instance inst_12345 --action approve" << std::endl;
     std::cout << "  dv audit instance inst_12345 --action reject" << std::endl;
   } else if (action == "whitelist-detail") {
-    std::cout << "查看进程白名单申请详情 (dv audit whitelist-detail)" << std::endl;
+    std::cout << "查看应用白名单申请详情 (dv audit whitelist-detail)" << std::endl;
     std::cout << std::endl;
-    std::cout << "用法: dv audit whitelist-detail <申请编码>" << std::endl;
+    std::cout << "用法: dv audit whitelist-detail <申请编号>" << std::endl;
     std::cout << std::endl;
     std::cout << "示例:" << std::endl;
     std::cout << "  dv audit whitelist-detail A17736720770637258" << std::endl;
   } else if (action == "whitelist") {
-    std::cout << "审核进程白名单申请 (dv audit whitelist)" << std::endl;
+    std::cout << "审核应用白名单申请 (dv audit whitelist)" << std::endl;
     std::cout << std::endl;
-    std::cout << "用法: dv audit whitelist <申请编码> [选项]" << std::endl;
+    std::cout << "用法: dv audit whitelist <申请编号> [选项]" << std::endl;
     std::cout << std::endl;
     std::cout << "选项:" << std::endl;
     std::cout << "  --action <操作>  审核操作: approve (同意) / reject (拒绝) (必填)" << std::endl;
@@ -1509,10 +1509,10 @@ void PrintActionHelp(const std::string& action) {
   } else if (action == "export-detail") {
     std::cout << "查看导出申请详情 (dv audit export-detail)" << std::endl;
     std::cout << std::endl;
-    std::cout << "用法: dv audit export-detail <申请编码> --file-code <文件编码>" << std::endl;
+    std::cout << "用法: dv audit export-detail <申请编号> --file-code <文件编号>" << std::endl;
     std::cout << std::endl;
     std::cout << "选项:" << std::endl;
-    std::cout << "  --file-code <文件编码>  指定要查看的文件编码 (必填)" << std::endl;
+    std::cout << "  --file-code <文件编号>  指定要查看的文件编号 (必填)" << std::endl;
     std::cout << std::endl;
     std::cout << "示例:" << std::endl;
     std::cout << "  dv audit export-detail A17735869339174558 --file-code F17735869339170001"
@@ -1520,10 +1520,10 @@ void PrintActionHelp(const std::string& action) {
   } else if (action == "export") {
     std::cout << "审核导出申请 (dv audit export)" << std::endl;
     std::cout << std::endl;
-    std::cout << "用法: dv audit export <申请编码> --file-code <文件编码> [选项]" << std::endl;
+    std::cout << "用法: dv audit export <申请编号> --file-code <文件编号> [选项]" << std::endl;
     std::cout << std::endl;
     std::cout << "选项:" << std::endl;
-    std::cout << "  --file-code <文件编码>  指定要审核的文件编码 (必填)" << std::endl;
+    std::cout << "  --file-code <文件编号>  指定要审核的文件编号 (必填)" << std::endl;
     std::cout << "  --action <操作>  审核操作: approve (同意) / reject (拒绝) (必填)" << std::endl;
     std::cout << std::endl;
     std::cout << "示例:" << std::endl;

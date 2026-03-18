@@ -45,7 +45,7 @@
 | 字段 | 类型 | 约束 | 说明 |
 |---|---|---|---|
 | `id` | INTEGER | `PRIMARY KEY AUTOINCREMENT` | 本地自增主键 |
-| `domain_code` | TEXT | `NOT NULL UNIQUE` | 安全域编码 |
+| `domain_code` | TEXT | `NOT NULL UNIQUE` | 安全域编号 |
 | `name` | TEXT | `NOT NULL` | 安全域名称 |
 | `creator` | TEXT | `NOT NULL` | 创建者账号 |
 | `status` | TEXT | `NOT NULL` | 状态 |
@@ -63,7 +63,7 @@
 | 字段 | 类型 | 约束 | 说明 |
 |---|---|---|---|
 | `id` | INTEGER | `PRIMARY KEY AUTOINCREMENT` | 本地自增主键 |
-| `domain_code` | TEXT | `NOT NULL` | 所属安全域编码 |
+| `domain_code` | TEXT | `NOT NULL` | 所属安全域编号 |
 | `account` | TEXT | `NOT NULL` | 账号 |
 | `auth_user_id` | TEXT | `NOT NULL` | 认证系统用户 ID |
 | `auth_user_name` | TEXT | `NOT NULL` | 认证系统用户名 |
@@ -74,13 +74,13 @@
 
 ### `instance`
 
-用途：保存实例主数据、授权文件、白名单与扩展信息。
+用途：保存实例主数据、授权文件、应用白名单与扩展信息。
 
 | 字段 | 类型 | 约束 | 说明 |
 |---|---|---|---|
 | `id` | INTEGER | `PRIMARY KEY AUTOINCREMENT` | 本地自增主键 |
-| `instance_code` | TEXT | `NOT NULL UNIQUE` | 实例编码 |
-| `domain_code` | TEXT | `NOT NULL` | 所属安全域编码 |
+| `instance_code` | TEXT | `NOT NULL UNIQUE` | 实例编号 |
+| `domain_code` | TEXT | `NOT NULL` | 所属安全域编号 |
 | `status` | TEXT | `NOT NULL` | 实例状态 |
 | `name` | TEXT | `NOT NULL` | 实例名称 |
 | `creator` | TEXT | `NOT NULL` | 创建者 |
@@ -89,7 +89,7 @@
 | `volumn_id` | TEXT |  | 卷 ID |
 | `volumn_size` | INTEGER |  | 卷大小 |
 | `auth_file` | TEXT |  | 授权文件 |
-| `acl` | TEXT |  | 白名单 JSON |
+| `acl` | TEXT |  | 应用白名单 JSON |
 | `extra` | TEXT |  | 扩展字段 JSON |
 
 说明：
@@ -120,15 +120,15 @@
 
 ### `audit`
 
-用途：保存实例相关的审核申请，包括白名单申请和文件导出申请。
+用途：保存实例相关的审核申请，包括应用白名单申请和文件导出申请。
 
 | 字段 | 类型 | 约束 | 说明 |
 |---|---|---|---|
 | `id` | INTEGER | `PRIMARY KEY AUTOINCREMENT` | 本地自增主键 |
-| `apply_code` | TEXT | `NOT NULL UNIQUE` | 申请编码 |
+| `apply_code` | TEXT | `NOT NULL UNIQUE` | 申请编号 |
 | `apply_type` | INTEGER | `NOT NULL` | 申请类型 |
-| `instance_code` | TEXT | `NOT NULL` | 实例编码 |
-| `domain_code` | TEXT | `NOT NULL` | 安全域编码 |
+| `instance_code` | TEXT | `NOT NULL` | 实例编号 |
+| `domain_code` | TEXT | `NOT NULL` | 安全域编号 |
 | `applicant` | TEXT | `NOT NULL` | 申请方 |
 | `file_count` | INTEGER | `NOT NULL` | 文件数量 |
 | `total_file_size` | INTEGER | `NOT NULL` | 总文件大小 |
@@ -145,7 +145,7 @@
 |---|---|---|---|
 | `id` | INTEGER | `PRIMARY KEY AUTOINCREMENT` | 本地自增主键 |
 | `recipient` | TEXT | `NOT NULL` | 接收者账号 |
-| `message_code` | TEXT | `NOT NULL UNIQUE` | 消息编码 |
+| `message_code` | TEXT | `NOT NULL UNIQUE` | 消息编号 |
 | `content` | TEXT | `NOT NULL` | 消息内容 |
 | `read` | INTEGER | `NOT NULL DEFAULT 0` | 已读标记，0/1 |
 | `created_at` | TEXT | `NOT NULL` | 消息时间 |

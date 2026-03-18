@@ -108,7 +108,7 @@ int List(const CommandOptions& options) {
   }
 
   TablePrinter table;
-  table.SetHeaders({"#", "消息编码", "状态", "内容", "时间"});
+  table.SetHeaders({"#", "消息编号", "状态", "内容", "时间"});
 
   for (int i = start_index; i < end_index; ++i) {
     const auto& msg = messages[i];
@@ -132,7 +132,7 @@ int Show(const CommandOptions& options) {
   std::string message_code = options.GetPositionalArg(0);
 
   if (message_code.empty()) {
-    output::PrintError("请提供消息编码");
+    output::PrintError("请提供消息编号");
     return 2;
   }
 
@@ -167,7 +167,7 @@ int Show(const CommandOptions& options) {
   }
 
   std::vector<std::pair<std::string, std::string>> items = {
-      {"消息编码", message->message_code}, {"事件", event}, {"内容", message->content}};
+      {"消息编号", message->message_code}, {"事件", event}, {"内容", message->content}};
   if (event == "MSG_CREATE_INSTANCE_PASS") {
     items.push_back(
         {"转发私钥", encrypted_domain_pri_key.empty() ? "-" : encrypted_domain_pri_key});
@@ -208,7 +208,7 @@ int Read(const CommandOptions& options) {
   std::string message_code = options.GetPositionalArg(0);
 
   if (message_code.empty()) {
-    output::PrintError("请提供消息编码");
+    output::PrintError("请提供消息编号");
     return 2;
   }
 
@@ -305,7 +305,7 @@ int DeleteMessage(const CommandOptions& options) {
   bool force = options.force;
 
   if (message_code.empty()) {
-    output::PrintError("请提供消息编码");
+    output::PrintError("请提供消息编号");
     return 2;
   }
 
@@ -406,14 +406,14 @@ void PrintActionHelp(const std::string& action) {
   } else if (action == "show") {
     std::cout << "查看消息详情 (dv message show)" << std::endl;
     std::cout << std::endl;
-    std::cout << "用法: dv message show <消息编码>" << std::endl;
+    std::cout << "用法: dv message show <消息编号>" << std::endl;
     std::cout << std::endl;
     std::cout << "示例:" << std::endl;
     std::cout << "  dv message show M17726119432052285" << std::endl;
   } else if (action == "read") {
     std::cout << "标记消息为已读 (dv message read)" << std::endl;
     std::cout << std::endl;
-    std::cout << "用法: dv message read <消息编码>" << std::endl;
+    std::cout << "用法: dv message read <消息编号>" << std::endl;
     std::cout << std::endl;
     std::cout << "示例:" << std::endl;
     std::cout << "  dv message read M17726119432052285" << std::endl;
@@ -427,7 +427,7 @@ void PrintActionHelp(const std::string& action) {
   } else if (action == "delete") {
     std::cout << "删除消息 (dv message delete)" << std::endl;
     std::cout << std::endl;
-    std::cout << "用法: dv message delete <消息编码> [选项]" << std::endl;
+    std::cout << "用法: dv message delete <消息编号> [选项]" << std::endl;
     std::cout << std::endl;
     std::cout << "选项:" << std::endl;
     std::cout << "  --force  跳过确认提示" << std::endl;

@@ -695,7 +695,7 @@ std::unique_ptr<Domain> Database::FindDomainByIdentifier(const std::string& iden
   sqlite3_finalize(stmt);
 
   if (matches > 1 && error) {
-    *error = "安全域名称存在多条匹配，请使用安全域编码或公钥";
+    *error = "安全域名称存在多条匹配，请使用安全域编号或公钥";
   }
   return domain;
 }
@@ -874,7 +874,7 @@ std::unique_ptr<DomainInstance> Database::GetDomainInstance(const std::string& i
     }
     sqlite3_finalize(stmt);
     if (matches > 1 && error) {
-      *error = "实例名称存在多条匹配，请使用实例编码";
+      *error = "实例名称存在多条匹配，请使用实例编号";
     }
   }
 

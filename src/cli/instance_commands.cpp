@@ -735,11 +735,11 @@ bool AddProcWhitelistByIoctl(int domain_id, const std::string& path, const std::
     return false;
   }
   if (path.empty()) {
-    error = "进程白名单路径为空";
+    error = "应用白名单路径为空";
     return false;
   }
   if (path.size() >= TRAMMEL_PATH_MAX) {
-    error = "进程白名单路径过长";
+    error = "应用白名单路径过长";
     return false;
   }
 
@@ -844,7 +844,7 @@ bool IsInstanceMissingOnBackend(const api_client::Client::InstanceDetailResult& 
 bool UpdateExistingInstanceStatus(Database& db, const DomainInstance& local,
                                   const std::string& status, std::string& error) {
   if (local.instance_code.empty()) {
-    error = "本地实例缺少实例编码";
+    error = "本地实例缺少实例编号";
     return false;
   }
   if (status.empty() || local.status == status) {
@@ -1382,7 +1382,7 @@ int Create(const CommandOptions& options) {
   std::cout << std::endl;
   output::PrintSuccess("安全域实例创建成功！实例需等待安全域创建者审核。");
 
-  std::vector<std::pair<std::string, std::string>> items = {{"实例编码", instance.instance_code},
+  std::vector<std::pair<std::string, std::string>> items = {{"实例编号", instance.instance_code},
                                                             {"实例名称", name},
                                                             {"所属安全域", domain_detail->name},
                                                             {"状态", "待审核"},
@@ -1523,7 +1523,7 @@ int List(const CommandOptions& options) {
   }
 
   TablePrinter table;
-  table.SetHeaders({"#", "安全域实例编码", "实例名称", "所属安全域", "状态", "创建时间"});
+  table.SetHeaders({"#", "安全域实例编号", "实例名称", "所属安全域", "状态", "创建时间"});
 
   int index = 1;
   for (const auto& inst : filtered_instances) {
@@ -1548,7 +1548,7 @@ int Show(const CommandOptions& options) {
   std::string section = options.GetOption("section", "all");
 
   if (identifier.empty()) {
-    output::PrintError("请提供实例名称或编码");
+    output::PrintError("请提供实例名称或编号");
     return 2;
   }
 
@@ -1611,7 +1611,7 @@ int Show(const CommandOptions& options) {
     output::PrintSectionHeader("基本信息");
 
     std::vector<std::pair<std::string, std::string>> items = {
-        {"实例编码", instance->instance_code},
+        {"实例编号", instance->instance_code},
         {"实例名称", instance->name},
         {"所属安全域", domain_name},
         {"状态", instance->status},
@@ -1626,7 +1626,7 @@ int Show(const CommandOptions& options) {
     auto whitelist_audits = db.GetAudits(instance_code, 1);
 
     for (auto& audit : whitelist_audits) {
-      RefreshApplyAuditFromBackend(db, api, token, audit, "白名单申请");
+      RefreshApplyAuditFromBackend(db, api, token, audit, "应用白名单申请");
     }
 
     struct WhitelistRow {
@@ -1704,7 +1704,7 @@ int Start(const CommandOptions& options) {
   bool force = options.force;
 
   if (identifier.empty()) {
-    output::PrintError("请提供实例名称或编码");
+    output::PrintError("请提供实例名称或编号");
     return 2;
   }
 
@@ -1857,7 +1857,7 @@ int DeleteInstance(const CommandOptions& options) {
   bool force = options.force;
 
   if (identifier.empty()) {
-    output::PrintError("请提供实例名称或编码");
+    output::PrintError("请提供实例名称或编号");
     return 2;
   }
 
@@ -1940,7 +1940,7 @@ int AddWhitelist(const CommandOptions& options) {
   std::string reason = options.GetOption("reason", "");
 
   if (identifier.empty()) {
-    output::PrintError("请提供实例名称或编码");
+    output::PrintError("请提供实例名称或编号");
     return 2;
   }
   if (app_path.empty()) {
@@ -1969,11 +1969,11 @@ int AddWhitelist(const CommandOptions& options) {
 
   std::string current_user = auth_commands::GetCurrentUser();
   if (instance->creator != current_user) {
-    output::PrintError("只有实例创建者才能修改白名单");
+    output::PrintError("只有实例创建者才能修改应用白名单");
     return 4;
   }
   if (instance->status != "运行中") {
-    output::PrintError("实例 \"" + instance->name + "\" 不在运行状态，无法添加白名单");
+    output::PrintError("实例 \"" + instance->name + "\" 不在运行状态，无法添加应用白名单");
     return 7;
   }
 
@@ -1993,7 +1993,7 @@ int AddWhitelist(const CommandOptions& options) {
   auto existing_files = ParseAclFiles(instance->acl);
   for (const auto& f : existing_files) {
     if (f.file_path == normalized_path) {
-      output::PrintError("应用 \"" + utils::GetFileName(app_path) + "\" 已在白名单中");
+      output::PrintError("应用 \"" + utils::GetFileName(app_path) + "\" 已在应用白名单中");
       return 6;
     }
   }
@@ -2008,7 +2008,7 @@ int AddWhitelist(const CommandOptions& options) {
   if (current_user_info) {
     token = current_user_info->token;
   }
-  std::string apply_reason = reason.empty() ? "申请白名单" : reason;
+  std::string apply_reason = reason.empty() ? "申请应用白名单" : reason;
   std::string instance_code = instance->instance_code;
 
   // Direct API call
@@ -2021,7 +2021,7 @@ int AddWhitelist(const CommandOptions& options) {
 
     auto apply_files_result = BuildWhitelistApplyFiles(normalized_path, acl_file);
     if (!apply_files_result.ok) {
-      output::PrintError("构建白名单申请文件列表失败: " + apply_files_result.error);
+      output::PrintError("构建应用白名单申请文件列表失败: " + apply_files_result.error);
       return 1;
     }
     if (!apply_files_result.skipped_virtual_deps.empty()) {
@@ -2035,7 +2035,7 @@ int AddWhitelist(const CommandOptions& options) {
       if (PrintAccountArrearsBlock(apply_result.backend_result)) {
         return 1;
       }
-      output::PrintError("调用后端接口失败: 添加白名单申请");
+      output::PrintError("调用后端接口失败: 添加应用白名单申请");
       return 1;
     }
     if (apply_result.apply_code.empty()) {
@@ -2084,13 +2084,13 @@ int AddWhitelist(const CommandOptions& options) {
 
   if (!db.UpdateDomainInstanceAuthFileAndAclByCode(instance->instance_code, instance->auth_file,
                                                    instance->acl)) {
-    output::PrintError("保存白名单失败");
+    output::PrintError("保存应用白名单失败");
     return 1;
   }
 
   std::cout << std::endl;
   output::PrintSuccess("已将应用 \"" + utils::GetFileName(app_path) + "\" 添加到实例 \"" +
-                       instance->name + "\" 的白名单。");
+                       instance->name + "\" 的应用白名单。");
 
   std::cout << std::endl << "当前应用白名单:" << std::endl;
   for (size_t i = 0; i < existing_files.size(); ++i) {
@@ -2106,7 +2106,7 @@ int RemoveWhitelist(const CommandOptions& options) {
   std::string app_path = options.GetOption("p", options.GetOption("path"));
 
   if (identifier.empty()) {
-    output::PrintError("请提供实例名称或编码");
+    output::PrintError("请提供实例名称或编号");
     return 2;
   }
   if (app_path.empty()) {
@@ -2128,11 +2128,11 @@ int RemoveWhitelist(const CommandOptions& options) {
 
   std::string current_user = auth_commands::GetCurrentUser();
   if (instance->creator != current_user) {
-    output::PrintError("只有实例创建者才能修改白名单");
+    output::PrintError("只有实例创建者才能修改应用白名单");
     return 4;
   }
   if (instance->status != "运行中") {
-    output::PrintError("实例 \"" + instance->name + "\" 不在运行状态，无法移除白名单");
+    output::PrintError("实例 \"" + instance->name + "\" 不在运行状态，无法移除应用白名单");
     return 7;
   }
 
@@ -2150,20 +2150,20 @@ int RemoveWhitelist(const CommandOptions& options) {
     remaining.push_back(f);
   }
   if (!removed) {
-    output::PrintError("应用 \"" + app_path + "\" 不在白名单中");
+    output::PrintError("应用 \"" + app_path + "\" 不在应用白名单中");
     return 5;
   }
   instance->acl = BuildAclJson(remaining);
   UpdateWhitelistFromAcl(*instance, remaining);
   if (!db.UpdateDomainInstanceAuthFileAndAclByCode(instance->instance_code, instance->auth_file,
                                                    instance->acl)) {
-    output::PrintError("移除白名单失败");
+    output::PrintError("移除应用白名单失败");
     return 1;
   }
 
   std::cout << std::endl;
   output::PrintSuccess("已将应用 \"" + removed_name + "\" 从实例 \"" + instance->name +
-                       "\" 的白名单中移除。");
+                       "\" 的应用白名单中移除。");
 
   std::cout << std::endl << "当前应用白名单:" << std::endl;
   if (remaining.empty()) {
@@ -2183,7 +2183,7 @@ int ImportFile(const CommandOptions& options) {
   std::string file_path = options.GetOption("f", options.GetOption("file"));
 
   if (identifier.empty()) {
-    output::PrintError("请提供实例名称或编码");
+    output::PrintError("请提供实例名称或编号");
     return 2;
   }
   if (file_path.empty()) {
@@ -2334,7 +2334,7 @@ int ExportFile(const CommandOptions& options) {
   std::string apply_reason = reason.empty() ? "无" : reason;
 
   if (identifier.empty()) {
-    output::PrintError("请提供实例名称或编码");
+    output::PrintError("请提供实例名称或编号");
     return 2;
   }
   if (files_str.empty()) {
@@ -2495,11 +2495,11 @@ int Submit(const CommandOptions& options) {
   std::string apply_code = options.GetOption("apply-code");
 
   if (instance_code.empty()) {
-    output::PrintError("请提供实例编码");
+    output::PrintError("请提供实例编号");
     return 2;
   }
   if (apply_code.empty()) {
-    output::PrintError("请提供申请编码 (--apply-code)");
+    output::PrintError("请提供申请编号 (--apply-code)");
     return 2;
   }
 
@@ -2515,7 +2515,7 @@ int Submit(const CommandOptions& options) {
     return 5;
   }
   if (!instance->instance_code.empty() && instance->instance_code != instance_code) {
-    output::PrintError("请使用实例编码执行 submit 命令");
+    output::PrintError("请使用实例编号执行 submit 命令");
     return 2;
   }
 
@@ -2527,7 +2527,7 @@ int Submit(const CommandOptions& options) {
 
   std::string apply_label;
   if (request->apply_type == 1) {
-    apply_label = "进程白名单申请";
+    apply_label = "应用白名单申请";
   } else if (request->apply_type == 2) {
     apply_label = "文件导出申请";
   } else {
@@ -2566,11 +2566,11 @@ int Submit(const CommandOptions& options) {
       std::string file_display =
           item.file_path.empty() ? (item.file_name.empty() ? "-" : item.file_name) : item.file_path;
       if (item.file_hash.empty()) {
-        output::PrintError("进程白名单申请中存在空的 file_hash: " + file_display);
+        output::PrintError("应用白名单申请中存在空的 file_hash: " + file_display);
         return 7;
       }
       if (item.approve_sig.empty()) {
-        output::PrintError("进程白名单申请中存在空的 approve_sig: " + file_display);
+        output::PrintError("应用白名单申请中存在空的 approve_sig: " + file_display);
         return 7;
       }
 
@@ -2584,27 +2584,27 @@ int Submit(const CommandOptions& options) {
 
     int trammel_domain_id = ParseTrammelDomainId(instance->extra);
     if (trammel_domain_id <= 0) {
-      output::PrintError("实例缺少有效的 trammel_domain_id，无法提交进程白名单");
+      output::PrintError("实例缺少有效的 trammel_domain_id，无法提交应用白名单");
       return 7;
     }
 
     const auto& main_item = request->file_items.front();
     if (main_item.file_path.empty()) {
-      output::PrintError("进程白名单申请首项缺少 file_path");
+      output::PrintError("应用白名单申请首项缺少 file_path");
       return 7;
     }
 
     std::string ioctl_error;
     if (!AddProcWhitelistByIoctl(trammel_domain_id, main_item.file_path, main_item.file_hash,
                                  ioctl_error)) {
-      output::PrintError("提交内核进程白名单失败: " + main_item.file_path + " (" + ioctl_error +
+      output::PrintError("提交内核应用白名单失败: " + main_item.file_path + " (" + ioctl_error +
                          ")");
       return 1;
     }
 
     std::cout << std::endl;
-    output::PrintSuccess("进程白名单申请已提交到内核进程白名单。");
-    std::cout << "实例编码: " << instance->instance_code << std::endl;
+    output::PrintSuccess("应用白名单申请已提交到内核应用白名单。");
+    std::cout << "实例编号: " << instance->instance_code << std::endl;
     std::cout << "申请编号: " << apply_code << std::endl;
     std::cout << "文件数量: " << request->file_items.size() << std::endl;
     std::cout << "进程路径: " << main_item.file_path << std::endl;
@@ -2643,7 +2643,7 @@ int Submit(const CommandOptions& options) {
 
   std::cout << std::endl;
   output::PrintSuccess("文件导出申请已提交到内核文件白名单。");
-  std::cout << "实例编码: " << instance->instance_code << std::endl;
+  std::cout << "实例编号: " << instance->instance_code << std::endl;
   std::cout << "申请编号: " << apply_code << std::endl;
   std::cout << "文件数量: " << request->file_items.size() << std::endl;
 
@@ -2699,7 +2699,7 @@ void PrintActionHelp(const std::string& action) {
     std::cout << "用法: dv instance create [选项]" << std::endl;
     std::cout << std::endl;
     std::cout << "选项:" << std::endl;
-    std::cout << "  -d, --domain <安全域>  所属安全域名称、安全域编码或公钥 (必填)" << std::endl;
+    std::cout << "  -d, --domain <安全域>  所属安全域名称、安全域编号或公钥 (必填)" << std::endl;
     std::cout << "  -n, --name <名称>      实例名称 (必填)" << std::endl;
     std::cout << "  --disk <路径>          磁盘分区路径 (必填)" << std::endl;
     std::cout << "  --whitelist <路径>     申请文件路径列表，逗号分隔" << std::endl;
@@ -2728,14 +2728,14 @@ void PrintActionHelp(const std::string& action) {
   } else if (action == "show") {
     std::cout << "查看实例详情 (dv instance show)" << std::endl;
     std::cout << std::endl;
-    std::cout << "用法: dv instance show <实例名称或编码> [选项]" << std::endl;
+    std::cout << "用法: dv instance show <实例名称或编号> [选项]" << std::endl;
     std::cout << std::endl;
     std::cout << "示例:" << std::endl;
     std::cout << "  dv instance show \"开发实例1\"" << std::endl;
   } else if (action == "start") {
     std::cout << "启动安全域实例 (dv instance start)" << std::endl;
     std::cout << std::endl;
-    std::cout << "用法: dv instance start <实例名称或编码> [选项]" << std::endl;
+    std::cout << "用法: dv instance start <实例名称或编号> [选项]" << std::endl;
     std::cout << std::endl;
     std::cout << "选项:" << std::endl;
     std::cout << "  --domain-key <base64>  保存到实例 extra.forwarded_skey 的 "
@@ -2754,7 +2754,7 @@ void PrintActionHelp(const std::string& action) {
   } else if (action == "delete") {
     std::cout << "删除安全域实例 (dv instance delete)" << std::endl;
     std::cout << std::endl;
-    std::cout << "用法: dv instance delete <实例名称或编码> [选项]" << std::endl;
+    std::cout << "用法: dv instance delete <实例名称或编号> [选项]" << std::endl;
     std::cout << std::endl;
     std::cout << "选项:" << std::endl;
     std::cout << "  --force  跳过确认提示" << std::endl;
@@ -2765,7 +2765,7 @@ void PrintActionHelp(const std::string& action) {
   } else if (action == "add-whitelist") {
     std::cout << "添加应用白名单 (dv instance add-whitelist)" << std::endl;
     std::cout << std::endl;
-    std::cout << "用法: dv instance add-whitelist <实例名称或编码> [选项]" << std::endl;
+    std::cout << "用法: dv instance add-whitelist <实例名称或编号> [选项]" << std::endl;
     std::cout << std::endl;
     std::cout << "选项:" << std::endl;
     std::cout << "  -p, --path <路径>  要添加的应用程序路径 (必填)" << std::endl;
@@ -2778,7 +2778,7 @@ void PrintActionHelp(const std::string& action) {
   } else if (action == "remove-whitelist") {
     std::cout << "移除应用白名单 (dv instance remove-whitelist)" << std::endl;
     std::cout << std::endl;
-    std::cout << "用法: dv instance remove-whitelist <实例名称或编码> [选项]" << std::endl;
+    std::cout << "用法: dv instance remove-whitelist <实例名称或编号> [选项]" << std::endl;
     std::cout << std::endl;
     std::cout << "选项:" << std::endl;
     std::cout << "  -p, --path <路径>  要移除的应用程序路径或名称 (必填)" << std::endl;
@@ -2790,7 +2790,7 @@ void PrintActionHelp(const std::string& action) {
   } else if (action == "import") {
     std::cout << "导入文件至实例 (dv instance import)" << std::endl;
     std::cout << std::endl;
-    std::cout << "用法: dv instance import <实例名称或编码> [选项]" << std::endl;
+    std::cout << "用法: dv instance import <实例名称或编号> [选项]" << std::endl;
     std::cout << std::endl;
     std::cout << "选项:" << std::endl;
     std::cout << "  -f, --file <文件路径>  要导入的文件路径 (必填，可多次指定)" << std::endl;
@@ -2801,7 +2801,7 @@ void PrintActionHelp(const std::string& action) {
   } else if (action == "export") {
     std::cout << "申请导出文件 (dv instance export)" << std::endl;
     std::cout << std::endl;
-    std::cout << "用法: dv instance export <实例名称或编码> [选项]" << std::endl;
+    std::cout << "用法: dv instance export <实例名称或编号> [选项]" << std::endl;
     std::cout << std::endl;
     std::cout << "选项:" << std::endl;
     std::cout << "  -f, --file <文件路径>  要导出的文件路径 (必填，可多次指定)" << std::endl;
@@ -2816,16 +2816,16 @@ void PrintActionHelp(const std::string& action) {
   } else if (action == "submit") {
     std::cout << "提交已授权申请到内核白名单 (dv instance submit)" << std::endl;
     std::cout << std::endl;
-    std::cout << "用法: dv instance submit <实例编码> --apply-code <申请编码>" << std::endl;
+    std::cout << "用法: dv instance submit <实例编号> --apply-code <申请编号>" << std::endl;
     std::cout << std::endl;
     std::cout << "选项:" << std::endl;
-    std::cout << "  --apply-code <申请编码>  已授权的申请编码 "
-                 "(支持文件导出/进程白名单) (必填)"
+    std::cout << "  --apply-code <申请编号>  已授权的申请编号 "
+                 "(支持文件导出/应用白名单申请) (必填)"
               << std::endl;
     std::cout << std::endl;
     std::cout << "说明: 命令会校验 file_paths 中的 "
                  "approve_sig；文件导出申请会逐项写入文件白名单，"
-              << "进程白名单申请只对首项写入进程白名单。" << std::endl;
+              << "应用白名单申请只对首项写入进程白名单。" << std::endl;
     std::cout << std::endl;
     std::cout << "示例:" << std::endl;
     std::cout << "  dv instance submit I17736332200549411 --apply-code "

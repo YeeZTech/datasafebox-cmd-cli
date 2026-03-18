@@ -194,13 +194,13 @@ call :run_cmd "%DV% instance start %INSTANCE1% --force"
 :: 启动后应存在运行中状态
 call :run_cmd "%DV% instance list -d %DOMAIN1% --status running"
 
-:: 添加白名单
+:: 添加应用白名单
 call :run_cmd "%DV% instance add-whitelist %INSTANCE1% -p notepad.exe"
 
-:: 移除白名单
+:: 移除应用白名单
 call :run_cmd "%DV% instance remove-whitelist %INSTANCE1% -p notepad.exe"
 
-:: 再次添加白名单测试
+:: 再次添加应用白名单测试
 call :run_cmd "%DV% instance add-whitelist %INSTANCE1% -p excel.exe"
 
 :: ============================================================

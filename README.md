@@ -175,7 +175,7 @@ dv domain create -n "研发数据域" --payer 创建者 --desc "研发敏感数�
 安全域创建成功！
 
 安全域详情
-- 安全域编码: D17736000000000001
+- 安全域编号: D17736000000000001
 - 名称: 研发数据域
 - 公钥: 04ab...cdef
 - 创建者: alice
@@ -211,7 +211,7 @@ dv domain list --status running
 
 ```text
 安全域列表 (共 2 个)
-# | 安全域编码 | 名称       | 公钥         | 状态   | 创建时间
+# | 安全域编号 | 名称       | 公钥         | 状态   | 创建时间
 1 | D1773...   | 研发数据域 | 04ab...cdef  | 运行中 | 2026-03-17 08:10:00
 2 | D1774...   | 财务数据域 | 04ff...9abc  | 运行中 | 2026-03-16 14:20:00
 ```
@@ -219,12 +219,12 @@ dv domain list --status running
 ### 5.3 查看安全域详情
 
 ```bash
-dv domain show <安全域名称|安全域编码|公钥> [--section <info|users|instances|exports|all>]
+dv domain show <安全域名称|安全域编号|公钥> [--section <info|users|instances|exports|all>]
 ```
 
 **参数说明：**
 
-- `<安全域名称|安全域编码|公钥>`：安全域名称、安全域编码或公钥，必填。
+- `<安全域名称|安全域编号|公钥>`：安全域名称、安全域编号或公钥，必填。
 - `--section <info|users|instances|exports|all>`：只显示指定部分，默认 `all`。
 
 **必要说明：**
@@ -246,7 +246,7 @@ dv domain show "研发数据域" --section all
 安全域详情
 
 【基本信息】
-- 安全域编码: D17736000000000001
+- 安全域编号: D17736000000000001
 - 名称: 研发数据域
 - 公钥: 04ab...cdef
 - 创建者: alice
@@ -261,7 +261,7 @@ dv domain show "研发数据域" --section all
 2 | bob
 
 【安全域实例列表】(共 1 个)
-# | 实例编码       | 实例名称 | 状态   | 创建时间
+# | 实例编号       | 实例名称 | 状态   | 创建时间
 1 | I177365432100 | 研发实例1 | 运行中 | 2026-03-17 09:00:00
 
 【文件导出申请列表】(共 1 个)
@@ -396,12 +396,12 @@ dv domain encrypt "研发数据域" -f /data/report.xlsx -o /data/report.xlsx.se
 ### 6.1 创建安全域实例
 
 ```bash
-dv instance create -d <安全域名称|安全域编码|公钥> -n <实例名称> --disk <磁盘路径> [--whitelist <路径1,路径2>]
+dv instance create -d <安全域名称|安全域编号|公钥> -n <实例名称> --disk <磁盘路径> [--whitelist <路径1,路径2>]
 ```
 
 **参数说明：**
 
-- `-d, --domain <安全域名称|安全域编码|公钥>`：所属安全域，必填。
+- `-d, --domain <安全域名称|安全域编号|公钥>`：所属安全域，必填。
 - `-n, --name <实例名称>`：实例名称，必填。
 - `--disk <磁盘路径>`：磁盘分区路径，必填。
 - `--whitelist <路径1,路径2>`：初始申请文件列表，逗号分隔，可选。
@@ -424,7 +424,7 @@ dv instance create -d "研发数据域" -n "研发实例1" --disk /mnt/sdb1 --wh
 安全域实例创建成功！实例需等待安全域创建者审核。
 
 实例详情
-- 实例编码: I177365432100
+- 实例编号: I177365432100
 - 实例名称: 研发实例1
 - 所属安全域: 研发数据域
 - 状态: 待审核
@@ -468,7 +468,7 @@ dv instance list --status running
 
 ```text
 安全域实例列表 (共 2 个)
-# | 安全域实例编码 | 实例名称 | 所属安全域 | 状态   | 创建时间
+# | 安全域实例编号 | 实例名称 | 所属安全域 | 状态   | 创建时间
 1 | I177365432100  | 研发实例1 | 研发数据域 | 运行中 | 2026-03-17 09:00:00
 2 | I177365499900  | 财务实例1 | 财务数据域 | 运行中 | 2026-03-17 09:20:00
 ```
@@ -476,12 +476,12 @@ dv instance list --status running
 ### 6.3 查看实例详情
 
 ```bash
-dv instance show <实例名称或编码> [--section <info|whitelist|exports|all>]
+dv instance show <实例名称或编号> [--section <info|whitelist|exports|all>]
 ```
 
 **参数说明：**
 
-- `<实例名称或编码>`：实例名称或实例编码，必填。
+- `<实例名称或编号>`：实例名称或实例编号，必填。
 - `--section <info|whitelist|exports|all>`：只显示指定部分，默认 `all`。
 
 **必要说明：**
@@ -503,7 +503,7 @@ dv instance show "研发实例1" --section all
 安全域实例详情
 
 【基本信息】
-- 实例编码: I177365432100
+- 实例编号: I177365432100
 - 实例名称: 研发实例1
 - 所属安全域: 研发数据域
 - 状态: 运行中
@@ -523,12 +523,12 @@ dv instance show "研发实例1" --section all
 ### 6.4 启动安全域实例
 
 ```bash
-dv instance start <实例名称或编码> [--domain-key <base64>] [--force]
+dv instance start <实例名称或编号> [--domain-key <base64>] [--force]
 ```
 
 **参数说明：**
 
-- `<实例名称或编码>`：实例名称或实例编码，必填。
+- `<实例名称或编号>`：实例名称或实例编号，必填。
 - `--domain-key <base64>`：写入 `extra.forwarded_skey` 的 base64 字符串，可选。
 - `--force`：跳过“确认启动实例？”提示，可选。
 
@@ -563,12 +563,12 @@ dv instance start "研发实例1" --domain-key "BASE64_SKEY" --force
 ### 6.5 删除安全域实例
 
 ```bash
-dv instance delete <实例名称或编码> [--force]
+dv instance delete <实例名称或编号> [--force]
 ```
 
 **参数说明：**
 
-- `<实例名称或编码>`：实例名称或实例编码，必填。
+- `<实例名称或编号>`：实例名称或实例编号，必填。
 - `--force`：跳过确认提示，可选。
 
 **必要说明：**
@@ -591,20 +591,20 @@ dv instance delete "研发实例1" --force
 ### 6.6 添加应用白名单
 
 ```bash
-dv instance add-whitelist <实例名称或编码> -p <应用路径> [--reason <申请原因>]
+dv instance add-whitelist <实例名称或编号> -p <应用路径> [--reason <申请原因>]
 ```
 
 **参数说明：**
 
-- `<实例名称或编码>`：实例名称或实例编码，必填。
+- `<实例名称或编号>`：实例名称或实例编号，必填。
 - `-p, --path <应用路径>`：要添加的应用程序路径，必填。
 - `--reason <申请原因>`：申请原因，可选。
 
 **必要说明：**
 
-- 只有实例创建者才能修改白名单。
+- 只有实例创建者才能修改应用白名单。
 - 实例必须处于“运行中”状态。
-- 命令会更新本地 ACL，并在后端启用时生成“进程白名单申请”记录。
+- 命令会更新本地 ACL，并在后端启用时生成“应用白名单申请”记录。
 
 **示例：**
 
@@ -615,7 +615,7 @@ dv instance add-whitelist "研发实例1" --path /usr/bin/python3 --reason "研�
 **代表性输出：**
 
 ```text
-已将应用 "python3" 添加到实例 "研发实例1" 的白名单。
+已将应用 "python3" 添加到实例 "研发实例1" 的应用白名单。
 
 当前应用白名单:
 1. python3 (/usr/bin/python3)
@@ -625,17 +625,17 @@ dv instance add-whitelist "研发实例1" --path /usr/bin/python3 --reason "研�
 ### 6.7 移除应用白名单
 
 ```bash
-dv instance remove-whitelist <实例名称或编码> -p <应用路径或文件名>
+dv instance remove-whitelist <实例名称或编号> -p <应用路径或文件名>
 ```
 
 **参数说明：**
 
-- `<实例名称或编码>`：实例名称或实例编码，必填。
+- `<实例名称或编号>`：实例名称或实例编号，必填。
 - `-p, --path <应用路径或文件名>`：要移除的应用路径或文件名，必填。
 
 **必要说明：**
 
-- 只有实例创建者才能修改白名单。
+- 只有实例创建者才能修改应用白名单。
 - 实例必须处于“运行中”状态。
 
 **示例：**
@@ -647,7 +647,7 @@ dv instance remove-whitelist "研发实例1" --path python3
 **代表性输出：**
 
 ```text
-已将应用 "python3" 从实例 "研发实例1" 的白名单中移除。
+已将应用 "python3" 从实例 "研发实例1" 的应用白名单中移除。
 
 当前应用白名单:
 1. bash (/usr/bin/bash)
@@ -656,12 +656,12 @@ dv instance remove-whitelist "研发实例1" --path python3
 ### 6.8 导入文件至实例
 
 ```bash
-dv instance import <实例名称或编码> -f <文件路径>
+dv instance import <实例名称或编号> -f <文件路径>
 ```
 
 **参数说明：**
 
-- `<实例名称或编码>`：实例名称或实例编码，必填。
+- `<实例名称或编号>`：实例名称或实例编号，必填。
 - `-f, --file <文件路径>`：要导入的单个文件路径，必填。
 
 **必要说明：**
@@ -692,12 +692,12 @@ dv instance import "研发实例1" -f /tmp/report.xlsx.sealed
 ### 6.9 申请导出文件
 
 ```bash
-dv instance export <实例名称或编码> -f <文件路径1,文件路径2> [--reason <导出原因>]
+dv instance export <实例名称或编号> -f <文件路径1,文件路径2> [--reason <导出原因>]
 ```
 
 **参数说明：**
 
-- `<实例名称或编码>`：实例名称或实例编码，必填。
+- `<实例名称或编号>`：实例名称或实例编号，必填。
 - `-f <文件路径1,文件路径2>`：要导出的文件路径列表，逗号分隔，必填。
 - `--files <文件路径1,文件路径2>`：`-f` 的长选项形式，必填。
 - `--reason <导出原因>`：导出原因，可选。
@@ -738,19 +738,19 @@ dv instance export "研发实例1" -f "/mnt/sdb1/report.pdf,/mnt/sdb1/result.csv
 ### 6.10 提交已授权申请到内核白名单
 
 ```bash
-dv instance submit <实例编码> --apply-code <申请编码>
+dv instance submit <实例编号> --apply-code <申请编号>
 ```
 
 **参数说明：**
 
-- `<实例编码>`：实例编码，必填；该命令要求使用实例编码而不是实例名称。
-- `--apply-code <申请编码>`：已授权的申请编码，必填。
+- `<实例编号>`：实例编号，必填；该命令要求使用实例编号而不是实例名称。
+- `--apply-code <申请编号>`：已授权的申请编号，必填。
 
 **必要说明：**
 
-- 支持两类已授权申请：进程白名单申请、文件导出申请。
+- 支持两类已授权申请：应用白名单申请、文件导出申请。
 - 命令会校验申请中每个文件项的 `approve_sig`。
-- 进程白名单申请只对首个文件项写入内核进程白名单。
+- 应用白名单申请只对首个文件项写入内核进程白名单。
 - 文件导出申请会逐项写入内核文件白名单。
 
 **示例：**
@@ -763,7 +763,7 @@ dv instance submit I17736332200549411 --apply-code A17736445887554824
 
 ```text
 文件导出申请已提交到内核文件白名单。
-实例编码: I17736332200549411
+实例编号: I17736332200549411
 申请编号: A17736445887554824
 文件数量: 2
 ```
@@ -784,7 +784,7 @@ dv audit list [--type <instance|whitelist|export|all>] [--domain <安全域名�
 **必要说明：**
 
 - `instance`：实例化申请。
-- `whitelist`：进程白名单申请。
+- `whitelist`：应用白名单申请。
 - `export`：文件导出申请，按待审核文件逐行展示。
 - `all`：同时显示三类待审核列表。
 
@@ -800,10 +800,10 @@ dv audit list --type all
 待审核列表
 
 【实例化申请】(共 1 个)
-# | 实例编码       | 实例名称 | 申请者 | 申请时间
+# | 实例编号       | 实例名称 | 申请者 | 申请时间
 1 | I177365432100  | 研发实例1 | bob   | 2026-03-17 09:00:00
 
-【进程白名单申请】(共 1 个)
+【应用白名单申请】(共 1 个)
 # | 申请编号       | 申请方 | 应用名称 | 申请时间
 1 | A177367207706 | bob   | python3 | 2026-03-17 09:10:00
 
@@ -816,12 +816,12 @@ dv audit list --type all
 ### 7.2 查看实例化申请详情
 
 ```bash
-dv audit instance-detail <实例编码>
+dv audit instance-detail <实例编号>
 ```
 
 **参数说明：**
 
-- `<实例编码>`：实例编码，必填。
+- `<实例编号>`：实例编号，必填。
 
 **必要说明：**
 
@@ -839,7 +839,7 @@ dv audit instance-detail I177365432100
 安全域实例化申请详情
 
 申请详情
-- 实例编码: I177365432100
+- 实例编号: I177365432100
 - 实例名称: 研发实例1
 - 状态: 待审核
 - 申请者: bob
@@ -850,12 +850,12 @@ dv audit instance-detail I177365432100
 ### 7.3 审核实例化申请
 
 ```bash
-dv audit instance <实例编码> --action <approve|reject>
+dv audit instance <实例编号> --action <approve|reject>
 ```
 
 **参数说明：**
 
-- `<实例编码>`：实例编码，必填。
+- `<实例编号>`：实例编号，必填。
 - `--action <approve|reject>`：审核操作，必填。
 
 **必要说明：**
@@ -878,19 +878,19 @@ dv audit instance I177365432100 --action approve
 申请者 "bob" 现在可以启动该实例。
 ```
 
-### 7.4 查看进程白名单申请详情
+### 7.4 查看应用白名单申请详情
 
 ```bash
-dv audit whitelist-detail <申请编码>
+dv audit whitelist-detail <申请编号>
 ```
 
 **参数说明：**
 
-- `<申请编码>`：申请编码，必填。
+- `<申请编号>`：申请编号，必填。
 
 **必要说明：**
 
-- 详情中的“申请原因”字段对应进程白名单申请。
+- 详情中的“申请原因”字段对应应用白名单申请。
 
 **示例：**
 
@@ -898,20 +898,20 @@ dv audit whitelist-detail <申请编码>
 dv audit whitelist-detail A17736720770637258
 ```
 
-### 7.5 审核进程白名单申请
+### 7.5 审核应用白名单申请
 
 ```bash
-dv audit whitelist <申请编码> --action <approve|reject>
+dv audit whitelist <申请编号> --action <approve|reject>
 ```
 
 **参数说明：**
 
-- `<申请编码>`：申请编码，必填。
+- `<申请编号>`：申请编号，必填。
 - `--action <approve|reject>`：审核操作，必填。
 
 **必要说明：**
 
-- 只有安全域创建者才能审核进程白名单申请。
+- 只有安全域创建者才能审核应用白名单申请。
 
 **示例：**
 
@@ -922,13 +922,13 @@ dv audit whitelist A17736720770637258 --action approve
 ### 7.6 查看导出申请详情
 
 ```bash
-dv audit export-detail <申请编码> --file-code <文件编码>
+dv audit export-detail <申请编号> --file-code <文件编号>
 ```
 
 **参数说明：**
 
-- `<申请编码>`：申请编码，必填。
-- `--file-code <文件编码>`：指定要查看的文件编码，必填。
+- `<申请编号>`：申请编号，必填。
+- `--file-code <文件编号>`：指定要查看的文件编号，必填。
 
 **必要说明：**
 
@@ -960,13 +960,13 @@ dv audit export-detail A17735869339174558 --file-code F17735869339170001
 ### 7.7 审核导出申请
 
 ```bash
-dv audit export <申请编码> --file-code <文件编码> --action <approve|reject>
+dv audit export <申请编号> --file-code <文件编号> --action <approve|reject>
 ```
 
 **参数说明：**
 
-- `<申请编码>`：申请编码，必填。
-- `--file-code <文件编码>`：指定要审核的文件编码，必填。
+- `<申请编号>`：申请编号，必填。
+- `--file-code <文件编号>`：指定要审核的文件编号，必填。
 - `--action <approve|reject>`：审核操作，必填。
 
 **必要说明：**
@@ -1010,7 +1010,7 @@ dv message list --filter unread --page 1 --size 10
 
 ```text
 未读消息 (共 2 条)
-# | 消息编码          | 状态 | 内容             | 时间
+# | 消息编号          | 状态 | 内容             | 时间
 1 | M177261194320522 | 未读 | 实例申请已通过   | 2026-03-17 10:00:00
 2 | M177261194320523 | 未读 | 文件导出待审核   | 2026-03-17 10:05:00
 
@@ -1020,12 +1020,12 @@ dv message list --filter unread --page 1 --size 10
 ### 8.2 查看消息详情
 
 ```bash
-dv message show <消息编码>
+dv message show <消息编号>
 ```
 
 **参数说明：**
 
-- `<消息编码>`：消息编码，必填。
+- `<消息编号>`：消息编号，必填。
 
 **必要说明：**
 
@@ -1042,7 +1042,7 @@ dv message show M17726119432052285
 
 ```text
 消息详情
-- 消息编码: M17726119432052285
+- 消息编号: M17726119432052285
 - 事件: MSG_CREATE_INSTANCE_PASS
 - 内容: 实例申请已通过，请启动实例
 - 转发私钥: eyJhbGciOi...
@@ -1052,12 +1052,12 @@ dv message show M17726119432052285
 ### 8.3 标记消息为已读
 
 ```bash
-dv message read <消息编码>
+dv message read <消息编号>
 ```
 
 **参数说明：**
 
-- `<消息编码>`：消息编码，必填。
+- `<消息编号>`：消息编号，必填。
 
 **必要说明：**
 
@@ -1104,12 +1104,12 @@ dv message read-all
 ### 8.5 删除消息
 
 ```bash
-dv message delete <消息编码> [--force]
+dv message delete <消息编号> [--force]
 ```
 
 **参数说明：**
 
-- `<消息编码>`：消息编码，必填。
+- `<消息编号>`：消息编号，必填。
 - `--force`：跳过确认提示，可选。
 
 **必要说明：**
