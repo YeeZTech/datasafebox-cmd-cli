@@ -2907,7 +2907,7 @@ void PrintActionHelp(const std::string& action) {
     std::cout << std::endl;
     std::cout << "说明: 命令会校验 file_paths 中的 "
                  "approve_sig；文件导出申请会逐项写入文件白名单，"
-              << "应用白名单申请只对首项写入进程白名单。" << std::endl;
+              << "应用白名单申请只对首项写入应用白名单。" << std::endl;
     std::cout << std::endl;
     std::cout << "示例:" << std::endl;
     std::cout << "  dv instance submit I17736332200549411 --apply-code "

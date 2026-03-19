@@ -512,7 +512,7 @@ Client::ApiResponse Client::RequestWithHeaders(
   curl_easy_cleanup(curl);
 
   if (ShouldLogBackendResponse(endpoint)) {
-    std::cout << endpoint << " 返回: " << (resp.body.empty() ? "{}" : resp.body) << std::endl;
+    std::cout << endpoint << " 返回: " << (resp.body.empty() ? "{}" : resp.body) << "\n\n";
   }
 
   resp.backend_result = ParseBackendResultMeta(resp.body);
