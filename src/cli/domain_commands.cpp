@@ -66,6 +66,82 @@ std::string DomainStatusFromBackend(int status) {
   return "未知";
 }
 
+void NormalizeVisibleUsers(std::vector<VisibleUser>* visible_users, const std::string& domain_code) {
+  if (!visible_users) {
+    return;
+  }
+  for (auto& visible_user : *visible_users) {
+    visible_user.domain_code = domain_code;
+    if (visible_user.account.empty() && !visible_user.auth_user_name.empty()) {
+      visible_user.account = visible_user.auth_user_name;
+    }
+  }
+}
+
+bool HasVisibleUserAccount(const std::vector<VisibleUser>& visible_users,
+                           const std::string& account) {
+  if (account.empty()) {
+    return false;
+  }
+  for (const auto& visible_user : visible_users) {
+    if (visible_user.account == account) {
+      return true;
+    }
+  }
+  return false;
+}
+
+void EnsureSyntheticVisibleUser(Domain* domain, const std::string& current_user) {
+  if (!domain || current_user.empty() || HasVisibleUserAccount(domain->visible_users, current_user)) {
+    return;
+  }
+
+  VisibleUser visible_user;
+  visible_user.domain_code = domain->domain_code;
+  visible_user.account = current_user;
+  domain->visible_users.push_back(visible_user);
+}
+
+void MergeDomainDetailFromBackend(Domain* domain,
+                                  const api_client::Client::DomainDetailResult& detail_result,
+                                  const std::string& current_user) {
+  if (!domain) {
+    return;
+  }
+
+  if (!detail_result.domain_code.empty()) {
+    domain->domain_code = detail_result.domain_code;
+  }
+  if (!detail_result.domain_name.empty()) {
+    domain->name = detail_result.domain_name;
+  }
+  if (!detail_result.domain_public_key.empty()) {
+    domain->public_key = detail_result.domain_public_key;
+  }
+  if (detail_result.domain_status != -1) {
+    domain->status = DomainStatusFromBackend(detail_result.domain_status);
+  }
+  domain->description = detail_result.remarks;
+  if (!detail_result.user_name.empty() &&
+      (domain->creator.empty() || domain->creator != current_user)) {
+    domain->creator = detail_result.user_name;
+  }
+  std::string payer = PayerFromPayType(detail_result.pay_type);
+  if (!payer.empty()) {
+    domain->payer = payer;
+  }
+  if (!detail_result.create_time.empty()) {
+    domain->created_at = detail_result.create_time;
+  }
+
+  domain->visible_users = detail_result.visible_users;
+  NormalizeVisibleUsers(&domain->visible_users, domain->domain_code);
+  if (!current_user.empty() && domain->creator != current_user) {
+    EnsureSyntheticVisibleUser(domain, current_user);
+  }
+  domain->updated_at = utils::GetCurrentTimestamp();
+}
+
 std::unique_ptr<Domain> ResolveDomain(Database& db, const std::string& identifier, int& rc) {
   rc = 0;
   std::string error;
@@ -537,7 +613,7 @@ int List(const CommandOptions& options) {
   std::string current_user = auth_commands::GetCurrentUser();
 
   // Pull remote domain list. Existing local domains are matched by domain_code
-  // and only status/description are refreshed to avoid clobbering local fields.
+  // and only fields returned by /api/domain/list are refreshed here.
   auto& api = api_client::Client::Instance();
   bool has_remote_accessible_set = false;
   std::set<std::string> remote_accessible_domain_codes;
@@ -548,11 +624,17 @@ int List(const CommandOptions& options) {
       token = user_info->token;
     }
     if (!token.empty()) {
-      has_remote_accessible_set = true;
+      bool all_remote_list_calls_ok = true;
+      bool has_any_remote_list = false;
       std::set<std::string> synced_domain_codes;
       for (int creator_type : {1, 2}) {
         auto list_result = api.ListDomains(token, 1, -1, creator_type);
-        if (!list_result.ok || list_result.domains.empty()) {
+        if (!list_result.ok) {
+          all_remote_list_calls_ok = false;
+          continue;
+        }
+        has_any_remote_list = true;
+        if (list_result.domains.empty()) {
           continue;
         }
         for (const auto& remote : list_result.domains) {
@@ -565,122 +647,37 @@ int List(const CommandOptions& options) {
           }
 
           Domain domain;
-          bool has_existing = false;
           if (!remote.domain_code.empty()) {
             auto existing_detail = db.GetDomain(remote.domain_code);
             if (existing_detail) {
               domain = *existing_detail;
-              has_existing = true;
             }
           }
 
-          if (!has_existing) {
+          if (domain.domain_code.empty()) {
             domain.domain_code = remote.domain_code;
-            if (!remote.domain_name.empty()) {
-              domain.name = remote.domain_name;
-            }
-            domain.creator = "";
-            domain.status = DomainStatusFromBackend(remote.domain_status);
-            domain.payer = "";
-            domain.description = "";
-            domain.private_key = "";
+          }
+          if (!remote.domain_name.empty()) {
+            domain.name = remote.domain_name;
+          }
+          if (!remote.domain_public_key.empty()) {
             domain.public_key = remote.domain_public_key;
+          }
+          domain.status = DomainStatusFromBackend(remote.domain_status);
+          if (domain.created_at.empty()) {
             domain.created_at = utils::GetCurrentTimestamp();
-            domain.updated_at = utils::GetCurrentTimestamp();
           }
-
-          // Fetch detail to backfill fields missing in /api/domain/list:
-          // description(remarks) for existing records, and full fields for new
-          // records.
-          std::string detail_code = remote.domain_code;
-          if (detail_code.empty()) {
-            detail_code = domain.domain_code;
+          domain.updated_at = utils::GetCurrentTimestamp();
+          if (creator_type == 1 && domain.creator.empty()) {
+            domain.creator = current_user;
           }
-          std::string remote_description;
-          std::string remote_status = DomainStatusFromBackend(remote.domain_status);
-          bool has_remote_description = false;
-          if (!detail_code.empty()) {
-            auto detail_result = api.DetailDomainInfo(token, detail_code);
-            if (detail_result.ok) {
-              remote_status = DomainStatusFromBackend(detail_result.domain_status);
-              remote_description = detail_result.remarks;
-              has_remote_description = true;
-              if (!has_existing) {
-                if (!detail_result.domain_name.empty()) {
-                  domain.name = detail_result.domain_name;
-                }
-                if (!detail_result.domain_public_key.empty()) {
-                  domain.public_key = detail_result.domain_public_key;
-                }
-                if (!detail_result.user_name.empty()) {
-                  domain.creator = detail_result.user_name;
-                }
-                std::string payer = PayerFromPayType(detail_result.pay_type);
-                if (!payer.empty()) {
-                  domain.payer = payer;
-                }
-                if (!detail_result.create_time.empty()) {
-                  domain.created_at = detail_result.create_time;
-                }
-                if (!detail_result.visible_users.empty()) {
-                  domain.visible_users = detail_result.visible_users;
-                  for (auto& vu : domain.visible_users) {
-                    vu.domain_code = domain.domain_code;
-                    if (vu.account.empty()) {
-                      vu.account = vu.auth_user_name;
-                    }
-                  }
-                }
-              }
-            }
+          if (creator_type == 2) {
+            EnsureSyntheticVisibleUser(&domain, current_user);
           }
-
-          if (has_existing) {
-            domain.status = remote_status;
-            if (has_remote_description) {
-              domain.description = remote_description;
-            }
-            domain.updated_at = utils::GetCurrentTimestamp();
-            if (creator_type == 2 && !current_user.empty()) {
-              bool has_current_user_visibility = false;
-              for (const auto& vu : domain.visible_users) {
-                if (vu.account == current_user) {
-                  has_current_user_visibility = true;
-                  break;
-                }
-              }
-              if (!has_current_user_visibility) {
-                VisibleUser visible_user;
-                visible_user.domain_code = domain.domain_code;
-                visible_user.account = current_user;
-                domain.visible_users.push_back(visible_user);
-              }
-            }
-            db.UpdateDomain(domain.domain_code, domain);
-          } else {
-            domain.status = remote_status;
-            if (has_remote_description) {
-              domain.description = remote_description;
-            }
-            if (creator_type == 2 && !current_user.empty()) {
-              bool has_current_user_visibility = false;
-              for (const auto& vu : domain.visible_users) {
-                if (vu.account == current_user) {
-                  has_current_user_visibility = true;
-                  break;
-                }
-              }
-              if (!has_current_user_visibility) {
-                VisibleUser visible_user;
-                visible_user.domain_code = domain.domain_code;
-                visible_user.account = current_user;
-                domain.visible_users.push_back(visible_user);
-              }
-            }
-            db.AddDomain(domain);
-          }
+          db.UpsertDomainCache(domain);
         }
       }
+      has_remote_accessible_set = has_any_remote_list && all_remote_list_calls_ok;
     }
   }
 
@@ -778,17 +775,13 @@ int Show(const CommandOptions& options) {
     return 5;
   }
 
-  bool is_creator = (detail->creator == current_user);
-  if (!is_creator) {
-    section = "info";
-  }
-
   std::string token;
 
-  // Probe backend /api/domain/detail and only refresh local status/description.
+  // Probe backend /api/domain/detail and backfill local cache with complete
+  // metadata when available.
   auto& api = api_client::Client::Instance();
   if (api.Enabled()) {
-    auto user_info = db.GetUserByUsername(auth_commands::GetCurrentUser());
+    auto user_info = db.GetUserByUsername(current_user);
     if (user_info) {
       token = user_info->token;
     }
@@ -797,23 +790,15 @@ int Show(const CommandOptions& options) {
     if (!token.empty() && !domain_code.empty()) {
       auto detail_result = api.DetailDomainInfo(token, domain_code);
       if (detail_result.ok) {
-        detail->status = DomainStatusFromBackend(detail_result.domain_status);
-        detail->description = detail_result.remarks;
-
-        if (!detail_result.visible_users.empty()) {
-          detail->visible_users = detail_result.visible_users;
-          for (auto& vu : detail->visible_users) {
-            vu.domain_code = detail->domain_code;
-            if (vu.account.empty()) {
-              vu.account = vu.auth_user_name;
-            }
-          }
-        }
-
-        db.UpdateDomainStatusAndDescription(detail->domain_code, detail->status,
-                                            detail->description);
+        MergeDomainDetailFromBackend(detail.get(), detail_result, current_user);
+        db.UpsertDomainCache(*detail);
       }
     }
+  }
+
+  bool is_creator = (detail->creator == current_user);
+  if (!is_creator) {
+    section = "info";
   }
 
   std::map<std::string, std::string> instance_names;

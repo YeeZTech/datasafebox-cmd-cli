@@ -122,6 +122,7 @@ class Database {
 
   // Domain operations
   bool AddDomain(const Domain& domain);
+  bool UpsertDomainCache(const Domain& domain);
   bool UpdateDomain(const std::string& identifier, const Domain& domain);
   bool RemoveDomain(const std::string& identifier);
   std::vector<Domain> GetDomains(const std::string& status_filter = "");
@@ -189,6 +190,8 @@ class Database {
 
   bool ExecuteSql(const std::string& sql);
   std::string EscapeString(const std::string& str);
+  bool ReplaceVisibleUsers(const std::string& domain_code,
+                           const std::vector<VisibleUser>& visible_users, bool allow_partial);
 };
 
 #endif  // DATASAFEBOX_CMD_CLI_SRC_DB_DATABASE_H_

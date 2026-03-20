@@ -456,6 +456,40 @@ bool Database::ClearSession() {
 }
 
 // Security Domain operations
+bool Database::ReplaceVisibleUsers(const std::string& domain_code,
+                                   const std::vector<VisibleUser>& visible_users,
+                                   bool allow_partial) {
+  if (!ExecuteSql("DELETE FROM visible_user WHERE domain_code = '" + EscapeString(domain_code) +
+                  "'")) {
+    return false;
+  }
+
+  for (const auto& vu : visible_users) {
+    std::string visible_domain_code = vu.domain_code.empty() ? domain_code : vu.domain_code;
+    if (visible_domain_code != domain_code || vu.account.empty()) {
+      continue;
+    }
+    if (!allow_partial && (vu.auth_user_id.empty() || vu.auth_user_name.empty())) {
+      continue;
+    }
+
+    std::string ins_vu =
+        "INSERT INTO visible_user (domain_code, account, auth_user_id, "
+        "auth_user_name) VALUES ('" +
+        EscapeString(domain_code) + "', '" + EscapeString(vu.account) + "', '" +
+        EscapeString(vu.auth_user_id) + "', '" + EscapeString(vu.auth_user_name) +
+        "') "
+        "ON CONFLICT(domain_code, account) DO UPDATE SET "
+        "auth_user_id=excluded.auth_user_id, "
+        "auth_user_name=excluded.auth_user_name";
+    if (!ExecuteSql(ins_vu)) {
+      return false;
+    }
+  }
+
+  return true;
+}
+
 bool Database::AddDomain(const Domain& domain) {
   if (!is_open_) return false;
   if (domain.domain_code.empty() || domain.name.empty() || domain.creator.empty() ||
@@ -489,34 +523,41 @@ bool Database::AddDomain(const Domain& domain) {
     return false;
   }
 
-  if (!ExecuteSql("DELETE FROM visible_user WHERE domain_code = '" +
-                  EscapeString(domain.domain_code) + "'")) {
+  return ReplaceVisibleUsers(domain.domain_code, domain.visible_users, false);
+}
+
+bool Database::UpsertDomainCache(const Domain& domain) {
+  if (!is_open_) return false;
+  if (domain.domain_code.empty()) {
     return false;
   }
 
-  for (const auto& vu : domain.visible_users) {
-    if (vu.domain_code.empty() ? domain.domain_code.empty()
-                               : vu.domain_code != domain.domain_code) {
-      continue;
-    }
-    if (vu.account.empty() || vu.auth_user_id.empty() || vu.auth_user_name.empty()) {
-      continue;
-    }
-    std::string ins_vu =
-        "INSERT INTO visible_user (domain_code, account, auth_user_id, "
-        "auth_user_name) VALUES ('" +
-        EscapeString(domain.domain_code) + "', '" + EscapeString(vu.account) + "', '" +
-        EscapeString(vu.auth_user_id) + "', '" + EscapeString(vu.auth_user_name) +
-        "') "
-        "ON CONFLICT(domain_code, account) DO UPDATE SET "
-        "auth_user_id=excluded.auth_user_id, "
-        "auth_user_name=excluded.auth_user_name";
-    if (!ExecuteSql(ins_vu)) {
-      return false;
-    }
+  std::string sql =
+      "INSERT INTO domain (domain_code, name, creator, status, payer, "
+      "description, public_key, private_key, created_at, updated_at) VALUES "
+      "('" +
+      EscapeString(domain.domain_code) + "', '" + EscapeString(domain.name) + "', '" +
+      EscapeString(domain.creator) + "', '" + EscapeString(domain.status) + "', '" +
+      EscapeString(domain.payer) + "', '" + EscapeString(domain.description) + "', '" +
+      EscapeString(domain.public_key) + "', '" + EscapeString(domain.private_key) + "', '" +
+      EscapeString(domain.created_at) + "', '" + EscapeString(domain.updated_at) +
+      "') "
+      "ON CONFLICT(domain_code) DO UPDATE SET "
+      "name=excluded.name, "
+      "creator=excluded.creator, "
+      "status=excluded.status, "
+      "payer=excluded.payer, "
+      "description=excluded.description, "
+      "public_key=excluded.public_key, "
+      "private_key=excluded.private_key, "
+      "created_at=excluded.created_at, "
+      "updated_at=excluded.updated_at";
+
+  if (!ExecuteSql(sql)) {
+    return false;
   }
 
-  return true;
+  return ReplaceVisibleUsers(domain.domain_code, domain.visible_users, true);
 }
 
 bool Database::UpdateDomain(const std::string& identifier, const Domain& domain) {
@@ -558,26 +599,9 @@ bool Database::UpdateDomain(const std::string& identifier, const Domain& domain)
                     EscapeString(existing->domain_code) + "'")) {
       return false;
     }
-  } else if (!ExecuteSql("DELETE FROM visible_user WHERE domain_code = '" +
-                         EscapeString(domain.domain_code) + "'")) {
-    return false;
   }
 
-  for (const auto& vu : domain.visible_users) {
-    if (vu.account.empty() || vu.auth_user_id.empty() || vu.auth_user_name.empty()) {
-      continue;
-    }
-    std::string ins_vu =
-        "INSERT OR REPLACE INTO visible_user (domain_code, account, "
-        "auth_user_id, auth_user_name) VALUES ('" +
-        EscapeString(domain.domain_code) + "', '" + EscapeString(vu.account) + "', '" +
-        EscapeString(vu.auth_user_id) + "', '" + EscapeString(vu.auth_user_name) + "')";
-    if (!ExecuteSql(ins_vu)) {
-      return false;
-    }
-  }
-
-  return true;
+  return ReplaceVisibleUsers(domain.domain_code, domain.visible_users, false);
 }
 
 bool Database::RemoveDomain(const std::string& identifier) {
