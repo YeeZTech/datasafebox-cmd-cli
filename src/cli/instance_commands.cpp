@@ -1545,26 +1545,16 @@ int List(const CommandOptions& options) {
 
   auto instances = db.GetDomainInstances(domain_code, status_filter);
 
-  // Filter by current user:
-  // 1) instances created by current user
-  // 2) instances under domains created by current user
+  // Filter by current user: only list instances created by the current user.
   std::vector<DomainInstance> filtered_instances;
   std::set<std::string> seen_instance_names;
   for (const auto& inst : instances) {
     bool is_own_instance = current_user_aliases.find(inst.creator) != current_user_aliases.end();
-
-    bool in_own_domain = false;
-    auto domain = db.FindDomainByIdentifier(inst.domain_code);
-    if (domain && current_user_aliases.find(domain->creator) != current_user_aliases.end()) {
-      in_own_domain = true;
-    }
-
-    if (!is_own_instance && !in_own_domain) {
+    if (!is_own_instance) {
       continue;
     }
 
-    std::string dedup_key =
-        inst.name.empty() ? inst.instance_code : inst.name;
+    std::string dedup_key = inst.name.empty() ? inst.instance_code : inst.name;
     if (!dedup_key.empty() && !seen_instance_names.insert(dedup_key).second) {
       continue;
     }
@@ -2797,6 +2787,7 @@ void PrintActionHelp(const std::string& action) {
     std::cout << "查看实例列表 (dv instance list)" << std::endl;
     std::cout << std::endl;
     std::cout << "用法: dv instance list [选项]" << std::endl;
+    std::cout << "说明: 默认只展示当前账号创建的安全域实例" << std::endl;
     std::cout << std::endl;
     std::cout << "选项:" << std::endl;
     std::cout << "  -d, --domain <安全域>  筛选指定安全域" << std::endl;

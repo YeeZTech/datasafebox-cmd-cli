@@ -1453,6 +1453,7 @@ void PrintActionHelp(const std::string& action) {
     std::cout << "查看安全域列表 (dv domain list)" << std::endl;
     std::cout << std::endl;
     std::cout << "用法: dv domain list [选项]" << std::endl;
+    std::cout << "说明: 展示我创建的安全域，以及他人创建但共享给我的安全域" << std::endl;
     std::cout << std::endl;
     std::cout << "选项:" << std::endl;
     std::cout << "  --status <状态>  按状态筛选: running/closed" << std::endl;

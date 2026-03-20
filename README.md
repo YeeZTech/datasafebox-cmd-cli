@@ -199,6 +199,8 @@ dv domain list [--status <running|closed>] [--format <table|json>]
 
 **必要说明：**
 
+- 列表展示当前账号可见的安全域，包括“我创建的安全域”和“他人创建但共享给我的安全域”。
+- 未共享给当前账号的他人安全域不会出现在列表中。
 - 列表会尝试从后端刷新安全域状态和可见范围。
 
 **示例：**
@@ -451,6 +453,9 @@ dv instance list [-d <安全域>] [--status <pending|authorized|rejected|running
 
 **必要说明：**
 
+- 列表默认只展示当前账号创建的安全域实例。
+- 即使当前账号是某个安全域的创建者，`dv instance list` 也不会额外展示该安全域下别人创建的实例。
+- 若需查看自己创建的安全域下全量实例或待审记录，请使用 `dv domain show --section instances` 或 `dv audit list`。
 - `pending` 对应“待审核”。
 - `authorized` 对应“已授权”。
 - `rejected` 对应“已拒绝”。
