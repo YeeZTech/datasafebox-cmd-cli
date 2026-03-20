@@ -3,7 +3,7 @@ set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 PKG_NAME="datasafebox-cmd-cli"
-DEB_PATH="${ROOT_DIR}/dist/datasafebox-cmd-cli_1.0.0_amd64.deb"
+DEB_PATH="${ROOT_DIR}/dist/datasafebox-cmd-cli_1.0.1_amd64.deb"
 
 echo "[1/3] Build deb package"
 "${ROOT_DIR}/tools/build_deb.sh"
