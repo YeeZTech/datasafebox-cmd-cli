@@ -898,22 +898,6 @@ bool IsInstanceMissingOnBackend(const api_client::Client::InstanceDetailResult& 
          detail_result.result_desc.find("实例不存在") != std::string::npos;
 }
 
-bool UpdateExistingInstanceStatus(Database& db, const DomainInstance& local,
-                                  const std::string& status, std::string& error) {
-  if (local.instance_code.empty()) {
-    error = "本地实例缺少实例编号";
-    return false;
-  }
-  if (status.empty() || local.status == status) {
-    return true;
-  }
-  if (!db.UpdateInstanceStatusByCode(local.instance_code, status)) {
-    error = "更新本地实例状态失败: " + local.instance_code;
-    return false;
-  }
-  return true;
-}
-
 void DeleteStaleLocalInstance(Database& db, const DomainInstance& instance) {
   if (!db.DeleteInstanceByCode(instance.instance_code)) {
     std::cerr << "删除本地不存在的实例缓存失败: "
@@ -921,305 +905,59 @@ void DeleteStaleLocalInstance(Database& db, const DomainInstance& instance) {
   }
 }
 
-bool SyncCreatorDomainsForInstanceList(Database& db, api_client::Client& api,
-                                       const std::string& current_user, const std::string& token,
-                                       std::vector<std::pair<std::string, int>>& synced_domains,
-                                       std::string& error) {
-  synced_domains.clear();
-  std::map<std::string, int> domain_type_by_code;
-
-  for (int creator_type : {1, 2}) {
-    auto list_result = api.ListDomains(token, 1, -1, creator_type);
-    if (!list_result.ok) {
-      error = "调用 /api/domain/list 失败(creatorType=" + std::to_string(creator_type) + ")";
-      if (!list_result.error.empty()) {
-        error += ": " + list_result.error;
-      }
-      return false;
-    }
-
-    for (const auto& remote : list_result.domains) {
-      if (remote.domain_code.empty() || remote.domain_public_key.empty()) {
-        continue;
-      }
-
-      auto type_it = domain_type_by_code.find(remote.domain_code);
-      if (type_it == domain_type_by_code.end()) {
-        domain_type_by_code[remote.domain_code] = creator_type;
-      } else if (type_it->second != 1 && creator_type == 1) {
-        // If a domain appears in both sets, treat it as creator-owned.
-        type_it->second = 1;
-      }
-
-      Domain domain;
-      bool has_existing = false;
-      auto existing_detail = db.GetDomain(remote.domain_code);
-      if (existing_detail) {
-        domain = *existing_detail;
-        has_existing = true;
-      } else {
-        auto existing = db.FindDomainByIdentifier(remote.domain_code);
-        if (existing) {
-          domain = *existing;
-          has_existing = true;
-        }
-      }
-
-      domain.public_key = remote.domain_public_key;
-      domain.domain_code = remote.domain_code;
-      if (!remote.domain_name.empty()) {
-        domain.name = remote.domain_name;
-      }
-      if (remote.domain_status == 1) {
-        domain.status = "运行中";
-      } else if (remote.domain_status == 0) {
-        domain.status = "已关闭";
-      } else {
-        domain.status = "未知";
-      }
-      if (domain.created_at.empty()) {
-        domain.created_at = utils::GetCurrentTimestamp();
-      }
-      domain.updated_at = utils::GetCurrentTimestamp();
-
-      // /api/domain/list only has basic fields; use /api/domain/detail to
-      // enrich.
-      std::string detail_code =
-          remote.domain_code.empty() ? domain.domain_code : remote.domain_code;
-      if (!detail_code.empty()) {
-        auto detail_result = api.DetailDomainInfo(token, detail_code);
-        if (detail_result.ok) {
-          if (!detail_result.domain_code.empty()) {
-            domain.domain_code = detail_result.domain_code;
-          }
-          if (!detail_result.domain_name.empty()) {
-            domain.name = detail_result.domain_name;
-          }
-          if (!detail_result.domain_public_key.empty()) {
-            domain.public_key = detail_result.domain_public_key;
-          }
-          if (detail_result.domain_status == 1) {
-            domain.status = "运行中";
-          } else if (detail_result.domain_status == 0) {
-            domain.status = "已关闭";
-          }
-          if (!detail_result.remarks.empty()) {
-            domain.description = detail_result.remarks;
-          }
-          if (!detail_result.user_name.empty()) {
-            domain.creator = detail_result.user_name;
-          } else if (creator_type == 1 && domain.creator.empty()) {
-            domain.creator = current_user;
-          }
-          std::string payer = PayerFromPayType(detail_result.pay_type);
-          if (!payer.empty()) {
-            domain.payer = payer;
-          }
-          if (!detail_result.create_time.empty()) {
-            domain.created_at = detail_result.create_time;
-          }
-          if (!detail_result.visible_users.empty()) {
-            domain.visible_users = detail_result.visible_users;
-            for (auto& vu : domain.visible_users) {
-              vu.domain_code = domain.domain_code;
-              if (vu.account.empty()) {
-                vu.account = vu.auth_user_name;
-              }
-            }
-          }
-        }
-      } else if (creator_type == 1 && domain.creator.empty()) {
-        domain.creator = current_user;
-      }
-
-      if (!db.AddDomain(domain)) {
-        error = "更新本地安全域缓存失败: " + remote.domain_code;
-        return false;
-      }
-    }
+bool RefreshLocalInstanceForList(Database& db, api_client::Client& api, const std::string& token,
+                                 DomainInstance& instance, bool& removed) {
+  removed = false;
+  if (instance.instance_code.empty()) {
+    return true;
   }
 
-  for (const auto& item : domain_type_by_code) {
-    synced_domains.push_back(item);
-  }
-  return true;
-}
-
-bool SyncInstancesForCreatorDomains(Database& db, api_client::Client& api, const std::string& token,
-                                    const std::set<std::string>& current_user_aliases,
-                                    const std::vector<std::pair<std::string, int>>& synced_domains,
-                                    const std::string& filter_domain_pub_key,
-                                    std::set<std::string>* synced_instance_keys,
-                                    std::string& error) {
-  std::set<std::string> queried_domain_codes;
-
-  for (const auto& item : synced_domains) {
-    const std::string& domain_code = item.first;
-    int creator_type = item.second;
-
-    if (!filter_domain_pub_key.empty() && domain_code != filter_domain_pub_key) {
-      continue;
+  auto detail_result = api.DetailDomainInstance(token, instance.instance_code);
+  if (!detail_result.ok) {
+    if (IsInstanceMissingOnBackend(detail_result)) {
+      DeleteStaleLocalInstance(db, instance);
+      removed = true;
+      return true;
     }
 
-    auto domain = db.FindDomainByIdentifier(domain_code);
-    if (!domain || domain->domain_code.empty()) {
-      continue;
+    std::string warning = "调用 /api/instance/detail 失败，使用本地实例缓存: " + instance.instance_code;
+    if (!detail_result.error.empty()) {
+      warning += ": " + detail_result.error;
     }
-    if (!queried_domain_codes.insert(domain->domain_code).second) {
-      continue;
-    }
-
-    auto list_result = api.ListDomainInstances(token, domain->domain_code, 1, -1);
-    if (!list_result.ok) {
-      error = "调用 /api/instance/list 失败(domainCode=" + domain->domain_code + ")";
-      if (!list_result.error.empty()) {
-        error += ": " + list_result.error;
-      }
-      return false;
-    }
-
-    for (const auto& remote : list_result.instances) {
-      bool keep = true;
-      if (creator_type == 2) {
-        keep = false;
-        if (!remote.user_display_name.empty() &&
-            current_user_aliases.find(remote.user_display_name) != current_user_aliases.end()) {
-          keep = true;
-        } else if (!remote.auth_user_name.empty() &&
-                   current_user_aliases.find(remote.auth_user_name) != current_user_aliases.end()) {
-          keep = true;
-        }
-      }
-      if (!keep) {
-        continue;
-      }
-
-      if (remote.instance_code.empty()) {
-        continue;
-      }
-      if (synced_instance_keys) {
-        synced_instance_keys->insert(remote.instance_code);
-      }
-
-      auto existing = db.GetDomainInstance(remote.instance_code);
-      if (existing) {
-        std::string remote_status = InstanceStatusFromBackend(remote.instance_status);
-        auto detail_result = api.DetailDomainInstance(token, remote.instance_code);
-        if (detail_result.ok) {
-          remote_status = InstanceStatusFromBackend(detail_result.instance.instance_status);
-        } else if (IsInstanceMissingOnBackend(detail_result)) {
-          DeleteStaleLocalInstance(db, *existing);
-          continue;
-        }
-
-        std::string update_error;
-        if (!UpdateExistingInstanceStatus(db, *existing, remote_status, update_error)) {
-          error = update_error;
-          return false;
-        }
-        continue;
-      }
-
-      DomainInstance merged;
-      merged.instance_code = remote.instance_code;
-      merged.domain_code = domain->domain_code;
-      if (!remote.instance_name.empty()) {
-        merged.name = remote.instance_name;
-      }
-      merged.status = InstanceStatusFromBackend(remote.instance_status);
-      if (!remote.auth_user_name.empty()) {
-        merged.creator = remote.auth_user_name;
-      } else if (!remote.user_display_name.empty()) {
-        merged.creator = remote.user_display_name;
-      }
-      if (!remote.create_time.empty()) {
-        merged.created_at = remote.create_time;
-      } else if (merged.created_at.empty()) {
-        merged.created_at = utils::GetCurrentTimestamp();
-      }
-      if (remote.volume_size > 0) {
-        merged.volume_size = remote.volume_size;
-      }
-
-      // Enrich each instance by /api/instance/detail before saving to local
-      // sqlite.
-      if (!remote.instance_code.empty()) {
-        auto detail_result = api.DetailDomainInstance(token, remote.instance_code);
-        if (detail_result.ok) {
-          if (!detail_result.instance.instance_code.empty()) {
-            merged.instance_code = detail_result.instance.instance_code;
-          }
-          if (!detail_result.instance.instance_name.empty()) {
-            merged.name = detail_result.instance.instance_name;
-          }
-          merged.status = InstanceStatusFromBackend(detail_result.instance.instance_status);
-          if (!detail_result.instance.auth_user_name.empty()) {
-            merged.creator = detail_result.instance.auth_user_name;
-          } else if (!detail_result.instance.user_display_name.empty()) {
-            merged.creator = detail_result.instance.user_display_name;
-          }
-          if (!detail_result.instance.create_time.empty()) {
-            merged.created_at = detail_result.instance.create_time;
-          }
-          if (detail_result.instance.volume_size > 0) {
-            merged.volume_size = detail_result.instance.volume_size;
-          }
-          if (!detail_result.extra.empty()) {
-            merged.extra = detail_result.extra;
-          }
-        }
-      }
-
-      if (!db.SaveDomainInstance(merged)) {
-        error = "保存本地实例缓存失败: " + remote.instance_code;
-        return false;
-      }
-    }
+    output::PrintWarning(warning);
+    return true;
   }
 
-  return true;
-}
-
-bool RefreshMissingLocalInstancesByDetail(
-    Database& db, api_client::Client& api, const std::string& token,
-    const std::vector<std::pair<std::string, int>>& synced_domains,
-    const std::string& filter_domain_pub_key, const std::set<std::string>& synced_instance_keys) {
-  std::set<std::string> accessible_domain_codes;
-  for (const auto& item : synced_domains) {
-    if (!item.first.empty()) {
-      accessible_domain_codes.insert(item.first);
-    }
+  if (!detail_result.instance.domain_code.empty()) {
+    instance.domain_code = detail_result.instance.domain_code;
+  }
+  if (!detail_result.instance.instance_name.empty()) {
+    instance.name = detail_result.instance.instance_name;
   }
 
-  auto local_instances = db.GetDomainInstances(filter_domain_pub_key, "");
-  for (const auto& local : local_instances) {
-    if (local.instance_code.empty()) {
-      continue;
-    }
-    if (!filter_domain_pub_key.empty() && local.domain_code != filter_domain_pub_key) {
-      continue;
-    }
-    if (!accessible_domain_codes.empty() &&
-        accessible_domain_codes.find(local.domain_code) == accessible_domain_codes.end()) {
-      continue;
-    }
-    if (synced_instance_keys.find(local.instance_code) != synced_instance_keys.end()) {
-      continue;
-    }
-
-    auto detail_result = api.DetailDomainInstance(token, local.instance_code);
-    if (!detail_result.ok) {
-      if (IsInstanceMissingOnBackend(detail_result)) {
-        DeleteStaleLocalInstance(db, local);
-      }
-      continue;
-    }
-
-    std::string update_error;
-    UpdateExistingInstanceStatus(
-        db, local, InstanceStatusFromBackend(detail_result.instance.instance_status), update_error);
+  std::string refreshed_status = InstanceStatusFromBackend(detail_result.instance.instance_status);
+  if (!refreshed_status.empty()) {
+    instance.status = refreshed_status;
+  }
+  if (!detail_result.instance.auth_user_name.empty()) {
+    instance.creator = detail_result.instance.auth_user_name;
+  } else if (!detail_result.instance.user_display_name.empty()) {
+    instance.creator = detail_result.instance.user_display_name;
+  }
+  if (!detail_result.instance.create_time.empty()) {
+    instance.created_at = detail_result.instance.create_time;
+  }
+  if (detail_result.instance.volume_size > 0) {
+    instance.volume_size = detail_result.instance.volume_size;
+  }
+  if (!detail_result.extra.empty()) {
+    instance.extra = detail_result.extra;
   }
 
+  DomainInstance refreshed = instance;
+  if (!db.SaveDomainInstance(refreshed)) {
+    output::PrintWarning("更新本地实例缓存失败，使用刷新后的内存数据继续展示: " + instance.instance_code);
+  }
   return true;
 }
 }  // namespace
@@ -1501,24 +1239,7 @@ int List(const CommandOptions& options) {
   }
 
   auto& api = api_client::Client::Instance();
-  std::string token;
-  std::vector<std::pair<std::string, int>> synced_domains;
-  if (api.Enabled()) {
-    if (current_user_info) {
-      token = current_user_info->token;
-    }
-    if (token.empty()) {
-      output::PrintError("未获取到token，无法调用 /api/domain/list 和 /api/instance/list");
-      return 1;
-    }
-
-    std::string sync_err;
-    if (!SyncCreatorDomainsForInstanceList(db, api, current_user, token, synced_domains,
-                                           sync_err)) {
-      output::PrintError(sync_err);
-      return 1;
-    }
-  }
+  std::string token = current_user_info ? current_user_info->token : "";
 
   std::string domain_code;
   if (!domain_id.empty()) {
@@ -1530,27 +1251,43 @@ int List(const CommandOptions& options) {
     domain_code = domain->domain_code;
   }
 
-  std::set<std::string> synced_instance_keys;
-  if (api.Enabled()) {
-    std::string sync_err;
-    if (!SyncInstancesForCreatorDomains(db, api, token, current_user_aliases, synced_domains,
-                                        domain_code, &synced_instance_keys, sync_err)) {
-      output::PrintError(sync_err);
-      return 1;
-    }
-
-    RefreshMissingLocalInstancesByDetail(db, api, token, synced_domains, domain_code,
-                                         synced_instance_keys);
-  }
-
   auto instances = db.GetDomainInstances(domain_code, status_filter);
 
-  // Filter by current user: only list instances created by the current user.
+  std::vector<DomainInstance> own_instances;
+  for (const auto& inst : instances) {
+    if (current_user_aliases.find(inst.creator) == current_user_aliases.end()) {
+      continue;
+    }
+    own_instances.push_back(inst);
+  }
+
+  bool can_refresh_from_backend = api.Enabled() && !token.empty();
+  if (!own_instances.empty() && !can_refresh_from_backend) {
+    if (!api.Enabled()) {
+      output::PrintWarning("后端接口未启用，dv instance list将使用本地实例缓存。");
+    } else {
+      output::PrintWarning("未获取到token，dv instance list将使用本地实例缓存。");
+    }
+  }
+
   std::vector<DomainInstance> filtered_instances;
   std::set<std::string> seen_instance_names;
-  for (const auto& inst : instances) {
-    bool is_own_instance = current_user_aliases.find(inst.creator) != current_user_aliases.end();
-    if (!is_own_instance) {
+  for (auto inst : own_instances) {
+    bool removed = false;
+    if (can_refresh_from_backend) {
+      RefreshLocalInstanceForList(db, api, token, inst, removed);
+    }
+    if (removed) {
+      continue;
+    }
+
+    if (current_user_aliases.find(inst.creator) == current_user_aliases.end()) {
+      continue;
+    }
+    if (!domain_code.empty() && inst.domain_code != domain_code) {
+      continue;
+    }
+    if (!status_filter.empty() && inst.status != status_filter) {
       continue;
     }
 

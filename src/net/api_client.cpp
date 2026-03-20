@@ -1174,6 +1174,10 @@ Client::InstanceDetailResult Client::DetailDomainInstance(const std::string& tok
     if (it != item.end()) result.instance.instance_code = it->second;
     it = item.find("instanceName");
     if (it != item.end()) result.instance.instance_name = it->second;
+    it = item.find("domainCode");
+    if (it != item.end()) result.instance.domain_code = it->second;
+    it = item.find("domainName");
+    if (it != item.end()) result.instance.domain_name = it->second;
     it = item.find("userDisplayName");
     if (it != item.end()) result.instance.user_display_name = it->second;
     it = item.find("authUserName");
