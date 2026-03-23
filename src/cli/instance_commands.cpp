@@ -1271,7 +1271,6 @@ int List(const CommandOptions& options) {
   }
 
   std::vector<DomainInstance> filtered_instances;
-  std::set<std::string> seen_instance_names;
   for (auto inst : own_instances) {
     bool removed = false;
     if (can_refresh_from_backend) {
@@ -1291,10 +1290,6 @@ int List(const CommandOptions& options) {
       continue;
     }
 
-    std::string dedup_key = inst.name.empty() ? inst.instance_code : inst.name;
-    if (!dedup_key.empty() && !seen_instance_names.insert(dedup_key).second) {
-      continue;
-    }
     filtered_instances.push_back(inst);
   }
 
