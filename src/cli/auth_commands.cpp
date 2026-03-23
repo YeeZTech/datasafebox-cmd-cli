@@ -80,14 +80,17 @@ int Login(const CommandOptions& options) {
   User profile;
   auto info_result = api.UserInfo(login_result.token);
   if (info_result.ok) {
-    profile.username = info_result.info.user_name;
-    profile.auth_user_id = info_result.info.auth_user_id;
-    profile.auth_user_name = info_result.info.auth_user_name;
+    profile.username = info_result.info.display_name;
+    if (profile.username.empty()) {
+      profile.username = info_result.info.name;
+    }
+    profile.auth_user_id = info_result.info.id;
+    profile.auth_user_name = info_result.info.name;
     profile.phone = info_result.info.phone;
     profile.email = info_result.info.email;
     profile.avatar = info_result.info.avatar;
-    profile.last_login_time = info_result.info.last_login_time;
-    profile.is_set_password = info_result.info.is_set_password;
+    profile.last_login_time = info_result.info.last_signin_time;
+    profile.is_set_password = false;
   } else {
     output::PrintError("获取用户信息失败: " + info_result.error);
     return 1;
@@ -95,7 +98,7 @@ int Login(const CommandOptions& options) {
 
   std::string username = profile.username;
   if (username.empty()) {
-    output::PrintError("后端返回 userName 为空，无法完成登录");
+    output::PrintError("Casdoor 返回 displayName/name 为空，无法完成登录");
     return 1;
   }
 
@@ -116,19 +119,23 @@ int Login(const CommandOptions& options) {
     output::PrintWarning("无法保存token信息");
   }
 
-  std::string search_name =
-      profile.auth_user_name.empty() ? profile.username : profile.auth_user_name;
-  auto search_result = api.UserSearch(login_result.token, search_name);
-  if (search_result.ok && search_result.info.exist) {
-    if (profile.auth_user_id.empty()) {
-      profile.auth_user_id = search_result.info.auth_user_id;
+  if (profile.auth_user_id.empty() || profile.auth_user_name.empty()) {
+    std::string search_name =
+        profile.auth_user_name.empty() ? profile.username : profile.auth_user_name;
+    if (!search_name.empty()) {
+      auto search_result = api.UserSearch(login_result.token, search_name);
+      if (search_result.ok && search_result.info.exist) {
+        if (profile.auth_user_id.empty()) {
+          profile.auth_user_id = search_result.info.auth_user_id;
+        }
+        if (!search_result.info.auth_user_name.empty()) {
+          profile.auth_user_name = search_result.info.auth_user_name;
+        }
+      } else if (!search_result.ok) {
+        output::PrintError("用户搜索失败: " + search_result.error);
+        return 1;
+      }
     }
-    if (!search_result.info.auth_user_name.empty()) {
-      profile.auth_user_name = search_result.info.auth_user_name;
-    }
-  } else if (!search_result.ok) {
-    output::PrintError("用户搜索失败: " + search_result.error);
-    return 1;
   }
 
   if (!db.UpdateUserInfo(username, profile)) {

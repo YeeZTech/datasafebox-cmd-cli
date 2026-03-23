@@ -75,6 +75,37 @@ void AssignBackendResultMeta(const Client::BackendResultMeta& meta,
   }
 }
 
+std::string GetHeaderValue(const std::vector<std::pair<std::string, std::string>>& headers,
+                           const std::string& key) {
+  for (const auto& header : headers) {
+    if (header.first == key) {
+      return header.second;
+    }
+  }
+  return "";
+}
+
+std::string ExtractApiErrorMessage(const std::string& body) {
+  if (body.empty()) {
+    return "";
+  }
+
+  auto parsed = json_helper::ParseJsonObject(body);
+  for (const auto& key : {"msg", "message", "error"}) {
+    auto it = parsed.find(key);
+    if (it != parsed.end() && !it->second.empty()) {
+      return it->second;
+    }
+  }
+
+  auto status_it = parsed.find("status");
+  if (status_it != parsed.end() && !status_it->second.empty() && status_it->second != "ok") {
+    return status_it->second;
+  }
+
+  return "";
+}
+
 struct SimpleHttpResponse {
   bool ok = false;
   long http_code = 0;
@@ -456,6 +487,17 @@ Client::ApiResponse Client::RequestWithHeaders(
     const std::vector<std::pair<std::string, std::string>>& extra_headers,
     const std::string& content_type) {
   ApiResponse resp;
+  if (method == "POST" && endpoint == "/api/user/info") {
+    if (ShouldLogBackendResponse(endpoint)) {
+      std::cout << endpoint << " 请求: " << (body.empty() ? "{}" : body) << std::endl;
+    }
+    resp = HandleLocalUserInfoRequest(extra_headers);
+    if (ShouldLogBackendResponse(endpoint)) {
+      std::cout << endpoint << " 返回: " << (resp.body.empty() ? "{}" : resp.body) << "\n\n";
+    }
+    return resp;
+  }
+
   if (!Enabled()) {
     resp.error = "backend disabled";
     return resp;
@@ -517,6 +559,72 @@ Client::ApiResponse Client::RequestWithHeaders(
 
   resp.backend_result = ParseBackendResultMeta(resp.body);
   resp.ok = IsResponseSuccess(resp);
+  return resp;
+}
+
+Client::ApiResponse Client::HandleLocalUserInfoRequest(
+    const std::vector<std::pair<std::string, std::string>>& headers) {
+  ApiResponse resp;
+
+  const std::string token = GetHeaderValue(headers, "token");
+  if (token.empty()) {
+    resp.error = "token required";
+    return resp;
+  }
+
+  const std::string sso_base_url = TrimSlashes(DIANSHU_SSO_SERVICE_URL);
+  if (sso_base_url.empty()) {
+    resp.error = "DIANSHU_SSO_SERVICE_URL empty";
+    return resp;
+  }
+
+  std::vector<std::pair<std::string, std::string>> request_headers;
+  request_headers.push_back({"Authorization", "Bearer " + token});
+  auto sso_resp =
+      SimpleRequest("GET", sso_base_url + "/api/get-account", "", request_headers, "");
+  if (!sso_resp.ok) {
+    auto api_error = ExtractApiErrorMessage(sso_resp.body);
+    if (!api_error.empty()) {
+      resp.error = "casdoor get-account failed: " + api_error;
+    } else if (!sso_resp.error.empty()) {
+      resp.error = "casdoor get-account failed: " + sso_resp.error;
+    } else {
+      resp.error =
+          "casdoor get-account failed (http " + std::to_string(sso_resp.http_code) + ")";
+    }
+    resp.http_code = sso_resp.http_code;
+    return resp;
+  }
+
+  auto parsed = json_helper::ParseJsonObject(sso_resp.body);
+  auto status_it = parsed.find("status");
+  if (status_it != parsed.end() && !status_it->second.empty() && status_it->second != "ok") {
+    auto api_error = ExtractApiErrorMessage(sso_resp.body);
+    resp.error = api_error.empty() ? "casdoor get-account failed"
+                                   : ("casdoor get-account failed: " + api_error);
+    resp.http_code = sso_resp.http_code;
+    return resp;
+  }
+
+  auto data_it = parsed.find("data");
+  if (data_it == parsed.end() || data_it->second.empty()) {
+    resp.error = "casdoor get-account missing data";
+    resp.http_code = sso_resp.http_code;
+    return resp;
+  }
+
+  std::stringstream body_ss;
+  body_ss.imbue(std::locale::classic());
+  body_ss << "{"
+          << "\"resultCode\":200,"
+          << "\"resultDesc\":\"success\","
+          << "\"data\":" << data_it->second << "}";
+
+  resp.http_code = sso_resp.http_code;
+  resp.body = body_ss.str();
+  resp.backend_result.result_code = 200;
+  resp.backend_result.result_desc = "success";
+  resp.ok = true;
   return resp;
 }
 
@@ -1770,25 +1878,23 @@ Client::UserInfoResult Client::UserInfo(const std::string& token) {
 
   auto parsed = json_helper::ParseJsonObject(resp.body);
   auto data_it = parsed.find("data");
-  if (data_it != parsed.end() && !data_it->second.empty()) {
-    auto data_obj = json_helper::ParseJsonObject(data_it->second);
-    auto get_field = [&data_obj](const std::string& key) -> std::string {
-      auto it = data_obj.find(key);
-      return it != data_obj.end() ? it->second : "";
-    };
-    result.info.auth_user_id = get_field("authUserId");
-    result.info.user_name = get_field("userName");
-    result.info.auth_user_name = get_field("authUserName");
-    result.info.user_display_name = get_field("userDisplayName");
-    result.info.phone = get_field("phone");
-    result.info.email = get_field("email");
-    result.info.avatar = get_field("avatar");
-    result.info.last_login_time = get_field("lastLoginTime");
-    std::string is_set_password = get_field("isSetPassword");
-    if (!is_set_password.empty()) {
-      result.info.is_set_password = (is_set_password == "true" || is_set_password == "1");
-    }
+  if (data_it == parsed.end() || data_it->second.empty()) {
+    result.error = "user info missing data";
+    return result;
   }
+
+  auto data_obj = json_helper::ParseJsonObject(data_it->second);
+  auto get_field = [&data_obj](const std::string& key) -> std::string {
+    auto it = data_obj.find(key);
+    return it != data_obj.end() ? it->second : "";
+  };
+  result.info.id = get_field("id");
+  result.info.name = get_field("name");
+  result.info.display_name = get_field("displayName");
+  result.info.phone = get_field("phone");
+  result.info.email = get_field("email");
+  result.info.avatar = get_field("avatar");
+  result.info.last_signin_time = get_field("lastSigninTime");
 
   result.ok = true;
   return result;

@@ -232,15 +232,13 @@ class Client {
   };
 
   struct UserInfo {
-    std::string auth_user_id;
-    std::string user_name;
-    std::string auth_user_name;
-    std::string user_display_name;
+    std::string id;
+    std::string name;
+    std::string display_name;
     std::string phone;
     std::string email;
     std::string avatar;
-    std::string last_login_time;
-    bool is_set_password = false;
+    std::string last_signin_time;
   };
 
   struct UserInfoResult {
@@ -285,6 +283,8 @@ class Client {
                                  const std::vector<std::pair<std::string, std::string>>& query,
                                  const std::vector<std::pair<std::string, std::string>>& headers,
                                  const std::string& content_type);
+  ApiResponse HandleLocalUserInfoRequest(
+      const std::vector<std::pair<std::string, std::string>>& headers);
   bool IsResponseSuccess(const ApiResponse& response) const;
   std::string BuildUrl(const std::string& endpoint,
                        const std::vector<std::pair<std::string, std::string>>& query,

@@ -12,6 +12,7 @@ set(CMAKE_ARCHIVE_OUTPUT_DIRECTORY ${PROJECT_SOURCE_DIR}/lib/)
 
 # Backend API configuration (compile-time)
 set(DOMAIN_MGR_SERVICE_URL "http://localhost:8080" CACHE STRING "Domain manager service base URL")
+set(DIANSHU_SSO_SERVICE_URL "http://localhost:8090" CACHE STRING "Casdoor SSO service base URL")
 set(ENABLE_BACKEND_API "1" CACHE STRING "Enable backend API calls (1/0)")
 
 # OpenBao configuration (compile-time)
@@ -77,6 +78,7 @@ add_executable(${PROJECT_NAME} ${SOURCES} ${HEADERS})
 # Backend API compile-time definitions
 target_compile_definitions(${PROJECT_NAME} PRIVATE
     DOMAIN_MGR_SERVICE_URL="${DOMAIN_MGR_SERVICE_URL}"
+    DIANSHU_SSO_SERVICE_URL="${DIANSHU_SSO_SERVICE_URL}"
     OPENBAO_SERVICE_URL="${OPENBAO_SERVICE_URL}"
     ENABLE_BACKEND_API=${ENABLE_BACKEND_API}
 )
