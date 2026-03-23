@@ -48,6 +48,12 @@
 | 变量名 | 说明 | 
 |-------|------|
 | `DOMAIN_MGR_SERVICE_URL` | 后端服务地址 | 
+| `DIANSHU_SSO_SERVICE_URL` | Casdoor SSO 服务地址 |
+| `CASDOOR_CLIENT_ID` | Casdoor client ID，用于 CLI 直连查询用户 |
+| `CASDOOR_CLIENT_SECRET` | Casdoor client secret，用于 CLI 直连查询用户 |
+| `CASDOOR_ORGANIZATION_NAME` | Casdoor organization name，用于拼接用户 ID |
+| `CASDOOR_REDIRECT_URI` | Casdoor OAuth redirect URI，用于 CLI 登录 |
+| `CASDOOR_STATE_URL` | Casdoor OAuth state URL，用于 CLI 登录 |
 | `ENABLE_BACKEND_API` | 是否启用后端 API |
 
 Linux 示例：
@@ -56,11 +62,18 @@ Linux 示例：
         -DYCRYPTO_ROOT_DIR=/path/to/ycrypto \
         -DOPENSSL_ROOT_DIR=/path/to/openssl \
         -DSECP256K1_ROOT_DIR=/path/to/secp256k1 \
-        -DOPENBAO_SERVICE_URL="http://127.0.0.1:8200" \
-        -DDOMAIN_MGR_SERVICE_URL="http://localhost:6888" \
+        -DOPENBAO_SERVICE_URL="https://kms.dianshudata.com:8200" \
+        -DDOMAIN_MGR_SERVICE_URL="https://test-dsbox.dianshudata.com" \
+        -DDIANSHU_SSO_SERVICE_URL="https://test-sso.dianshudata.com" \
+        -DCASDOOR_REDIRECT_URI="https://test-account.dianshudata.com/callback/" \
+        -DCASDOOR_STATE_URL="https://test.dianshudata.com/cliCallback" \
         -DENABLE_BACKEND_API=1
 
-> 说明：`DOMAIN_MGR_SERVICE_URL` 与 `ENABLE_BACKEND_API` 为编译期宏，修改后需要重新执行 `cmake ..` 重新生成。
+    export CASDOOR_CLIENT_ID="your-client-id"
+    export CASDOOR_CLIENT_SECRET="your-client-secret"
+    export CASDOOR_ORGANIZATION_NAME="your-org"
+
+> 说明：上述后端/Casdoor 配置均为编译期宏，修改后需要重新执行 `cmake ..` 重新生成。
 
 ### 3. 编译
 

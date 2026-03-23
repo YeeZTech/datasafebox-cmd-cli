@@ -518,7 +518,7 @@ int Create(const CommandOptions& options) {
     return 1;
   }
 
-  // Parse visible users and enrich via /api/user/searchUserByName
+  // Parse visible users and enrich via local /api/user/searchUserByName
   if (!users.empty()) {
     auto user_list = utils::Split(users, ',');
     for (const auto& u : user_list) {
@@ -1088,7 +1088,7 @@ int AddUser(const CommandOptions& options) {
     }
   }
 
-  // Resolve user info from local DB first, then /api/user/searchUserByName
+  // Resolve user info from local DB first, then local /api/user/searchUserByName
   VisibleUser new_user;
   new_user.domain_code = detail->domain_code;
   new_user.account = user;

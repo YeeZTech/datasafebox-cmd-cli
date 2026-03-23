@@ -1,11 +1,39 @@
 ﻿#include "auth_commands.h"
 #include <algorithm>
+#include <cctype>
+#include <iomanip>
 #include <iostream>
+#include <sstream>
 
 #include "db/database.h"
 #include "net/api_client.h"
 #include "utils/table_printer.h"
 #include "utils/utils.h"
+
+namespace {
+std::string TrimTrailingSlashes(std::string value) {
+  while (!value.empty() && value.back() == '/') {
+    value.pop_back();
+  }
+  return value;
+}
+
+std::string UrlEncode(const std::string& value) {
+  std::ostringstream out;
+  out.imbue(std::locale::classic());
+  out << std::uppercase << std::hex;
+
+  for (unsigned char ch : value) {
+    if (std::isalnum(ch) || ch == '-' || ch == '_' || ch == '.' || ch == '~') {
+      out << static_cast<char>(ch);
+      continue;
+    }
+    out << '%' << std::setw(2) << std::setfill('0') << static_cast<int>(ch);
+  }
+
+  return out.str();
+}
+}  // namespace
 
 namespace auth_commands {
 
@@ -47,11 +75,23 @@ int Login(const CommandOptions& options) {
     return 0;
   }
 
+  std::string sso_base_url = TrimTrailingSlashes(DIANSHU_SSO_SERVICE_URL);
+  const std::string client_id = CASDOOR_CLIENT_ID;
+  const std::string redirect_uri = CASDOOR_REDIRECT_URI;
+  const std::string state_url = CASDOOR_STATE_URL;
+  if (sso_base_url.empty() || client_id.empty() || redirect_uri.empty() || state_url.empty()) {
+    output::PrintError("Casdoor SSO 配置缺失，无法生成登录链接");
+    return 1;
+  }
+
+  const std::string encoded_client_id = UrlEncode(client_id);
+  const std::string encoded_redirect_uri = UrlEncode(redirect_uri);
+  const std::string encoded_state_url = UrlEncode(state_url);
   const std::string AuthUrl =
-      "https://test-sso.dianshudata.com/login/oauth/"
-      "authorize?client_id=2ca9e76c06266f8be002&response_type=code&redirect_"
-      "uri=https%3A%2F%2Ftest-account.dianshudata.com%2Fcallback%2F&scope=read&"
-      "state=https%3A%2F%2Ftest.dianshudata.com%2FcliCallback";
+      sso_base_url +
+      "/login/oauth/authorize?client_id=" + encoded_client_id +
+      "&response_type=code&redirect_uri=" + encoded_redirect_uri +
+      "&scope=read&state=" + encoded_state_url;
   std::cout << std::endl;
   std::cout << "请在浏览器打开以下链接完成登录:" << std::endl;
   std::cout << AuthUrl << std::endl;

@@ -285,6 +285,9 @@ class Client {
                                  const std::string& content_type);
   ApiResponse HandleLocalUserInfoRequest(
       const std::vector<std::pair<std::string, std::string>>& headers);
+  ApiResponse HandleLocalUserSearchRequest(
+      const std::string& body,
+      const std::vector<std::pair<std::string, std::string>>& headers);
   bool IsResponseSuccess(const ApiResponse& response) const;
   std::string BuildUrl(const std::string& endpoint,
                        const std::vector<std::pair<std::string, std::string>>& query,

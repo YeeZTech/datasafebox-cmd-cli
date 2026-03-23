@@ -106,6 +106,47 @@ std::string ExtractApiErrorMessage(const std::string& body) {
   return "";
 }
 
+std::string BuildUrlWithQuery(const std::string& base_url, const std::string& endpoint,
+                              const std::vector<std::pair<std::string, std::string>>& query,
+                              std::string& error) {
+  error.clear();
+
+  std::string path = endpoint;
+  if (!path.empty() && path.front() != '/') {
+    path = "/" + path;
+  }
+
+  std::string url = TrimSlashes(base_url) + path;
+  if (query.empty()) {
+    return url;
+  }
+
+  CURL* curl = curl_easy_init();
+  if (!curl) {
+    error = "curl init failed";
+    return "";
+  }
+
+  url += "?";
+  for (size_t i = 0; i < query.size(); ++i) {
+    if (i > 0) url += "&";
+    char* key_escaped = curl_easy_escape(curl, query[i].first.c_str(), 0);
+    char* value_escaped = curl_easy_escape(curl, query[i].second.c_str(), 0);
+    if (key_escaped) {
+      url += key_escaped;
+      curl_free(key_escaped);
+    }
+    url += "=";
+    if (value_escaped) {
+      url += value_escaped;
+      curl_free(value_escaped);
+    }
+  }
+
+  curl_easy_cleanup(curl);
+  return url;
+}
+
 struct SimpleHttpResponse {
   bool ok = false;
   long http_code = 0;
@@ -497,6 +538,16 @@ Client::ApiResponse Client::RequestWithHeaders(
     }
     return resp;
   }
+  if (method == "POST" && endpoint == "/api/user/searchUserByName") {
+    if (ShouldLogBackendResponse(endpoint)) {
+      std::cout << endpoint << " 请求: " << (body.empty() ? "{}" : body) << std::endl;
+    }
+    resp = HandleLocalUserSearchRequest(body, extra_headers);
+    if (ShouldLogBackendResponse(endpoint)) {
+      std::cout << endpoint << " 返回: " << (resp.body.empty() ? "{}" : resp.body) << "\n\n";
+    }
+    return resp;
+  }
 
   if (!Enabled()) {
     resp.error = "backend disabled";
@@ -619,6 +670,141 @@ Client::ApiResponse Client::HandleLocalUserInfoRequest(
           << "\"resultCode\":200,"
           << "\"resultDesc\":\"success\","
           << "\"data\":" << data_it->second << "}";
+
+  resp.http_code = sso_resp.http_code;
+  resp.body = body_ss.str();
+  resp.backend_result.result_code = 200;
+  resp.backend_result.result_desc = "success";
+  resp.ok = true;
+  return resp;
+}
+
+Client::ApiResponse Client::HandleLocalUserSearchRequest(
+    const std::string& body,
+    const std::vector<std::pair<std::string, std::string>>& headers) {
+  ApiResponse resp;
+
+  const std::string token = GetHeaderValue(headers, "token");
+  if (token.empty()) {
+    resp.error = "token required";
+    return resp;
+  }
+
+  auto request_obj = json_helper::ParseJsonObject(body);
+  auto user_name_it = request_obj.find("userName");
+  if (user_name_it == request_obj.end() || user_name_it->second.empty()) {
+    resp.error = "userName required";
+    return resp;
+  }
+  const std::string user_name = user_name_it->second;
+
+  const std::string sso_base_url = TrimSlashes(DIANSHU_SSO_SERVICE_URL);
+  if (sso_base_url.empty()) {
+    resp.error = "DIANSHU_SSO_SERVICE_URL empty";
+    return resp;
+  }
+
+  const std::string client_id = CASDOOR_CLIENT_ID;
+  if (client_id.empty()) {
+    resp.error = "CASDOOR_CLIENT_ID empty";
+    return resp;
+  }
+
+  const std::string client_secret = CASDOOR_CLIENT_SECRET;
+  if (client_secret.empty()) {
+    resp.error = "CASDOOR_CLIENT_SECRET empty";
+    return resp;
+  }
+
+  const std::string organization_name = CASDOOR_ORGANIZATION_NAME;
+  if (organization_name.empty()) {
+    resp.error = "CASDOOR_ORGANIZATION_NAME empty";
+    return resp;
+  }
+
+  std::string url_error;
+  const std::string user_id = organization_name + "/" + user_name;
+  const std::string url = BuildUrlWithQuery(
+      sso_base_url, "/api/get-user",
+      {{"id", user_id}, {"clientId", client_id}, {"clientSecret", client_secret}}, url_error);
+  if (url.empty()) {
+    resp.error = url_error.empty() ? "casdoor get-user url build failed" : url_error;
+    return resp;
+  }
+
+  std::vector<std::pair<std::string, std::string>> request_headers;
+  request_headers.push_back({"Authorization", "Bearer " + token});
+  auto sso_resp = SimpleRequest("GET", url, "", request_headers, "");
+  if (!sso_resp.ok) {
+    auto api_error = ExtractApiErrorMessage(sso_resp.body);
+    if (!api_error.empty()) {
+      resp.error = "casdoor get-user failed: " + api_error;
+    } else if (!sso_resp.error.empty()) {
+      resp.error = "casdoor get-user failed: " + sso_resp.error;
+    } else {
+      resp.error = "casdoor get-user failed (http " + std::to_string(sso_resp.http_code) + ")";
+    }
+    resp.http_code = sso_resp.http_code;
+    return resp;
+  }
+
+  auto parsed = json_helper::ParseJsonObject(sso_resp.body);
+  auto status_it = parsed.find("status");
+  if (status_it != parsed.end() && !status_it->second.empty() && status_it->second != "ok") {
+    auto api_error = ExtractApiErrorMessage(sso_resp.body);
+    resp.error = api_error.empty() ? "casdoor get-user failed"
+                                   : ("casdoor get-user failed: " + api_error);
+    resp.http_code = sso_resp.http_code;
+    return resp;
+  }
+
+  auto data_it = parsed.find("data");
+  if (data_it == parsed.end() || data_it->second.empty() || data_it->second == "null") {
+    std::stringstream body_ss;
+    body_ss.imbue(std::locale::classic());
+    body_ss << "{"
+            << "\"resultCode\":200,"
+            << "\"resultDesc\":\"success\","
+            << "\"data\":{"
+            << "\"exist\":false"
+            << "}}";
+
+    resp.http_code = sso_resp.http_code;
+    resp.body = body_ss.str();
+    resp.backend_result.result_code = 200;
+    resp.backend_result.result_desc = "success";
+    resp.ok = true;
+    return resp;
+  }
+
+  auto data_obj = json_helper::ParseJsonObject(data_it->second);
+  auto get_field = [&data_obj](const std::string& key) -> std::string {
+    auto it = data_obj.find(key);
+    return it != data_obj.end() ? it->second : "";
+  };
+
+  const std::string casdoor_id = get_field("id");
+  const std::string casdoor_name = get_field("name");
+  const std::string display_name = get_field("displayName");
+  if (casdoor_id.empty() || casdoor_name.empty()) {
+    resp.error = "casdoor get-user missing data";
+    resp.http_code = sso_resp.http_code;
+    return resp;
+  }
+
+  std::stringstream body_ss;
+  body_ss.imbue(std::locale::classic());
+  body_ss << "{"
+          << "\"resultCode\":200,"
+          << "\"resultDesc\":\"success\","
+          << "\"data\":{"
+          << "\"exist\":true,"
+          << "\"casdoorId\":\"" << json_helper::EscapeJsonString(casdoor_id) << "\","
+          << "\"casdoorName\":\"" << json_helper::EscapeJsonString(casdoor_name) << "\"";
+  if (!display_name.empty()) {
+    body_ss << ",\"userDisplayName\":\"" << json_helper::EscapeJsonString(display_name) << "\"";
+  }
+  body_ss << "}}";
 
   resp.http_code = sso_resp.http_code;
   resp.body = body_ss.str();
@@ -1930,15 +2116,20 @@ Client::UserSearchResult Client::UserSearch(const std::string& token,
   auto data_it = parsed.find("data");
   if (data_it != parsed.end() && !data_it->second.empty()) {
     auto data_obj = json_helper::ParseJsonObject(data_it->second);
-    auto get_field = [&data_obj](const std::string& key) -> std::string {
-      auto it = data_obj.find(key);
-      return it != data_obj.end() ? it->second : "";
+    auto get_field = [&data_obj](std::initializer_list<const char*> keys) -> std::string {
+      for (const char* key : keys) {
+        auto it = data_obj.find(key);
+        if (it != data_obj.end() && !it->second.empty() && it->second != "null") {
+          return it->second;
+        }
+      }
+      return "";
     };
-    std::string exist = get_field("exist");
+    std::string exist = get_field({"exist"});
     result.info.exist = (exist == "true" || exist == "1");
-    result.info.auth_user_id = get_field("authUserId");
-    result.info.auth_user_name = get_field("authUserName");
-    result.info.user_display_name = get_field("userDisplayName");
+    result.info.auth_user_id = get_field({"authUserId", "casdoorId", "id"});
+    result.info.auth_user_name = get_field({"authUserName", "casdoorName", "name"});
+    result.info.user_display_name = get_field({"userDisplayName", "displayName", "name"});
   }
 
   result.ok = true;
