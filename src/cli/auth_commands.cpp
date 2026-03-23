@@ -163,13 +163,6 @@ int Logout(const CommandOptions& options) {
 
   auto user = db.GetUserByUsername(current_user);
   if (user && !user->token.empty()) {
-    auto& api = api_client::Client::Instance();
-    if (api.Enabled()) {
-      if (!api.UserLogout(user->token)) {
-        output::PrintError("调用 /api/user/logout 失败");
-        return 1;
-      }
-    }
     db.UpdateUserTokens(user->username, "", "");
   }
 

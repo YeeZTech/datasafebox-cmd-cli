@@ -1839,15 +1839,4 @@ Client::UserSearchResult Client::UserSearch(const std::string& token,
   return result;
 }
 
-bool Client::UserLogout(const std::string& token) {
-  if (token.empty()) {
-    return false;
-  }
-
-  std::vector<std::pair<std::string, std::string>> headers;
-  headers.push_back({"token", token});
-  auto resp = RequestWithHeaders("POST", "/api/user/logout", "{}", {}, headers, "application/json");
-  return resp.ok;
-}
-
 }  // namespace api_client

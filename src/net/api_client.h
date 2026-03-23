@@ -265,7 +265,6 @@ class Client {
   UserLoginResult UserLogin(const std::string& code);
   UserInfoResult UserInfo(const std::string& token);
   UserSearchResult UserSearch(const std::string& token, const std::string& user_name);
-  bool UserLogout(const std::string& token);
 
  private:
   Client();
