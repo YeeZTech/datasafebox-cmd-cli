@@ -218,24 +218,24 @@ void BuildSyncedApplyFileItems(
   }
 }
 
-std::string ChooseCreator(const std::string& auth_user_name, const std::string& user_display_name,
-                          const std::string& fallback) {
-  if (HasMeaningfulText(auth_user_name)) {
-    return auth_user_name;
+std::string ResolveDisplayName(Database& db, const std::string& auth_user_id) {
+  if (auth_user_id.empty()) {
+    return "-";
   }
-  if (HasMeaningfulText(user_display_name)) {
-    return user_display_name;
+  std::string display_name = db.ResolveUserDisplayName(auth_user_id);
+  return display_name.empty() ? auth_user_id : display_name;
+}
+
+std::string ChooseCreator(const std::string& auth_user_id, const std::string& fallback) {
+  if (HasMeaningfulText(auth_user_id)) {
+    return auth_user_id;
   }
   return fallback;
 }
 
-std::string ChooseApplicant(const std::string& user_display_name, const std::string& auth_user_name,
-                            const std::string& fallback) {
-  if (HasMeaningfulText(user_display_name)) {
-    return user_display_name;
-  }
-  if (HasMeaningfulText(auth_user_name)) {
-    return auth_user_name;
+std::string ChooseApplicant(const std::string& auth_user_id, const std::string& fallback) {
+  if (HasMeaningfulText(auth_user_id)) {
+    return auth_user_id;
   }
   return fallback;
 }
@@ -364,8 +364,7 @@ bool HydrateInstanceFromBackendIfNeeded(Database& db, api_client::Client& api,
     merged.name = detail_result.instance.instance_name;
   }
 
-  std::string creator = ChooseCreator(detail_result.instance.auth_user_name,
-                                      detail_result.instance.user_display_name, merged.creator);
+  std::string creator = ChooseCreator(detail_result.instance.auth_user_id, merged.creator);
   if (HasMeaningfulText(creator)) {
     merged.creator = creator;
   }
@@ -537,7 +536,7 @@ int ShowApplyDetailCommon(const CommandOptions& options, int expected_apply_type
 
   auto& api = api_client::Client::Instance();
   if (api.Enabled() && ctx.request->file_items.empty()) {
-    auto current_user_info = db.GetUserByUsername(ctx.current_user);
+    auto current_user_info = db.GetUserByAuthUserId(ctx.current_user);
     std::string token = current_user_info ? current_user_info->token : "";
     std::string hydrate_error;
     if (!HydrateApplyAuditFilesFromBackendIfNeeded(db, api, token, *ctx.request, *ctx.instance, "",
@@ -553,7 +552,9 @@ int ShowApplyDetailCommon(const CommandOptions& options, int expected_apply_type
   std::vector<std::pair<std::string, std::string>> items = {
       {"申请编号", ctx.request->apply_code},
       {"状态", ctx.request->status},
-      {"申请方", ctx.request->applicant.empty() ? ctx.instance->creator : ctx.request->applicant},
+      {"申请方",
+       ResolveDisplayName(db, ctx.request->applicant.empty() ? ctx.instance->creator
+                                                             : ctx.request->applicant)},
       {"申请时间", ctx.request->apply_time},
       {"文件数量", std::to_string(ctx.request->file_count)},
       {"文件大小", output::FormatFileSize(ctx.request->total_file_size)},
@@ -620,7 +621,7 @@ int AuditApplyCommon(const CommandOptions& options, int expected_apply_type) {
   if (api.Enabled()) {
     api_client::Client::BackendResultMeta backend_result;
     std::string token;
-    auto current_user_info = db.GetUserByUsername(ctx.current_user);
+    auto current_user_info = db.GetUserByAuthUserId(ctx.current_user);
     if (current_user_info) {
       token = current_user_info->token;
     }
@@ -687,7 +688,8 @@ int AuditApplyCommon(const CommandOptions& options, int expected_apply_type) {
     std::cout << std::endl;
     std::cout << "申请编号 \"" << request_apply_code << "\" 状态已更新为: 已授权" << std::endl;
     if (expected_apply_type == 2) {
-      std::cout << "申请者 \"" << ctx.instance->creator << "\" 现在可以导出相关文件。" << std::endl;
+      std::cout << "申请者 \"" << ResolveDisplayName(db, ctx.instance->creator)
+                << "\" 现在可以导出相关文件。" << std::endl;
     }
   } else {
     output::PrintSuccess(ApplyAuditLabel(expected_apply_type) + "已拒绝。");
@@ -727,7 +729,7 @@ bool SyncPendingInstancesFromAuditApi(Database& db, api_client::Client& api,
       instance.name = remote.instance_name;
     }
     if (instance.creator.empty()) {
-      instance.creator = ChooseCreator(remote.auth_user_name, remote.user_display_name, "");
+      instance.creator = ChooseCreator(remote.auth_user_id, "");
     }
     if (instance.created_at.empty() && HasMeaningfulText(remote.create_time)) {
       instance.created_at = remote.create_time;
@@ -774,8 +776,7 @@ bool SyncPendingApplyAuditsFromAuditApi(Database& db, api_client::Client& api,
     std::string apply_code;
     std::string instance_code;
     std::string instance_name;
-    std::string auth_user_name;
-    std::string user_display_name;
+    std::string auth_user_id;
     std::string apply_time;
     std::vector<api_client::Client::InstanceApplyAuditListItem> items;
   };
@@ -789,8 +790,9 @@ bool SyncPendingApplyAuditsFromAuditApi(Database& db, api_client::Client& api,
     auto it = group_index_by_apply_code.find(item.apply_code);
     if (it == group_index_by_apply_code.end()) {
       group_index_by_apply_code[item.apply_code] = grouped_items.size();
-      grouped_items.push_back({item.apply_code, item.instance_code, item.instance_name,
-                               item.auth_user_name, item.user_display_name, item.apply_time, {}});
+      grouped_items.push_back(
+          {item.apply_code, item.instance_code, item.instance_name, item.auth_user_id,
+           item.apply_time, {}});
       it = group_index_by_apply_code.find(item.apply_code);
     }
     grouped_items[it->second].items.push_back(item);
@@ -820,8 +822,8 @@ bool SyncPendingApplyAuditsFromAuditApi(Database& db, api_client::Client& api,
     audit.apply_type = apply_type;
     audit.instance_code = grouped.instance_code;
     audit.domain_code = instance->domain_code;
-    audit.applicant = ChooseApplicant(grouped.user_display_name, grouped.auth_user_name,
-                                      local_audit ? local_audit->applicant : instance->creator);
+    audit.applicant =
+        ChooseApplicant(grouped.auth_user_id, local_audit ? local_audit->applicant : instance->creator);
     audit.file_count = static_cast<int>(file_items.size());
     audit.total_file_size = total_file_size;
     audit.status = (apply_type == 2)
@@ -1014,52 +1016,22 @@ bool ApproveExportFilesToKernel(const Audit& request, std::string& error) {
   return true;
 }
 
-bool ResolveDomainCreatorAuthUserId(api_client::Client& api, const std::string& token,
-                                    const std::string& current_user, const Domain& domain,
-                                    const User* current_user_info, std::string& auth_user_id,
+bool ResolveDomainCreatorAuthUserId(const Domain& domain, std::string& auth_user_id,
                                     std::string& error) {
   auth_user_id.clear();
   error.clear();
 
-  std::vector<std::string> candidates;
-  candidates.push_back(current_user);
-  candidates.push_back(domain.creator);
-  if (current_user_info) {
-    candidates.push_back(current_user_info->auth_user_name);
+  if (domain.creator.empty()) {
+    error = "安全域创建者为空";
+    return false;
+  }
+  if (domain.domain_code.empty()) {
+    error = "安全域缺少domainCode";
+    return false;
   }
 
-  std::set<std::string> seen;
-  std::string last_error;
-  for (const auto& candidate : candidates) {
-    if (candidate.empty() || !seen.insert(candidate).second) {
-      continue;
-    }
-
-    auto search_result = api.UserSearch(token, candidate);
-    if (!search_result.ok) {
-      last_error = "调用 /api/user/searchUserByName 失败(userName=" + candidate +
-                   "): " + search_result.error;
-      continue;
-    }
-    if (!search_result.info.exist) {
-      last_error = "未找到安全域创建者信息(userName=" + candidate + ")";
-      continue;
-    }
-    if (search_result.info.auth_user_id.empty()) {
-      last_error = "安全域创建者缺少authUserId(userName=" + candidate + ")";
-      continue;
-    }
-    if (domain.domain_code.empty()) {
-      last_error = "安全域缺少domainCode";
-      continue;
-    }
-
-    auth_user_id = search_result.info.auth_user_id + domain.domain_code;
-    return true;
-  }
-
-  error = last_error.empty() ? "无法解析安全域创建者authUserId" : last_error;
-  return false;
+  auth_user_id = domain.creator + domain.domain_code;
+  return true;
 }
 }  // namespace
 
@@ -1116,7 +1088,7 @@ int List(const CommandOptions& options) {
 
   auto& api = api_client::Client::Instance();
   if (api.Enabled()) {
-    auto current_user_info = db.GetUserByUsername(current_user);
+    auto current_user_info = db.GetUserByAuthUserId(current_user);
     std::string token = current_user_info ? current_user_info->token : "";
     if (token.empty()) {
       output::PrintError("未获取到token，无法调用审核列表相关后端接口");
@@ -1182,8 +1154,8 @@ int List(const CommandOptions& options) {
 
       int idx = 1;
       for (const auto& inst : pending_instances) {
-        table.AddRow(
-            {std::to_string(idx++), inst.instance_code, inst.name, inst.creator, inst.created_at});
+        table.AddRow({std::to_string(idx++), inst.instance_code, inst.name,
+                      ResolveDisplayName(db, inst.creator), inst.created_at});
       }
       table.Print();
     }
@@ -1234,7 +1206,7 @@ int List(const CommandOptions& options) {
 
         table.AddRow({std::to_string(idx++),
                       audit.apply_code,
-                      audit.applicant.empty() ? "-" : audit.applicant,
+                      ResolveDisplayName(db, audit.applicant),
                       app_name,
                       audit.apply_time,
                       instance_name});
@@ -1286,7 +1258,7 @@ int List(const CommandOptions& options) {
         }
         export_rows.push_back({exp.apply_code,
                                item.file_code.empty() ? "-" : item.file_code,
-                               exp.applicant.empty() ? "-" : exp.applicant,
+                               ResolveDisplayName(db, exp.applicant),
                                DisplayFileName(item),
                                output::FormatFileSize(item.file_size),
                                exp.apply_time,
@@ -1345,7 +1317,7 @@ int InstanceDetail(const CommandOptions& options) {
 
   auto& api = api_client::Client::Instance();
   if (api.Enabled()) {
-    auto current_user_info = db.GetUserByUsername(current_user);
+    auto current_user_info = db.GetUserByAuthUserId(current_user);
     std::string token = current_user_info ? current_user_info->token : "";
     std::string hydrate_error;
     if (!HydrateInstanceFromBackendIfNeeded(db, api, token, *instance, true, hydrate_error)) {
@@ -1366,7 +1338,7 @@ int InstanceDetail(const CommandOptions& options) {
       {"实例编号", instance->instance_code},
       {"实例名称", instance->name},
       {"状态", instance->status},
-      {"申请者", instance->creator},
+      {"申请者", ResolveDisplayName(db, instance->creator)},
       {"存储空间", storage_ss.str()},
       {"申请时间", instance->created_at}};
   output::PrintDetailBox("申请详情", items);
@@ -1427,7 +1399,7 @@ int AuditInstance(const CommandOptions& options) {
   if (api.Enabled()) {
     api_client::Client::BackendResultMeta backend_result;
     std::string token;
-    auto current_user_info = db.GetUserByUsername(current_user);
+    auto current_user_info = db.GetUserByAuthUserId(current_user);
     if (current_user_info) {
       token = current_user_info->token;
     }
@@ -1456,8 +1428,7 @@ int AuditInstance(const CommandOptions& options) {
 
       std::string auth_user_id;
       std::string resolve_error;
-      if (!ResolveDomainCreatorAuthUserId(api, token, current_user, *domain_detail,
-                                          current_user_info.get(), auth_user_id, resolve_error)) {
+      if (!ResolveDomainCreatorAuthUserId(*domain_detail, auth_user_id, resolve_error)) {
         output::PrintError("查询安全域创建者失败: " + resolve_error);
         return 1;
       }
@@ -1499,7 +1470,8 @@ int AuditInstance(const CommandOptions& options) {
     output::PrintSuccess("实例化申请已通过！");
     std::cout << std::endl;
     std::cout << "实例 \"" << instance->name << "\" 状态已更新为: 已授权" << std::endl;
-    std::cout << "申请者 \"" << instance->creator << "\" 现在可以启动该实例。" << std::endl;
+    std::cout << "申请者 \"" << ResolveDisplayName(db, instance->creator)
+              << "\" 现在可以启动该实例。" << std::endl;
   } else {
     output::PrintSuccess("实例化申请已拒绝。");
     std::cout << std::endl;
@@ -1536,7 +1508,7 @@ int ExportDetail(const CommandOptions& options) {
 
   auto& api = api_client::Client::Instance();
   if (api.Enabled()) {
-    auto current_user_info = db.GetUserByUsername(ctx.current_user);
+    auto current_user_info = db.GetUserByAuthUserId(ctx.current_user);
     std::string token = current_user_info ? current_user_info->token : "";
     std::string hydrate_error;
     if (!HydrateApplyAuditFilesFromBackendIfNeeded(db, api, token, *ctx.request, *ctx.instance,
@@ -1561,7 +1533,9 @@ int ExportDetail(const CommandOptions& options) {
       {"申请编号", ctx.request->apply_code},
       {"文件编号", target_item->file_code.empty() ? "-" : target_item->file_code},
       {"状态", export_audit_utils::NormalizeFileStatus(target_item->status)},
-      {"申请方", ctx.request->applicant.empty() ? ctx.instance->creator : ctx.request->applicant},
+      {"申请方",
+       ResolveDisplayName(db, ctx.request->applicant.empty() ? ctx.instance->creator
+                                                             : ctx.request->applicant)},
       {"申请时间", ctx.request->apply_time},
       {"文件名称", DisplayFileName(*target_item)},
       {"文件大小", output::FormatFileSize(target_item->file_size)},
@@ -1617,7 +1591,7 @@ int AuditExport(const CommandOptions& options) {
   FileItem* target_item = FindFileItemByCode(ctx.request->file_items, file_code);
   auto& api = api_client::Client::Instance();
   if (api.Enabled()) {
-    auto current_user_info = db.GetUserByUsername(ctx.current_user);
+    auto current_user_info = db.GetUserByAuthUserId(ctx.current_user);
     std::string token = current_user_info ? current_user_info->token : "";
     std::string hydrate_error;
     if (!HydrateApplyAuditFilesFromBackendIfNeeded(db, api, token, *ctx.request, *ctx.instance,
@@ -1663,7 +1637,7 @@ int AuditExport(const CommandOptions& options) {
 
   if (api.Enabled()) {
     api_client::Client::BackendResultMeta backend_result;
-    auto current_user_info = db.GetUserByUsername(ctx.current_user);
+    auto current_user_info = db.GetUserByAuthUserId(ctx.current_user);
     std::string token = current_user_info ? current_user_info->token : "";
     if (token.empty()) {
       output::PrintError("未获取到token，无法调用 /api/instanceApply/approve");
@@ -1710,7 +1684,8 @@ int AuditExport(const CommandOptions& options) {
   std::cout << "申请编号 \"" << ctx.request->apply_code << "\" 当前整体状态: "
             << ctx.request->status << std::endl;
   if (action == "approve" && ctx.request->status == "已授权") {
-    std::cout << "申请者 \"" << ctx.instance->creator << "\" 现在可以导出相关文件。" << std::endl;
+    std::cout << "申请者 \"" << ResolveDisplayName(db, ctx.instance->creator)
+              << "\" 现在可以导出相关文件。" << std::endl;
   }
 
   return 0;

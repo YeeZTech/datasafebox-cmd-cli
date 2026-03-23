@@ -54,7 +54,9 @@ class Client {
     std::string domain_public_key;
     int domain_status = -1;
     std::string remarks;
-    std::string user_name;
+    std::string auth_user_id;
+    std::string auth_user_name;
+    std::string user_display_name;
     int pay_type = 0;
     std::string create_time;
     std::vector<VisibleUser> visible_users;
@@ -88,6 +90,7 @@ class Client {
     std::string apply_code;
     std::string instance_code;
     std::string instance_name;
+    std::string auth_user_id;
     std::string auth_user_name;
     std::string user_display_name;
     std::string file_code;
@@ -107,6 +110,7 @@ class Client {
     std::string apply_code;
     std::string instance_code;
     std::string instance_name;
+    std::string auth_user_id;
     std::string auth_user_name;
     std::string user_display_name;
     std::string file_code;
@@ -145,6 +149,7 @@ class Client {
     std::string instance_name;
     std::string domain_code;
     std::string domain_name;
+    std::string auth_user_id;
     std::string user_display_name;
     std::string auth_user_name;
     int instance_status = -1;
@@ -178,7 +183,8 @@ class Client {
                      BackendResultMeta* backend_result = nullptr);
   bool UpdateDomainVisibleUsers(const std::string& token, const std::string& domain_code,
                                 const std::vector<VisibleUser>& users,
-                                BackendResultMeta* backend_result = nullptr);
+                                BackendResultMeta* backend_result = nullptr,
+                                std::string* error = nullptr);
 
   InstanceCreateResult CreateDomainInstance(const DomainInstance& instance,
                                             const std::vector<ApplyFile>& files,
@@ -232,8 +238,8 @@ class Client {
   };
 
   struct UserInfo {
-    std::string id;
-    std::string name;
+    std::string auth_user_id;
+    std::string auth_user_name;
     std::string display_name;
     std::string phone;
     std::string email;

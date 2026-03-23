@@ -63,7 +63,7 @@ int List(const CommandOptions& options) {
   }
 
   std::string current_user = auth_commands::GetCurrentUser();
-  auto current_user_info = db.GetUserByUsername(current_user);
+  auto current_user_info = db.GetUserByAuthUserId(current_user);
   if (!current_user_info || current_user_info->token.empty()) {
     output::PrintError("未找到当前登录用户的 token");
     return 1;
@@ -181,7 +181,7 @@ int Show(const CommandOptions& options) {
     auto& api = api_client::Client::Instance();
     if (api.Enabled()) {
       std::string token;
-      auto current_user_info = db.GetUserByUsername(auth_commands::GetCurrentUser());
+      auto current_user_info = db.GetUserByAuthUserId(auth_commands::GetCurrentUser());
       if (current_user_info) {
         token = current_user_info->token;
       }
@@ -234,7 +234,7 @@ int Read(const CommandOptions& options) {
   auto& api = api_client::Client::Instance();
   if (api.Enabled()) {
     std::string token;
-    auto current_user_info = db.GetUserByUsername(auth_commands::GetCurrentUser());
+    auto current_user_info = db.GetUserByAuthUserId(auth_commands::GetCurrentUser());
     if (current_user_info) {
       token = current_user_info->token;
     }
@@ -273,7 +273,7 @@ int ReadAll(const CommandOptions& options) {
   auto& api = api_client::Client::Instance();
   if (api.Enabled()) {
     std::string token;
-    auto current_user_info = db.GetUserByUsername(current_user);
+    auto current_user_info = db.GetUserByAuthUserId(current_user);
     if (current_user_info) {
       token = current_user_info->token;
     }
@@ -334,7 +334,7 @@ int DeleteMessage(const CommandOptions& options) {
     auto& api = api_client::Client::Instance();
     if (api.Enabled()) {
       std::string token;
-      auto current_user_info = db.GetUserByUsername(current_user);
+      auto current_user_info = db.GetUserByAuthUserId(current_user);
       if (current_user_info) {
         token = current_user_info->token;
       }

@@ -9,6 +9,7 @@
 
 #include "database_path.h"
 #include "utils/json_helper.h"
+#include "utils/utils.h"
 
 namespace {
 bool IsNullLiteral(const std::string& value) { return value == "null"; }
@@ -25,25 +26,24 @@ std::string ColumnText(sqlite3_stmt* stmt, int index) {
 User ReadUser(sqlite3_stmt* stmt) {
   User user;
   user.username = ColumnText(stmt, 0);
-  user.created_at = ColumnText(stmt, 1);
-  user.token = ColumnText(stmt, 2);
-  user.refresh_token = ColumnText(stmt, 3);
-  user.auth_user_id = ColumnText(stmt, 4);
-  user.auth_user_name = ColumnText(stmt, 5);
-  user.phone = ColumnText(stmt, 6);
-  user.email = ColumnText(stmt, 7);
-  user.avatar = ColumnText(stmt, 8);
-  user.last_login_time = ColumnText(stmt, 9);
-  user.is_set_password = sqlite3_column_int(stmt, 10) == 1;
+  user.password = ColumnText(stmt, 1);
+  user.created_at = ColumnText(stmt, 2);
+  user.token = ColumnText(stmt, 3);
+  user.refresh_token = ColumnText(stmt, 4);
+  user.auth_user_id = ColumnText(stmt, 5);
+  user.auth_user_name = ColumnText(stmt, 6);
+  user.phone = ColumnText(stmt, 7);
+  user.email = ColumnText(stmt, 8);
+  user.avatar = ColumnText(stmt, 9);
+  user.last_login_time = ColumnText(stmt, 10);
+  user.is_set_password = sqlite3_column_int(stmt, 11) == 1;
   return user;
 }
 
 VisibleUser ReadVisibleUser(sqlite3_stmt* stmt) {
   VisibleUser user;
   user.domain_code = ColumnText(stmt, 0);
-  user.account = ColumnText(stmt, 1);
-  user.auth_user_id = ColumnText(stmt, 2);
-  user.auth_user_name = ColumnText(stmt, 3);
+  user.auth_user_id = ColumnText(stmt, 1);
   return user;
 }
 
@@ -235,10 +235,8 @@ bool Database::InitTables() {
         CREATE TABLE IF NOT EXISTS visible_user(
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             domain_code TEXT NOT NULL,
-            account TEXT NOT NULL,
             auth_user_id TEXT NOT NULL,
-            auth_user_name TEXT NOT NULL,
-            UNIQUE(domain_code, account)
+            UNIQUE(domain_code, auth_user_id)
         );
 
         CREATE TABLE IF NOT EXISTS "instance"(
@@ -259,12 +257,12 @@ bool Database::InitTables() {
 
         CREATE TABLE IF NOT EXISTS "user"(
             id INTEGER PRIMARY KEY AUTOINCREMENT,
-            username TEXT NOT NULL,
-            password TEXT NOT NULL,
+            username TEXT,
+            password TEXT,
             created_at TEXT DEFAULT CURRENT_TIMESTAMP,
             token TEXT,
             refresh_token TEXT,
-            auth_user_id TEXT UNIQUE,
+            auth_user_id TEXT NOT NULL UNIQUE,
             auth_user_name TEXT,
             phone TEXT,
             email TEXT,
@@ -311,12 +309,14 @@ bool Database::InitTables() {
 
 // User operations
 bool Database::RegisterUser(const std::string& username, const std::string& password) {
-  if (!is_open_) return false;
+  if (!is_open_ || username.empty()) return false;
 
-  std::string sql = "INSERT INTO \"user\" (username, password) VALUES ('" +
-                    EscapeString(username) +
-                    "', '" + EscapeString(password) + "')";
-  return ExecuteSql(sql);
+  User user;
+  user.username = username;
+  user.password = password;
+  user.auth_user_id = username;
+  user.auth_user_name = username;
+  return UpsertUserByAuthUserId(user);
 }
 
 std::unique_ptr<User> Database::LoginUser(const std::string& username,
@@ -324,7 +324,7 @@ std::unique_ptr<User> Database::LoginUser(const std::string& username,
   if (!is_open_) return nullptr;
 
   std::string sql =
-      "SELECT username, created_at, token, refresh_token, auth_user_id, "
+      "SELECT username, password, created_at, token, refresh_token, auth_user_id, "
       "auth_user_name, phone, email, avatar, last_login_time, is_set_password "
       "FROM \"user\" WHERE username = '" +
       EscapeString(username) + "' AND password = '" + EscapeString(password) + "'";
@@ -347,7 +347,7 @@ std::unique_ptr<User> Database::GetUserByUsername(const std::string& username) {
   if (!is_open_) return nullptr;
 
   std::string sql =
-      "SELECT username, created_at, token, refresh_token, auth_user_id, "
+      "SELECT username, password, created_at, token, refresh_token, auth_user_id, "
       "auth_user_name, phone, email, avatar, last_login_time, is_set_password "
       "FROM \"user\" WHERE username = '" +
       EscapeString(username) +
@@ -365,6 +365,55 @@ std::unique_ptr<User> Database::GetUserByUsername(const std::string& username) {
 
   sqlite3_finalize(stmt);
   return user;
+}
+
+std::unique_ptr<User> Database::GetUserByAuthUserId(const std::string& auth_user_id) {
+  if (!is_open_ || auth_user_id.empty()) return nullptr;
+
+  std::string sql =
+      "SELECT username, password, created_at, token, refresh_token, auth_user_id, "
+      "auth_user_name, phone, email, avatar, last_login_time, is_set_password "
+      "FROM \"user\" WHERE auth_user_id = '" +
+      EscapeString(auth_user_id) +
+      "' ORDER BY COALESCE(updated_at, created_at) DESC, created_at DESC, auth_user_id DESC "
+      "LIMIT 1";
+
+  sqlite3_stmt* stmt = nullptr;
+  if (sqlite3_prepare_v2(db_, sql.c_str(), -1, &stmt, nullptr) != SQLITE_OK) {
+    return nullptr;
+  }
+
+  std::unique_ptr<User> user;
+  if (sqlite3_step(stmt) == SQLITE_ROW) {
+    user = std::make_unique<User>(ReadUser(stmt));
+  }
+
+  sqlite3_finalize(stmt);
+  return user;
+}
+
+std::vector<User> Database::FindUsersByName(const std::string& name) {
+  std::vector<User> users;
+  if (!is_open_ || name.empty()) return users;
+
+  std::string sql =
+      "SELECT username, password, created_at, token, refresh_token, auth_user_id, "
+      "auth_user_name, phone, email, avatar, last_login_time, is_set_password "
+      "FROM \"user\" WHERE LOWER(COALESCE(auth_user_name, '')) = LOWER('" +
+      EscapeString(name) + "') OR LOWER(COALESCE(username, '')) = LOWER('" + EscapeString(name) +
+      "') ORDER BY COALESCE(updated_at, created_at) DESC, created_at DESC, auth_user_id DESC";
+
+  sqlite3_stmt* stmt = nullptr;
+  if (sqlite3_prepare_v2(db_, sql.c_str(), -1, &stmt, nullptr) != SQLITE_OK) {
+    return users;
+  }
+
+  while (sqlite3_step(stmt) == SQLITE_ROW) {
+    users.push_back(ReadUser(stmt));
+  }
+
+  sqlite3_finalize(stmt);
+  return users;
 }
 
 bool Database::UserExists(const std::string& username) {
@@ -400,28 +449,95 @@ bool Database::DomainNameExists(const std::string& name) {
 
 bool Database::UpdateUserTokens(const std::string& username, const std::string& token,
                                 const std::string& refresh_token) {
-  if (!is_open_ || username.empty()) return false;
+  auto user = GetUserByUsername(username);
+  if (!user || user->auth_user_id.empty()) return false;
+  return UpdateUserTokensByAuthUserId(user->auth_user_id, token, refresh_token);
+}
+
+bool Database::UpdateUserTokensByAuthUserId(const std::string& auth_user_id,
+                                            const std::string& token,
+                                            const std::string& refresh_token) {
+  if (!is_open_ || auth_user_id.empty()) return false;
 
   std::string sql =
       "UPDATE \"user\" SET token = '" + EscapeString(token) + "', refresh_token = '" +
       EscapeString(refresh_token) +
-      "', updated_at = strftime('%Y-%m-%d %H:%M:%f','now') WHERE username = '" +
-      EscapeString(username) + "'";
+      "', updated_at = strftime('%Y-%m-%d %H:%M:%f','now') WHERE auth_user_id = '" +
+      EscapeString(auth_user_id) + "'";
   return ExecuteSql(sql);
 }
 
 bool Database::UpdateUserInfo(const std::string& username, const User& user) {
-  if (!is_open_ || username.empty()) return false;
+  if (!is_open_) return false;
 
+  User merged = user;
+  if (merged.auth_user_id.empty()) {
+    auto existing = GetUserByUsername(username);
+    if (!existing || existing->auth_user_id.empty()) return false;
+    merged.auth_user_id = existing->auth_user_id;
+    if (merged.username.empty()) merged.username = existing->username;
+    if (merged.password.empty()) merged.password = existing->password;
+  }
+  return UpsertUserByAuthUserId(merged);
+}
+
+bool Database::UpsertUserByAuthUserId(const User& user) {
+  if (!is_open_ || user.auth_user_id.empty()) return false;
+
+  User merged = user;
+  auto existing = GetUserByAuthUserId(user.auth_user_id);
+  if (existing) {
+    if (merged.username.empty()) merged.username = existing->username;
+    if (merged.password.empty()) merged.password = existing->password;
+    if (merged.created_at.empty()) merged.created_at = existing->created_at;
+    if (merged.token.empty()) merged.token = existing->token;
+    if (merged.refresh_token.empty()) merged.refresh_token = existing->refresh_token;
+    if (merged.auth_user_name.empty()) merged.auth_user_name = existing->auth_user_name;
+    if (merged.phone.empty()) merged.phone = existing->phone;
+    if (merged.email.empty()) merged.email = existing->email;
+    if (merged.avatar.empty()) merged.avatar = existing->avatar;
+    if (merged.last_login_time.empty()) merged.last_login_time = existing->last_login_time;
+    if (!merged.is_set_password) merged.is_set_password = existing->is_set_password;
+  }
+
+  std::string created_at = merged.created_at.empty() ? utils::GetCurrentTimestamp() : merged.created_at;
   std::string sql =
-      "UPDATE \"user\" SET auth_user_id = '" + EscapeString(user.auth_user_id) +
-      "', auth_user_name = '" + EscapeString(user.auth_user_name) + "', phone = '" +
-      EscapeString(user.phone) + "', email = '" + EscapeString(user.email) + "', avatar = '" +
-      EscapeString(user.avatar) + "', last_login_time = '" + EscapeString(user.last_login_time) +
-      "', is_set_password = " + std::string(user.is_set_password ? "1" : "0") +
-      ", updated_at = strftime('%Y-%m-%d %H:%M:%f','now') WHERE username = '" +
-      EscapeString(username) + "'";
+      "INSERT INTO \"user\" (username, password, created_at, token, refresh_token, auth_user_id, "
+      "auth_user_name, phone, email, avatar, last_login_time, is_set_password, updated_at) "
+      "VALUES ('" +
+      EscapeString(merged.username) + "', '" + EscapeString(merged.password) + "', '" +
+      EscapeString(created_at) + "', '" + EscapeString(merged.token) + "', '" +
+      EscapeString(merged.refresh_token) + "', '" + EscapeString(merged.auth_user_id) + "', '" +
+      EscapeString(merged.auth_user_name) + "', '" + EscapeString(merged.phone) + "', '" +
+      EscapeString(merged.email) + "', '" + EscapeString(merged.avatar) + "', '" +
+      EscapeString(merged.last_login_time) + "', " +
+      std::string(merged.is_set_password ? "1" : "0") +
+      ", strftime('%Y-%m-%d %H:%M:%f','now')) "
+      "ON CONFLICT(auth_user_id) DO UPDATE SET "
+      "username=excluded.username, "
+      "password=excluded.password, "
+      "token=excluded.token, "
+      "refresh_token=excluded.refresh_token, "
+      "auth_user_name=excluded.auth_user_name, "
+      "phone=excluded.phone, "
+      "email=excluded.email, "
+      "avatar=excluded.avatar, "
+      "last_login_time=excluded.last_login_time, "
+      "is_set_password=excluded.is_set_password, "
+      "updated_at=excluded.updated_at";
   return ExecuteSql(sql);
+}
+
+std::string Database::ResolveUserDisplayName(const std::string& auth_user_id) {
+  if (auth_user_id.empty()) {
+    return "";
+  }
+
+  auto user = GetUserByAuthUserId(auth_user_id);
+  if (user && !user->auth_user_name.empty()) {
+    return user->auth_user_name;
+  }
+  return auth_user_id;
 }
 
 // Session management
@@ -466,22 +582,17 @@ bool Database::ReplaceVisibleUsers(const std::string& domain_code,
 
   for (const auto& vu : visible_users) {
     std::string visible_domain_code = vu.domain_code.empty() ? domain_code : vu.domain_code;
-    if (visible_domain_code != domain_code || vu.account.empty()) {
+    if (visible_domain_code != domain_code) {
       continue;
     }
-    if (!allow_partial && (vu.auth_user_id.empty() || vu.auth_user_name.empty())) {
+    if (!allow_partial && vu.auth_user_id.empty()) {
       continue;
     }
 
     std::string ins_vu =
-        "INSERT INTO visible_user (domain_code, account, auth_user_id, "
-        "auth_user_name) VALUES ('" +
-        EscapeString(domain_code) + "', '" + EscapeString(vu.account) + "', '" +
-        EscapeString(vu.auth_user_id) + "', '" + EscapeString(vu.auth_user_name) +
-        "') "
-        "ON CONFLICT(domain_code, account) DO UPDATE SET "
-        "auth_user_id=excluded.auth_user_id, "
-        "auth_user_name=excluded.auth_user_name";
+        "INSERT INTO visible_user (domain_code, auth_user_id) VALUES ('" +
+        EscapeString(domain_code) + "', '" + EscapeString(vu.auth_user_id) + "') "
+        "ON CONFLICT(domain_code, auth_user_id) DO NOTHING";
     if (!ExecuteSql(ins_vu)) {
       return false;
     }
@@ -647,8 +758,7 @@ std::vector<Domain> Database::GetDomains(const std::string& status_filter) {
 
     if (!domain.domain_code.empty()) {
       std::string vu_sql =
-          "SELECT domain_code, account, auth_user_id, auth_user_name FROM visible_user "
-          "WHERE domain_code = '" +
+          "SELECT domain_code, auth_user_id FROM visible_user WHERE domain_code = '" +
           EscapeString(domain.domain_code) + "'";
       sqlite3_stmt* vu_stmt;
       if (sqlite3_prepare_v2(db_, vu_sql.c_str(), -1, &vu_stmt, nullptr) == SQLITE_OK) {
@@ -735,8 +845,7 @@ std::unique_ptr<Domain> Database::GetDomain(const std::string& identifier) {
   // Load visible users
   {
     std::string vu_sql =
-        "SELECT domain_code, account, auth_user_id, auth_user_name FROM visible_user "
-        "WHERE domain_code = '" +
+        "SELECT domain_code, auth_user_id FROM visible_user WHERE domain_code = '" +
         EscapeString(domain_code) + "'";
     sqlite3_stmt* vu_stmt;
     if (sqlite3_prepare_v2(db_, vu_sql.c_str(), -1, &vu_stmt, nullptr) == SQLITE_OK) {

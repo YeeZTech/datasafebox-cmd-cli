@@ -72,19 +72,24 @@ void NormalizeVisibleUsers(std::vector<VisibleUser>* visible_users, const std::s
   }
   for (auto& visible_user : *visible_users) {
     visible_user.domain_code = domain_code;
-    if (visible_user.account.empty() && !visible_user.auth_user_name.empty()) {
-      visible_user.account = visible_user.auth_user_name;
-    }
   }
 }
 
-bool HasVisibleUserAccount(const std::vector<VisibleUser>& visible_users,
-                           const std::string& account) {
-  if (account.empty()) {
+std::string ResolveDisplayName(Database& db, const std::string& auth_user_id) {
+  if (auth_user_id.empty()) {
+    return "-";
+  }
+  std::string display_name = db.ResolveUserDisplayName(auth_user_id);
+  return display_name.empty() ? auth_user_id : display_name;
+}
+
+bool HasVisibleUserAuthUserId(const std::vector<VisibleUser>& visible_users,
+                              const std::string& auth_user_id) {
+  if (auth_user_id.empty()) {
     return false;
   }
   for (const auto& visible_user : visible_users) {
-    if (visible_user.account == account) {
+    if (visible_user.auth_user_id == auth_user_id) {
       return true;
     }
   }
@@ -92,13 +97,14 @@ bool HasVisibleUserAccount(const std::vector<VisibleUser>& visible_users,
 }
 
 void EnsureSyntheticVisibleUser(Domain* domain, const std::string& current_user) {
-  if (!domain || current_user.empty() || HasVisibleUserAccount(domain->visible_users, current_user)) {
+  if (!domain || current_user.empty() ||
+      HasVisibleUserAuthUserId(domain->visible_users, current_user)) {
     return;
   }
 
   VisibleUser visible_user;
   visible_user.domain_code = domain->domain_code;
-  visible_user.account = current_user;
+  visible_user.auth_user_id = current_user;
   domain->visible_users.push_back(visible_user);
 }
 
@@ -122,9 +128,8 @@ void MergeDomainDetailFromBackend(Domain* domain,
     domain->status = DomainStatusFromBackend(detail_result.domain_status);
   }
   domain->description = detail_result.remarks;
-  if (!detail_result.user_name.empty() &&
-      (domain->creator.empty() || domain->creator != current_user)) {
-    domain->creator = detail_result.user_name;
+  if (!detail_result.auth_user_id.empty()) {
+    domain->creator = detail_result.auth_user_id;
   }
   std::string payer = PayerFromPayType(detail_result.pay_type);
   if (!payer.empty()) {
@@ -140,6 +145,46 @@ void MergeDomainDetailFromBackend(Domain* domain,
     EnsureSyntheticVisibleUser(domain, current_user);
   }
   domain->updated_at = utils::GetCurrentTimestamp();
+}
+
+bool ResolveVisibleUserInput(Database& db, api_client::Client& api, const std::string& token,
+                             const std::string& input, VisibleUser& visible_user,
+                             std::string& error) {
+  error.clear();
+  visible_user = VisibleUser();
+  if (input.empty()) {
+    error = "用户标识不能为空";
+    return false;
+  }
+
+  auto local_by_auth_id = db.GetUserByAuthUserId(input);
+  if (local_by_auth_id) {
+    visible_user.auth_user_id = local_by_auth_id->auth_user_id;
+    return true;
+  }
+
+  if (!api.Enabled()) {
+    error = "本地缺少用户缓存，且后端接口未启用，无法解析用户: " + input;
+    return false;
+  }
+  if (token.empty()) {
+    error = "缺少登录token，无法调用 /api/user/searchUserByName";
+    return false;
+  }
+
+  auto search_result = api.UserSearch(token, input);
+  if (!search_result.ok) {
+    error = "用户搜索失败: " + search_result.error;
+    return false;
+  }
+  if (!search_result.info.exist || search_result.info.auth_user_id.empty()) {
+    error = "未找到用户: " + input +
+            "；若传入的是 auth_user_id，请先确保本地已缓存其 auth_user_name";
+    return false;
+  }
+
+  visible_user.auth_user_id = search_result.info.auth_user_id;
+  return true;
 }
 
 std::unique_ptr<Domain> ResolveDomain(Database& db, const std::string& identifier, int& rc) {
@@ -189,19 +234,12 @@ std::string ApplyStatusFromBackend(int is_approved) {
   }
 }
 
-std::string DisplayApplicant(const std::string& user_display_name,
-                             const std::string& auth_user_name) {
-  if (!user_display_name.empty()) {
-    return user_display_name;
-  }
-  if (!auth_user_name.empty()) {
-    return auth_user_name;
-  }
-  return "-";
+std::string DisplayApplicant(Database& db, const std::string& auth_user_id) {
+  return ResolveDisplayName(db, auth_user_id);
 }
 
-std::string DisplayAuditApplicant(const Audit& audit) {
-  return audit.applicant.empty() ? "-" : audit.applicant;
+std::string DisplayAuditApplicant(Database& db, const Audit& audit) {
+  return ResolveDisplayName(db, audit.applicant);
 }
 
 std::string DisplayAuditFileName(const FileItem& item) {
@@ -272,7 +310,7 @@ std::string AggregateGroupedApplyStatus(const std::vector<int>& is_approved_valu
 }
 
 std::vector<DomainWhitelistRow> BuildWhitelistRowsFromBackend(
-    const std::vector<api_client::Client::InstanceApplyListItem>& items) {
+    Database& db, const std::vector<api_client::Client::InstanceApplyListItem>& items) {
   struct GroupedWhitelistApply {
     DomainWhitelistRow row;
     std::vector<int> states;
@@ -289,7 +327,7 @@ std::vector<DomainWhitelistRow> BuildWhitelistRowsFromBackend(
     if (it == group_index_by_apply_code.end()) {
       GroupedWhitelistApply grouped;
       grouped.row.apply_code = item.apply_code;
-      grouped.row.applicant = DisplayApplicant(item.user_display_name, item.auth_user_name);
+      grouped.row.applicant = DisplayApplicant(db, item.auth_user_id);
       grouped.row.app_name = item.file_name.empty() ? "-" : item.file_name;
       grouped.row.apply_time = item.apply_time.empty() ? "-" : item.apply_time;
       grouped.row.instance_name = item.instance_name.empty() ? "-" : item.instance_name;
@@ -301,9 +339,8 @@ std::vector<DomainWhitelistRow> BuildWhitelistRowsFromBackend(
 
     auto& grouped = grouped_rows[it->second];
     grouped.states.push_back(item.is_approved);
-    if (grouped.row.applicant == "-" &&
-        DisplayApplicant(item.user_display_name, item.auth_user_name) != "-") {
-      grouped.row.applicant = DisplayApplicant(item.user_display_name, item.auth_user_name);
+    if (grouped.row.applicant == "-" && DisplayApplicant(db, item.auth_user_id) != "-") {
+      grouped.row.applicant = DisplayApplicant(db, item.auth_user_id);
     }
     if (grouped.row.app_name == "-" && !item.file_name.empty()) {
       grouped.row.app_name = item.file_name;
@@ -326,7 +363,7 @@ std::vector<DomainWhitelistRow> BuildWhitelistRowsFromBackend(
 }
 
 std::vector<DomainExportRow> BuildExportRowsFromBackend(
-    const std::vector<api_client::Client::InstanceApplyListItem>& items) {
+    Database& db, const std::vector<api_client::Client::InstanceApplyListItem>& items) {
   std::vector<DomainExportRow> rows;
   rows.reserve(items.size());
   for (const auto& item : items) {
@@ -334,7 +371,7 @@ std::vector<DomainExportRow> BuildExportRowsFromBackend(
       continue;
     }
     rows.push_back({item.apply_code,
-                    DisplayApplicant(item.user_display_name, item.auth_user_name),
+                    DisplayApplicant(db, item.auth_user_id),
                     item.file_name.empty() ? "-" : item.file_name,
                     output::FormatFileSize(item.file_size),
                     ApplyStatusFromBackend(item.is_approved),
@@ -358,7 +395,7 @@ std::vector<DomainWhitelistRow> BuildWhitelistRowsFromLocal(
     }
 
     rows.push_back({audit.apply_code,
-                    DisplayAuditApplicant(audit),
+                    DisplayAuditApplicant(db, audit),
                     app_name,
                     audit.status.empty() ? "待审核" : audit.status,
                     audit.apply_time.empty() ? "-" : audit.apply_time,
@@ -376,7 +413,7 @@ std::vector<DomainExportRow> BuildExportRowsFromLocal(
     }
 
     std::string instance_name = ResolveInstanceName(db, instances, audit.instance_code);
-    std::string applicant = DisplayAuditApplicant(audit);
+    std::string applicant = DisplayAuditApplicant(db, audit);
     std::string apply_time = audit.apply_time.empty() ? "-" : audit.apply_time;
     if (audit.file_items.empty()) {
       rows.push_back({audit.apply_code, applicant, "-", output::FormatFileSize(0),
@@ -509,7 +546,7 @@ int Create(const CommandOptions& options) {
   }
 
   std::string token;
-  auto current_user_info = db.GetUserByUsername(current_user);
+  auto current_user_info = db.GetUserByAuthUserId(current_user);
   if (current_user_info) {
     token = current_user_info->token;
   }
@@ -523,16 +560,10 @@ int Create(const CommandOptions& options) {
     auto user_list = utils::Split(users, ',');
     for (const auto& u : user_list) {
       VisibleUser vu;
-      vu.account = u;
-      auto search_result = api.UserSearch(token, u);
-      if (!search_result.ok || !search_result.info.exist) {
-        output::PrintError("用户搜索失败或用户不存在: " + u);
+      std::string resolve_error;
+      if (!ResolveVisibleUserInput(db, api, token, u, vu, resolve_error)) {
+        output::PrintError(resolve_error);
         return 1;
-      }
-      vu.auth_user_id = search_result.info.auth_user_id;
-      vu.auth_user_name = search_result.info.auth_user_name;
-      if (!vu.auth_user_name.empty()) {
-        vu.account = vu.auth_user_name;
       }
       domain.visible_users.push_back(vu);
     }
@@ -571,7 +602,7 @@ int Create(const CommandOptions& options) {
       {"安全域编号", display_domain_code},
       {"名称", name},
       {"公钥", pub_key},
-      {"创建者", current_user},
+      {"创建者", ResolveDisplayName(db, current_user)},
       {"状态", "运行中"},
       {"费用承担方", utils::PayerToDisplay(payer)},
       {"创建时间", created_at},
@@ -583,7 +614,7 @@ int Create(const CommandOptions& options) {
       if (i > 0) {
         user_str += ", ";
       }
-      user_str += domain.visible_users[i].account;
+      user_str += ResolveDisplayName(db, domain.visible_users[i].auth_user_id);
     }
     items.push_back({"可见用户", user_str});
   }
@@ -619,7 +650,7 @@ int List(const CommandOptions& options) {
   std::set<std::string> remote_accessible_domain_codes;
   if (api.Enabled()) {
     std::string token;
-    auto user_info = db.GetUserByUsername(current_user);
+    auto user_info = db.GetUserByAuthUserId(current_user);
     if (user_info) {
       token = user_info->token;
     }
@@ -707,7 +738,7 @@ int List(const CommandOptions& options) {
         can_access = true;
       } else {
         for (const auto& vu : domain.visible_users) {
-          if (vu.account == current_user) {
+          if (vu.auth_user_id == current_user) {
             can_access = true;
             break;
           }
@@ -781,7 +812,7 @@ int Show(const CommandOptions& options) {
   // metadata when available.
   auto& api = api_client::Client::Instance();
   if (api.Enabled()) {
-    auto user_info = db.GetUserByUsername(current_user);
+    auto user_info = db.GetUserByAuthUserId(current_user);
     if (user_info) {
       token = user_info->token;
     }
@@ -817,7 +848,7 @@ int Show(const CommandOptions& options) {
       if (show_whitelist_section) {
         auto whitelist_result = api.ListInstanceApplies(token, 1, detail->domain_code, 1, -1);
         if (whitelist_result.ok) {
-          whitelist_rows = BuildWhitelistRowsFromBackend(whitelist_result.items);
+          whitelist_rows = BuildWhitelistRowsFromBackend(db, whitelist_result.items);
           whitelist_loaded_from_backend = true;
         }
       }
@@ -825,7 +856,7 @@ int Show(const CommandOptions& options) {
       if (show_export_section) {
         auto export_result = api.ListInstanceApplies(token, 2, detail->domain_code, 1, -1);
         if (export_result.ok) {
-          export_rows = BuildExportRowsFromBackend(export_result.items);
+          export_rows = BuildExportRowsFromBackend(db, export_result.items);
           exports_loaded_from_backend = true;
         }
       }
@@ -855,7 +886,7 @@ int Show(const CommandOptions& options) {
         {"安全域编号", display_domain_code},
         {"名称", detail->name},
         {"公钥", detail->public_key},
-        {"创建者", detail->creator},
+        {"创建者", ResolveDisplayName(db, detail->creator)},
         {"状态", detail->status},
         {"费用承担方", utils::PayerToDisplay(detail->payer)},
         {"创建时间", detail->created_at},
@@ -872,10 +903,10 @@ int Show(const CommandOptions& options) {
       output::PrintInfo("暂无可见用户。");
     } else {
       TablePrinter table;
-      table.SetHeaders({"#", "账号"});
+      table.SetHeaders({"#", "认证用户名"});
       int idx = 1;
       for (const auto& user : detail->visible_users) {
-        table.AddRow({std::to_string(idx++), user.account});
+        table.AddRow({std::to_string(idx++), ResolveDisplayName(db, user.auth_user_id)});
       }
       table.Print();
     }
@@ -995,7 +1026,7 @@ int Close(const CommandOptions& options) {
   if (api.Enabled()) {
     api_client::Client::BackendResultMeta backend_result;
     std::string token;
-    auto user_info = db.GetUserByUsername(current_user);
+    auto user_info = db.GetUserByAuthUserId(current_user);
     if (user_info) {
       token = user_info->token;
     }
@@ -1071,58 +1102,28 @@ int AddUser(const CommandOptions& options) {
     return 7;
   }
 
-  // Check if user already exists
-  for (const auto& vu : detail->visible_users) {
-    if (vu.account == user) {
-      output::PrintError("用户 \"" + user + "\" 已在可见用户列表中");
-      return 6;
-    }
-  }
-
   auto& api = api_client::Client::Instance();
   std::string token;
   if (api.Enabled()) {
-    auto current_user_info = db.GetUserByUsername(current_user);
+    auto current_user_info = db.GetUserByAuthUserId(current_user);
     if (current_user_info) {
       token = current_user_info->token;
     }
   }
 
-  // Resolve user info from local DB first, then local /api/user/searchUserByName
+  // Resolve user input to auth_user_id.
   VisibleUser new_user;
   new_user.domain_code = detail->domain_code;
-  new_user.account = user;
-
-  bool found_local = false;
-  auto local_user = db.GetUserByUsername(user);
-  if (local_user) {
-    new_user.auth_user_id = local_user->auth_user_id;
-    new_user.auth_user_name = local_user->auth_user_name;
-    if (!new_user.auth_user_name.empty()) {
-      new_user.account = new_user.auth_user_name;
-    }
-    found_local = !new_user.auth_user_id.empty() || !new_user.auth_user_name.empty();
+  std::string resolve_error;
+  if (!ResolveVisibleUserInput(db, api, token, user, new_user, resolve_error)) {
+    output::PrintError(resolve_error);
+    return 1;
   }
 
-  if (!found_local) {
-    if (!api.Enabled()) {
-      output::PrintError("本地未找到用户信息，且后端接口未启用，无法添加可见用户");
-      return 1;
-    }
-    if (token.empty()) {
-      output::PrintError("缺少登录token，无法调用 /api/user/searchUserByName");
-      return 1;
-    }
-    auto search_result = api.UserSearch(token, user);
-    if (!search_result.ok || !search_result.info.exist) {
-      output::PrintError("添加可见用户失败，未找到用户: " + user);
-      return 1;
-    }
-    new_user.auth_user_id = search_result.info.auth_user_id;
-    new_user.auth_user_name = search_result.info.auth_user_name;
-    if (!new_user.auth_user_name.empty()) {
-      new_user.account = new_user.auth_user_name;
-    }
+  if (HasVisibleUserAuthUserId(detail->visible_users, new_user.auth_user_id)) {
+    output::PrintError("用户 \"" + ResolveDisplayName(db, new_user.auth_user_id) +
+                       "\" 已在可见用户列表中");
+    return 6;
   }
 
   detail->visible_users.push_back(new_user);
@@ -1130,6 +1131,7 @@ int AddUser(const CommandOptions& options) {
   // Direct API call to /api/domain/update with full visible users
   if (api.Enabled()) {
     api_client::Client::BackendResultMeta backend_result;
+    std::string update_error;
     std::string domain_code =
         detail->domain_code.empty() ? domain->domain_code : detail->domain_code;
     if (token.empty()) {
@@ -1140,11 +1142,16 @@ int AddUser(const CommandOptions& options) {
       output::PrintError("domainCode为空，无法调用 /api/domain/update");
       return 1;
     }
-    if (!api.UpdateDomainVisibleUsers(token, domain_code, detail->visible_users, &backend_result)) {
+    if (!api.UpdateDomainVisibleUsers(token, domain_code, detail->visible_users, &backend_result,
+                                      &update_error)) {
       if (PrintAccountArrearsBlock(backend_result)) {
         return 1;
       }
-      output::PrintError("调用后端接口失败: 添加可见用户");
+      if (!update_error.empty()) {
+        output::PrintError(update_error);
+      } else {
+        output::PrintError("调用后端接口失败: 添加可见用户");
+      }
       return 1;
     }
   }
@@ -1155,15 +1162,15 @@ int AddUser(const CommandOptions& options) {
   }
 
   std::cout << std::endl;
-  output::PrintSuccess("已将用户 \"" + user + "\" 添加到安全域 \"" + detail->name +
-                       "\" 的可见用户列表。");
+  output::PrintSuccess("已将用户 \"" + ResolveDisplayName(db, new_user.auth_user_id) +
+                       "\" 添加到安全域 \"" + detail->name + "\" 的可见用户列表。");
 
   std::cout << std::endl << "当前可见用户: ";
   for (size_t i = 0; i < detail->visible_users.size(); ++i) {
     if (i > 0) {
       std::cout << ", ";
     }
-    std::cout << detail->visible_users[i].account;
+    std::cout << ResolveDisplayName(db, detail->visible_users[i].auth_user_id);
   }
   std::cout << std::endl;
 
@@ -1211,27 +1218,50 @@ int RemoveUser(const CommandOptions& options) {
     return 7;
   }
 
-  // Find and remove user
-  bool found = false;
-  for (auto it = detail->visible_users.begin(); it != detail->visible_users.end(); ++it) {
-    if (it->account == user) {
-      detail->visible_users.erase(it);
-      found = true;
+  std::string remove_auth_user_id;
+  for (const auto& visible_user : detail->visible_users) {
+    if (visible_user.auth_user_id == user) {
+      remove_auth_user_id = visible_user.auth_user_id;
       break;
     }
   }
 
-  if (!found) {
+  if (remove_auth_user_id.empty()) {
+    std::set<std::string> matched_auth_user_ids;
+    for (const auto& local_user : db.FindUsersByName(user)) {
+      if (!local_user.auth_user_id.empty() &&
+          HasVisibleUserAuthUserId(detail->visible_users, local_user.auth_user_id)) {
+        matched_auth_user_ids.insert(local_user.auth_user_id);
+      }
+    }
+
+    if (matched_auth_user_ids.size() == 1) {
+      remove_auth_user_id = *matched_auth_user_ids.begin();
+    } else if (matched_auth_user_ids.size() > 1) {
+      output::PrintError("存在多个同名可见用户，请改用 auth_user_id 删除");
+      return 7;
+    }
+  }
+
+  if (remove_auth_user_id.empty()) {
     output::PrintError("用户 \"" + user + "\" 不在可见用户列表中");
     return 5;
   }
+
+  detail->visible_users.erase(
+      std::remove_if(detail->visible_users.begin(), detail->visible_users.end(),
+                     [&remove_auth_user_id](const VisibleUser& visible_user) {
+                       return visible_user.auth_user_id == remove_auth_user_id;
+                     }),
+      detail->visible_users.end());
 
   // Direct API call to /api/domain/update with full visible users
   auto& api = api_client::Client::Instance();
   if (api.Enabled()) {
     api_client::Client::BackendResultMeta backend_result;
+    std::string update_error;
     std::string token;
-    auto current_user_info = db.GetUserByUsername(current_user);
+    auto current_user_info = db.GetUserByAuthUserId(current_user);
     if (current_user_info) {
       token = current_user_info->token;
     }
@@ -1245,11 +1275,16 @@ int RemoveUser(const CommandOptions& options) {
       output::PrintError("domainCode为空，无法调用 /api/domain/update");
       return 1;
     }
-    if (!api.UpdateDomainVisibleUsers(token, domain_code, detail->visible_users, &backend_result)) {
+    if (!api.UpdateDomainVisibleUsers(token, domain_code, detail->visible_users, &backend_result,
+                                      &update_error)) {
       if (PrintAccountArrearsBlock(backend_result)) {
         return 1;
       }
-      output::PrintError("调用后端接口失败: 移除可见用户");
+      if (!update_error.empty()) {
+        output::PrintError(update_error);
+      } else {
+        output::PrintError("调用后端接口失败: 移除可见用户");
+      }
       return 1;
     }
   }
@@ -1260,8 +1295,8 @@ int RemoveUser(const CommandOptions& options) {
   }
 
   std::cout << std::endl;
-  output::PrintSuccess("已将用户 \"" + user + "\" 从安全域 \"" + detail->name +
-                       "\" 的可见用户列表中移除。");
+  output::PrintSuccess("已将用户 \"" + ResolveDisplayName(db, remove_auth_user_id) +
+                       "\" 从安全域 \"" + detail->name + "\" 的可见用户列表中移除。");
 
   std::cout << std::endl << "当前可见用户: ";
   if (detail->visible_users.empty()) {
@@ -1271,7 +1306,7 @@ int RemoveUser(const CommandOptions& options) {
       if (i > 0) {
         std::cout << ", ";
       }
-      std::cout << detail->visible_users[i].account;
+      std::cout << ResolveDisplayName(db, detail->visible_users[i].auth_user_id);
     }
   }
   std::cout << std::endl;

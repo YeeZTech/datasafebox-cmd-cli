@@ -504,33 +504,21 @@ std::string WithForwardedSkey(const std::string& extra, const std::string& forwa
   return BuildSimpleJsonObject(obj);
 }
 
-bool ResolveDomainCreatorAuthUserId(api_client::Client& api, const std::string& token,
-                                    const Domain& domain, std::string& auth_user_id,
+std::string ResolveDisplayName(Database& db, const std::string& auth_user_id) {
+  if (auth_user_id.empty()) {
+    return "-";
+  }
+  std::string display_name = db.ResolveUserDisplayName(auth_user_id);
+  return display_name.empty() ? auth_user_id : display_name;
+}
+
+bool ResolveDomainCreatorAuthUserId(const Domain& domain, std::string& auth_user_id,
                                     std::string& error) {
   auth_user_id.clear();
   error.clear();
 
-  if (token.empty()) {
-    error = "token为空";
-    return false;
-  }
   if (domain.creator.empty()) {
     error = "安全域创建者为空";
-    return false;
-  }
-
-  auto search_result = api.UserSearch(token, domain.creator);
-  if (!search_result.ok) {
-    error =
-        search_result.error.empty() ? "调用 /api/user/searchUserByName 失败" : search_result.error;
-    return false;
-  }
-  if (!search_result.info.exist) {
-    error = "未找到安全域创建者信息: " + domain.creator;
-    return false;
-  }
-  if (search_result.info.auth_user_id.empty()) {
-    error = "安全域创建者缺少authUserId";
     return false;
   }
   if (domain.domain_code.empty()) {
@@ -538,7 +526,7 @@ bool ResolveDomainCreatorAuthUserId(api_client::Client& api, const std::string& 
     return false;
   }
 
-  auth_user_id = search_result.info.auth_user_id + domain.domain_code;
+  auth_user_id = domain.creator + domain.domain_code;
   return true;
 }
 struct TrammelResult {
@@ -939,10 +927,8 @@ bool RefreshLocalInstanceForList(Database& db, api_client::Client& api, const st
   if (!refreshed_status.empty()) {
     instance.status = refreshed_status;
   }
-  if (!detail_result.instance.auth_user_name.empty()) {
-    instance.creator = detail_result.instance.auth_user_name;
-  } else if (!detail_result.instance.user_display_name.empty()) {
-    instance.creator = detail_result.instance.user_display_name;
+  if (!detail_result.instance.auth_user_id.empty()) {
+    instance.creator = detail_result.instance.auth_user_id;
   }
   if (!detail_result.instance.create_time.empty()) {
     instance.created_at = detail_result.instance.create_time;
@@ -1121,7 +1107,7 @@ int Create(const CommandOptions& options) {
   UpdateWhitelistFromAcl(instance, apply_files);
 
   std::string token;
-  auto current_user_info = db.GetUserByUsername(current_user);
+  auto current_user_info = db.GetUserByAuthUserId(current_user);
   if (current_user_info) {
     token = current_user_info->token;
   }
@@ -1181,7 +1167,7 @@ int Create(const CommandOptions& options) {
                                                             {"实例名称", name},
                                                             {"所属安全域", domain_detail->name},
                                                             {"状态", "待审核"},
-                                                            {"创建者", current_user},
+                                                            {"创建者", ResolveDisplayName(db, current_user)},
                                                             {"磁盘分区", disk},
                                                             {"申请时间", created_at}};
   output::PrintDetailBox("实例详情", items);
@@ -1224,19 +1210,7 @@ int List(const CommandOptions& options) {
   }
 
   std::string current_user = auth_commands::GetCurrentUser();
-  auto current_user_info = db.GetUserByUsername(current_user);
-  std::set<std::string> current_user_aliases;
-  if (!current_user.empty()) {
-    current_user_aliases.insert(current_user);
-  }
-  if (current_user_info) {
-    if (!current_user_info->username.empty()) {
-      current_user_aliases.insert(current_user_info->username);
-    }
-    if (!current_user_info->auth_user_name.empty()) {
-      current_user_aliases.insert(current_user_info->auth_user_name);
-    }
-  }
+  auto current_user_info = db.GetUserByAuthUserId(current_user);
 
   auto& api = api_client::Client::Instance();
   std::string token = current_user_info ? current_user_info->token : "";
@@ -1255,7 +1229,7 @@ int List(const CommandOptions& options) {
 
   std::vector<DomainInstance> own_instances;
   for (const auto& inst : instances) {
-    if (current_user_aliases.find(inst.creator) == current_user_aliases.end()) {
+    if (inst.creator != current_user) {
       continue;
     }
     own_instances.push_back(inst);
@@ -1280,7 +1254,7 @@ int List(const CommandOptions& options) {
       continue;
     }
 
-    if (current_user_aliases.find(inst.creator) == current_user_aliases.end()) {
+    if (inst.creator != current_user) {
       continue;
     }
     if (!domain_code.empty() && inst.domain_code != domain_code) {
@@ -1352,7 +1326,7 @@ int Show(const CommandOptions& options) {
       return 1;
     }
 
-    auto current_user_info = db.GetUserByUsername(auth_commands::GetCurrentUser());
+    auto current_user_info = db.GetUserByAuthUserId(auth_commands::GetCurrentUser());
     token = current_user_info ? current_user_info->token : "";
     if (token.empty()) {
       output::PrintError("未获取到token，无法调用 /api/instance/detail");
@@ -1394,7 +1368,7 @@ int Show(const CommandOptions& options) {
         {"实例名称", instance->name},
         {"所属安全域", domain_name},
         {"状态", instance->status},
-        {"创建者", instance->creator},
+        {"创建者", ResolveDisplayName(db, instance->creator)},
         {"路径", instance->disk_partition},
         {"创建时间", instance->created_at}};
     output::PrintDetailBox("基本信息", items);
@@ -1543,7 +1517,7 @@ int Start(const CommandOptions& options) {
   auto& api = api_client::Client::Instance();
   std::string token;
   if (api.Enabled()) {
-    auto current_user_info = db.GetUserByUsername(current_user);
+    auto current_user_info = db.GetUserByAuthUserId(current_user);
     if (current_user_info) {
       token = current_user_info->token;
     }
@@ -1570,7 +1544,7 @@ int Start(const CommandOptions& options) {
 
     std::string auth_user_id;
     std::string resolve_error;
-    if (!ResolveDomainCreatorAuthUserId(api, token, *domain_detail, auth_user_id, resolve_error)) {
+    if (!ResolveDomainCreatorAuthUserId(*domain_detail, auth_user_id, resolve_error)) {
       output::PrintError("查询安全域创建者失败: " + resolve_error);
       return 1;
     }
@@ -1672,7 +1646,7 @@ int DeleteInstance(const CommandOptions& options) {
   if (api.Enabled()) {
     api_client::Client::BackendResultMeta backend_result;
     std::string token;
-    auto current_user_info = db.GetUserByUsername(current_user);
+    auto current_user_info = db.GetUserByAuthUserId(current_user);
     if (current_user_info) {
       token = current_user_info->token;
     }
@@ -1783,7 +1757,7 @@ int AddWhitelist(const CommandOptions& options) {
   UpdateWhitelistFromAcl(*instance, existing_files);
 
   std::string token;
-  auto current_user_info = db.GetUserByUsername(current_user);
+  auto current_user_info = db.GetUserByAuthUserId(current_user);
   if (current_user_info) {
     token = current_user_info->token;
   }
@@ -2027,7 +2001,7 @@ int ImportFile(const CommandOptions& options) {
   auto& api = api_client::Client::Instance();
   std::string token;
   if (api.Enabled()) {
-    auto current_user_info = db.GetUserByUsername(auth_commands::GetCurrentUser());
+    auto current_user_info = db.GetUserByAuthUserId(auth_commands::GetCurrentUser());
     if (current_user_info) {
       token = current_user_info->token;
     }
@@ -2071,8 +2045,7 @@ int ImportFile(const CommandOptions& options) {
 
         std::string auth_user_id;
         std::string resolve_error;
-        if (!ResolveDomainCreatorAuthUserId(api, token, *domain_detail, auth_user_id,
-                                            resolve_error)) {
+        if (!ResolveDomainCreatorAuthUserId(*domain_detail, auth_user_id, resolve_error)) {
           output::PrintError("查询安全域创建者失败: " + resolve_error);
           return 1;
         }
@@ -2203,8 +2176,9 @@ int ExportFile(const CommandOptions& options) {
     total_size += size;
   }
 
+  std::string current_user = auth_commands::GetCurrentUser();
   std::string token;
-  auto current_user_info = db.GetUserByUsername(instance->creator);
+  auto current_user_info = db.GetUserByAuthUserId(current_user);
   if (current_user_info) {
     token = current_user_info->token;
   }
@@ -2258,7 +2232,7 @@ int ExportFile(const CommandOptions& options) {
   request.apply_type = 2;
   request.instance_code = instance_code;
   request.domain_code = instance->domain_code;
-  request.applicant = instance->creator;
+  request.applicant = current_user;
   request.file_count = static_cast<int>(file_items.size());
   request.total_file_size = total_size;
   request.status = "待审核";

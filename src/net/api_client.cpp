@@ -215,6 +215,61 @@ bool LooksLikeJwt(const std::string& token) {
   return std::count(token.begin(), token.end(), '.') == 2;
 }
 
+std::string GetMeaningfulJsonField(const std::map<std::string, std::string>& obj,
+                                   std::initializer_list<const char*> keys) {
+  for (const char* key : keys) {
+    auto it = obj.find(key);
+    if (it != obj.end() && !it->second.empty() && it->second != "null") {
+      return it->second;
+    }
+  }
+  return "";
+}
+
+void CacheUserIdentity(const std::string& auth_user_id, const std::string& auth_user_name,
+                       const std::string& username = "", const std::string& phone = "",
+                       const std::string& email = "", const std::string& avatar = "",
+                       const std::string& last_login_time = "") {
+  if (auth_user_id.empty()) {
+    return;
+  }
+
+  Database& db = Database::GetInstance();
+  if (!db.Open()) {
+    return;
+  }
+
+  User user;
+  user.auth_user_id = auth_user_id;
+  user.auth_user_name = auth_user_name;
+  user.username = username;
+  user.phone = phone;
+  user.email = email;
+  user.avatar = avatar;
+  user.last_login_time = last_login_time;
+  db.UpsertUserByAuthUserId(user);
+}
+
+bool ResolveAuthUserNameFromCache(const std::string& auth_user_id, std::string& auth_user_name) {
+  auth_user_name.clear();
+  if (auth_user_id.empty()) {
+    return false;
+  }
+
+  Database& db = Database::GetInstance();
+  if (!db.Open()) {
+    return false;
+  }
+
+  auto user = db.GetUserByAuthUserId(auth_user_id);
+  if (!user || user->auth_user_name.empty()) {
+    return false;
+  }
+
+  auth_user_name = user->auth_user_name;
+  return true;
+}
+
 std::string Base64EncodeString(const std::string& input) {
   if (input.empty()) return "";
   if (input.size() > static_cast<size_t>(std::numeric_limits<int>::max())) {
@@ -799,8 +854,8 @@ Client::ApiResponse Client::HandleLocalUserSearchRequest(
           << "\"resultDesc\":\"success\","
           << "\"data\":{"
           << "\"exist\":true,"
-          << "\"casdoorId\":\"" << json_helper::EscapeJsonString(casdoor_id) << "\","
-          << "\"casdoorName\":\"" << json_helper::EscapeJsonString(casdoor_name) << "\"";
+          << "\"authUserId\":\"" << json_helper::EscapeJsonString(casdoor_id) << "\","
+          << "\"authUserName\":\"" << json_helper::EscapeJsonString(casdoor_name) << "\"";
   if (!display_name.empty()) {
     body_ss << ",\"userDisplayName\":\"" << json_helper::EscapeJsonString(display_name) << "\"";
   }
@@ -950,9 +1005,14 @@ Client::DomainCreateResult Client::CreateDomain(const Domain& domain,
     ss << "\"visibleNames\":[";
     for (size_t i = 0; i < users.size(); ++i) {
       if (i > 0) ss << ",";
+      std::string auth_user_name;
+      if (!ResolveAuthUserNameFromCache(users[i].auth_user_id, auth_user_name)) {
+        result.error = "authUserName cache missing for authUserId: " + users[i].auth_user_id;
+        return result;
+      }
       ss << "{"
          << "\"authUserId\":\"" << json_helper::EscapeJsonString(users[i].auth_user_id) << "\","
-         << "\"authUserName\":\"" << json_helper::EscapeJsonString(users[i].auth_user_name) << "\""
+         << "\"authUserName\":\"" << json_helper::EscapeJsonString(auth_user_name) << "\""
          << "}";
     }
     ss << "]";
@@ -1084,13 +1144,11 @@ Client::DomainDetailResult Client::DetailDomainInfo(const std::string& token,
     if (it != data_obj.end()) result.domain_public_key = it->second;
     it = data_obj.find("remarks");
     if (it != data_obj.end()) result.remarks = it->second;
-    it = data_obj.find("userDisplayName");
-    if (it != data_obj.end() && !it->second.empty()) {
-      result.user_name = it->second;
-    } else {
-      it = data_obj.find("userName");
-      if (it != data_obj.end()) result.user_name = it->second;
-    }
+    result.auth_user_id = GetMeaningfulJsonField(data_obj, {"authUserId", "casdoorId"});
+    result.auth_user_name = GetMeaningfulJsonField(data_obj, {"authUserName", "userName",
+                                                              "casdoorName", "name"});
+    result.user_display_name = GetMeaningfulJsonField(data_obj, {"userDisplayName", "displayName"});
+    CacheUserIdentity(result.auth_user_id, result.auth_user_name, result.user_display_name);
     it = data_obj.find("createTime");
     if (it != data_obj.end()) result.create_time = it->second;
     it = data_obj.find("domainStatus");
@@ -1114,29 +1172,14 @@ Client::DomainDetailResult Client::DetailDomainInfo(const std::string& token,
       auto users = json_helper::ParseJsonArray(it->second);
       for (const auto& user_obj : users) {
         VisibleUser user;
-        auto field_it = user_obj.find("authUserId");
-        if (field_it != user_obj.end() && !field_it->second.empty())
-          user.auth_user_id = field_it->second;
-        field_it = user_obj.find("authUserName");
-        if (field_it != user_obj.end() && !field_it->second.empty())
-          user.auth_user_name = field_it->second;
-        std::string user_display_name;
-        field_it = user_obj.find("userDisplayName");
-        if (field_it != user_obj.end()) user_display_name = field_it->second;
-
-        std::string account;
-        // Account should map to auth user name in latest protocol.
-        if (!user.auth_user_name.empty()) account = user.auth_user_name;
-        if (account.empty() && !user_display_name.empty()) {
-          account = user_display_name;
+        user.auth_user_id = GetMeaningfulJsonField(user_obj, {"authUserId", "casdoorId"});
+        if (user.auth_user_id.empty()) {
+          continue;
         }
-        field_it = user_obj.find("userName");
-        if (field_it != user_obj.end() && !field_it->second.empty()) account = field_it->second;
-        if (account.empty()) {
-          field_it = user_obj.find("account");
-          if (field_it != user_obj.end() && !field_it->second.empty()) account = field_it->second;
-        }
-        user.account = account;
+        CacheUserIdentity(user.auth_user_id,
+                          GetMeaningfulJsonField(user_obj, {"authUserName", "userName",
+                                                           "casdoorName", "name"}),
+                          GetMeaningfulJsonField(user_obj, {"userDisplayName", "displayName"}));
         result.visible_users.push_back(user);
       }
     }
@@ -1170,8 +1213,11 @@ bool Client::DisableDomain(const std::string& token, const std::string& domain_c
 
 bool Client::UpdateDomainVisibleUsers(const std::string& token, const std::string& domain_code,
                                       const std::vector<VisibleUser>& users,
-                                      BackendResultMeta* backend_result) {
+                                      BackendResultMeta* backend_result, std::string* error) {
   AssignBackendResultMeta({}, backend_result);
+  if (error) {
+    error->clear();
+  }
   if (token.empty() || domain_code.empty()) return false;
 
   std::stringstream ss;
@@ -1184,7 +1230,13 @@ bool Client::UpdateDomainVisibleUsers(const std::string& token, const std::strin
       if (i > 0) ss << ",";
       const auto& u = users[i];
       std::string auth_user_id = u.auth_user_id;
-      std::string auth_user_name = u.auth_user_name.empty() ? u.account : u.auth_user_name;
+      std::string auth_user_name;
+      if (!ResolveAuthUserNameFromCache(auth_user_id, auth_user_name)) {
+        if (error) {
+          *error = "authUserName cache missing for authUserId: " + auth_user_id;
+        }
+        return false;
+      }
       ss << "{"
          << "\"authUserId\":\"" << json_helper::EscapeJsonString(auth_user_id) << "\","
          << "\"authUserName\":\"" << json_helper::EscapeJsonString(auth_user_name) << "\""
@@ -1334,10 +1386,12 @@ Client::InstanceListResult Client::ListDomainInstances(const std::string& token,
       if (it != item.end()) row.domain_code = it->second;
       it = item.find("domainName");
       if (it != item.end()) row.domain_name = it->second;
+      row.auth_user_id = GetMeaningfulJsonField(item, {"authUserId", "casdoorId"});
       it = item.find("userDisplayName");
       if (it != item.end()) row.user_display_name = it->second;
       it = item.find("authUserName");
       if (it != item.end()) row.auth_user_name = it->second;
+      CacheUserIdentity(row.auth_user_id, row.auth_user_name, row.user_display_name);
       it = item.find("instanceStatus");
       if (it != item.end() && !it->second.empty()) {
         try {
@@ -1408,10 +1462,12 @@ Client::InstanceListResult Client::ListAuditDomainInstances(const std::string& t
       if (it != item.end()) row.domain_code = it->second;
       it = item.find("domainName");
       if (it != item.end()) row.domain_name = it->second;
+      row.auth_user_id = GetMeaningfulJsonField(item, {"authUserId", "casdoorId"});
       it = item.find("userDisplayName");
       if (it != item.end()) row.user_display_name = it->second;
       it = item.find("authUserName");
       if (it != item.end()) row.auth_user_name = it->second;
+      CacheUserIdentity(row.auth_user_id, row.auth_user_name, row.user_display_name);
       it = item.find("instanceStatus");
       if (it != item.end() && !it->second.empty()) {
         try {
@@ -1472,10 +1528,13 @@ Client::InstanceDetailResult Client::DetailDomainInstance(const std::string& tok
     if (it != item.end()) result.instance.domain_code = it->second;
     it = item.find("domainName");
     if (it != item.end()) result.instance.domain_name = it->second;
+    result.instance.auth_user_id = GetMeaningfulJsonField(item, {"authUserId", "casdoorId"});
     it = item.find("userDisplayName");
     if (it != item.end()) result.instance.user_display_name = it->second;
     it = item.find("authUserName");
     if (it != item.end()) result.instance.auth_user_name = it->second;
+    CacheUserIdentity(result.instance.auth_user_id, result.instance.auth_user_name,
+                      result.instance.user_display_name);
     it = item.find("instanceStatus");
     if (it != item.end() && !it->second.empty()) {
       try {
@@ -1551,10 +1610,12 @@ Client::InstanceApplyAuditListResult Client::ListAuditInstanceApplies(
       if (it != item.end()) row.instance_code = it->second;
       it = item.find("instanceName");
       if (it != item.end()) row.instance_name = it->second;
+      row.auth_user_id = GetMeaningfulJsonField(item, {"authUserId", "casdoorId"});
       it = item.find("authUserName");
       if (it != item.end()) row.auth_user_name = it->second;
       it = item.find("userDisplayName");
       if (it != item.end()) row.user_display_name = it->second;
+      CacheUserIdentity(row.auth_user_id, row.auth_user_name, row.user_display_name);
       it = item.find("fileCode");
       if (it != item.end()) row.file_code = it->second;
       it = item.find("fileName");
@@ -1630,10 +1691,12 @@ Client::InstanceApplyListResult Client::ListInstanceApplies(const std::string& t
       if (it != item.end()) row.instance_code = it->second;
       it = item.find("instanceName");
       if (it != item.end()) row.instance_name = it->second;
+      row.auth_user_id = GetMeaningfulJsonField(item, {"authUserId", "casdoorId"});
       it = item.find("authUserName");
       if (it != item.end()) row.auth_user_name = it->second;
       it = item.find("userDisplayName");
       if (it != item.end()) row.user_display_name = it->second;
+      CacheUserIdentity(row.auth_user_id, row.auth_user_name, row.user_display_name);
       it = item.find("fileCode");
       if (it != item.end()) row.file_code = it->second;
       it = item.find("fileName");
@@ -2070,17 +2133,17 @@ Client::UserInfoResult Client::UserInfo(const std::string& token) {
   }
 
   auto data_obj = json_helper::ParseJsonObject(data_it->second);
-  auto get_field = [&data_obj](const std::string& key) -> std::string {
-    auto it = data_obj.find(key);
-    return it != data_obj.end() ? it->second : "";
-  };
-  result.info.id = get_field("id");
-  result.info.name = get_field("name");
-  result.info.display_name = get_field("displayName");
-  result.info.phone = get_field("phone");
-  result.info.email = get_field("email");
-  result.info.avatar = get_field("avatar");
-  result.info.last_signin_time = get_field("lastSigninTime");
+  result.info.auth_user_id = GetMeaningfulJsonField(data_obj, {"authUserId", "id", "casdoorId"});
+  result.info.auth_user_name =
+      GetMeaningfulJsonField(data_obj, {"authUserName", "name", "casdoorName"});
+  result.info.display_name = GetMeaningfulJsonField(data_obj, {"displayName", "userDisplayName"});
+  result.info.phone = GetMeaningfulJsonField(data_obj, {"phone"});
+  result.info.email = GetMeaningfulJsonField(data_obj, {"email"});
+  result.info.avatar = GetMeaningfulJsonField(data_obj, {"avatar"});
+  result.info.last_signin_time = GetMeaningfulJsonField(data_obj, {"lastSigninTime"});
+  CacheUserIdentity(result.info.auth_user_id, result.info.auth_user_name, result.info.display_name,
+                    result.info.phone, result.info.email, result.info.avatar,
+                    result.info.last_signin_time);
 
   result.ok = true;
   return result;
@@ -2116,20 +2179,17 @@ Client::UserSearchResult Client::UserSearch(const std::string& token,
   auto data_it = parsed.find("data");
   if (data_it != parsed.end() && !data_it->second.empty()) {
     auto data_obj = json_helper::ParseJsonObject(data_it->second);
-    auto get_field = [&data_obj](std::initializer_list<const char*> keys) -> std::string {
-      for (const char* key : keys) {
-        auto it = data_obj.find(key);
-        if (it != data_obj.end() && !it->second.empty() && it->second != "null") {
-          return it->second;
-        }
-      }
-      return "";
-    };
-    std::string exist = get_field({"exist"});
+    std::string exist = GetMeaningfulJsonField(data_obj, {"exist"});
     result.info.exist = (exist == "true" || exist == "1");
-    result.info.auth_user_id = get_field({"authUserId", "casdoorId", "id"});
-    result.info.auth_user_name = get_field({"authUserName", "casdoorName", "name"});
-    result.info.user_display_name = get_field({"userDisplayName", "displayName", "name"});
+    result.info.auth_user_id = GetMeaningfulJsonField(data_obj, {"authUserId", "casdoorId", "id"});
+    result.info.auth_user_name =
+        GetMeaningfulJsonField(data_obj, {"authUserName", "casdoorName", "name"});
+    result.info.user_display_name =
+        GetMeaningfulJsonField(data_obj, {"userDisplayName", "displayName", "name"});
+    if (result.info.exist) {
+      CacheUserIdentity(result.info.auth_user_id, result.info.auth_user_name,
+                        result.info.user_display_name);
+    }
   }
 
   result.ok = true;

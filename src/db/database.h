@@ -10,6 +10,7 @@
 
 struct User {
   std::string username;
+  std::string password;
   std::string created_at;
   std::string token;
   std::string refresh_token;
@@ -65,9 +66,7 @@ struct DomainInstance {
 
 struct VisibleUser {
   std::string domain_code;
-  std::string account;
   std::string auth_user_id;
-  std::string auth_user_name;
 };
 
 struct Domain {
@@ -110,10 +109,16 @@ class Database {
   bool RegisterUser(const std::string& username, const std::string& password);
   std::unique_ptr<User> LoginUser(const std::string& username, const std::string& password);
   std::unique_ptr<User> GetUserByUsername(const std::string& username);
+  std::unique_ptr<User> GetUserByAuthUserId(const std::string& auth_user_id);
+  std::vector<User> FindUsersByName(const std::string& name);
   bool UserExists(const std::string& username);
   bool UpdateUserTokens(const std::string& username, const std::string& token,
                         const std::string& refresh_token);
+  bool UpdateUserTokensByAuthUserId(const std::string& auth_user_id, const std::string& token,
+                                    const std::string& refresh_token);
   bool UpdateUserInfo(const std::string& username, const User& user);
+  bool UpsertUserByAuthUserId(const User& user);
+  std::string ResolveUserDisplayName(const std::string& auth_user_id);
 
   // Session management
   bool SaveSession(const std::string& username);
