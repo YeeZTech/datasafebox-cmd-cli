@@ -529,6 +529,56 @@ bool ResolveDomainCreatorAuthUserId(const Domain& domain, std::string& auth_user
   auth_user_id = domain.creator + domain.domain_code;
   return true;
 }
+
+bool EnsureDomainCreatorForForwardedSkey(Database& db, api_client::Client& api,
+                                         const std::string& token,
+                                         const std::string& current_user, Domain* domain,
+                                         std::string& error) {
+  error.clear();
+  (void)current_user;
+
+  if (!domain) {
+    error = "无法获取安全域详情";
+    return false;
+  }
+  if (!domain->creator.empty()) {
+    return true;
+  }
+  if (!api.Enabled()) {
+    error = "后端接口未启用，无法回填安全域创建者";
+    return false;
+  }
+  if (token.empty()) {
+    error = "未获取到token，无法回填安全域创建者";
+    return false;
+  }
+  if (domain->domain_code.empty()) {
+    error = "安全域缺少domainCode";
+    return false;
+  }
+
+  auto detail_result = api.DetailDomainInfo(token, domain->domain_code);
+  if (!detail_result.ok) {
+    error = "调用 /api/domain/detail 失败";
+    if (!detail_result.error.empty()) {
+      error += ": " + detail_result.error;
+    }
+    return false;
+  }
+  if (detail_result.auth_user_id.empty()) {
+    error = "调用 /api/domain/detail 成功，但安全域创建者仍为空";
+    return false;
+  }
+
+  domain->creator = detail_result.auth_user_id;
+  domain->updated_at = utils::GetCurrentTimestamp();
+  if (!db.UpsertDomainCache(*domain)) {
+    error = "已获取安全域创建者，但写入本地缓存失败";
+    return false;
+  }
+  return true;
+}
+
 struct TrammelResult {
   bool ok = false;
   int domain_id = 0;
@@ -936,7 +986,7 @@ bool RefreshLocalInstanceForList(Database& db, api_client::Client& api, const st
   if (detail_result.instance.volume_size > 0) {
     instance.volume_size = detail_result.instance.volume_size;
   }
-  if (!detail_result.extra.empty()) {
+  if (!detail_result.extra.empty() && !IsNullLiteral(detail_result.extra)) {
     instance.extra = detail_result.extra;
   }
 
@@ -1538,8 +1588,12 @@ int Start(const CommandOptions& options) {
       return 1;
     }
     if (domain_detail->creator.empty()) {
-      output::PrintError("解密 domain-key 失败: 安全域创建者为空");
-      return 1;
+      std::string refresh_error;
+      if (!EnsureDomainCreatorForForwardedSkey(db, api, token, current_user, domain_detail.get(),
+                                               refresh_error)) {
+        output::PrintError("解密 domain-key 失败: " + refresh_error);
+        return 1;
+      }
     }
 
     std::string auth_user_id;
