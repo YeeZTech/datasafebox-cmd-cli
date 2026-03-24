@@ -952,7 +952,7 @@ int Show(const CommandOptions& options) {
   }
 
   if (section == "all" || section == "exports") {
-    output::PrintSectionHeader("文件导出申请列表");
+    output::PrintSectionHeader("文件导出列表");
     std::cout << "(共 " << export_rows.size() << " 个)" << std::endl;
 
     if (export_rows.empty()) {

@@ -1874,6 +1874,26 @@ Client::InstanceApplyCreateResult Client::CreateInstanceApply(
   return result;
 }
 
+bool Client::RemoveInstanceApplyWhitelist(const std::string& token, const std::string& apply_code,
+                                          const std::string& file_code,
+                                          BackendResultMeta* backend_result) {
+  AssignBackendResultMeta({}, backend_result);
+  if (token.empty() || apply_code.empty() || file_code.empty()) return false;
+
+  std::stringstream ss;
+  ss.imbue(std::locale::classic());
+  ss << "{"
+     << "\"applyCode\":\"" << json_helper::EscapeJsonString(apply_code) << "\","
+     << "\"fileCode\":\"" << json_helper::EscapeJsonString(file_code) << "\"}";
+
+  std::vector<std::pair<std::string, std::string>> headers;
+  headers.push_back({"token", token});
+  auto resp = RequestWithHeaders("POST", "/api/instanceApply/removeWhitelist", ss.str(), {},
+                                 headers, "application/json");
+  AssignBackendResultMeta(resp.backend_result, backend_result);
+  return resp.ok;
+}
+
 bool Client::DeleteDomainInstance(const std::string& token, const std::string& instance_code,
                                   BackendResultMeta* backend_result) {
   AssignBackendResultMeta({}, backend_result);

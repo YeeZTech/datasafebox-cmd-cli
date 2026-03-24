@@ -211,6 +211,9 @@ class Client {
                                                 const std::string& instance_code,
                                                 const std::vector<ApplyFile>& files,
                                                 const std::string& token);
+  bool RemoveInstanceApplyWhitelist(const std::string& token, const std::string& apply_code,
+                                    const std::string& file_code,
+                                    BackendResultMeta* backend_result = nullptr);
   bool DeleteDomainInstance(const std::string& token, const std::string& instance_code,
                             BackendResultMeta* backend_result = nullptr);
   bool RunDomainInstance(const std::string& token, const std::string& instance_code,

@@ -210,6 +210,59 @@ struct WhitelistApplyFilesResult {
   std::string error;
 };
 
+struct RemoveWhitelistBackendTarget {
+  bool ok = false;
+  std::string apply_code;
+  std::string file_code;
+  std::string error;
+};
+
+RemoveWhitelistBackendTarget ResolveRemoveWhitelistBackendTarget(
+    Database& db, const DomainInstance& instance,
+    const api_client::Client::ApplyFile& removed_file) {
+  RemoveWhitelistBackendTarget result;
+
+  auto audits = db.GetAudits(instance.instance_code, 1);
+  for (const auto& audit : audits) {
+    if (audit.status != "已授权" || audit.file_items.empty()) {
+      continue;
+    }
+
+    const auto& main_item = audit.file_items.front();
+    bool matched = false;
+    if (!removed_file.file_code.empty()) {
+      matched = (main_item.file_code == removed_file.file_code);
+    } else {
+      matched = (main_item.file_path == removed_file.file_path &&
+                 main_item.file_hash == removed_file.file_hash);
+    }
+    if (!matched) {
+      continue;
+    }
+
+    if (audit.apply_code.empty()) {
+      result.error = "匹配到的应用白名单申请缺少 applyCode: " + removed_file.file_path;
+      return result;
+    }
+    if (main_item.file_code.empty()) {
+      result.error = "匹配到的应用白名单申请缺少 fileCode: " + removed_file.file_path;
+      return result;
+    }
+
+    result.ok = true;
+    result.apply_code = audit.apply_code;
+    result.file_code = main_item.file_code;
+    return result;
+  }
+
+  if (!removed_file.file_code.empty()) {
+    result.error = "未找到已授权的应用白名单申请记录(fileCode=" + removed_file.file_code + ")";
+  } else {
+    result.error = "未找到已授权的应用白名单申请记录: " + removed_file.file_path;
+  }
+  return result;
+}
+
 bool ResolveWhitelistRealPath(const std::string& path, std::string& resolved_path,
                               std::string& error) {
   error.clear();
@@ -1974,6 +2027,31 @@ int RemoveWhitelist(const CommandOptions& options) {
     return 7;
   }
 
+  auto& api = api_client::Client::Instance();
+  bool should_sync_backend = api.Enabled();
+  std::string token;
+  std::string backend_apply_code;
+  std::string backend_file_code;
+  if (should_sync_backend) {
+    auto current_user_info = db.GetUserByAuthUserId(current_user);
+    if (current_user_info) {
+      token = current_user_info->token;
+    }
+    if (token.empty()) {
+      output::PrintError("未获取到token，无法调用 /api/instanceApply/removeWhitelist");
+      return 1;
+    }
+
+    auto backend_target = ResolveRemoveWhitelistBackendTarget(db, *instance, removed_file);
+    if (!backend_target.ok) {
+      output::PrintError("无法解析应用白名单移除所需的 applyCode/fileCode: " +
+                         backend_target.error);
+      return 7;
+    }
+    backend_apply_code = backend_target.apply_code;
+    backend_file_code = backend_target.file_code;
+  }
+
   auto ioctl_result =
       RemoveProcWhitelistByIoctl(trammel_domain_id, removed_file.file_path, removed_file.file_hash);
   if (!ioctl_result.ok) {
@@ -1983,6 +2061,19 @@ int RemoveWhitelist(const CommandOptions& options) {
   }
   if (ioctl_result.already_absent) {
     output::PrintWarning("内核中未找到该应用白名单，继续清理本地记录: " + removed_file.file_path);
+  }
+
+  if (should_sync_backend) {
+    api_client::Client::BackendResultMeta backend_result;
+    if (!api.RemoveInstanceApplyWhitelist(token, backend_apply_code, backend_file_code,
+                                          &backend_result)) {
+      std::string detail = backend_result.result_desc.empty()
+                               ? "调用 /api/instanceApply/removeWhitelist 失败"
+                               : ("调用 /api/instanceApply/removeWhitelist 失败: " +
+                                  backend_result.result_desc);
+      output::PrintWarning("后端同步移除应用白名单失败: " + removed_file.file_path + " (" + detail +
+                           ")");
+    }
   }
 
   instance->acl = BuildAclJson(remaining);
