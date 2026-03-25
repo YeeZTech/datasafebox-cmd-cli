@@ -1285,18 +1285,15 @@ Client::InstanceCreateResult Client::CreateDomainInstance(
     for (size_t i = 0; i < files.size(); ++i) {
       if (i > 0) ss << ",";
       const auto& f = files[i];
-      double size_mb =
-          f.file_size >= 0 ? (static_cast<double>(f.file_size) / (1024.0 * 1024.0)) : 0.0;
-      std::ostringstream size_ss;
-      size_ss.imbue(std::locale::classic());
-      size_ss.setf(std::ios::fixed);
-      size_ss << std::setprecision(2) << size_mb;
       ss << "{"
          << "\"fileName\":\"" << json_helper::EscapeJsonString(f.file_name) << "\","
          << "\"filePath\":\"" << json_helper::EscapeJsonString(f.file_path) << "\","
          << "\"fileHash\":\"" << json_helper::EscapeJsonString(f.file_hash) << "\","
-         << "\"fileSizeMb\":" << size_ss.str() << ","
-         << "\"fileSize\":" << f.file_size << "}";
+         << "\"fileSize\":" << f.file_size;
+      if (f.is_master >= 0) {
+        ss << ",\"isMaster\":" << f.is_master;
+      }
+      ss << "}";
     }
     ss << "]";
   }

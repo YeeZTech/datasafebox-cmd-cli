@@ -68,6 +68,7 @@ class Client {
     std::string file_path;
     std::string file_hash;
     long long file_size = 0;
+    int is_master = -1;
   };
 
   struct InstanceCreateResult {

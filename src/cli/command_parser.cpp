@@ -160,6 +160,9 @@ void CommandParser::PrintHelp() const {
   std::cout << "  dv instance create -d \"研发数据域\" -n \"开发实例1\" "
                "--disk /data/safebox"
             << std::endl;
+  std::cout << "  dv instance create -d \"研发数据域\" -n \"开发实例1\" "
+               "--disk /data/safebox --whitelist /usr/bin/ls"
+            << std::endl;
 }
 
 void CommandParser::PrintVersion() const { std::cout << "dv version 1.0.1" << std::endl; }

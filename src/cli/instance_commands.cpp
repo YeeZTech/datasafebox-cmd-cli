@@ -1178,36 +1178,41 @@ int Create(const CommandOptions& options) {
   instance.volume_size = volume_size_bytes;
 
   std::vector<api_client::Client::ApplyFile> apply_files;
+  std::vector<api_client::Client::ApplyFile> local_acl_files;
   if (!whitelist.empty()) {
-    auto file_paths = utils::Split(whitelist, ',');
-    for (const auto& raw_path : file_paths) {
-      std::string path = utils::NormalizePath(raw_path);
-      if (!utils::FileExists(path)) {
-        output::PrintError("文件不存在: " + path);
-        return 2;
-      }
-      long long size = utils::GetFileSize(path);
-      if (size < 0) {
-        output::PrintError("无法获取文件大小: " + path);
-        return 2;
-      }
-      std::string hash = utils::Sha256File(path);
-      if (hash.empty()) {
-        output::PrintError("计算文件hash失败: " + path);
-        return 2;
-      }
-
-      api_client::Client::ApplyFile f;
-      f.file_name = utils::GetFileName(path);
-      f.file_path = path;
-      f.file_hash = hash;
-      f.file_size = size;
-      apply_files.push_back(f);
+    auto whitelist_paths = utils::Split(whitelist, ',');
+    if (whitelist_paths.size() != 1) {
+      output::PrintError("创建实例时 --whitelist 仅支持单个应用程序路径");
+      return 2;
     }
+
+    std::string normalized_path = utils::NormalizePath(whitelist_paths.front());
+    api_client::Client::ApplyFile main_acl_file;
+    std::string apply_file_error;
+    if (!BuildApplyFileFromPath(normalized_path, main_acl_file, apply_file_error)) {
+      output::PrintError(apply_file_error);
+      return 2;
+    }
+
+    auto apply_files_result = BuildWhitelistApplyFiles(normalized_path, main_acl_file);
+    if (!apply_files_result.ok) {
+      output::PrintError("构建应用白名单申请文件列表失败: " + apply_files_result.error);
+      return 1;
+    }
+    if (!apply_files_result.skipped_virtual_deps.empty()) {
+      output::PrintWarning("已跳过无真实路径的动态依赖项: " +
+                           utils::Join(apply_files_result.skipped_virtual_deps, ", "));
+    }
+
+    apply_files = apply_files_result.files;
+    for (size_t i = 0; i < apply_files.size(); ++i) {
+      apply_files[i].is_master = (i == 0) ? 1 : 0;
+    }
+    local_acl_files.push_back(main_acl_file);
   }
 
-  instance.acl = BuildAclJson(apply_files);
-  UpdateWhitelistFromAcl(instance, apply_files);
+  instance.acl = BuildAclJson(local_acl_files);
+  UpdateWhitelistFromAcl(instance, local_acl_files);
 
   std::string token;
   auto current_user_info = db.GetUserByAuthUserId(current_user);
@@ -1254,8 +1259,11 @@ int Create(const CommandOptions& options) {
     for (size_t i = 0; i < apply_files.size(); ++i) {
       apply_files[i].file_code = create_result.file_list[i].file_code;
     }
-    instance.acl = BuildAclJson(apply_files);
-    UpdateWhitelistFromAcl(instance, apply_files);
+    if (!local_acl_files.empty()) {
+      local_acl_files.front().file_code = apply_files.front().file_code;
+    }
+    instance.acl = BuildAclJson(local_acl_files);
+    UpdateWhitelistFromAcl(instance, local_acl_files);
   }
 
   if (!db.SaveDomainInstance(instance)) {
@@ -1276,9 +1284,10 @@ int Create(const CommandOptions& options) {
   output::PrintDetailBox("实例详情", items);
 
   if (!apply_files.empty()) {
-    std::cout << std::endl << "申请文件列表:" << std::endl;
+    std::cout << std::endl << "应用白名单申请文件列表:" << std::endl;
     for (size_t i = 0; i < apply_files.size(); ++i) {
-      std::cout << "  " << (i + 1) << ". " << apply_files[i].file_name << " ("
+      const char* role = (i == 0) ? "主程序" : "依赖";
+      std::cout << "  " << (i + 1) << ". [" << role << "] " << apply_files[i].file_name << " ("
                 << apply_files[i].file_path << ")" << std::endl;
     }
   }
@@ -2592,7 +2601,7 @@ void PrintHelp() {
   std::cout << "  -d, --domain <安全域>  所属安全域 (必填)" << std::endl;
   std::cout << "  -n, --name <名称>      实例名称 (必填)" << std::endl;
   std::cout << "  --disk <路径>          磁盘分区路径 (必填)" << std::endl;
-  std::cout << "  --whitelist <路径>     申请文件路径列表，逗号分隔" << std::endl;
+  std::cout << "  --whitelist <路径>     应用白名单主程序路径" << std::endl;
   std::cout << std::endl;
   std::cout << "list 选项:" << std::endl;
   std::cout << "  -d, --domain <安全域>  筛选指定安全域" << std::endl;
@@ -2601,6 +2610,9 @@ void PrintHelp() {
   std::cout << "示例:" << std::endl;
   std::cout << "  dv instance create -d \"研发数据域\" -n \"开发实例1\" "
                "--disk /data/safebox"
+            << std::endl;
+  std::cout << "  dv instance create -d \"研发数据域\" -n \"开发实例1\" "
+               "--disk /data/safebox --whitelist /usr/bin/ls"
             << std::endl;
   std::cout << "  dv instance list" << std::endl;
   std::cout << "  dv instance show \"开发实例1\"" << std::endl;
@@ -2625,14 +2637,14 @@ void PrintActionHelp(const std::string& action) {
     std::cout << "  -d, --domain <安全域>  所属安全域名称、安全域编号或公钥 (必填)" << std::endl;
     std::cout << "  -n, --name <名称>      实例名称 (必填)" << std::endl;
     std::cout << "  --disk <路径>          磁盘分区路径 (必填)" << std::endl;
-    std::cout << "  --whitelist <路径>     申请文件路径列表，逗号分隔" << std::endl;
+    std::cout << "  --whitelist <路径>     应用白名单主程序路径" << std::endl;
     std::cout << std::endl;
     std::cout << "示例:" << std::endl;
     std::cout << "  dv instance create -d \"研发数据域\" -n \"开发实例1\" "
                  "--disk /data/safebox"
               << std::endl;
     std::cout << "  dv instance create -d \"财务域\" -n \"财务实例\" "
-                 "--disk D:\\safebox --whitelist D:\\files\\a.xlsx,D:\\files\\b.docx"
+                 "--disk /data/finance --whitelist /usr/bin/ls"
               << std::endl;
   } else if (action == "list") {
     std::cout << "查看实例列表 (dv instance list)" << std::endl;
