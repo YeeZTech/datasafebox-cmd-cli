@@ -1822,7 +1822,11 @@ Client::InstanceApplyCreateResult Client::CreateInstanceApply(
          << "\"fileName\":\"" << json_helper::EscapeJsonString(f.file_name) << "\","
          << "\"filePath\":\"" << json_helper::EscapeJsonString(f.file_path) << "\","
          << "\"fileHash\":\"" << json_helper::EscapeJsonString(f.file_hash) << "\","
-         << "\"fileSize\":" << f.file_size << "}";
+         << "\"fileSize\":" << f.file_size;
+      if (f.is_master >= 0) {
+        ss << ",\"isMaster\":" << f.is_master;
+      }
+      ss << "}";
     }
     ss << "]";
   }

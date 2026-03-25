@@ -469,6 +469,7 @@ WhitelistApplyFilesResult BuildWhitelistApplyFiles(
   }
   main_apply_file.file_path = resolved_main_path;
   main_apply_file.file_name = utils::GetFileName(resolved_main_path);
+  main_apply_file.is_master = 1;
 
   result.files.push_back(main_apply_file);
 
@@ -490,6 +491,7 @@ WhitelistApplyFilesResult BuildWhitelistApplyFiles(
     if (!BuildApplyFileFromPath(dependency_path, dependency_file, result.error)) {
       return result;
     }
+    dependency_file.is_master = 0;
     result.files.push_back(dependency_file);
   }
 
@@ -1205,9 +1207,6 @@ int Create(const CommandOptions& options) {
     }
 
     apply_files = apply_files_result.files;
-    for (size_t i = 0; i < apply_files.size(); ++i) {
-      apply_files[i].is_master = (i == 0) ? 1 : 0;
-    }
     local_acl_files.push_back(main_acl_file);
   }
 
