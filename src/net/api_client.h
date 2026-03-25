@@ -53,6 +53,8 @@ class Client {
   struct DomainDetailResult {
     bool ok = false;
     std::string error;
+    int result_code = 0;
+    std::string result_desc;
     std::string domain_code;
     std::string domain_name;
     std::string domain_public_key;

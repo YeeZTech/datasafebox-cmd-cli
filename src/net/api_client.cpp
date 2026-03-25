@@ -1166,8 +1166,14 @@ Client::DomainDetailResult Client::DetailDomainInfo(const std::string& token,
   headers.push_back({"token", token});
   auto resp =
       RequestWithHeaders("POST", "/api/domain/detail", ss.str(), {}, headers, "application/json");
+  result.result_code = resp.backend_result.result_code;
+  result.result_desc = resp.backend_result.result_desc;
   if (!resp.ok) {
-    result.error = resp.error.empty() ? "domain detail failed" : resp.error;
+    if (!result.result_desc.empty()) {
+      result.error = result.result_desc;
+    } else {
+      result.error = resp.error.empty() ? "domain detail failed" : resp.error;
+    }
     return result;
   }
 

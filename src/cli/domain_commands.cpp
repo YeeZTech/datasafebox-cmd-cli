@@ -830,6 +830,10 @@ int Show(const CommandOptions& options) {
       if (detail_result.ok) {
         MergeDomainDetailFromBackend(detail.get(), detail_result, current_user);
         db.UpsertDomainCache(*detail);
+      } else if (detail_result.result_code == 403) {
+        output::PrintError(detail_result.result_desc.empty() ? "无权限查看该安全域"
+                                                             : detail_result.result_desc);
+        return 1;
       }
     }
   }
