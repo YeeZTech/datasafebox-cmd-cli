@@ -15,6 +15,10 @@ class Client {
 
   bool Enabled() const;
   const std::string& BaseUrl() const;
+  bool OpenBaoEncryptText(const std::string& token, const std::string& plaintext,
+                          std::string& ciphertext, std::string& error);
+  bool OpenBaoDecryptText(const std::string& token, const std::string& ciphertext,
+                          std::string& plaintext, std::string& error);
 
   struct BackendResultMeta {
     int result_code = 0;
@@ -175,7 +179,8 @@ class Client {
   };
 
   DomainCreateResult CreateDomain(const Domain& domain, const std::vector<VisibleUser>& users,
-                                  const std::string& token);
+                                  const std::string& token,
+                                  const std::string& encrypted_domain_private_key);
   DomainListResult ListDomains(const std::string& token, int page_no = 1, int page_size = -1,
                                int creator_type = 0);
   DomainDetailResult DetailDomainInfo(const std::string& token, const std::string& domain_code);

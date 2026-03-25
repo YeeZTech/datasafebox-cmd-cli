@@ -585,6 +585,37 @@ bool ResolveDomainCreatorAuthUserId(const Domain& domain, std::string& auth_user
   return true;
 }
 
+bool LooksLikeOpenBaoCiphertext(const std::string& value) {
+  return value.rfind("vault:", 0) == 0;
+}
+
+bool ResolveStoredDomainPrivateKeyHex(api_client::Client& api, const std::string& token,
+                                      const Domain& domain, std::string& private_key_hex,
+                                      std::string& error) {
+  private_key_hex.clear();
+  error.clear();
+
+  if (domain.private_key.empty()) {
+    error = "privateKey为空";
+    return false;
+  }
+  if (!LooksLikeOpenBaoCiphertext(domain.private_key)) {
+    error = "本地缓存中的安全域私钥不是 OpenBao 密文，不兼容旧版明文数据";
+    return false;
+  }
+  if (!api.OpenBaoDecryptText(token, domain.private_key, private_key_hex, error)) {
+    if (error.empty()) {
+      error = "调用 OpenBao 解密安全域私钥失败";
+    }
+    return false;
+  }
+  if (private_key_hex.empty()) {
+    error = "解密后的安全域私钥为空";
+    return false;
+  }
+  return true;
+}
+
 bool EnsureDomainCreatorForForwardedSkey(Database& db, api_client::Client& api,
                                          const std::string& token,
                                          const std::string& current_user, Domain* domain,
@@ -1634,7 +1665,7 @@ int Start(const CommandOptions& options) {
     }
   }
   std::string instance_code = instance->instance_code;
-  ycrypto::bytes decrypted_forwarded_skey;
+  std::string runtime_private_key_hex;
   if (!forwarded_skey.empty()) {
     if (!api.Enabled()) {
       output::PrintError("后端接口未启用，无法解密 domain-key");
@@ -1671,8 +1702,15 @@ int Start(const CommandOptions& options) {
       output::PrintError("解密 domain-key 失败: " + decrypt_error);
       return 1;
     }
+  } else {
+    std::string decrypt_error;
+    if (!ResolveStoredDomainPrivateKeyHex(api, token, *domain_detail, runtime_private_key_hex,
+                                          decrypt_error)) {
+      output::PrintError("解密安全域私钥失败: " + decrypt_error);
+      return 1;
+    }
   }
-  (void)decrypted_forwarded_skey;
+  (void)runtime_private_key_hex;
 
   auto trammel_add_result = TrammelAddDomain(instance->disk_partition);
   if (!trammel_add_result.ok) {
@@ -2182,7 +2220,7 @@ int ImportFile(const CommandOptions& options) {
 
   int result = 0;
   if (is_sealed_file) {
-    std::string private_key_hex = domain_detail->private_key;
+    std::string private_key_hex;
     if (!instance->extra.empty()) {
       auto extra_obj = json_helper::ParseJsonObject(instance->extra);
       auto forwarded_it = extra_obj.find(k_forwarded_skey_key);
@@ -2216,6 +2254,20 @@ int ImportFile(const CommandOptions& options) {
         auto decrypted_private_key_hex = decrypted_private_key_bytes.as<ycrypto::hex_bytes>();
         private_key_hex.assign(reinterpret_cast<const char*>(decrypted_private_key_hex.data()),
                                decrypted_private_key_hex.size());
+      } else {
+        std::string decrypt_error;
+        if (!ResolveStoredDomainPrivateKeyHex(api, token, *domain_detail, private_key_hex,
+                                              decrypt_error)) {
+          output::PrintError("解密安全域私钥失败: " + decrypt_error);
+          return 1;
+        }
+      }
+    } else {
+      std::string decrypt_error;
+      if (!ResolveStoredDomainPrivateKeyHex(api, token, *domain_detail, private_key_hex,
+                                            decrypt_error)) {
+        output::PrintError("解密安全域私钥失败: " + decrypt_error);
+        return 1;
       }
     }
 

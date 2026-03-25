@@ -517,11 +517,8 @@ bool OpenBaoTransitDecrypt(const std::string& open_bao_base_url, const std::stri
      << "\"ciphertext\":\"" << json_helper::EscapeJsonString(ciphertext) << "\""
      << "}";
 
-  std::cout << "[openbao] /v1/transit/decrypt 入参: " << ss.str() << std::endl;
   LogOpenBaoUrl(DecryptUrl);
   auto resp = SimpleRequest("POST", DecryptUrl, ss.str(), headers, "application/json");
-  std::cout << "[openbao] /v1/transit/decrypt 返回: " << (resp.body.empty() ? "{}" : resp.body)
-            << std::endl;
   if (!resp.ok) {
     auto err = OpenBaoErrorFromBody(resp.body);
     if (!err.empty()) {
@@ -555,6 +552,43 @@ bool OpenBaoTransitDecrypt(const std::string& open_bao_base_url, const std::stri
   return true;
 }
 
+bool ResolveOpenBaoSession(const std::string& token, std::string& open_bao_base_url,
+                           OpenBaoLoginInfo& login_info, std::string& error) {
+  error.clear();
+  open_bao_base_url = TrimSlashes(OPENBAO_SERVICE_URL);
+  if (open_bao_base_url.empty()) {
+    error = "OPENBAO_SERVICE_URL empty";
+    return false;
+  }
+
+  std::string open_bao_jwt;
+  const char* env_jwt = std::getenv("DV_OPENBAO_JWT");
+  if (!env_jwt || !*env_jwt) {
+    env_jwt = std::getenv("CASDOOR_ID_TOKEN");
+  }
+  if (env_jwt && *env_jwt) {
+    open_bao_jwt = env_jwt;
+  } else {
+    open_bao_jwt = token;
+  }
+
+  if (!LooksLikeJwt(open_bao_jwt)) {
+    error =
+        "openbao jwt missing/invalid (expected Casdoor id_token JWT). Set env "
+        "DV_OPENBAO_JWT (or CASDOOR_ID_TOKEN).";
+    return false;
+  }
+
+  if (!OpenBaoLogin(open_bao_base_url, open_bao_jwt, login_info, error)) {
+    if (error.empty()) {
+      error = "openbao login failed";
+    }
+    return false;
+  }
+
+  return true;
+}
+
 }  // namespace
 
 Client& Client::Instance() {
@@ -570,6 +604,53 @@ Client::Client() : base_url_(DOMAIN_MGR_SERVICE_URL), enabled_(ENABLE_BACKEND_AP
 bool Client::Enabled() const { return enabled_ && !base_url_.empty(); }
 
 const std::string& Client::BaseUrl() const { return base_url_; }
+
+bool Client::OpenBaoEncryptText(const std::string& token, const std::string& plaintext,
+                                std::string& ciphertext, std::string& error) {
+  ciphertext.clear();
+  error.clear();
+
+  std::string open_bao_base_url;
+  OpenBaoLoginInfo login_info;
+  if (!ResolveOpenBaoSession(token, open_bao_base_url, login_info, error)) {
+    return false;
+  }
+  if (!OpenBaoEnsureTransitKey(open_bao_base_url, login_info.client_token, login_info.entity_id,
+                               error)) {
+    if (error.empty()) {
+      error = "openbao transit key ensure failed";
+    }
+    return false;
+  }
+  if (!OpenBaoTransitEncrypt(open_bao_base_url, login_info.client_token, login_info.entity_id,
+                             plaintext, ciphertext, error)) {
+    if (error.empty()) {
+      error = "openbao transit encrypt failed";
+    }
+    return false;
+  }
+  return true;
+}
+
+bool Client::OpenBaoDecryptText(const std::string& token, const std::string& ciphertext,
+                                std::string& plaintext, std::string& error) {
+  plaintext.clear();
+  error.clear();
+
+  std::string open_bao_base_url;
+  OpenBaoLoginInfo login_info;
+  if (!ResolveOpenBaoSession(token, open_bao_base_url, login_info, error)) {
+    return false;
+  }
+  if (!OpenBaoTransitDecrypt(open_bao_base_url, login_info.client_token, login_info.entity_id,
+                             ciphertext, plaintext, error)) {
+    if (error.empty()) {
+      error = "openbao transit decrypt failed";
+    }
+    return false;
+  }
+  return true;
+}
 
 Client::ApiResponse Client::Request(const std::string& method, const std::string& endpoint,
                                     const std::string& body,
@@ -914,7 +995,8 @@ std::string Client::BuildUrl(const std::string& endpoint,
 
 Client::DomainCreateResult Client::CreateDomain(const Domain& domain,
                                                 const std::vector<VisibleUser>& users,
-                                                const std::string& token) {
+                                                const std::string& token,
+                                                const std::string& encrypted_domain_private_key) {
   DomainCreateResult result;
   result.ok = false;
 
@@ -923,51 +1005,8 @@ Client::DomainCreateResult Client::CreateDomain(const Domain& domain,
     return result;
   }
 
-  if (domain.private_key.empty()) {
-    result.error = "domain privateKey required";
-    return result;
-  }
-
-  const std::string OpenBaoBaseUrl = TrimSlashes(OPENBAO_SERVICE_URL);
-  if (OpenBaoBaseUrl.empty()) {
-    result.error = "OPENBAO_SERVICE_URL empty";
-    return result;
-  }
-
-  std::string open_bao_jwt;
-  const char* env_jwt = std::getenv("DV_OPENBAO_JWT");
-  if (!env_jwt || !*env_jwt) {
-    env_jwt = std::getenv("CASDOOR_ID_TOKEN");
-  }
-  if (env_jwt && *env_jwt) {
-    open_bao_jwt = env_jwt;
-  } else {
-    open_bao_jwt = token;
-  }
-
-  if (!LooksLikeJwt(open_bao_jwt)) {
-    result.error =
-        "openbao jwt missing/invalid (expected Casdoor id_token JWT). Set env "
-        "DV_OPENBAO_JWT (or CASDOOR_ID_TOKEN).";
-    return result;
-  }
-
-  OpenBaoLoginInfo login_info;
-  std::string open_bao_err;
-  if (!OpenBaoLogin(OpenBaoBaseUrl, open_bao_jwt, login_info, open_bao_err)) {
-    result.error = open_bao_err.empty() ? "openbao login failed" : open_bao_err;
-    return result;
-  }
-  if (!OpenBaoEnsureTransitKey(OpenBaoBaseUrl, login_info.client_token, login_info.entity_id,
-                               open_bao_err)) {
-    result.error = open_bao_err.empty() ? "openbao transit key ensure failed" : open_bao_err;
-    return result;
-  }
-
-  std::string encrypted_pri_key;
-  if (!OpenBaoTransitEncrypt(OpenBaoBaseUrl, login_info.client_token, login_info.entity_id,
-                             domain.private_key, encrypted_pri_key, open_bao_err)) {
-    result.error = open_bao_err.empty() ? "openbao transit encrypt failed" : open_bao_err;
+  if (encrypted_domain_private_key.empty()) {
+    result.error = "encrypted domain privateKey required";
     return result;
   }
 
@@ -996,7 +1035,7 @@ Client::DomainCreateResult Client::CreateDomain(const Domain& domain,
 
   add_field("domainName", domain.name);
   add_field("domainPubKey", domain.public_key);
-  add_field("domainPriKey", encrypted_pri_key);
+  add_field("domainPriKey", encrypted_domain_private_key);
   add_field("remarks", domain.description);
   add_number("payType", pay_type);
 

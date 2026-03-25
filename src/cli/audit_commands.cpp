@@ -29,6 +29,10 @@
 namespace {
 const char* k_trammel_domain_id_key = "trammel_domain_id";
 
+bool ResolveStoredDomainPrivateKeyHex(api_client::Client& api, const std::string& token,
+                                      const Domain& domain, std::string& private_key_hex,
+                                      std::string& error);
+
 std::string InstanceStatusFromBackend(int status) {
   switch (status) {
     case 0:
@@ -641,6 +645,15 @@ int AuditApplyCommon(const CommandOptions& options, int expected_apply_type) {
                          "文件列表，无法调用 /api/instanceApply/approve");
       return 1;
     }
+    std::string domain_private_key_hex;
+    if (is_approved == 1) {
+      std::string decrypt_error;
+      if (!ResolveStoredDomainPrivateKeyHex(api, token, *ctx.domain_detail, domain_private_key_hex,
+                                            decrypt_error)) {
+        output::PrintError("解密安全域私钥失败: " + decrypt_error);
+        return 1;
+      }
+    }
     for (const auto& item : ctx.request->file_items) {
       if (item.file_code.empty()) {
         output::PrintError(ApplyAuditLabel(expected_apply_type) +
@@ -657,7 +670,7 @@ int AuditApplyCommon(const CommandOptions& options, int expected_apply_type) {
       std::string approve_sign;
       if (is_approved == 1) {
         std::string sign_error;
-        if (!encrypt_utils::BuildApproveSign(ctx.domain_detail->private_key, item.file_hash,
+        if (!encrypt_utils::BuildApproveSign(domain_private_key_hex, item.file_hash,
                                              approve_sign, sign_error)) {
           output::PrintError("生成 approveSign 失败(fileCode=" + item.file_code +
                              "): " + sign_error);
@@ -1031,6 +1044,37 @@ bool ResolveDomainCreatorAuthUserId(const Domain& domain, std::string& auth_user
   }
 
   auth_user_id = domain.creator + domain.domain_code;
+  return true;
+}
+
+bool LooksLikeOpenBaoCiphertext(const std::string& value) {
+  return value.rfind("vault:", 0) == 0;
+}
+
+bool ResolveStoredDomainPrivateKeyHex(api_client::Client& api, const std::string& token,
+                                      const Domain& domain, std::string& private_key_hex,
+                                      std::string& error) {
+  private_key_hex.clear();
+  error.clear();
+
+  if (domain.private_key.empty()) {
+    error = "privateKey为空";
+    return false;
+  }
+  if (!LooksLikeOpenBaoCiphertext(domain.private_key)) {
+    error = "本地缓存中的安全域私钥不是 OpenBao 密文，不兼容旧版明文数据";
+    return false;
+  }
+  if (!api.OpenBaoDecryptText(token, domain.private_key, private_key_hex, error)) {
+    if (error.empty()) {
+      error = "调用 OpenBao 解密安全域私钥失败";
+    }
+    return false;
+  }
+  if (private_key_hex.empty()) {
+    error = "解密后的安全域私钥为空";
+    return false;
+  }
   return true;
 }
 }  // namespace
@@ -1421,10 +1465,6 @@ int AuditInstance(const CommandOptions& options) {
         output::PrintError("读取安全域信息失败");
         return 1;
       }
-      if (domain_detail->private_key.empty()) {
-        output::PrintError("读取安全域私钥失败: privateKey为空");
-        return 1;
-      }
 
       std::string auth_user_id;
       std::string resolve_error;
@@ -1433,10 +1473,18 @@ int AuditInstance(const CommandOptions& options) {
         return 1;
       }
 
+      std::string domain_private_key_hex;
+      std::string decrypt_error;
+      if (!ResolveStoredDomainPrivateKeyHex(api, token, *domain_detail, domain_private_key_hex,
+                                            decrypt_error)) {
+        output::PrintError("解密安全域私钥失败: " + decrypt_error);
+        return 1;
+      }
+
       std::string encrypt_error;
       try {
-        auto b_skey = ycrypto::hex_bytes(domain_detail->private_key.c_str(),
-                                         domain_detail->private_key.size())
+        auto b_skey = ycrypto::hex_bytes(domain_private_key_hex.c_str(),
+                                         domain_private_key_hex.size())
                           .as<ycrypto::bytes>();
         if (!encrypt_utils::EncryptTextForAuthUserId(
                 std::string(reinterpret_cast<const char*>(b_skey.data()), b_skey.size()),
@@ -1619,15 +1667,20 @@ int AuditExport(const CommandOptions& options) {
     return 7;
   }
 
+  auto current_user_info = db.GetUserByAuthUserId(ctx.current_user);
+  std::string token = current_user_info ? current_user_info->token : "";
   std::string approve_sign;
   if (action == "approve") {
-    if (ctx.domain_detail->private_key.empty()) {
-      output::PrintError("读取安全域私钥失败: privateKey为空");
+    std::string domain_private_key_hex;
+    std::string decrypt_error;
+    if (!ResolveStoredDomainPrivateKeyHex(api, token, *ctx.domain_detail, domain_private_key_hex,
+                                          decrypt_error)) {
+      output::PrintError("解密安全域私钥失败: " + decrypt_error);
       return 1;
     }
 
     std::string sign_error;
-    if (!encrypt_utils::BuildApproveSign(ctx.domain_detail->private_key, target_item->file_hash,
+    if (!encrypt_utils::BuildApproveSign(domain_private_key_hex, target_item->file_hash,
                                          approve_sign, sign_error)) {
       output::PrintError("生成 approveSign 失败(fileCode=" + target_item->file_code +
                          "): " + sign_error);
@@ -1637,8 +1690,6 @@ int AuditExport(const CommandOptions& options) {
 
   if (api.Enabled()) {
     api_client::Client::BackendResultMeta backend_result;
-    auto current_user_info = db.GetUserByAuthUserId(ctx.current_user);
-    std::string token = current_user_info ? current_user_info->token : "";
     if (token.empty()) {
       output::PrintError("未获取到token，无法调用 /api/instanceApply/approve");
       return 1;

@@ -535,7 +535,6 @@ int Create(const CommandOptions& options) {
   domain.payer = payer;
   domain.description = desc;
   domain.public_key = pub_key;
-  domain.private_key = private_key;
   domain.created_at = created_at;
   domain.updated_at = created_at;
 
@@ -555,6 +554,14 @@ int Create(const CommandOptions& options) {
     return 1;
   }
 
+  std::string encrypted_private_key;
+  std::string openbao_error;
+  if (!api.OpenBaoEncryptText(token, private_key, encrypted_private_key, openbao_error)) {
+    output::PrintError("使用 OpenBao 加密安全域私钥失败: " + openbao_error);
+    return 1;
+  }
+  domain.private_key = encrypted_private_key;
+
   // Parse visible users and enrich via local /api/user/searchUserByName
   if (!users.empty()) {
     auto user_list = utils::Split(users, ',');
@@ -569,7 +576,7 @@ int Create(const CommandOptions& options) {
     }
   }
 
-  auto create_result = api.CreateDomain(domain, domain.visible_users, token);
+  auto create_result = api.CreateDomain(domain, domain.visible_users, token, encrypted_private_key);
   if (!create_result.ok) {
     if (PrintAccountArrearsBlock(create_result.backend_result)) {
       return 1;
