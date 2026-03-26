@@ -2746,11 +2746,6 @@ int Submit(const CommandOptions& options) {
                        "\"");
     return 7;
   }
-  if (request->status != "已授权") {
-    output::PrintError(apply_label + " \"" + apply_code + "\" 状态为 \"" + request->status +
-                       "\"，无法提交");
-    return 7;
-  }
   if (request->file_items.empty()) {
     output::PrintError(apply_label + "未包含文件列表");
     return 7;
@@ -2767,6 +2762,12 @@ int Submit(const CommandOptions& options) {
   }
 
   if (request->apply_type == 1) {
+    if (request->status != "已授权") {
+      output::PrintError(apply_label + " \"" + apply_code + "\" 状态为 \"" + request->status +
+                         "\"，无法提交");
+      return 7;
+    }
+
     for (const auto& item : request->file_items) {
       std::string file_display =
           item.file_path.empty() ? (item.file_name.empty() ? "-" : item.file_name) : item.file_path;
@@ -2816,7 +2817,43 @@ int Submit(const CommandOptions& options) {
     return 0;
   }
 
+  auto& api = api_client::Client::Instance();
+  if (api.Enabled()) {
+    auto current_user_info = db.GetUserByAuthUserId(auth_commands::GetCurrentUser());
+    std::string token = current_user_info ? current_user_info->token : "";
+    if (token.empty()) {
+      output::PrintWarning("未获取到token，使用本地文件导出申请状态: " + apply_code);
+    } else {
+      RefreshApplyAuditFromBackend(db, api, token, *request, apply_label);
+    }
+  } else {
+    output::PrintWarning("后端接口未启用，使用本地文件导出申请状态: " + apply_code);
+  }
+
+  std::vector<const FileItem*> authorized_items;
+  int pending_count = 0;
+  int rejected_count = 0;
+  int skipped_other_count = 0;
   for (const auto& item : request->file_items) {
+    std::string normalized_status = export_audit_utils::NormalizeFileStatus(item.status);
+    if (normalized_status == "已授权") {
+      authorized_items.push_back(&item);
+    } else if (normalized_status == "待审核") {
+      ++pending_count;
+    } else if (normalized_status == "已拒绝") {
+      ++rejected_count;
+    } else {
+      ++skipped_other_count;
+    }
+  }
+
+  if (authorized_items.empty()) {
+    output::PrintError("文件导出申请 \"" + apply_code + "\" 当前没有可提交的已授权文件");
+    return 7;
+  }
+
+  for (const auto* item_ptr : authorized_items) {
+    const auto& item = *item_ptr;
     if (item.file_path.empty()) {
       output::PrintError("文件导出申请中存在空的 file_path");
       return 7;
@@ -2838,7 +2875,8 @@ int Submit(const CommandOptions& options) {
     }
   }
 
-  for (const auto& item : request->file_items) {
+  for (const auto* item_ptr : authorized_items) {
+    const auto& item = *item_ptr;
     std::string ioctl_error;
     if (!AddFileWhitelistByIoctl(item.file_path, item.file_hash, ioctl_error)) {
       output::PrintError("提交内核白名单失败: " + item.file_path + " (" + ioctl_error + ")");
@@ -2850,7 +2888,15 @@ int Submit(const CommandOptions& options) {
   output::PrintSuccess("文件导出申请已提交到内核文件白名单。");
   std::cout << "实例编号: " << instance->instance_code << std::endl;
   std::cout << "申请编号: " << apply_code << std::endl;
-  std::cout << "文件数量: " << request->file_items.size() << std::endl;
+  std::cout << "已提交文件数量: " << authorized_items.size() << std::endl;
+  std::cout << "跳过待审核文件: " << pending_count << std::endl;
+  std::cout << "跳过已拒绝文件: " << rejected_count << std::endl;
+  if (skipped_other_count > 0) {
+    std::cout << "跳过其他状态文件: " << skipped_other_count << std::endl;
+  }
+  if (pending_count > 0 || rejected_count > 0 || skipped_other_count > 0) {
+    std::cout << "说明: 未授权文件已跳过，本次仅提交已授权文件。" << std::endl;
+  }
 
   return 0;
 }
@@ -2868,7 +2914,7 @@ void PrintHelp() {
   std::cout << "  remove-whitelist 移除应用白名单" << std::endl;
   std::cout << "  import           导入文件至实例" << std::endl;
   std::cout << "  export           申请导出文件" << std::endl;
-  std::cout << "  submit           提交已授权申请到内核白名单" << std::endl;
+  std::cout << "  submit           提交授权申请到内核白名单" << std::endl;
   std::cout << std::endl;
   std::cout << "create 选项:" << std::endl;
   std::cout << "  -d, --domain <安全域>  所属安全域 (必填)" << std::endl;
@@ -3023,18 +3069,19 @@ void PrintActionHelp(const std::string& action) {
                  "--reason \"项目汇报\""
               << std::endl;
   } else if (action == "submit") {
-    std::cout << "提交已授权申请到内核白名单 (dv instance submit)" << std::endl;
+    std::cout << "提交授权申请到内核白名单 (dv instance submit)" << std::endl;
     std::cout << std::endl;
     std::cout << "用法: dv instance submit <实例编号> --apply-code <申请编号>" << std::endl;
     std::cout << std::endl;
     std::cout << "选项:" << std::endl;
-    std::cout << "  --apply-code <申请编号>  已授权的申请编号 "
+    std::cout << "  --apply-code <申请编号>  授权申请编号 "
                  "(支持文件导出/应用白名单申请) (必填)"
               << std::endl;
     std::cout << std::endl;
     std::cout << "说明: 命令会校验 file_paths 中的 "
-                 "approve_sig；文件导出申请会逐项写入文件白名单，"
-              << "应用白名单申请只对首项写入应用白名单。" << std::endl;
+                 "approve_sig；文件导出申请仅提交已授权文件，"
+              << "待审核和已拒绝文件会被跳过；应用白名单申请仍只支持整单已授权并对首项写入应用白名单。"
+              << std::endl;
     std::cout << std::endl;
     std::cout << "示例:" << std::endl;
     std::cout << "  dv instance submit I17736332200549411 --apply-code "
