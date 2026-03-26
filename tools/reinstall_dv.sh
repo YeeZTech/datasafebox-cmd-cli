@@ -3,7 +3,13 @@ set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 PKG_NAME="datasafebox-cmd-cli"
-DEB_PATH="${ROOT_DIR}/dist/datasafebox-cmd-cli_1.0.2_amd64.deb"
+VERSION="$(sed -n 's/^project(dv VERSION \([0-9][0-9.]*\).*/\1/p' "${ROOT_DIR}/CMakeLists.txt" | head -n 1)"
+
+if [[ -z "${VERSION}" ]]; then
+  VERSION="1.0.3"
+fi
+
+DEB_PATH="${ROOT_DIR}/dist/${PKG_NAME}_${VERSION}_amd64.deb"
 
 echo "[1/3] Build deb package"
 "${ROOT_DIR}/tools/build_deb.sh"

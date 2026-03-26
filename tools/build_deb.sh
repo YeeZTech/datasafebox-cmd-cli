@@ -9,7 +9,7 @@ ARCH="${ARCH:-$(dpkg --print-architecture)}"
 VERSION="${VERSION:-$(sed -n 's/^project(dv VERSION \([0-9][0-9.]*\).*/\1/p' "${ROOT_DIR}/CMakeLists.txt" | head -n 1)}"
 
 if [[ -z "${VERSION}" ]]; then
-  VERSION="1.0.2"
+  VERSION="1.0.3"
 fi
 
 DOMAIN_MGR_SERVICE_URL="${DOMAIN_MGR_SERVICE_URL:-https://test-dsbox.dianshudata.com}"

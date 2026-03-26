@@ -10,6 +10,10 @@
 #include "message_commands.h"
 #include "utils/table_printer.h"
 
+#ifndef DV_VERSION
+#define DV_VERSION "unknown"
+#endif
+
 CommandParser::CommandParser(int argc, char* argv[]) { ParseArgs(argc, argv); }
 
 void CommandParser::ParseArgs(int argc, char* argv[]) {
@@ -133,7 +137,7 @@ int CommandParser::Execute() {
 }
 
 void CommandParser::PrintHelp() const {
-  std::cout << "数据安全柜命令行工具 (dv) v1.0.2" << std::endl;
+  std::cout << "数据安全柜命令行工具 (dv) v" << DV_VERSION << std::endl;
   std::cout << std::endl;
   std::cout << "用法: dv <子命令组> <操作> [参数] [选项]" << std::endl;
   std::cout << std::endl;
@@ -165,4 +169,4 @@ void CommandParser::PrintHelp() const {
             << std::endl;
 }
 
-void CommandParser::PrintVersion() const { std::cout << "dv version 1.0.2" << std::endl; }
+void CommandParser::PrintVersion() const { std::cout << "dv version " << DV_VERSION << std::endl; }
