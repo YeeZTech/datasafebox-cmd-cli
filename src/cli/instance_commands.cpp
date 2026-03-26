@@ -118,6 +118,43 @@ void RefreshApplyAuditFromBackend(Database& db, api_client::Client& api, const s
   }
 }
 
+std::string ChooseApplicant(const std::string& auth_user_id, const std::string& fallback) {
+  if (!auth_user_id.empty() && !IsNullLiteral(auth_user_id)) {
+    return auth_user_id;
+  }
+  return fallback;
+}
+
+std::string AggregateWhitelistApplyStatus(int aggregated_status) {
+  switch (aggregated_status) {
+    case 0:
+      return "待审核";
+    case 1:
+      return "已授权";
+    case 2:
+      return "已拒绝";
+    default:
+      return "待审核";
+  }
+}
+
+template <typename BackendItem>
+int AggregateWhitelistApplyState(const std::vector<BackendItem>& items) {
+  int aggregated_status = -1;
+  for (const auto& item : items) {
+    if (aggregated_status < 0) {
+      aggregated_status = item.is_approved;
+    } else if (aggregated_status == 0 || item.is_approved == 0) {
+      aggregated_status = 0;
+    } else if (aggregated_status == 2 || item.is_approved == 2) {
+      aggregated_status = 2;
+    } else {
+      aggregated_status = 1;
+    }
+  }
+  return aggregated_status;
+}
+
 std::string BuildAclJson(const std::vector<api_client::Client::ApplyFile>& files) {
   std::stringstream ss;
   ss.imbue(std::locale::classic());
@@ -174,6 +211,189 @@ std::vector<api_client::Client::ApplyFile> ParseAclFiles(const std::string& acl_
     }
   }
   return files;
+}
+
+std::string ResolveWhitelistFilePath(
+    const std::vector<api_client::Client::ApplyFile>& acl_files,
+    const api_client::Client::InstanceApplyFileListItem& remote_file) {
+  if (!remote_file.file_code.empty()) {
+    for (const auto& acl_file : acl_files) {
+      if (acl_file.file_code == remote_file.file_code && !acl_file.file_path.empty()) {
+        return acl_file.file_path;
+      }
+    }
+  }
+
+  if (!remote_file.file_hash.empty()) {
+    for (const auto& acl_file : acl_files) {
+      if (acl_file.file_hash == remote_file.file_hash && !acl_file.file_path.empty()) {
+        return acl_file.file_path;
+      }
+    }
+  }
+
+  std::string matched_path;
+  if (!remote_file.file_name.empty()) {
+    for (const auto& acl_file : acl_files) {
+      std::string acl_name =
+          acl_file.file_name.empty() ? utils::GetFileName(acl_file.file_path) : acl_file.file_name;
+      if (acl_name != remote_file.file_name || acl_file.file_path.empty()) {
+        continue;
+      }
+      if (!matched_path.empty() && matched_path != acl_file.file_path) {
+        return "";
+      }
+      matched_path = acl_file.file_path;
+    }
+  }
+
+  return matched_path;
+}
+
+void BuildSyncedApplyFileItemsForInstanceShow(
+    const Audit* existing_audit, const DomainInstance& instance, int apply_type,
+    const std::vector<api_client::Client::InstanceApplyFileListItem>& remote_files,
+    std::vector<FileItem>& file_items, long long& total_file_size) {
+  std::map<std::string, const FileItem*> local_by_code;
+  if (existing_audit) {
+    for (const auto& item : existing_audit->file_items) {
+      if (!item.file_code.empty()) {
+        local_by_code[item.file_code] = &item;
+      }
+    }
+  }
+
+  auto acl_files = ParseAclFiles(instance.acl);
+  file_items.clear();
+  file_items.reserve(remote_files.size());
+  total_file_size = 0;
+
+  for (const auto& remote_file : remote_files) {
+    FileItem item;
+    item.file_code = remote_file.file_code;
+    item.file_name = remote_file.file_name;
+    item.file_hash = remote_file.file_hash;
+    item.file_size = remote_file.file_size;
+    total_file_size += remote_file.file_size;
+
+    auto local_it = local_by_code.find(remote_file.file_code);
+    if (local_it != local_by_code.end()) {
+      const auto& local_item = *local_it->second;
+      item.file_path = local_item.file_path;
+      item.approve_sig = local_item.approve_sig;
+      item.status = local_item.status;
+    }
+
+    if (apply_type == 1 && item.file_path.empty()) {
+      item.file_path = ResolveWhitelistFilePath(acl_files, remote_file);
+    }
+    if (!remote_file.approve_sign.empty() && !IsNullLiteral(remote_file.approve_sign)) {
+      item.approve_sig = remote_file.approve_sign;
+    }
+    if (apply_type == 2) {
+      item.status = export_audit_utils::FileStatusFromBackend(remote_file.is_approved);
+    }
+
+    file_items.push_back(item);
+  }
+
+  if (apply_type == 2) {
+    export_audit_utils::EnsurePendingFileStatuses(file_items);
+  }
+}
+
+struct InstanceApplyGroup {
+  std::string apply_code;
+  std::string apply_time;
+  std::string auth_user_id;
+  std::vector<api_client::Client::InstanceApplyListItem> items;
+};
+
+bool SyncInstanceApplyAuditsForShow(Database& db, api_client::Client& api, const std::string& token,
+                                    const DomainInstance& instance, int apply_type,
+                                    const std::string& apply_label) {
+  if (token.empty() || instance.domain_code.empty() || instance.instance_code.empty()) {
+    return false;
+  }
+
+  auto list_result =
+      api.ListInstanceApplies(token, apply_type, instance.domain_code, 1, -1, instance.instance_code);
+  if (!list_result.ok) {
+    std::string warning = "调用 /api/instanceApply/list 失败，使用本地" + apply_label + ": " +
+                          instance.instance_code;
+    if (!list_result.error.empty()) {
+      warning += ": " + list_result.error;
+    }
+    output::PrintWarning(warning);
+    return false;
+  }
+
+  std::vector<InstanceApplyGroup> grouped_items;
+  std::map<std::string, size_t> group_index_by_apply_code;
+  for (const auto& item : list_result.items) {
+    if (item.apply_code.empty()) {
+      continue;
+    }
+    auto it = group_index_by_apply_code.find(item.apply_code);
+    if (it == group_index_by_apply_code.end()) {
+      group_index_by_apply_code[item.apply_code] = grouped_items.size();
+      grouped_items.push_back({item.apply_code, item.apply_time, item.auth_user_id, {}});
+      it = group_index_by_apply_code.find(item.apply_code);
+    }
+    grouped_items[it->second].items.push_back(item);
+  }
+
+  for (const auto& grouped : grouped_items) {
+    auto local_audit = db.GetAuditByApplyCode(grouped.apply_code);
+
+    auto files_result = api.ListInstanceApplyFiles(token, grouped.apply_code, 1, -1);
+    if (!files_result.ok) {
+      std::string warning = "调用 /api/instanceApply/files 失败，使用本地" + apply_label +
+                            ": " + grouped.apply_code;
+      if (!files_result.error.empty()) {
+        warning += ": " + files_result.error;
+      }
+      output::PrintWarning(warning);
+      continue;
+    }
+
+    Audit audit = local_audit ? *local_audit : Audit();
+    audit.apply_code = grouped.apply_code;
+    audit.apply_type = apply_type;
+    audit.instance_code = instance.instance_code;
+    audit.domain_code = instance.domain_code;
+    audit.applicant = ChooseApplicant(
+        grouped.auth_user_id,
+        (local_audit && !local_audit->applicant.empty()) ? local_audit->applicant : instance.creator);
+    audit.apply_time = grouped.apply_time.empty() ? audit.apply_time : grouped.apply_time;
+    if (audit.apply_time.empty()) {
+      output::PrintWarning("后端" + apply_label + "缺少申请时间，跳过同步: " + grouped.apply_code);
+      continue;
+    }
+
+    std::vector<FileItem> file_items;
+    long long total_file_size = 0;
+    BuildSyncedApplyFileItemsForInstanceShow(local_audit.get(), instance, apply_type,
+                                             files_result.items, file_items, total_file_size);
+
+    audit.file_items = file_items;
+    audit.file_count = static_cast<int>(file_items.size());
+    audit.total_file_size = total_file_size;
+    if (apply_type == 2) {
+      audit.status = export_audit_utils::AggregateApplyStatus(audit.file_items);
+    } else {
+      audit.status = AggregateWhitelistApplyStatus(AggregateWhitelistApplyState(files_result.items));
+    }
+    if (audit.status.empty()) {
+      audit.status = local_audit ? local_audit->status : "待审核";
+    }
+
+    if (!db.CreateAudit(audit)) {
+      output::PrintWarning("更新本地" + apply_label + "失败: " + grouped.apply_code);
+    }
+  }
+
+  return true;
 }
 
 bool BuildApplyFileFromPath(const std::string& file_path, api_client::Client::ApplyFile& apply_file,
@@ -1518,6 +1738,7 @@ int Show(const CommandOptions& options) {
 
   if (section == "all" || section == "whitelist") {
     std::string instance_code = instance->instance_code;
+    SyncInstanceApplyAuditsForShow(db, api, token, *instance, 1, "应用白名单申请");
     auto whitelist_audits = db.GetAudits(instance_code, 1);
 
     for (auto& audit : whitelist_audits) {
@@ -1566,6 +1787,7 @@ int Show(const CommandOptions& options) {
   }
 
   if (section == "all" || section == "exports") {
+    SyncInstanceApplyAuditsForShow(db, api, token, *instance, 2, "导出申请");
     auto exports = db.GetAudits(instance->instance_code, 2);
 
     for (auto& exp : exports) {
