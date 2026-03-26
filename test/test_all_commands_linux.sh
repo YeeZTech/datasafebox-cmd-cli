@@ -176,6 +176,7 @@ run_cmd COVER "\"$DV\" domain encrypt \"$DOMAIN_NAME\" -f \"$TEST_FILE\" -o \"$S
 section "Instance Commands"
 run_cmd COVER "\"$DV\" instance create -d \"$DOMAIN_NAME\" -n \"$INSTANCE_NAME_APPROVE\" --duration 1 --disk \"$DISK_PATH_1\""
 run_cmd COVER "\"$DV\" instance create -d \"$DOMAIN_NAME\" -n \"$INSTANCE_NAME_REJECT\" --duration 1 --disk \"$DISK_PATH_2\""
+run_cmd COVER "\"$DV\" domain show \"$DOMAIN_NAME\" --section instances"
 run_cmd COVER "\"$DV\" instance list"
 run_cmd COVER "\"$DV\" instance list -d \"$DOMAIN_NAME\""
 run_cmd COVER "\"$DV\" instance list -d \"$DOMAIN_NAME\" --status pending"

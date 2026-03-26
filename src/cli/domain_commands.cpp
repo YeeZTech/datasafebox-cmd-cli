@@ -66,6 +66,33 @@ std::string DomainStatusFromBackend(int status) {
   return "未知";
 }
 
+std::string InstanceStatusFromBackend(int status) {
+  switch (status) {
+    case 0:
+      return "待审核";
+    case 1:
+      return "已授权";
+    case 2:
+      return "已拒绝";
+    case 3:
+      return "运行中";
+    case 4:
+      return "已结束";
+    case 5:
+      return "已关闭";
+    default:
+      return "未知";
+  }
+}
+
+bool HasMeaningfulText(const std::string& value) {
+  return !value.empty() && !export_audit_utils::IsNullLiteral(value);
+}
+
+std::string ChooseCreator(const std::string& auth_user_id, const std::string& fallback) {
+  return HasMeaningfulText(auth_user_id) ? auth_user_id : fallback;
+}
+
 void NormalizeVisibleUsers(std::vector<VisibleUser>* visible_users, const std::string& domain_code) {
   if (!visible_users) {
     return;
@@ -145,6 +172,117 @@ void MergeDomainDetailFromBackend(Domain* domain,
     EnsureSyntheticVisibleUser(domain, current_user);
   }
   domain->updated_at = utils::GetCurrentTimestamp();
+}
+
+DomainInstance MergeDomainInstanceFromBackend(
+    const DomainInstance* local_instance, const api_client::Client::InstanceListItem& remote_instance,
+    const std::string& fallback_domain_code) {
+  DomainInstance merged = local_instance ? *local_instance : DomainInstance();
+  if (HasMeaningfulText(remote_instance.instance_code)) {
+    merged.instance_code = remote_instance.instance_code;
+  }
+  if (HasMeaningfulText(remote_instance.domain_code)) {
+    merged.domain_code = remote_instance.domain_code;
+  } else if (merged.domain_code.empty()) {
+    merged.domain_code = fallback_domain_code;
+  }
+  if (remote_instance.instance_status >= 0) {
+    merged.status = InstanceStatusFromBackend(remote_instance.instance_status);
+  } else if (merged.status.empty()) {
+    merged.status = "未知";
+  }
+  if (merged.name.empty() && HasMeaningfulText(remote_instance.instance_name)) {
+    merged.name = remote_instance.instance_name;
+  }
+  std::string creator = ChooseCreator(remote_instance.auth_user_id, merged.creator);
+  if (HasMeaningfulText(creator)) {
+    merged.creator = creator;
+  }
+  if (merged.created_at.empty() && HasMeaningfulText(remote_instance.create_time)) {
+    merged.created_at = remote_instance.create_time;
+  }
+  if (merged.volume_size <= 0 && remote_instance.volume_size > 0) {
+    merged.volume_size = remote_instance.volume_size;
+  }
+  return merged;
+}
+
+void PersistMergedDomainInstance(Database& db, const DomainInstance& instance) {
+  if (instance.instance_code.empty()) {
+    output::PrintWarning("后端实例信息缺少 instanceCode，跳过更新本地实例缓存。");
+    return;
+  }
+  if (instance.domain_code.empty() || instance.status.empty() || instance.name.empty() ||
+      instance.creator.empty()) {
+    output::PrintWarning("后端实例信息不完整，跳过更新本地实例缓存: " + instance.instance_code);
+    return;
+  }
+
+  DomainInstance persisted = instance;
+  if (!db.SaveDomainInstance(persisted)) {
+    output::PrintWarning("更新本地实例缓存失败: " + instance.instance_code);
+  }
+}
+
+void DeleteStaleLocalDomainInstance(Database& db, const Domain& detail,
+                                    const DomainInstance& local_instance) {
+  if (local_instance.instance_code.empty()) {
+    return;
+  }
+  if (HasMeaningfulText(local_instance.domain_code) && local_instance.domain_code != detail.domain_code) {
+    return;
+  }
+  if (!db.DeleteInstanceByCode(local_instance.instance_code)) {
+    output::PrintWarning("清理本地已删除实例缓存失败: " + local_instance.instance_code);
+  }
+}
+
+void MergeDomainInstancesFromBackend(
+    Database& db, Domain* detail,
+    const std::vector<api_client::Client::InstanceListItem>& remote_instances) {
+  if (!detail) {
+    return;
+  }
+
+  std::map<std::string, DomainInstance> local_instances_by_code;
+  for (const auto& local_instance : detail->instances) {
+    if (!local_instance.instance_code.empty()) {
+      local_instances_by_code[local_instance.instance_code] = local_instance;
+    }
+  }
+
+  std::vector<DomainInstance> merged_instances;
+  merged_instances.reserve(std::max(detail->instances.size(), remote_instances.size()));
+  std::set<std::string> merged_codes;
+
+  for (const auto& remote_instance : remote_instances) {
+    if (!HasMeaningfulText(remote_instance.instance_code)) {
+      output::PrintWarning("后端返回存在缺少 instanceCode 的实例记录，已跳过。");
+      continue;
+    }
+
+    auto insert_result = merged_codes.insert(remote_instance.instance_code);
+    if (!insert_result.second) {
+      continue;
+    }
+
+    auto local_it = local_instances_by_code.find(remote_instance.instance_code);
+    DomainInstance merged = MergeDomainInstanceFromBackend(
+        local_it == local_instances_by_code.end() ? nullptr : &local_it->second, remote_instance,
+        detail->domain_code);
+    PersistMergedDomainInstance(db, merged);
+    merged_instances.push_back(std::move(merged));
+  }
+
+  for (const auto& local_instance : detail->instances) {
+    if (local_instance.instance_code.empty() ||
+        merged_codes.find(local_instance.instance_code) != merged_codes.end()) {
+      continue;
+    }
+    DeleteStaleLocalDomainInstance(db, *detail, local_instance);
+  }
+
+  detail->instances = std::move(merged_instances);
 }
 
 bool ResolveVisibleUserInput(Database& db, api_client::Client& api, const std::string& token,
@@ -841,6 +979,23 @@ int Show(const CommandOptions& options) {
   bool is_creator = (detail->creator == current_user);
   if (!is_creator) {
     section = "info";
+  }
+
+  bool needs_instance_sync =
+      is_creator &&
+      (section == "all" || section == "instances" || section == "whitelist" ||
+       section == "exports");
+  if (needs_instance_sync && api.Enabled() && !token.empty() && !detail->domain_code.empty()) {
+    auto instance_list_result = api.ListDomainInstances(token, detail->domain_code, 1, -1);
+    if (instance_list_result.ok) {
+      MergeDomainInstancesFromBackend(db, detail.get(), instance_list_result.instances);
+    } else {
+      std::string warning = "调用 /api/instance/list 失败，使用本地实例缓存";
+      if (!instance_list_result.error.empty()) {
+        warning += ": " + instance_list_result.error;
+      }
+      output::PrintWarning(warning);
+    }
   }
 
   std::map<std::string, std::string> instance_names;
