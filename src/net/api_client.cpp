@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cstdlib>
 #include <iomanip>
 #include <iostream>
 #include <limits>
@@ -66,6 +67,56 @@ Client::BackendResultMeta ParseBackendResultMeta(const std::string& body) {
   }
 
   return meta;
+}
+
+bool MaybeUseMockArrearsCheckResult(api_client::Client::BackendResultMeta* backend_result,
+                                    bool* ok, std::string* error) {
+  const char* env_code = std::getenv("DV_TEST_ARREARS_RESULT_CODE");
+  if (!env_code || !*env_code) {
+    return false;
+  }
+
+  if (backend_result) {
+    *backend_result = {};
+  }
+  if (ok) {
+    *ok = false;
+  }
+  if (error) {
+    error->clear();
+  }
+
+  int result_code = 0;
+  try {
+    result_code = std::stoi(env_code);
+  } catch (...) {
+    if (error) {
+      *error = "invalid DV_TEST_ARREARS_RESULT_CODE";
+    }
+    return true;
+  }
+
+  std::string result_desc;
+  const char* env_desc = std::getenv("DV_TEST_ARREARS_RESULT_DESC");
+  if (env_desc && *env_desc) {
+    result_desc = env_desc;
+  } else if (result_code == 200) {
+    result_desc = "请求成功";
+  } else if (result_code == 602) {
+    result_desc = "账号欠费停服，操作受限";
+  }
+
+  if (backend_result) {
+    backend_result->result_code = result_code;
+    backend_result->result_desc = result_desc;
+  }
+  if (ok) {
+    *ok = (result_code == 200);
+  }
+  if (result_code != 200 && result_code != 602 && error && error->empty()) {
+    *error = "mocked arrears check failed";
+  }
+  return true;
 }
 
 void AssignBackendResultMeta(const Client::BackendResultMeta& meta,
@@ -2213,6 +2264,48 @@ Client::UserInfoResult Client::UserInfo(const std::string& token) {
 
   result.ok = true;
   return result;
+}
+
+bool Client::CheckCurrentAccountArrears(const std::string& token, BackendResultMeta* backend_result,
+                                        std::string* error) {
+  AssignBackendResultMeta({}, backend_result);
+  if (error) {
+    error->clear();
+  }
+
+  if (token.empty()) {
+    if (error) {
+      *error = "token required";
+    }
+    return false;
+  }
+
+  bool mocked_ok = false;
+  if (MaybeUseMockArrearsCheckResult(backend_result, &mocked_ok, error)) {
+    return mocked_ok;
+  }
+
+  std::vector<std::pair<std::string, std::string>> headers;
+  headers.push_back({"token", token});
+  auto resp = RequestWithHeaders("POST", "/api/user/arrears/overview", "", {}, headers, "");
+  AssignBackendResultMeta(resp.backend_result, backend_result);
+  if (resp.ok) {
+    return true;
+  }
+
+  if (error && !resp.backend_result.IsAccountArrearsBlock()) {
+    if (!resp.error.empty()) {
+      *error = resp.error;
+    } else if (resp.http_code < 200 || resp.http_code >= 300) {
+      *error = "http " + std::to_string(resp.http_code);
+    } else if (resp.backend_result.result_code != 0 && resp.backend_result.result_desc.empty()) {
+      *error = "业务返回码 " + std::to_string(resp.backend_result.result_code);
+    } else if (resp.backend_result.result_code == 0) {
+      *error = "调用 /api/user/arrears/overview 失败";
+    }
+  }
+
+  return false;
 }
 
 Client::UserSearchResult Client::UserSearch(const std::string& token,

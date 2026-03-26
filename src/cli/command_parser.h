@@ -15,9 +15,16 @@ struct CommandOptions {
   bool debug;
   bool force;
   bool help;
+  bool version;
 
   CommandOptions()
-      : format("table"), no_color(false), quiet(false), debug(false), force(false), help(false) {}
+      : format("table"),
+        no_color(false),
+        quiet(false),
+        debug(false),
+        force(false),
+        help(false),
+        version(false) {}
 
   bool HasOption(const std::string& key) const { return options.find(key) != options.end(); }
 
@@ -59,6 +66,8 @@ class CommandParser {
 
   void ParseArgs(int argc, char* argv[]);
   void ParseGlobalOptions();
+  bool ShouldBypassArrearsCheck() const;
+  int EnsureCommandAllowedByArrears() const;
 };
 
 #endif  // DATASAFEBOX_CMD_CLI_SRC_CLI_COMMAND_PARSER_H_

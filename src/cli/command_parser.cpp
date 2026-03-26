@@ -4,15 +4,38 @@
 
 #include "audit_commands.h"
 #include "auth_commands.h"
+#include "db/database.h"
 #include "db_commands.h"
 #include "domain_commands.h"
 #include "instance_commands.h"
 #include "message_commands.h"
+#include "net/api_client.h"
 #include "utils/table_printer.h"
 
 #ifndef DV_VERSION
 #define DV_VERSION "unknown"
 #endif
+
+namespace {
+
+std::string AccountArrearsBlockMessage(
+    const api_client::Client::BackendResultMeta& backend_result) {
+  return backend_result.result_desc.empty() ? "账号欠费停服，操作受限"
+                                            : backend_result.result_desc;
+}
+
+std::string ArrearsCheckErrorMessage(
+    const api_client::Client::BackendResultMeta& backend_result, const std::string& error) {
+  if (!backend_result.result_desc.empty()) {
+    return backend_result.result_desc;
+  }
+  if (!error.empty()) {
+    return "欠费检查失败: " + error;
+  }
+  return "欠费检查失败: 调用 /api/user/arrears/overview 失败";
+}
+
+}  // namespace
 
 CommandParser::CommandParser(int argc, char* argv[]) { ParseArgs(argc, argv); }
 
@@ -33,8 +56,8 @@ void CommandParser::ParseArgs(int argc, char* argv[]) {
       options_.help = true;
       ++arg_index;
     } else if (arg == "-v" || arg == "--version") {
-      PrintVersion();
-      exit(0);
+      options_.version = true;
+      ++arg_index;
     } else if (arg == "--no-color") {
       options_.no_color = true;
       ++arg_index;
@@ -73,6 +96,8 @@ void CommandParser::ParseArgs(int argc, char* argv[]) {
 
     if (arg == "-h" || arg == "--help") {
       options_.help = true;
+    } else if (arg == "-v" || arg == "--version") {
+      options_.version = true;
     } else if (arg == "--force") {
       options_.force = true;
     } else if (arg == "--format" && arg_index + 1 < args_.size()) {
@@ -112,9 +137,19 @@ void CommandParser::ParseArgs(int argc, char* argv[]) {
 }
 
 int CommandParser::Execute() {
+  if (options_.version) {
+    PrintVersion();
+    return 0;
+  }
+
   if (command_group_.empty()) {
     PrintHelp();
     return 0;
+  }
+
+  int arrears_check_result = EnsureCommandAllowedByArrears();
+  if (arrears_check_result != 0) {
+    return arrears_check_result;
   }
 
   if (command_group_ == "auth") {
@@ -134,6 +169,106 @@ int CommandParser::Execute() {
     PrintHelp();
     return 1;
   }
+}
+
+bool CommandParser::ShouldBypassArrearsCheck() const {
+  if (options_.help || options_.version || command_group_.empty() || action_.empty()) {
+    return true;
+  }
+
+  if (command_group_ == "auth") {
+    return true;
+  }
+
+  if (command_group_ == "domain") {
+    if (action_ == "list" || action_ == "show") {
+      return true;
+    }
+    if (action_ == "create" || action_ == "close" || action_ == "add-user" ||
+        action_ == "remove-user" || action_ == "encrypt") {
+      return false;
+    }
+    return true;
+  }
+
+  if (command_group_ == "instance") {
+    if (action_ == "list" || action_ == "show") {
+      return true;
+    }
+    if (action_ == "create" || action_ == "start" || action_ == "delete" ||
+        action_ == "add-whitelist" || action_ == "remove-whitelist" || action_ == "import" ||
+        action_ == "export" || action_ == "submit") {
+      return false;
+    }
+    return true;
+  }
+
+  if (command_group_ == "audit") {
+    if (action_ == "list" || action_ == "instance-detail" || action_ == "whitelist-detail" ||
+        action_ == "export-detail") {
+      return true;
+    }
+    if (action_ == "instance" || action_ == "whitelist" || action_ == "export") {
+      return false;
+    }
+    return true;
+  }
+
+  if (command_group_ == "message") {
+    if (action_ == "list" || action_ == "show" || action_ == "read" || action_ == "read-all" ||
+        action_ == "delete") {
+      return false;
+    }
+    return true;
+  }
+
+  if (command_group_ == "db") {
+    if (action_ == "show" || action_ == "list-tables") {
+      return false;
+    }
+    return true;
+  }
+
+  return true;
+}
+
+int CommandParser::EnsureCommandAllowedByArrears() const {
+  if (ShouldBypassArrearsCheck()) {
+    return 0;
+  }
+
+  if (!auth_commands::IsLoggedIn()) {
+    output::PrintError("请先登录。使用 'dv auth login' 登录。");
+    return 3;
+  }
+
+  Database& db = Database::GetInstance();
+  std::string current_user = auth_commands::GetCurrentUser();
+  if (current_user.empty()) {
+    output::PrintError("请先登录。使用 'dv auth login' 登录。");
+    return 3;
+  }
+
+  auto current_user_info = db.GetUserByAuthUserId(current_user);
+  if (!current_user_info || current_user_info->token.empty()) {
+    output::PrintError("当前登录态无效，请重新登录。");
+    return 3;
+  }
+
+  api_client::Client::BackendResultMeta backend_result;
+  std::string error;
+  auto& api = api_client::Client::Instance();
+  if (!api.CheckCurrentAccountArrears(current_user_info->token, &backend_result, &error)) {
+    if (backend_result.IsAccountArrearsBlock()) {
+      output::PrintError(AccountArrearsBlockMessage(backend_result));
+      return 1;
+    }
+
+    output::PrintError(ArrearsCheckErrorMessage(backend_result, error));
+    return 1;
+  }
+
+  return 0;
 }
 
 void CommandParser::PrintHelp() const {

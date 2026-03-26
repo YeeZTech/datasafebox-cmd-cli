@@ -10,6 +10,8 @@ set -o pipefail
 #   DISK_PATH_1=/dev/sdb1
 #   DISK_PATH_2=/dev/sdb2
 #   DV_AUTH_CODE=<oauth_code>   # used only when not logged in
+#   DV_TEST_ARREARS_RESULT_CODE=<code>  # optional override used by dv arrears precheck mock
+#   DV_TEST_ARREARS_RESULT_DESC=<desc>  # optional override used by dv arrears precheck mock
 #   STRICT=1                    # exit non-zero if any covered command fails
 #   KEEP_TEST_ARTIFACTS=1       # keep temp files
 
@@ -76,11 +78,33 @@ run_cmd() {
   return 0
 }
 
+run_cmd_expect_rc() {
+  local expected_rc="$1"
+  shift
+  local mode="$1"
+  shift
+  local cmd="$*"
+  TOTAL=$((TOTAL + 1))
+  local case_id
+  printf -v case_id "%03d" "$TOTAL"
+  log ""
+  log "[RUN][#${case_id}][$mode][expect=$expected_rc] $cmd"
+  bash -lc "$cmd" 2>&1 | tee -a "$LOG_FILE"
+  local rc=${PIPESTATUS[0]}
+  if [[ $rc -ne $expected_rc ]]; then
+    log "[FAIL][#${case_id}][$mode] rc=$rc expected=$expected_rc"
+    FAILED=$((FAILED + 1))
+  else
+    log "[OK][#${case_id}][$mode] rc=$rc"
+  fi
+  return 0
+}
+
 extract_current_user() {
   local out
   out="$("$DV" auth whoami 2>&1 || true)"
   echo "$out" | tee -a "$LOG_FILE" >/dev/null
-  echo "$out" | sed -n 's/^当前用户: //p' | head -n1
+  echo "$out" | sed -n 's/^认证用户ID: //p' | head -n1
 }
 
 ensure_logged_in() {
@@ -138,6 +162,12 @@ if [[ -z "$CURRENT_USER" ]]; then
   log "[FATAL] 无法读取当前登录用户。"
   exit 1
 fi
+
+section "Arrears Guard Smoke"
+run_cmd COVER "DV_TEST_ARREARS_RESULT_CODE=602 \"$DV\" --version"
+run_cmd COVER "DV_TEST_ARREARS_RESULT_CODE=602 \"$DV\" auth whoami"
+run_cmd COVER "DV_TEST_ARREARS_RESULT_CODE=200 \"$DV\" db list-tables"
+run_cmd_expect_rc 1 EXPECT_BLOCK "DV_TEST_ARREARS_RESULT_CODE=602 \"$DV\" db list-tables"
 
 RAND_SUFFIX="$(date +%s)"
 DOMAIN_NAME="LinuxDomain_${RAND_SUFFIX}"

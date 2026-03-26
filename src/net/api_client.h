@@ -24,9 +24,7 @@ class Client {
     int result_code = 0;
     std::string result_desc;
 
-    bool IsAccountArrearsBlock() const {
-      return result_code == 602 && !result_desc.empty();
-    }
+    bool IsAccountArrearsBlock() const { return result_code == 602; }
   };
 
   struct DomainCreateResult {
@@ -280,6 +278,9 @@ class Client {
   UserLoginResult UserLogin(const std::string& code);
   UserInfoResult UserInfo(const std::string& token);
   UserSearchResult UserSearch(const std::string& token, const std::string& user_name);
+  bool CheckCurrentAccountArrears(const std::string& token,
+                                  BackendResultMeta* backend_result = nullptr,
+                                  std::string* error = nullptr);
 
  private:
   Client();

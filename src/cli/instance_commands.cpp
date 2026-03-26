@@ -43,7 +43,8 @@ bool PrintAccountArrearsBlock(const api_client::Client::BackendResultMeta& backe
   if (!backend_result.IsAccountArrearsBlock()) {
     return false;
   }
-  output::PrintError(backend_result.result_desc);
+  output::PrintError(backend_result.result_desc.empty() ? "账号欠费停服，操作受限"
+                                                        : backend_result.result_desc);
   return true;
 }
 
