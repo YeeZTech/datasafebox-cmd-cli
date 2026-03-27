@@ -214,6 +214,91 @@ std::vector<api_client::Client::ApplyFile> ParseAclFiles(const std::string& acl_
   return files;
 }
 
+std::string NormalizeWhitelistPathForMatch(const std::string& path) {
+  if (path.empty()) {
+    return "";
+  }
+  return utils::NormalizePath(path);
+}
+
+const FileItem* GetWhitelistAuditMainItem(const Audit& audit) {
+  if (audit.apply_type != 1 || audit.file_items.empty()) {
+    return nullptr;
+  }
+  return &audit.file_items.front();
+}
+
+const Audit* FindLatestMatchingWhitelistAudit(
+    const std::vector<Audit>& audits, const api_client::Client::ApplyFile& acl_file) {
+  auto find_match = [&](const auto& matcher) -> const Audit* {
+    for (const auto& audit : audits) {
+      const FileItem* main_item = GetWhitelistAuditMainItem(audit);
+      if (!main_item) {
+        continue;
+      }
+      if (matcher(*main_item)) {
+        return &audit;
+      }
+    }
+    return nullptr;
+  };
+
+  if (!acl_file.file_code.empty()) {
+    const Audit* audit = find_match([&](const FileItem& main_item) {
+      return !main_item.file_code.empty() && main_item.file_code == acl_file.file_code;
+    });
+    if (audit) {
+      return audit;
+    }
+  }
+
+  if (!acl_file.file_hash.empty()) {
+    const Audit* audit = find_match([&](const FileItem& main_item) {
+      return !main_item.file_hash.empty() && main_item.file_hash == acl_file.file_hash;
+    });
+    if (audit) {
+      return audit;
+    }
+  }
+
+  std::string normalized_acl_path = NormalizeWhitelistPathForMatch(acl_file.file_path);
+  if (!normalized_acl_path.empty()) {
+    const Audit* audit = find_match([&](const FileItem& main_item) {
+      return !main_item.file_path.empty() &&
+             NormalizeWhitelistPathForMatch(main_item.file_path) == normalized_acl_path;
+    });
+    if (audit) {
+      return audit;
+    }
+  }
+
+  return nullptr;
+}
+
+struct EffectiveWhitelistAclResult {
+  std::vector<api_client::Client::ApplyFile> files;
+  bool pruned_rejected = false;
+};
+
+// Local ACL can retain historical whitelist requests. For mutation commands, treat paths whose
+// latest matching whitelist audit is rejected as stale and ignore them.
+EffectiveWhitelistAclResult BuildEffectiveWhitelistAcl(
+    const std::vector<api_client::Client::ApplyFile>& acl_files, const std::vector<Audit>& audits) {
+  EffectiveWhitelistAclResult result;
+  result.files.reserve(acl_files.size());
+
+  for (const auto& acl_file : acl_files) {
+    const Audit* latest_audit = FindLatestMatchingWhitelistAudit(audits, acl_file);
+    if (latest_audit && latest_audit->status == "已拒绝") {
+      result.pruned_rejected = true;
+      continue;
+    }
+    result.files.push_back(acl_file);
+  }
+
+  return result;
+}
+
 std::string ResolveWhitelistFilePath(
     const std::vector<api_client::Client::ApplyFile>& acl_files,
     const api_client::Client::InstanceApplyFileListItem& remote_file) {
@@ -2119,9 +2204,12 @@ int AddWhitelist(const CommandOptions& options) {
     return 2;
   }
 
-  auto existing_files = ParseAclFiles(instance->acl);
+  auto acl_files = ParseAclFiles(instance->acl);
+  auto whitelist_audits = db.GetAudits(instance->instance_code, 1);
+  auto effective_acl = BuildEffectiveWhitelistAcl(acl_files, whitelist_audits);
+  auto existing_files = effective_acl.files;
   for (const auto& f : existing_files) {
-    if (f.file_path == normalized_path) {
+    if (NormalizeWhitelistPathForMatch(f.file_path) == normalized_path) {
       output::PrintError("应用 \"" + utils::GetFileName(app_path) + "\" 已在应用白名单中");
       return 6;
     }
@@ -2265,14 +2353,20 @@ int RemoveWhitelist(const CommandOptions& options) {
     return 7;
   }
 
-  auto existing_files = ParseAclFiles(instance->acl);
+  auto acl_files = ParseAclFiles(instance->acl);
+  auto whitelist_audits = db.GetAudits(instance->instance_code, 1);
+  auto effective_acl = BuildEffectiveWhitelistAcl(acl_files, whitelist_audits);
+  auto existing_files = effective_acl.files;
   bool removed = false;
   std::string removed_name;
   api_client::Client::ApplyFile removed_file;
   std::vector<api_client::Client::ApplyFile> remaining;
   remaining.reserve(existing_files.size());
+  std::string normalized_app_path = utils::NormalizePath(app_path);
   for (const auto& f : existing_files) {
-    if (!removed && (f.file_path == app_path || utils::GetFileName(f.file_path) == app_path)) {
+    if (!removed &&
+        (NormalizeWhitelistPathForMatch(f.file_path) == normalized_app_path ||
+         utils::GetFileName(f.file_path) == app_path)) {
       removed = true;
       removed_name = utils::GetFileName(f.file_path);
       removed_file = f;
