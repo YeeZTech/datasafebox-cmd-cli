@@ -6,7 +6,7 @@ PKG_NAME="datasafebox-cmd-cli"
 VERSION="$(sed -n 's/^project(dv VERSION \([0-9][0-9.]*\).*/\1/p' "${ROOT_DIR}/CMakeLists.txt" | head -n 1)"
 
 if [[ -z "${VERSION}" ]]; then
-  VERSION="1.0.3"
+  VERSION="1.0.4"
 fi
 
 DEB_PATH="${ROOT_DIR}/dist/${PKG_NAME}_${VERSION}_amd64.deb"
