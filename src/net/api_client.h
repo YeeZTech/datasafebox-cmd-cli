@@ -187,6 +187,10 @@ class Client {
   bool DetailDomain(const std::string& token, const std::string& domain_code);
   bool DisableDomain(const std::string& token, const std::string& domain_code,
                      BackendResultMeta* backend_result = nullptr);
+  bool UpdateDomainRemarks(const std::string& token, const std::string& domain_code,
+                           const std::string& remarks,
+                           BackendResultMeta* backend_result = nullptr,
+                           std::string* error = nullptr);
   bool UpdateDomainVisibleUsers(const std::string& token, const std::string& domain_code,
                                 const std::vector<VisibleUser>& users,
                                 BackendResultMeta* backend_result = nullptr,

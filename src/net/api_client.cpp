@@ -1307,6 +1307,37 @@ bool Client::DisableDomain(const std::string& token, const std::string& domain_c
   return resp.ok;
 }
 
+bool Client::UpdateDomainRemarks(const std::string& token, const std::string& domain_code,
+                                 const std::string& remarks,
+                                 BackendResultMeta* backend_result, std::string* error) {
+  AssignBackendResultMeta({}, backend_result);
+  if (error) {
+    error->clear();
+  }
+  if (token.empty() || domain_code.empty()) return false;
+
+  std::stringstream ss;
+  ss.imbue(std::locale::classic());
+  ss << "{"
+     << "\"domainCode\":\"" << json_helper::EscapeJsonString(domain_code) << "\","
+     << "\"remarks\":\"" << json_helper::EscapeJsonString(remarks) << "\""
+     << "}";
+
+  std::vector<std::pair<std::string, std::string>> headers;
+  headers.push_back({"token", token});
+  auto resp = RequestWithHeaders("POST", "/api/domain/update/remarks", ss.str(), {}, headers,
+                                 "application/json");
+  AssignBackendResultMeta(resp.backend_result, backend_result);
+  if (!resp.ok && error) {
+    if (!resp.error.empty()) {
+      *error = resp.error;
+    } else if (resp.http_code < 200 || resp.http_code >= 300) {
+      *error = "http " + std::to_string(resp.http_code);
+    }
+  }
+  return resp.ok;
+}
+
 bool Client::UpdateDomainVisibleUsers(const std::string& token, const std::string& domain_code,
                                       const std::vector<VisibleUser>& users,
                                       BackendResultMeta* backend_result, std::string* error) {

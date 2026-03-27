@@ -9,6 +9,7 @@ int Execute(const std::string& action, const CommandOptions& options);
 int Create(const CommandOptions& options);
 int List(const CommandOptions& options);
 int Show(const CommandOptions& options);
+int Update(const CommandOptions& options);
 int Close(const CommandOptions& options);
 int AddUser(const CommandOptions& options);
 int RemoveUser(const CommandOptions& options);
