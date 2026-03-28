@@ -90,11 +90,18 @@ Linux 示例：
 
 ## 数据库路径
 
-命令行工具与 Qt 客户端共用同一个 SQLite 数据库：
+命令行工具的本地数据库按当前用户作用域分目录保存：
 
-| 系统 | 路径 |
+| 作用域 | 路径 |
 |------|------|
-| Linux | `~/.local/share/yeeztech/datasafebox-client/QML/OfflineStorage/Databases/` |
+| 未登录匿名作用域 | `~/.local/share/yeeztech/datasafebox-client/anonymous/QML/OfflineStorage/Databases/` |
+| 已登录用户作用域 | `~/.local/share/yeeztech/datasafebox-client/users/<md5(auth_user_id)>/QML/OfflineStorage/Databases/` |
+
+说明：
+
+- 会话文件保持全局：`~/.dv/session`
+- 配置文件保持全局：`~/.dv/config.yaml`
+- 旧共享数据库不会自动迁移到新目录结构
 
 ## 常见问题
 

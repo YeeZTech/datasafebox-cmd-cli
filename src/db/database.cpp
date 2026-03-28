@@ -630,6 +630,7 @@ std::string ColumnValueAsString(StatementOperation& stmt, int index) {
 class Database::Impl {
  public:
   std::unique_ptr<WCDB::Database> database;
+  std::string current_db_path;
 };
 
 Database& Database::GetInstance() {
@@ -642,17 +643,35 @@ Database::Database() : impl_(std::make_unique<Impl>()), is_open_(false) {}
 Database::~Database() { Close(); }
 
 bool Database::Open() {
-  if (is_open_) return true;
+  return OpenAtPath(database_path::GetDatabasePath(), database_path::GetDatabaseDir(),
+                    database_path::GetDatabaseInfoPath());
+}
 
-  std::string db_path = database_path::GetDatabasePath();
-  std::string db_dir = database_path::GetDatabaseDir();
+bool Database::OpenForAuthUserId(const std::string& auth_user_id) {
+  if (auth_user_id.empty()) {
+    return false;
+  }
+
+  return OpenAtPath(database_path::GetDatabasePathForAuthUserId(auth_user_id),
+                    database_path::GetDatabaseDirForAuthUserId(auth_user_id),
+                    database_path::GetDatabaseInfoPathForAuthUserId(auth_user_id));
+}
+
+bool Database::OpenAtPath(const std::string& db_path, const std::string& db_dir,
+                          const std::string& info_path) {
+  if (is_open_ && impl_ && impl_->database && impl_->current_db_path == db_path) {
+    return true;
+  }
+
+  if (is_open_) {
+    Close();
+  }
 
   if (!database_path::EnsureDirectoryExists(db_dir)) {
     return false;
   }
 
   {
-    std::string info_path = database_path::GetDatabaseInfoPath();
     std::ifstream info_file(info_path);
     if (!info_file.is_open()) {
       std::ofstream out(info_path);
@@ -682,6 +701,7 @@ bool Database::Open() {
     return false;
   }
 
+  impl_->current_db_path = db_path;
   is_open_ = true;
   if (!InitTables()) {
     Close();
@@ -694,6 +714,9 @@ void Database::Close() {
   if (impl_ && impl_->database) {
     impl_->database->close();
     impl_->database.reset();
+  }
+  if (impl_) {
+    impl_->current_db_path.clear();
   }
   is_open_ = false;
 }

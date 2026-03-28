@@ -7,21 +7,43 @@
 #include <unistd.h>
 
 #include "db/database.h"
+#include "db/database_path.h"
 #include "utils/utils.h"
 
 namespace fs = std::filesystem;
 
 namespace {
 
-#define CHECK_OR_FAIL(condition, message)    \
-  do {                                       \
-    if (!(condition)) {                      \
-      std::cerr << message << std::endl;     \
-      return 1;                              \
-    }                                        \
+#define CHECK_OR_FAIL(condition, message) \
+  do {                                    \
+    if (!(condition)) {                   \
+      std::cerr << message << std::endl;  \
+      return 1;                           \
+    }                                     \
   } while (0)
 
+constexpr const char* kDbFile = "ac4b375ce02b9fa17cceb5ecd7c082f6.sqlite";
+constexpr const char* kUserAId = "auth-user-1";
+constexpr const char* kUserAHash = "6ece4a861a73c1ecccf5eee1c2022add";
+constexpr const char* kUserBId = "auth-user-2";
+constexpr const char* kUserBHash = "7bda4b2f0ae5b3da2f41f750626cb17d";
+
 std::string MakeTimestamp() { return utils::GetCurrentTimestamp(); }
+
+std::string JoinHomePath(const std::string& home, const std::string& suffix) {
+  return home + suffix;
+}
+
+std::string AnonymousDatabasePath(const std::string& home) {
+  return JoinHomePath(
+      home, "/.local/share/yeeztech/datasafebox-client/anonymous/QML/OfflineStorage/Databases/" +
+                std::string(kDbFile));
+}
+
+std::string UserDatabasePath(const std::string& home, const std::string& hash) {
+  return JoinHomePath(home, "/.local/share/yeeztech/datasafebox-client/users/" + hash +
+                                "/QML/OfflineStorage/Databases/" + std::string(kDbFile));
+}
 
 }  // namespace
 
@@ -30,51 +52,74 @@ int main() {
   char* temp_dir = mkdtemp(temp_dir_template);
   CHECK_OR_FAIL(temp_dir != nullptr, "failed to create temporary HOME");
 
+  const std::string temp_home = temp_dir;
   CHECK_OR_FAIL(setenv("HOME", temp_dir, 1) == 0, "failed to set HOME");
 
+  const std::string anonymous_db_path = AnonymousDatabasePath(temp_home);
+  const std::string user_a_db_path = UserDatabasePath(temp_home, kUserAHash);
+  const std::string user_b_db_path = UserDatabasePath(temp_home, kUserBHash);
+
   Database& db = Database::GetInstance();
-  CHECK_OR_FAIL(db.Open(), "failed to open database");
+
+  CHECK_OR_FAIL(db.LoadSession().empty(), "session should start empty");
+  CHECK_OR_FAIL(database_path::GetDatabasePath() == anonymous_db_path,
+                "anonymous database path mismatch");
+  CHECK_OR_FAIL(database_path::GetDatabasePathForAuthUserId(kUserAId) == user_a_db_path,
+                "user A database path mismatch");
+  CHECK_OR_FAIL(database_path::GetDatabasePathForAuthUserId(kUserBId) == user_b_db_path,
+                "user B database path mismatch");
+  CHECK_OR_FAIL(user_a_db_path != user_b_db_path, "user database paths should differ");
+
+  CHECK_OR_FAIL(db.Open(), "failed to open anonymous database");
 
   std::vector<std::string> tables;
   CHECK_OR_FAIL(db.ListTables(tables), "failed to list tables");
-  const std::vector<std::string> expected_tables = {"audit", "domain", "instance",
-                                                    "message", "user", "visible_user"};
+  const std::vector<std::string> expected_tables = {"audit",   "domain", "instance",
+                                                    "message", "user",   "visible_user"};
   CHECK_OR_FAIL(tables == expected_tables, "unexpected table list");
 
   std::vector<std::string> columns;
   std::vector<std::vector<std::string>> rows;
-  CHECK_OR_FAIL(db.GetTableData("user", columns, rows), "failed to read user table");
-  CHECK_OR_FAIL(rows.empty(), "expected empty user table");
+  CHECK_OR_FAIL(db.GetTableData("user", columns, rows), "failed to read anonymous user table");
+  CHECK_OR_FAIL(rows.empty(), "anonymous user table should be empty");
+
+  db.Close();
+
+  CHECK_OR_FAIL(db.OpenForAuthUserId(kUserAId), "failed to open user A database");
+  CHECK_OR_FAIL(db.IsOpen(), "database should be open for user A");
 
   User user;
   user.username = "alice";
   user.password = "pw";
-  user.auth_user_id = "auth-user-1";
+  user.auth_user_id = kUserAId;
   user.auth_user_name = "Alice";
   user.phone = "13800000000";
   user.email = "alice@example.com";
   user.avatar = "avatar://alice";
   user.last_login_time = MakeTimestamp();
   user.is_set_password = true;
-  CHECK_OR_FAIL(db.UpsertUserByAuthUserId(user), "failed to upsert user");
-  CHECK_OR_FAIL(db.UserExists("alice"), "user should exist");
+  CHECK_OR_FAIL(db.UpsertUserByAuthUserId(user), "failed to upsert user A");
+  CHECK_OR_FAIL(db.UserExists("alice"), "user A should exist");
   CHECK_OR_FAIL(db.UpdateUserTokensByAuthUserId(user.auth_user_id, "token-1", "refresh-1"),
-                "failed to update tokens");
+                "failed to update user A tokens");
 
   User updated_user;
   updated_user.auth_user_name = "Alice Zhang";
   updated_user.email = "alice.zhang@example.com";
-  CHECK_OR_FAIL(db.UpdateUserInfo("alice", updated_user), "failed to update user info");
+  CHECK_OR_FAIL(db.UpdateUserInfo("alice", updated_user), "failed to update user A info");
 
   auto loaded_user = db.GetUserByAuthUserId(user.auth_user_id);
-  CHECK_OR_FAIL(loaded_user != nullptr, "failed to load user");
-  CHECK_OR_FAIL(loaded_user->auth_user_name == "Alice Zhang", "user name mismatch");
-  CHECK_OR_FAIL(loaded_user->email == "alice.zhang@example.com", "user email mismatch");
+  CHECK_OR_FAIL(loaded_user != nullptr, "failed to load user A");
+  CHECK_OR_FAIL(loaded_user->auth_user_name == "Alice Zhang", "user A name mismatch");
+  CHECK_OR_FAIL(loaded_user->email == "alice.zhang@example.com", "user A email mismatch");
 
   CHECK_OR_FAIL(db.SaveSession(user.auth_user_id), "failed to save session");
   CHECK_OR_FAIL(db.LoadSession() == user.auth_user_id, "failed to load session");
-  CHECK_OR_FAIL(db.ClearSession(), "failed to clear session");
-  CHECK_OR_FAIL(db.LoadSession().empty(), "session should be empty");
+  CHECK_OR_FAIL(database_path::GetDatabasePath() == user_a_db_path,
+                "current database path should point to user A");
+
+  db.Close();
+  CHECK_OR_FAIL(db.Open(), "failed to reopen current session database");
 
   Domain domain;
   domain.domain_code = "domain-1";
@@ -114,8 +159,7 @@ int main() {
   CHECK_OR_FAIL(db.IsVolumeIdUsed("vol-1", &query_ok), "volume should be used");
   CHECK_OR_FAIL(query_ok, "volume query should succeed");
   CHECK_OR_FAIL(db.GetInstanceCodeByVolumeId("vol-1") == "inst-1", "instance code mismatch");
-  CHECK_OR_FAIL(db.GetDiskPartitionByVolumeId("vol-1") == "/dev/sdb1",
-                "disk partition mismatch");
+  CHECK_OR_FAIL(db.GetDiskPartitionByVolumeId("vol-1") == "/dev/sdb1", "disk partition mismatch");
   CHECK_OR_FAIL(db.GetPendingInstances(user.auth_user_id).size() == 1,
                 "pending instance query mismatch");
 
@@ -245,8 +289,38 @@ int main() {
   CHECK_OR_FAIL(db.GetTableData("domain", columns, rows), "failed to read domain table");
   CHECK_OR_FAIL(!rows.empty(), "domain table should not be empty");
 
+  CHECK_OR_FAIL(db.OpenForAuthUserId(kUserBId), "failed to switch to user B database");
+  CHECK_OR_FAIL(db.GetTableData("user", columns, rows), "failed to read user B table");
+  CHECK_OR_FAIL(rows.empty(), "user B table should start empty");
+  CHECK_OR_FAIL(db.GetDomain("domain-2") == nullptr, "user B should not see user A domain");
+  CHECK_OR_FAIL(db.GetMessages(kUserAId, "all").empty(), "user B should not see user A messages");
+
+  User user_b;
+  user_b.username = "bob";
+  user_b.password = "pw-b";
+  user_b.auth_user_id = kUserBId;
+  user_b.auth_user_name = "Bob";
+  user_b.last_login_time = MakeTimestamp();
+  CHECK_OR_FAIL(db.UpsertUserByAuthUserId(user_b), "failed to upsert user B");
+  CHECK_OR_FAIL(db.SaveSession(user_b.auth_user_id), "failed to save user B session");
+  CHECK_OR_FAIL(database_path::GetDatabasePath() == user_b_db_path,
+                "current database path should point to user B");
+
+  CHECK_OR_FAIL(db.OpenForAuthUserId(kUserAId), "failed to switch back to user A database");
+  CHECK_OR_FAIL(db.GetUserByAuthUserId(kUserBId) == nullptr,
+                "user A database should not contain user B");
+  loaded_domain = db.GetDomain("domain-2");
+  CHECK_OR_FAIL(loaded_domain != nullptr, "failed to restore user A domain after switch");
+
   CHECK_OR_FAIL(db.RemoveDomain("domain-2"), "failed to remove domain");
   CHECK_OR_FAIL(db.GetDomain("domain-2") == nullptr, "domain should be deleted");
+
+  CHECK_OR_FAIL(db.ClearSession(), "failed to clear session");
+  CHECK_OR_FAIL(database_path::GetDatabasePath() == anonymous_db_path,
+                "database path should return to anonymous");
+  CHECK_OR_FAIL(db.Open(), "failed to reopen anonymous database");
+  CHECK_OR_FAIL(db.GetTableData("user", columns, rows), "failed to read anonymous user table");
+  CHECK_OR_FAIL(rows.empty(), "anonymous user table should remain empty");
 
   db.Close();
   fs::remove_all(temp_dir);

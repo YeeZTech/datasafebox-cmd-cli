@@ -1,9 +1,11 @@
 #include "database_path.h"
 
 #include <cstdint>
+#include <fstream>
 #include <functional>
 #include <iomanip>
 #include <sstream>
+#include <vector>
 
 #include <pwd.h>
 #include <sys/stat.h>
@@ -114,30 +116,65 @@ std::string GetHomeDir() {
 }
 
 char PathSeparator() { return '/'; }
+
+std::string GetSecurityDomainsDatabaseFileName() {
+  return ComputeMd5Hash("SecurityDomainsDB") + ".sqlite";
+}
+
+std::string GetSecurityDomainsDatabaseInfoFileName() {
+  return ComputeMd5Hash("SecurityDomainsDB") + ".ini";
+}
+
+std::string ReadCurrentAuthUserId() {
+  std::ifstream file(GetHomeDir() + "/.dv/session");
+  if (!file.is_open()) {
+    return "";
+  }
+
+  std::string auth_user_id;
+  std::getline(file, auth_user_id);
+  return auth_user_id;
+}
+
+std::string GetScopeRootPath(const std::string& auth_user_id) {
+  if (auth_user_id.empty()) {
+    return GetHomeDir() + "/.local/share/yeeztech/datasafebox-client/anonymous";
+  }
+
+  return GetHomeDir() + "/.local/share/yeeztech/datasafebox-client/users/" +
+         ComputeMd5Hash(auth_user_id);
+}
+
+std::string GetDatabaseDirForScopeRoot(const std::string& scope_root) {
+  return scope_root + PathSeparator() + "QML" + PathSeparator() + "OfflineStorage" +
+         PathSeparator() + "Databases";
+}
 }  // namespace
 
 namespace database_path {
 
 std::string GetAppDataPath() { return GetHomeDir() + "/.local/share/yeeztech/datasafebox-client"; }
 
-std::string GetDatabaseDir() {
-  return GetAppDataPath() + PathSeparator() + "QML" + PathSeparator() + "OfflineStorage" +
-         PathSeparator() + "Databases";
-}
+std::string GetDatabaseDir() { return GetDatabaseDirForAuthUserId(ReadCurrentAuthUserId()); }
 
-std::string GetDatabasePath() {
-  // Qt LocalStorage uses MD5 hash of database name for the filename
-  // Database name from DataManager.qml: "SecurityDomainsDB"
-  std::string db_name = "SecurityDomainsDB";
-  std::string hash = ComputeMd5Hash(db_name);
-
-  return GetDatabaseDir() + PathSeparator() + hash + ".sqlite";
-}
+std::string GetDatabasePath() { return GetDatabasePathForAuthUserId(ReadCurrentAuthUserId()); }
 
 std::string GetDatabaseInfoPath() {
-  std::string db_name = "SecurityDomainsDB";
-  std::string hash = ComputeMd5Hash(db_name);
-  return GetDatabaseDir() + PathSeparator() + hash + ".ini";
+  return GetDatabaseInfoPathForAuthUserId(ReadCurrentAuthUserId());
+}
+
+std::string GetDatabaseDirForAuthUserId(const std::string& auth_user_id) {
+  return GetDatabaseDirForScopeRoot(GetScopeRootPath(auth_user_id));
+}
+
+std::string GetDatabasePathForAuthUserId(const std::string& auth_user_id) {
+  return GetDatabaseDirForAuthUserId(auth_user_id) + PathSeparator() +
+         GetSecurityDomainsDatabaseFileName();
+}
+
+std::string GetDatabaseInfoPathForAuthUserId(const std::string& auth_user_id) {
+  return GetDatabaseDirForAuthUserId(auth_user_id) + PathSeparator() +
+         GetSecurityDomainsDatabaseInfoFileName();
 }
 
 bool EnsureDirectoryExists(const std::string& path) {

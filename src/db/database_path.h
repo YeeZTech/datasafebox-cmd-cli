@@ -10,7 +10,7 @@ namespace database_path {
 std::string GetAppDataPath();
 
 // Get the database directory path (matches Qt LocalStorage path)
-// Appends: QML/OfflineStorage/Databases/
+// Appends: <scope>/QML/OfflineStorage/Databases/
 std::string GetDatabaseDir();
 
 // Get the full database file path
@@ -19,6 +19,15 @@ std::string GetDatabasePath();
 
 // Get the LocalStorage metadata (.ini) path next to the sqlite file
 std::string GetDatabaseInfoPath();
+
+// Get the user-scoped database directory path.
+std::string GetDatabaseDirForAuthUserId(const std::string& auth_user_id);
+
+// Get the user-scoped full database file path.
+std::string GetDatabasePathForAuthUserId(const std::string& auth_user_id);
+
+// Get the user-scoped LocalStorage metadata (.ini) path.
+std::string GetDatabaseInfoPathForAuthUserId(const std::string& auth_user_id);
 
 // Ensure all directories in path exist
 bool EnsureDirectoryExists(const std::string& path);

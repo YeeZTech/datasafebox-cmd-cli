@@ -1,6 +1,6 @@
 # 数据安全柜命令行客户端 SQLite 说明
 
-`datasafebox-cmd-cli` 在本地使用 SQLite 保存登录态与缓存数据。当前版本只支持现行 schema，不提供旧库迁移、探测或自动清洗。
+`datasafebox-cmd-cli` 在本地使用 WCDB 保存登录态与缓存数据，底层文件格式仍为 SQLite。当前版本只支持现行 schema，不提供旧库迁移、探测或自动清洗。
 
 相关实现文件：
 
@@ -11,28 +11,36 @@
 
 ## 数据库文件位置
 
-数据库目录与 Linux Qt LocalStorage 保持一致：
+数据库目录按当前作用域区分：
 
-| 系统 | 路径 |
+| 作用域 | 路径 |
 |---|---|
-| Linux | `~/.local/share/yeeztech/datasafebox-client/QML/OfflineStorage/Databases/` |
+| 未登录匿名作用域 | `~/.local/share/yeeztech/datasafebox-client/anonymous/QML/OfflineStorage/Databases/` |
+| 已登录用户作用域 | `~/.local/share/yeeztech/datasafebox-client/users/<md5(auth_user_id)>/QML/OfflineStorage/Databases/` |
 
 数据库名固定为 `SecurityDomainsDB`，文件名按 Qt LocalStorage 规则生成：
 
-- SQLite 文件：`ac4b375ce02b9fa17cceb5ecd7c082f6.sqlite`
+- 数据库文件：`ac4b375ce02b9fa17cceb5ecd7c082f6.sqlite`
 - 元数据文件：`ac4b375ce02b9fa17cceb5ecd7c082f6.ini`
+- 运行时伴随文件：同目录下可能出现 `*.sqlite-wal` 和 `*.sqlite-shm`
 
-启动时会自动补齐 `.ini` 文件，并在数据库中确保当前表结构存在。
+全局会话文件与配置文件保持不变：
+
+- Session：`~/.dv/session`
+- Config：`~/.dv/config.yaml`
+
+启动时会自动补齐 `.ini` 文件，并在数据库中确保当前表结构存在。未登录时使用 `anonymous` 目录；登录后按 `auth_user_id` 的 MD5 切到对应用户目录。旧共享数据库不自动迁移、不自动读取、不自动清理。
 
 ## 初始化规则
 
-- `Database::Open()` 打开 SQLite 文件后会调用 `Database::InitTables()`
+- `Database::Open()` 会先根据 `~/.dv/session` 解析当前作用域，再打开对应数据库并调用 `Database::InitTables()`
+- `Database::OpenForAuthUserId()` 用于登录流程中显式打开目标用户目录下的数据库
 - `InitTables()` 只执行当前 schema 的 `CREATE TABLE IF NOT EXISTS`
 - 当前受支持的表只有 6 张：`domain`、`visible_user`、`instance`、`user`、`audit`、`message`
 - 不做 schema 版本判断
 - 不做旧表探测
 - 不做旧库迁移
-- 如果本地 SQLite 文件结构与当前版本不匹配，处理方式是手动删除 `.sqlite` 文件后重新启动
+- 如果本地数据库文件结构与当前版本不匹配，处理方式是手动删除对应作用域目录下的 `.sqlite` 文件后重新启动
 
 ## 当前表结构
 
@@ -178,4 +186,4 @@
 - `dv db show audit`
 - `dv db show message`
 
-这些命令只读取当前 SQLite 文件中的实际表与数据，不包含任何 schema 兼容处理。
+这些命令只读取当前作用域数据库中的实际表与数据，不包含任何 schema 兼容处理。

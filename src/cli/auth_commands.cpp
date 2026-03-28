@@ -33,14 +33,6 @@ std::string UrlEncode(const std::string& value) {
 
   return out.str();
 }
-
-std::unique_ptr<User> GetCurrentUserInfo(Database& db) {
-  std::string current_user = db.LoadSession();
-  if (current_user.empty()) {
-    return nullptr;
-  }
-  return db.GetUserByAuthUserId(current_user);
-}
 }  // namespace
 
 namespace auth_commands {
@@ -72,15 +64,13 @@ int Execute(const std::string& action, const CommandOptions& options) {
 int Login(const CommandOptions& options) {
   (void)options;
   Database& db = Database::GetInstance();
-  if (!db.Open()) {
-    output::PrintError("无法连接到数据库");
-    return 1;
-  }
-
   std::string current_user = db.LoadSession();
   if (!current_user.empty()) {
-    output::PrintInfo("已登录 " + db.ResolveUserDisplayName(current_user) + " (" + current_user +
-                      ")，无需重复登录。");
+    std::string display_name = current_user;
+    if (db.Open()) {
+      display_name = db.ResolveUserDisplayName(current_user);
+    }
+    output::PrintInfo("已登录 " + display_name + " (" + current_user + ")，无需重复登录。");
     return 0;
   }
 
@@ -145,6 +135,11 @@ int Login(const CommandOptions& options) {
     return 1;
   }
 
+  if (!db.OpenForAuthUserId(profile.auth_user_id)) {
+    output::PrintError("无法连接到数据库");
+    return 1;
+  }
+
   profile.token = login_result.token;
   profile.refresh_token = login_result.refresh_token;
   if (!db.UpsertUserByAuthUserId(profile)) {
@@ -171,16 +166,17 @@ int Login(const CommandOptions& options) {
 }
 
 int Logout(const CommandOptions& options) {
+  (void)options;
   Database& db = Database::GetInstance();
-  if (!db.Open()) {
-    output::PrintError("无法连接到数据库");
-    return 1;
-  }
-
   std::string current_user = db.LoadSession();
   if (current_user.empty()) {
     output::PrintInfo("当前未登录。");
     return 0;
+  }
+
+  if (!db.Open()) {
+    output::PrintError("无法连接到数据库");
+    return 1;
   }
 
   auto user = db.GetUserByAuthUserId(current_user);
@@ -197,16 +193,17 @@ int Logout(const CommandOptions& options) {
 }
 
 int WhoAmI(const CommandOptions& options) {
+  (void)options;
   Database& db = Database::GetInstance();
-  if (!db.Open()) {
-    output::PrintError("无法连接到数据库");
-    return 1;
-  }
-
   std::string current_user = db.LoadSession();
   if (current_user.empty()) {
     output::PrintInfo("当前未登录。请使用 'dv auth login' 登录。");
     return 0;
+  }
+
+  if (!db.Open()) {
+    output::PrintError("无法连接到数据库");
+    return 1;
   }
 
   auto user = db.GetUserByAuthUserId(current_user);
@@ -221,24 +218,9 @@ int WhoAmI(const CommandOptions& options) {
   return 0;
 }
 
-bool IsLoggedIn() {
-  Database& db = Database::GetInstance();
-  if (!db.Open()) {
-    return false;
-  }
+bool IsLoggedIn() { return !Database::GetInstance().LoadSession().empty(); }
 
-  std::string current_user = db.LoadSession();
-  return !current_user.empty();
-}
-
-std::string GetCurrentUser() {
-  Database& db = Database::GetInstance();
-  if (!db.Open()) {
-    return "";
-  }
-
-  return db.LoadSession();
-}
+std::string GetCurrentUser() { return Database::GetInstance().LoadSession(); }
 
 void PrintHelp() {
   std::cout << "用户认证命令 (dv auth)" << std::endl;

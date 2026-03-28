@@ -286,7 +286,11 @@ void CacheUserIdentity(const std::string& auth_user_id, const std::string& auth_
   }
 
   Database& db = Database::GetInstance();
-  if (!db.Open()) {
+  if (db.LoadSession().empty()) {
+    if (!db.OpenForAuthUserId(auth_user_id)) {
+      return;
+    }
+  } else if (!db.Open()) {
     return;
   }
 
@@ -308,6 +312,9 @@ bool ResolveAuthUserNameFromCache(const std::string& auth_user_id, std::string& 
   }
 
   Database& db = Database::GetInstance();
+  if (db.LoadSession().empty()) {
+    return false;
+  }
   if (!db.Open()) {
     return false;
   }
@@ -2285,9 +2292,6 @@ Client::UserInfoResult Client::UserInfo(const std::string& token) {
   result.info.email = GetMeaningfulJsonField(data_obj, {"email"});
   result.info.avatar = GetMeaningfulJsonField(data_obj, {"avatar"});
   result.info.last_signin_time = GetMeaningfulJsonField(data_obj, {"lastSigninTime"});
-  CacheUserIdentity(result.info.auth_user_id, result.info.auth_user_name, result.info.display_name,
-                    result.info.phone, result.info.email, result.info.avatar,
-                    result.info.last_signin_time);
 
   result.ok = true;
   return result;

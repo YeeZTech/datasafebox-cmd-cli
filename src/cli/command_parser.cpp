@@ -223,7 +223,7 @@ bool CommandParser::ShouldBypassArrearsCheck() const {
 
   if (command_group_ == "db") {
     if (action_ == "show" || action_ == "list-tables") {
-      return false;
+      return true;
     }
     return true;
   }
@@ -242,6 +242,10 @@ int CommandParser::EnsureCommandAllowedByArrears() const {
   }
 
   Database& db = Database::GetInstance();
+  if (!db.Open()) {
+    output::PrintError("无法连接到数据库");
+    return 1;
+  }
   std::string current_user = auth_commands::GetCurrentUser();
   if (current_user.empty()) {
     output::PrintError("请先登录。使用 'dv auth login' 登录。");

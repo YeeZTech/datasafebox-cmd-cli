@@ -97,6 +97,7 @@ class Database {
   static Database& GetInstance();
 
   bool Open();
+  bool OpenForAuthUserId(const std::string& auth_user_id);
   void Close();
   bool IsOpen() const;
 
@@ -190,6 +191,8 @@ class Database {
   class Impl;
   std::unique_ptr<Impl> impl_;
   bool is_open_;
+  bool OpenAtPath(const std::string& db_path, const std::string& db_dir,
+                  const std::string& info_path);
   bool ReplaceVisibleUsers(const std::string& domain_code,
                            const std::vector<VisibleUser>& visible_users, bool allow_partial);
 };
