@@ -1179,6 +1179,8 @@ Client::DomainListResult Client::ListDomains(const std::string& token, int page_
       if (name_it != item.end()) row.domain_name = name_it->second;
       auto pub_key_it = item.find("domainPubKey");
       if (pub_key_it != item.end()) row.domain_public_key = pub_key_it->second;
+      auto pri_key_it = item.find("domainPriKey");
+      if (pri_key_it != item.end()) row.domain_private_key = pri_key_it->second;
       auto status_it = item.find("domainStatus");
       if (status_it != item.end() && !status_it->second.empty()) {
         try {

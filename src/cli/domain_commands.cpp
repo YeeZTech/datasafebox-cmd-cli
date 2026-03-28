@@ -799,6 +799,9 @@ int List(const CommandOptions& options) {
           if (!remote.domain_public_key.empty()) {
             domain.public_key = remote.domain_public_key;
           }
+          if (creator_type == 1 && !remote.domain_private_key.empty()) {
+            domain.private_key = remote.domain_private_key;
+          }
           domain.status = DomainStatusFromBackend(remote.domain_status);
           if (domain.created_at.empty()) {
             domain.created_at = utils::GetCurrentTimestamp();

@@ -38,6 +38,7 @@ class Client {
     std::string domain_code;
     std::string domain_name;
     std::string domain_public_key;
+    std::string domain_private_key;
     int domain_status = -1;
     int audit_count = 0;
   };
