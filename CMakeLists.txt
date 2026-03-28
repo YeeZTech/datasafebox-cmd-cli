@@ -48,6 +48,7 @@ set(SOURCES
     src/main.cpp
     src/db/database.cpp
     src/db/database_path.cpp
+    src/cli/command_support.cpp
     src/cli/command_parser.cpp
     src/cli/auth_commands.cpp
     src/cli/domain_commands.cpp
@@ -66,6 +67,7 @@ set(HEADERS
     src/db/database.h
     src/db/database_path.h
     src/cli/command_parser.h
+    src/cli/command_support.h
     src/cli/auth_commands.h
     src/cli/domain_commands.h
     src/cli/instance_commands.h

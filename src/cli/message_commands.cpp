@@ -1,14 +1,105 @@
 #include "message_commands.h"
 
 #include <iostream>
-#include <sstream>
 
 #include "auth_commands.h"
+#include "command_support.h"
 #include "db/database.h"
 #include "net/api_client.h"
 #include "utils/json_helper.h"
 #include "utils/table_printer.h"
 #include "utils/utils.h"
+
+namespace {
+
+void PrintListHelp() {
+  std::cout << "查看消息列表 (dv message list)" << std::endl;
+  std::cout << std::endl;
+  std::cout << "用法: dv message list [选项]" << std::endl;
+  std::cout << std::endl;
+  std::cout << "选项:" << std::endl;
+  std::cout << "  --filter <条件>  过滤: all (默认) / unread" << std::endl;
+  std::cout << "  --page <页码>    页码，默认为 1" << std::endl;
+  std::cout << "  --size <数量>    每页数量，默认为 10" << std::endl;
+  std::cout << "  --format <格式>  输出格式: table/json" << std::endl;
+  std::cout << std::endl;
+  std::cout << "示例:" << std::endl;
+  std::cout << "  dv message list" << std::endl;
+  std::cout << "  dv message list --filter unread" << std::endl;
+  std::cout << "  dv message list --page 2 --size 20" << std::endl;
+}
+
+void PrintShowHelp() {
+  std::cout << "查看消息详情 (dv message show)" << std::endl;
+  std::cout << std::endl;
+  std::cout << "用法: dv message show <消息编号>" << std::endl;
+  std::cout << std::endl;
+  std::cout << "示例:" << std::endl;
+  std::cout << "  dv message show M17726119432052285" << std::endl;
+}
+
+void PrintReadHelp() {
+  std::cout << "标记消息为已读 (dv message read)" << std::endl;
+  std::cout << std::endl;
+  std::cout << "用法: dv message read <消息编号>" << std::endl;
+  std::cout << std::endl;
+  std::cout << "示例:" << std::endl;
+  std::cout << "  dv message read M17726119432052285" << std::endl;
+}
+
+void PrintReadAllHelp() {
+  std::cout << "标记所有消息为已读 (dv message read-all)" << std::endl;
+  std::cout << std::endl;
+  std::cout << "用法: dv message read-all" << std::endl;
+  std::cout << std::endl;
+  std::cout << "示例:" << std::endl;
+  std::cout << "  dv message read-all" << std::endl;
+}
+
+void PrintDeleteHelp() {
+  std::cout << "删除消息 (dv message delete)" << std::endl;
+  std::cout << std::endl;
+  std::cout << "用法: dv message delete <消息编号> [选项]" << std::endl;
+  std::cout << std::endl;
+  std::cout << "选项:" << std::endl;
+  std::cout << "  --force  跳过确认提示" << std::endl;
+  std::cout << std::endl;
+  std::cout << "示例:" << std::endl;
+  std::cout << "  dv message delete M17726119432052285" << std::endl;
+  std::cout << "  dv message delete M17726119432052285 --force" << std::endl;
+}
+
+int PrepareMessageRuntime(cli_support::CommandRuntime* runtime, bool require_token = false,
+                          const std::string& missing_token_error = "未找到当前登录用户的 token") {
+  return cli_support::PrepareRuntime(
+      runtime, cli_support::RuntimeRequirements(true, require_token, missing_token_error));
+}
+
+int UpdateMessageOnBackend(cli_support::CommandRuntime& runtime, const std::string& message_code,
+                           int is_read, int is_delete, const std::string& action_text) {
+  if (!runtime.api.Enabled()) {
+    return 0;
+  }
+  if (runtime.token.empty() || message_code.empty()) {
+    output::PrintError("缺少token或messageCode，无法调用 /api/message/update");
+    return 1;
+  }
+  if (!runtime.api.UpdateMessage(runtime.token, message_code, is_read, is_delete)) {
+    output::PrintError("调用后端接口失败: " + action_text);
+    return 1;
+  }
+  return 0;
+}
+
+const cli_support::CommandAction kActions[] = {
+    {"list", "查看消息列表", message_commands::List, PrintListHelp},
+    {"show", "查看消息详情", message_commands::Show, PrintShowHelp},
+    {"read", "标记消息为已读", message_commands::Read, PrintReadHelp},
+    {"read-all", "标记所有消息为已读", message_commands::ReadAll, PrintReadAllHelp},
+    {"delete", "删除消息", message_commands::DeleteMessage, PrintDeleteHelp},
+};
+
+}  // namespace
 
 namespace message_commands {
 
@@ -23,26 +114,12 @@ int Execute(const std::string& action, const CommandOptions& options) {
     return 0;
   }
 
-  if (!auth_commands::IsLoggedIn()) {
-    output::PrintError("请先登录。使用 'dv auth login' 登录。");
-    return 3;
+  int login_rc = cli_support::RequireLoggedIn();
+  if (login_rc != 0) {
+    return login_rc;
   }
 
-  if (action == "list") {
-    return List(options);
-  } else if (action == "show") {
-    return Show(options);
-  } else if (action == "read") {
-    return Read(options);
-  } else if (action == "read-all") {
-    return ReadAll(options);
-  } else if (action == "delete") {
-    return DeleteMessage(options);
-  } else {
-    output::PrintError("未知操作: " + action);
-    PrintHelp();
-    return 2;
-  }
+  return cli_support::DispatchAction(action, options, kActions, PrintHelp);
 }
 
 int List(const CommandOptions& options) {
@@ -56,21 +133,13 @@ int List(const CommandOptions& options) {
   if (page < 1) page = 1;
   if (page_size < 1) page_size = 10;
 
-  Database& db = Database::GetInstance();
-  if (!db.Open()) {
-    output::PrintError("无法连接到数据库");
-    return 1;
+  cli_support::CommandRuntime runtime;
+  int runtime_rc = PrepareMessageRuntime(&runtime, true);
+  if (runtime_rc != 0) {
+    return runtime_rc;
   }
 
-  std::string current_user = auth_commands::GetCurrentUser();
-  auto current_user_info = db.GetUserByAuthUserId(current_user);
-  if (!current_user_info || current_user_info->token.empty()) {
-    output::PrintError("未找到当前登录用户的 token");
-    return 1;
-  }
-
-  auto& api = api_client::Client::Instance();
-  if (!api.Enabled()) {
+  if (!runtime.api.Enabled()) {
     output::PrintError("后端接口未启用，无法调用 /api/message/list");
     return 1;
   }
@@ -80,12 +149,13 @@ int List(const CommandOptions& options) {
     is_read = 0;
   }
 
-  if (!api.ListMessages(current_user_info->token, current_user, page, page_size, is_read, -1)) {
+  if (!runtime.api.ListMessages(runtime.token, runtime.current_user, page, page_size, is_read,
+                                -1)) {
     output::PrintError("调用后端接口失败: 获取消息列表");
     return 1;
   }
 
-  auto messages = db.GetMessages(current_user, filter);
+  auto messages = runtime.db.GetMessages(runtime.current_user, filter);
 
   int total_messages = static_cast<int>(messages.size());
   int total_pages = (total_messages + page_size - 1) / page_size;
@@ -136,14 +206,13 @@ int Show(const CommandOptions& options) {
     return 2;
   }
 
-  Database& db = Database::GetInstance();
-  if (!db.Open()) {
-    output::PrintError("无法连接到数据库");
-    return 1;
+  cli_support::CommandRuntime runtime;
+  int runtime_rc = PrepareMessageRuntime(&runtime);
+  if (runtime_rc != 0) {
+    return runtime_rc;
   }
 
-  std::string current_user = auth_commands::GetCurrentUser();
-  auto message = db.GetMessageByCode(current_user, message_code);
+  auto message = runtime.db.GetMessageByCode(runtime.current_user, message_code);
   if (!message) {
     output::PrintError("未找到消息: " + message_code);
     return 5;
@@ -177,25 +246,12 @@ int Show(const CommandOptions& options) {
 
   // Mark as read after viewing
   if (!message->read) {
-    // Direct API call
-    auto& api = api_client::Client::Instance();
-    if (api.Enabled()) {
-      std::string token;
-      auto current_user_info = db.GetUserByAuthUserId(auth_commands::GetCurrentUser());
-      if (current_user_info) {
-        token = current_user_info->token;
-      }
-      if (token.empty() || message->message_code.empty()) {
-        output::PrintError("缺少token或messageCode，无法调用 /api/message/update");
-        return 1;
-      }
-      if (!api.UpdateMessage(token, message->message_code, 1, -1)) {
-        output::PrintError("调用后端接口失败: 标记消息已读");
-        return 1;
-      }
+    int update_rc = UpdateMessageOnBackend(runtime, message->message_code, 1, -1, "标记消息已读");
+    if (update_rc != 0) {
+      return update_rc;
     }
 
-    if (!db.MarkMessageAsReadByCode(message->message_code)) {
+    if (!runtime.db.MarkMessageAsReadByCode(message->message_code)) {
       output::PrintError("标记消息失败");
       return 1;
     }
@@ -212,14 +268,13 @@ int Read(const CommandOptions& options) {
     return 2;
   }
 
-  Database& db = Database::GetInstance();
-  if (!db.Open()) {
-    output::PrintError("无法连接到数据库");
-    return 1;
+  cli_support::CommandRuntime runtime;
+  int runtime_rc = PrepareMessageRuntime(&runtime);
+  if (runtime_rc != 0) {
+    return runtime_rc;
   }
 
-  std::string current_user = auth_commands::GetCurrentUser();
-  auto message = db.GetMessageByCode(current_user, message_code);
+  auto message = runtime.db.GetMessageByCode(runtime.current_user, message_code);
   if (!message) {
     output::PrintError("未找到消息: " + message_code);
     return 5;
@@ -230,25 +285,12 @@ int Read(const CommandOptions& options) {
     return 0;
   }
 
-  // Direct API call
-  auto& api = api_client::Client::Instance();
-  if (api.Enabled()) {
-    std::string token;
-    auto current_user_info = db.GetUserByAuthUserId(auth_commands::GetCurrentUser());
-    if (current_user_info) {
-      token = current_user_info->token;
-    }
-    if (token.empty() || message->message_code.empty()) {
-      output::PrintError("缺少token或messageCode，无法调用 /api/message/update");
-      return 1;
-    }
-    if (!api.UpdateMessage(token, message->message_code, 1, -1)) {
-      output::PrintError("调用后端接口失败: 标记消息已读");
-      return 1;
-    }
+  int update_rc = UpdateMessageOnBackend(runtime, message->message_code, 1, -1, "标记消息已读");
+  if (update_rc != 0) {
+    return update_rc;
   }
 
-  if (!db.MarkMessageAsReadByCode(message->message_code)) {
+  if (!runtime.db.MarkMessageAsReadByCode(message->message_code)) {
     output::PrintError("标记消息失败");
     return 1;
   }
@@ -259,40 +301,25 @@ int Read(const CommandOptions& options) {
   return 0;
 }
 
-int ReadAll(const CommandOptions& options) {
-  Database& db = Database::GetInstance();
-  if (!db.Open()) {
-    output::PrintError("无法连接到数据库");
-    return 1;
+int ReadAll(const CommandOptions& /*options*/) {
+  cli_support::CommandRuntime runtime;
+  int runtime_rc = PrepareMessageRuntime(&runtime);
+  if (runtime_rc != 0) {
+    return runtime_rc;
   }
 
-  std::string current_user = auth_commands::GetCurrentUser();
-  auto messages = db.GetMessages(current_user, "all");
+  auto messages = runtime.db.GetMessages(runtime.current_user, "all");
 
-  // Direct API calls
-  auto& api = api_client::Client::Instance();
-  if (api.Enabled()) {
-    std::string token;
-    auto current_user_info = db.GetUserByAuthUserId(current_user);
-    if (current_user_info) {
-      token = current_user_info->token;
-    }
-    for (const auto& msg : messages) {
-      if (!msg.read) {
-        if (token.empty() || msg.message_code.empty()) {
-          output::PrintError("缺少token或messageCode，无法调用 /api/message/update " +
-                             msg.message_code);
-          return 1;
-        }
-        if (!api.UpdateMessage(token, msg.message_code, 1, -1)) {
-          output::PrintError("调用后端接口失败: 标记消息已读 " + msg.message_code);
-          return 1;
-        }
+  for (const auto& msg : messages) {
+    if (!msg.read) {
+      int update_rc = UpdateMessageOnBackend(runtime, msg.message_code, 1, -1, "标记消息已读");
+      if (update_rc != 0) {
+        return update_rc;
       }
     }
   }
 
-  int count = db.MarkAllMessagesAsRead(current_user);
+  int count = runtime.db.MarkAllMessagesAsRead(runtime.current_user);
 
   std::cout << std::endl;
   output::PrintSuccess("已将所有消息标记为已读。(共 " + std::to_string(count) + " 条)");
@@ -309,14 +336,13 @@ int DeleteMessage(const CommandOptions& options) {
     return 2;
   }
 
-  Database& db = Database::GetInstance();
-  if (!db.Open()) {
-    output::PrintError("无法连接到数据库");
-    return 1;
+  cli_support::CommandRuntime runtime;
+  int runtime_rc = PrepareMessageRuntime(&runtime);
+  if (runtime_rc != 0) {
+    return runtime_rc;
   }
 
-  std::string current_user = auth_commands::GetCurrentUser();
-  auto message = db.GetMessageByCode(current_user, message_code);
+  auto message = runtime.db.GetMessageByCode(runtime.current_user, message_code);
   if (!message) {
     output::PrintError("未找到消息: " + message_code);
     return 5;
@@ -328,28 +354,12 @@ int DeleteMessage(const CommandOptions& options) {
       return 0;
     }
   }
-
-  // Direct API call: mark deleted on backend
-  {
-    auto& api = api_client::Client::Instance();
-    if (api.Enabled()) {
-      std::string token;
-      auto current_user_info = db.GetUserByAuthUserId(current_user);
-      if (current_user_info) {
-        token = current_user_info->token;
-      }
-      if (token.empty() || message->message_code.empty()) {
-        output::PrintError("缺少token或messageCode，无法调用 /api/message/update");
-        return 1;
-      }
-      if (!api.UpdateMessage(token, message->message_code, -1, 1)) {
-        output::PrintError("调用后端接口失败: 删除消息");
-        return 1;
-      }
-    }
+  int update_rc = UpdateMessageOnBackend(runtime, message->message_code, -1, 1, "删除消息");
+  if (update_rc != 0) {
+    return update_rc;
   }
 
-  if (!db.DeleteMessageByCode(message->message_code)) {
+  if (!runtime.db.DeleteMessageByCode(message->message_code)) {
     output::PrintError("删除消息失败");
     return 1;
   }
@@ -364,11 +374,7 @@ void PrintHelp() {
   std::cout << "消息中心命令 (dv message)" << std::endl;
   std::cout << std::endl;
   std::cout << "操作:" << std::endl;
-  std::cout << "  list     查看消息列表" << std::endl;
-  std::cout << "  show     查看消息详情" << std::endl;
-  std::cout << "  read     标记消息为已读" << std::endl;
-  std::cout << "  read-all 标记所有消息为已读" << std::endl;
-  std::cout << "  delete   删除消息" << std::endl;
+  cli_support::PrintActionList(kActions);
   std::cout << std::endl;
   std::cout << "list 选项:" << std::endl;
   std::cout << "  --filter <条件>  过滤: all (默认) / unread" << std::endl;
@@ -388,56 +394,7 @@ void PrintHelp() {
 }
 
 void PrintActionHelp(const std::string& action) {
-  if (action == "list") {
-    std::cout << "查看消息列表 (dv message list)" << std::endl;
-    std::cout << std::endl;
-    std::cout << "用法: dv message list [选项]" << std::endl;
-    std::cout << std::endl;
-    std::cout << "选项:" << std::endl;
-    std::cout << "  --filter <条件>  过滤: all (默认) / unread" << std::endl;
-    std::cout << "  --page <页码>    页码，默认为 1" << std::endl;
-    std::cout << "  --size <数量>    每页数量，默认为 10" << std::endl;
-    std::cout << "  --format <格式>  输出格式: table/json" << std::endl;
-    std::cout << std::endl;
-    std::cout << "示例:" << std::endl;
-    std::cout << "  dv message list" << std::endl;
-    std::cout << "  dv message list --filter unread" << std::endl;
-    std::cout << "  dv message list --page 2 --size 20" << std::endl;
-  } else if (action == "show") {
-    std::cout << "查看消息详情 (dv message show)" << std::endl;
-    std::cout << std::endl;
-    std::cout << "用法: dv message show <消息编号>" << std::endl;
-    std::cout << std::endl;
-    std::cout << "示例:" << std::endl;
-    std::cout << "  dv message show M17726119432052285" << std::endl;
-  } else if (action == "read") {
-    std::cout << "标记消息为已读 (dv message read)" << std::endl;
-    std::cout << std::endl;
-    std::cout << "用法: dv message read <消息编号>" << std::endl;
-    std::cout << std::endl;
-    std::cout << "示例:" << std::endl;
-    std::cout << "  dv message read M17726119432052285" << std::endl;
-  } else if (action == "read-all") {
-    std::cout << "标记所有消息为已读 (dv message read-all)" << std::endl;
-    std::cout << std::endl;
-    std::cout << "用法: dv message read-all" << std::endl;
-    std::cout << std::endl;
-    std::cout << "示例:" << std::endl;
-    std::cout << "  dv message read-all" << std::endl;
-  } else if (action == "delete") {
-    std::cout << "删除消息 (dv message delete)" << std::endl;
-    std::cout << std::endl;
-    std::cout << "用法: dv message delete <消息编号> [选项]" << std::endl;
-    std::cout << std::endl;
-    std::cout << "选项:" << std::endl;
-    std::cout << "  --force  跳过确认提示" << std::endl;
-    std::cout << std::endl;
-    std::cout << "示例:" << std::endl;
-    std::cout << "  dv message delete M17726119432052285" << std::endl;
-    std::cout << "  dv message delete M17726119432052285 --force" << std::endl;
-  } else {
-    PrintHelp();
-  }
+  cli_support::PrintActionHelp(action, kActions, PrintHelp);
 }
 
 }  // namespace message_commands

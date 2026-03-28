@@ -21,6 +21,7 @@
 #include <unistd.h>
 
 #include "auth_commands.h"
+#include "command_support.h"
 #include "crypto/encrypt_utils.h"
 #include "db/database.h"
 #include "net/api_client.h"
@@ -30,20 +31,46 @@
 #include "utils/table_printer.h"
 #include "utils/utils.h"
 
+namespace instance_commands {
+void PrintCreateHelp();
+void PrintListHelp();
+void PrintShowHelp();
+void PrintStartHelp();
+void PrintDeleteHelp();
+void PrintAddWhitelistHelp();
+void PrintRemoveWhitelistHelp();
+void PrintImportHelp();
+void PrintExportHelp();
+void PrintSubmitHelp();
+}  // namespace instance_commands
+
 namespace {
 const char* k_trammel_domain_id_key = "trammel_domain_id";
 const char* k_forwarded_skey_key = "forwarded_skey";
+using cli_support::AggregateWhitelistApplyState;
+using cli_support::AggregateWhitelistApplyStatus;
+using cli_support::ChooseApplicant;
+using cli_support::InstanceStatusFromBackend;
+using cli_support::IsNullLiteral;
+using cli_support::PrintAccountArrearsBlock;
+using cli_support::ResolveDisplayName;
 
-bool IsNullLiteral(const std::string& value) { return value == "null"; }
-
-bool PrintAccountArrearsBlock(const api_client::Client::BackendResultMeta& backend_result) {
-  if (!backend_result.IsAccountArrearsBlock()) {
-    return false;
-  }
-  output::PrintError(backend_result.result_desc.empty() ? "账号欠费停服，操作受限"
-                                                        : backend_result.result_desc);
-  return true;
-}
+const cli_support::CommandAction kActions[] = {
+    {"create", "创建安全域实例", instance_commands::Create, instance_commands::PrintCreateHelp},
+    {"list", "查看实例列表", instance_commands::List, instance_commands::PrintListHelp},
+    {"show", "查看实例详情", instance_commands::Show, instance_commands::PrintShowHelp},
+    {"start", "启动安全域实例", instance_commands::Start, instance_commands::PrintStartHelp},
+    {"delete", "删除安全域实例", instance_commands::DeleteInstance,
+     instance_commands::PrintDeleteHelp},
+    {"add-whitelist", "添加应用白名单", instance_commands::AddWhitelist,
+     instance_commands::PrintAddWhitelistHelp},
+    {"remove-whitelist", "移除应用白名单", instance_commands::RemoveWhitelist,
+     instance_commands::PrintRemoveWhitelistHelp},
+    {"import", "导入文件至实例", instance_commands::ImportFile, instance_commands::PrintImportHelp},
+    {"export", "申请导出文件", instance_commands::ExportFile, instance_commands::PrintExportHelp},
+    {"submit", "提交授权申请到内核白名单", instance_commands::Submit,
+     instance_commands::PrintSubmitHelp},
+};
 
 void RefreshApplyAuditFromBackend(Database& db, api_client::Client& api, const std::string& token,
                                   Audit& audit, const std::string& apply_label) {
@@ -114,43 +141,6 @@ void RefreshApplyAuditFromBackend(Database& db, api_client::Client& api, const s
       output::PrintWarning("更新本地" + apply_label + "失败: " + audit.apply_code);
     }
   }
-}
-
-std::string ChooseApplicant(const std::string& auth_user_id, const std::string& fallback) {
-  if (!auth_user_id.empty() && !IsNullLiteral(auth_user_id)) {
-    return auth_user_id;
-  }
-  return fallback;
-}
-
-std::string AggregateWhitelistApplyStatus(int aggregated_status) {
-  switch (aggregated_status) {
-    case 0:
-      return "待审核";
-    case 1:
-      return "已授权";
-    case 2:
-      return "已拒绝";
-    default:
-      return "待审核";
-  }
-}
-
-template <typename BackendItem>
-int AggregateWhitelistApplyState(const std::vector<BackendItem>& items) {
-  int aggregated_status = -1;
-  for (const auto& item : items) {
-    if (aggregated_status < 0) {
-      aggregated_status = item.is_approved;
-    } else if (aggregated_status == 0 || item.is_approved == 0) {
-      aggregated_status = 0;
-    } else if (aggregated_status == 2 || item.is_approved == 2) {
-      aggregated_status = 2;
-    } else {
-      aggregated_status = 1;
-    }
-  }
-  return aggregated_status;
 }
 
 std::string BuildAclJson(const std::vector<api_client::Client::ApplyFile>& files) {
@@ -864,14 +854,6 @@ std::string WithForwardedSkey(const std::string& extra, const std::string& forwa
   return BuildSimpleJsonObject(obj);
 }
 
-std::string ResolveDisplayName(Database& db, const std::string& auth_user_id) {
-  if (auth_user_id.empty()) {
-    return "-";
-  }
-  std::string display_name = db.ResolveUserDisplayName(auth_user_id);
-  return display_name.empty() ? auth_user_id : display_name;
-}
-
 bool ResolveDomainCreatorAuthUserId(const Domain& domain, std::string& auth_user_id,
                                     std::string& error) {
   auth_user_id.clear();
@@ -1254,35 +1236,6 @@ RemoveProcWhitelistResult RemoveProcWhitelistByIoctl(int domain_id, const std::s
   return result;
 }
 
-std::string InstanceStatusFromBackend(int status) {
-  switch (status) {
-    case 0:
-      return "待审核";
-    case 1:
-      return "已授权";
-    case 2:
-      return "已拒绝";
-    case 3:
-      return "运行中";
-    case 4:
-      return "已结束";
-    case 5:
-      return "已关闭";
-    default:
-      return "未知";
-  }
-}
-
-std::string PayerFromPayType(int pay_type) {
-  if (pay_type == 1) {
-    return "创建者";
-  }
-  if (pay_type == 2) {
-    return "使用者";
-  }
-  return "";
-}
-
 std::unique_ptr<Domain> ResolveDomain(Database& db, const std::string& identifier, int& rc) {
   rc = 0;
   std::string error;
@@ -1402,36 +1355,12 @@ int Execute(const std::string& action, const CommandOptions& options) {
     return 0;
   }
 
-  if (!auth_commands::IsLoggedIn()) {
-    output::PrintError("请先登录。使用 'dv auth login' 登录。");
-    return 3;
+  int login_rc = cli_support::RequireLoggedIn();
+  if (login_rc != 0) {
+    return login_rc;
   }
 
-  if (action == "create") {
-    return Create(options);
-  } else if (action == "list") {
-    return List(options);
-  } else if (action == "show") {
-    return Show(options);
-  } else if (action == "start") {
-    return Start(options);
-  } else if (action == "delete") {
-    return DeleteInstance(options);
-  } else if (action == "add-whitelist") {
-    return AddWhitelist(options);
-  } else if (action == "remove-whitelist") {
-    return RemoveWhitelist(options);
-  } else if (action == "import") {
-    return ImportFile(options);
-  } else if (action == "export") {
-    return ExportFile(options);
-  } else if (action == "submit") {
-    return Submit(options);
-  } else {
-    output::PrintError("未知操作: " + action);
-    PrintHelp();
-    return 2;
-  }
+  return cli_support::DispatchAction(action, options, kActions, PrintHelp);
 }
 
 int Create(const CommandOptions& options) {
@@ -2996,16 +2925,7 @@ void PrintHelp() {
   std::cout << "安全域实例管理命令 (dv instance)" << std::endl;
   std::cout << std::endl;
   std::cout << "操作:" << std::endl;
-  std::cout << "  create           创建安全域实例" << std::endl;
-  std::cout << "  list             查看实例列表" << std::endl;
-  std::cout << "  show             查看实例详情" << std::endl;
-  std::cout << "  start            启动安全域实例" << std::endl;
-  std::cout << "  delete           删除安全域实例" << std::endl;
-  std::cout << "  add-whitelist    添加应用白名单" << std::endl;
-  std::cout << "  remove-whitelist 移除应用白名单" << std::endl;
-  std::cout << "  import           导入文件至实例" << std::endl;
-  std::cout << "  export           申请导出文件" << std::endl;
-  std::cout << "  submit           提交授权申请到内核白名单" << std::endl;
+  cli_support::PrintActionList(kActions);
   std::cout << std::endl;
   std::cout << "create 选项:" << std::endl;
   std::cout << "  -d, --domain <安全域>  所属安全域 (必填)" << std::endl;
@@ -3037,151 +2957,161 @@ void PrintHelp() {
             << std::endl;
 }
 
+void PrintCreateHelp() {
+  std::cout << "创建安全域实例 (dv instance create)" << std::endl;
+  std::cout << std::endl;
+  std::cout << "用法: dv instance create [选项]" << std::endl;
+  std::cout << std::endl;
+  std::cout << "选项:" << std::endl;
+  std::cout << "  -d, --domain <安全域>  所属安全域名称、安全域编号或公钥 (必填)" << std::endl;
+  std::cout << "  -n, --name <名称>      实例名称 (必填)" << std::endl;
+  std::cout << "  --disk <路径>          磁盘分区路径 (必填)" << std::endl;
+  std::cout << "  --whitelist <路径>     应用白名单主程序路径" << std::endl;
+  std::cout << std::endl;
+  std::cout << "示例:" << std::endl;
+  std::cout << "  dv instance create -d \"研发数据域\" -n \"开发实例1\" --disk /data/safebox"
+            << std::endl;
+  std::cout << "  dv instance create -d \"财务域\" -n \"财务实例\" --disk /data/finance "
+               "--whitelist /usr/bin/ls"
+            << std::endl;
+}
+
+void PrintListHelp() {
+  std::cout << "查看实例列表 (dv instance list)" << std::endl;
+  std::cout << std::endl;
+  std::cout << "用法: dv instance list [选项]" << std::endl;
+  std::cout << "说明: 默认只展示当前账号创建的安全域实例" << std::endl;
+  std::cout << std::endl;
+  std::cout << "选项:" << std::endl;
+  std::cout << "  -d, --domain <安全域>  筛选指定安全域" << std::endl;
+  std::cout << "  --status <状态>        按状态筛选: running/closed/pending" << std::endl;
+  std::cout << "  --format <格式>        输出格式: table/json" << std::endl;
+  std::cout << std::endl;
+  std::cout << "示例:" << std::endl;
+  std::cout << "  dv instance list" << std::endl;
+  std::cout << "  dv instance list -d \"研发数据域\"" << std::endl;
+  std::cout << "  dv instance list --status running" << std::endl;
+}
+
+void PrintShowHelp() {
+  std::cout << "查看实例详情 (dv instance show)" << std::endl;
+  std::cout << std::endl;
+  std::cout << "用法: dv instance show <实例名称或编号> [选项]" << std::endl;
+  std::cout << std::endl;
+  std::cout << "示例:" << std::endl;
+  std::cout << "  dv instance show \"开发实例1\"" << std::endl;
+}
+
+void PrintStartHelp() {
+  std::cout << "启动安全域实例 (dv instance start)" << std::endl;
+  std::cout << std::endl;
+  std::cout << "用法: dv instance start <实例名称或编号> [选项]" << std::endl;
+  std::cout << std::endl;
+  std::cout << "选项:" << std::endl;
+  std::cout << "  --domain-key <base64>  保存到实例 extra.forwarded_skey 的 base64 字符串"
+            << std::endl;
+  std::cout << std::endl;
+  std::cout << "说明: --domain-key 为密文，启动期间会解密到内存中，明文不会落盘保存。" << std::endl;
+  std::cout << std::endl;
+  std::cout << "注意: 只有状态为\"已授权\"的实例才能启动。" << std::endl;
+  std::cout << std::endl;
+  std::cout << "示例:" << std::endl;
+  std::cout << "  dv instance start \"开发实例1\"" << std::endl;
+  std::cout << "  dv instance start \"开发实例1\" --domain-key \"BASE64_SKEY\"" << std::endl;
+}
+
+void PrintDeleteHelp() {
+  std::cout << "删除安全域实例 (dv instance delete)" << std::endl;
+  std::cout << std::endl;
+  std::cout << "用法: dv instance delete <实例名称或编号> [选项]" << std::endl;
+  std::cout << std::endl;
+  std::cout << "选项:" << std::endl;
+  std::cout << "  --force  跳过确认提示" << std::endl;
+  std::cout << std::endl;
+  std::cout << "示例:" << std::endl;
+  std::cout << "  dv instance delete \"开发实例1\"" << std::endl;
+  std::cout << "  dv instance delete \"开发实例1\" --force" << std::endl;
+}
+
+void PrintAddWhitelistHelp() {
+  std::cout << "添加应用白名单 (dv instance add-whitelist)" << std::endl;
+  std::cout << std::endl;
+  std::cout << "用法: dv instance add-whitelist <实例名称或编号> [选项]" << std::endl;
+  std::cout << std::endl;
+  std::cout << "选项:" << std::endl;
+  std::cout << "  -p, --path <路径>  要添加的应用程序路径 (必填)" << std::endl;
+  std::cout << "  --reason <原因>    申请原因 (可选，最多500字符)" << std::endl;
+  std::cout << std::endl;
+  std::cout << "示例:" << std::endl;
+  std::cout << "  dv instance add-whitelist \"开发实例1\" --path "
+               "\"C:\\\\Program Files\\\\App\\\\app.exe\""
+            << std::endl;
+}
+
+void PrintRemoveWhitelistHelp() {
+  std::cout << "移除应用白名单 (dv instance remove-whitelist)" << std::endl;
+  std::cout << std::endl;
+  std::cout << "用法: dv instance remove-whitelist <实例名称或编号> [选项]" << std::endl;
+  std::cout << std::endl;
+  std::cout << "选项:" << std::endl;
+  std::cout << "  -p, --path <路径>  要移除的应用程序路径或名称 (必填)" << std::endl;
+  std::cout << std::endl;
+  std::cout << "示例:" << std::endl;
+  std::cout << "  dv instance remove-whitelist \"开发实例1\" --path "
+               "\"C:\\\\Program Files\\\\App\\\\app.exe\""
+            << std::endl;
+}
+
+void PrintImportHelp() {
+  std::cout << "导入文件至实例 (dv instance import)" << std::endl;
+  std::cout << std::endl;
+  std::cout << "用法: dv instance import <实例名称或编号> [选项]" << std::endl;
+  std::cout << std::endl;
+  std::cout << "选项:" << std::endl;
+  std::cout << "  -f, --file <文件路径>  要导入的文件路径 (必填，可多次指定)" << std::endl;
+  std::cout << std::endl;
+  std::cout << "示例:" << std::endl;
+  std::cout << "  dv instance import \"开发实例1\" -f /path/to/file.docx" << std::endl;
+  std::cout << "  dv instance import \"开发实例1\" -f file1.xlsx -f file2.pdf" << std::endl;
+}
+
+void PrintExportHelp() {
+  std::cout << "申请导出文件 (dv instance export)" << std::endl;
+  std::cout << std::endl;
+  std::cout << "用法: dv instance export <实例名称或编号> [选项]" << std::endl;
+  std::cout << std::endl;
+  std::cout << "选项:" << std::endl;
+  std::cout << "  -f, --file <文件路径>  要导出的文件路径 (必填，可多次指定)" << std::endl;
+  std::cout << "  --reason <原因>        导出原因 (可选，最多500字符)" << std::endl;
+  std::cout << std::endl;
+  std::cout << "注意: 文件导出需要安全域创建者审核。" << std::endl;
+  std::cout << std::endl;
+  std::cout << "示例:" << std::endl;
+  std::cout << "  dv instance export \"开发实例1\" -f /data/report.pdf --reason \"项目汇报\""
+            << std::endl;
+}
+
+void PrintSubmitHelp() {
+  std::cout << "提交授权申请到内核白名单 (dv instance submit)" << std::endl;
+  std::cout << std::endl;
+  std::cout << "用法: dv instance submit <实例编号> --apply-code <申请编号>" << std::endl;
+  std::cout << std::endl;
+  std::cout << "选项:" << std::endl;
+  std::cout << "  --apply-code <申请编号>  授权申请编号 (支持文件导出/应用白名单申请) (必填)"
+            << std::endl;
+  std::cout << std::endl;
+  std::cout
+      << "说明: 命令会校验 file_paths 中的 approve_sig；文件导出申请仅提交已授权文件，"
+         "待审核和已拒绝文件会被跳过；应用白名单申请仍只支持整单已授权并对首项写入应用白名单。"
+      << std::endl;
+  std::cout << std::endl;
+  std::cout << "示例:" << std::endl;
+  std::cout << "  dv instance submit I17736332200549411 --apply-code A17736445887554824"
+            << std::endl;
+}
+
 void PrintActionHelp(const std::string& action) {
-  if (action == "create") {
-    std::cout << "创建安全域实例 (dv instance create)" << std::endl;
-    std::cout << std::endl;
-    std::cout << "用法: dv instance create [选项]" << std::endl;
-    std::cout << std::endl;
-    std::cout << "选项:" << std::endl;
-    std::cout << "  -d, --domain <安全域>  所属安全域名称、安全域编号或公钥 (必填)" << std::endl;
-    std::cout << "  -n, --name <名称>      实例名称 (必填)" << std::endl;
-    std::cout << "  --disk <路径>          磁盘分区路径 (必填)" << std::endl;
-    std::cout << "  --whitelist <路径>     应用白名单主程序路径" << std::endl;
-    std::cout << std::endl;
-    std::cout << "示例:" << std::endl;
-    std::cout << "  dv instance create -d \"研发数据域\" -n \"开发实例1\" "
-                 "--disk /data/safebox"
-              << std::endl;
-    std::cout << "  dv instance create -d \"财务域\" -n \"财务实例\" "
-                 "--disk /data/finance --whitelist /usr/bin/ls"
-              << std::endl;
-  } else if (action == "list") {
-    std::cout << "查看实例列表 (dv instance list)" << std::endl;
-    std::cout << std::endl;
-    std::cout << "用法: dv instance list [选项]" << std::endl;
-    std::cout << "说明: 默认只展示当前账号创建的安全域实例" << std::endl;
-    std::cout << std::endl;
-    std::cout << "选项:" << std::endl;
-    std::cout << "  -d, --domain <安全域>  筛选指定安全域" << std::endl;
-    std::cout << "  --status <状态>        按状态筛选: running/closed/pending" << std::endl;
-    std::cout << "  --format <格式>        输出格式: table/json" << std::endl;
-    std::cout << std::endl;
-    std::cout << "示例:" << std::endl;
-    std::cout << "  dv instance list" << std::endl;
-    std::cout << "  dv instance list -d \"研发数据域\"" << std::endl;
-    std::cout << "  dv instance list --status running" << std::endl;
-  } else if (action == "show") {
-    std::cout << "查看实例详情 (dv instance show)" << std::endl;
-    std::cout << std::endl;
-    std::cout << "用法: dv instance show <实例名称或编号> [选项]" << std::endl;
-    std::cout << std::endl;
-    std::cout << "示例:" << std::endl;
-    std::cout << "  dv instance show \"开发实例1\"" << std::endl;
-  } else if (action == "start") {
-    std::cout << "启动安全域实例 (dv instance start)" << std::endl;
-    std::cout << std::endl;
-    std::cout << "用法: dv instance start <实例名称或编号> [选项]" << std::endl;
-    std::cout << std::endl;
-    std::cout << "选项:" << std::endl;
-    std::cout << "  --domain-key <base64>  保存到实例 extra.forwarded_skey 的 "
-                 "base64 字符串"
-              << std::endl;
-    std::cout << std::endl;
-    std::cout << "说明: --domain-key "
-                 "为密文，启动期间会解密到内存中，明文不会落盘保存。"
-              << std::endl;
-    std::cout << std::endl;
-    std::cout << "注意: 只有状态为\"已授权\"的实例才能启动。" << std::endl;
-    std::cout << std::endl;
-    std::cout << "示例:" << std::endl;
-    std::cout << "  dv instance start \"开发实例1\"" << std::endl;
-    std::cout << "  dv instance start \"开发实例1\" --domain-key \"BASE64_SKEY\"" << std::endl;
-  } else if (action == "delete") {
-    std::cout << "删除安全域实例 (dv instance delete)" << std::endl;
-    std::cout << std::endl;
-    std::cout << "用法: dv instance delete <实例名称或编号> [选项]" << std::endl;
-    std::cout << std::endl;
-    std::cout << "选项:" << std::endl;
-    std::cout << "  --force  跳过确认提示" << std::endl;
-    std::cout << std::endl;
-    std::cout << "示例:" << std::endl;
-    std::cout << "  dv instance delete \"开发实例1\"" << std::endl;
-    std::cout << "  dv instance delete \"开发实例1\" --force" << std::endl;
-  } else if (action == "add-whitelist") {
-    std::cout << "添加应用白名单 (dv instance add-whitelist)" << std::endl;
-    std::cout << std::endl;
-    std::cout << "用法: dv instance add-whitelist <实例名称或编号> [选项]" << std::endl;
-    std::cout << std::endl;
-    std::cout << "选项:" << std::endl;
-    std::cout << "  -p, --path <路径>  要添加的应用程序路径 (必填)" << std::endl;
-    std::cout << "  --reason <原因>    申请原因 (可选，最多500字符)" << std::endl;
-    std::cout << std::endl;
-    std::cout << "示例:" << std::endl;
-    std::cout << "  dv instance add-whitelist \"开发实例1\" --path "
-                 "\"C:\\\\Program Files\\\\App\\\\app.exe\""
-              << std::endl;
-  } else if (action == "remove-whitelist") {
-    std::cout << "移除应用白名单 (dv instance remove-whitelist)" << std::endl;
-    std::cout << std::endl;
-    std::cout << "用法: dv instance remove-whitelist <实例名称或编号> [选项]" << std::endl;
-    std::cout << std::endl;
-    std::cout << "选项:" << std::endl;
-    std::cout << "  -p, --path <路径>  要移除的应用程序路径或名称 (必填)" << std::endl;
-    std::cout << std::endl;
-    std::cout << "示例:" << std::endl;
-    std::cout << "  dv instance remove-whitelist \"开发实例1\" --path "
-                 "\"C:\\\\Program Files\\\\App\\\\app.exe\""
-              << std::endl;
-  } else if (action == "import") {
-    std::cout << "导入文件至实例 (dv instance import)" << std::endl;
-    std::cout << std::endl;
-    std::cout << "用法: dv instance import <实例名称或编号> [选项]" << std::endl;
-    std::cout << std::endl;
-    std::cout << "选项:" << std::endl;
-    std::cout << "  -f, --file <文件路径>  要导入的文件路径 (必填，可多次指定)" << std::endl;
-    std::cout << std::endl;
-    std::cout << "示例:" << std::endl;
-    std::cout << "  dv instance import \"开发实例1\" -f /path/to/file.docx" << std::endl;
-    std::cout << "  dv instance import \"开发实例1\" -f file1.xlsx -f file2.pdf" << std::endl;
-  } else if (action == "export") {
-    std::cout << "申请导出文件 (dv instance export)" << std::endl;
-    std::cout << std::endl;
-    std::cout << "用法: dv instance export <实例名称或编号> [选项]" << std::endl;
-    std::cout << std::endl;
-    std::cout << "选项:" << std::endl;
-    std::cout << "  -f, --file <文件路径>  要导出的文件路径 (必填，可多次指定)" << std::endl;
-    std::cout << "  --reason <原因>        导出原因 (可选，最多500字符)" << std::endl;
-    std::cout << std::endl;
-    std::cout << "注意: 文件导出需要安全域创建者审核。" << std::endl;
-    std::cout << std::endl;
-    std::cout << "示例:" << std::endl;
-    std::cout << "  dv instance export \"开发实例1\" -f /data/report.pdf "
-                 "--reason \"项目汇报\""
-              << std::endl;
-  } else if (action == "submit") {
-    std::cout << "提交授权申请到内核白名单 (dv instance submit)" << std::endl;
-    std::cout << std::endl;
-    std::cout << "用法: dv instance submit <实例编号> --apply-code <申请编号>" << std::endl;
-    std::cout << std::endl;
-    std::cout << "选项:" << std::endl;
-    std::cout << "  --apply-code <申请编号>  授权申请编号 "
-                 "(支持文件导出/应用白名单申请) (必填)"
-              << std::endl;
-    std::cout << std::endl;
-    std::cout
-        << "说明: 命令会校验 file_paths 中的 "
-           "approve_sig；文件导出申请仅提交已授权文件，"
-        << "待审核和已拒绝文件会被跳过；应用白名单申请仍只支持整单已授权并对首项写入应用白名单。"
-        << std::endl;
-    std::cout << std::endl;
-    std::cout << "示例:" << std::endl;
-    std::cout << "  dv instance submit I17736332200549411 --apply-code "
-                 "A17736445887554824"
-              << std::endl;
-  } else {
-    PrintHelp();
-  }
+  cli_support::PrintActionHelp(action, kActions, PrintHelp);
 }
 
 }  // namespace instance_commands

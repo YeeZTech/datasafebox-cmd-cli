@@ -135,54 +135,6 @@ std::vector<std::string> JsonArrayToVector(const std::string& json) {
   return result;
 }
 
-// Simple JSON string value extractor
-static std::string ExtractJsonStringValue(const std::string& json, const std::string& key) {
-  std::string search_key = "\"" + key + "\":";
-  size_t pos = json.find(search_key);
-  if (pos == std::string::npos) return "";
-
-  pos += search_key.length();
-  while (pos < json.length() && (json[pos] == ' ' || json[pos] == '\t')) ++pos;
-
-  if (pos >= json.length() || json[pos] != '"') return "";
-  ++pos;
-
-  std::string result;
-  bool escape = false;
-  while (pos < json.length()) {
-    char c = json[pos++];
-    if (escape) {
-      switch (c) {
-        case '"':
-          result += '"';
-          break;
-        case '\\':
-          result += '\\';
-          break;
-        case 'n':
-          result += '\n';
-          break;
-        case 'r':
-          result += '\r';
-          break;
-        case 't':
-          result += '\t';
-          break;
-        default:
-          result += c;
-      }
-      escape = false;
-    } else if (c == '\\') {
-      escape = true;
-    } else if (c == '"') {
-      break;
-    } else {
-      result += c;
-    }
-  }
-  return result;
-}
-
 // Extract JSON array
 static std::string ExtractJsonArray(const std::string& json, const std::string& key) {
   std::string search_key = "\"" + key + "\":";

@@ -30,34 +30,141 @@ constexpr const char* kUserBHash = "7bda4b2f0ae5b3da2f41f750626cb17d";
 
 std::string MakeTimestamp() { return utils::GetCurrentTimestamp(); }
 
-std::string JoinHomePath(const std::string& home, const std::string& suffix) {
-  return home + suffix;
-}
+std::string JoinPath(const std::string& base, const std::string& suffix) { return base + suffix; }
 
 std::string AnonymousDatabasePath(const std::string& home) {
-  return JoinHomePath(
-      home, "/.local/share/yeeztech/datasafebox-client/anonymous/QML/OfflineStorage/Databases/" +
-                std::string(kDbFile));
+  return JoinPath(
+      home,
+      "/.local/share/yeeztech/datasafebox-client/anonymous/QML/OfflineStorage/Databases/" +
+          std::string(kDbFile));
 }
 
-std::string UserDatabasePath(const std::string& home, const std::string& hash) {
-  return JoinHomePath(home, "/.local/share/yeeztech/datasafebox-client/users/" + hash +
-                                "/QML/OfflineStorage/Databases/" + std::string(kDbFile));
+std::string UserDatabasePath(const std::string& home, const std::string& user_hash) {
+  return JoinPath(home, "/.local/share/yeeztech/datasafebox-client/users/" + user_hash +
+                            "/QML/OfflineStorage/Databases/" + std::string(kDbFile));
+}
+
+struct SmokeFixture {
+  SmokeFixture() {
+    char temp_dir_template[] = "/tmp/dv-database-smoke.XXXXXX";
+    char* created = mkdtemp(temp_dir_template);
+    if (!created) {
+      return;
+    }
+    temp_dir = created;
+    home = temp_dir;
+    home_ready = (setenv("HOME", temp_dir.c_str(), 1) == 0);
+  }
+
+  ~SmokeFixture() {
+    Database::GetInstance().Close();
+    if (!temp_dir.empty()) {
+      fs::remove_all(temp_dir);
+    }
+  }
+
+  std::string temp_dir;
+  std::string home;
+  bool home_ready = false;
+};
+
+User MakeUser(const std::string& auth_user_id, const std::string& username,
+              const std::string& auth_user_name, const std::string& email,
+              const std::string& phone, const std::string& avatar,
+              const std::string& password) {
+  User user;
+  user.username = username;
+  user.password = password;
+  user.auth_user_id = auth_user_id;
+  user.auth_user_name = auth_user_name;
+  user.phone = phone;
+  user.email = email;
+  user.avatar = avatar;
+  user.last_login_time = MakeTimestamp();
+  user.is_set_password = true;
+  return user;
+}
+
+Domain MakeDomain(const User& creator) {
+  Domain domain;
+  domain.domain_code = "domain-1";
+  domain.name = "DomainOne";
+  domain.creator = creator.auth_user_id;
+  domain.status = "运行中";
+  domain.payer = "创建者";
+  domain.description = "initial description";
+  domain.public_key = "pub-key-1";
+  domain.private_key = "pri-key-1";
+  domain.created_at = MakeTimestamp();
+  domain.updated_at = MakeTimestamp();
+  domain.visible_users = {{"", creator.auth_user_id}, {"", "viewer-1"}};
+  return domain;
+}
+
+DomainInstance MakeInstance(const Domain& domain, const User& creator) {
+  DomainInstance instance;
+  instance.instance_code = "inst-1";
+  instance.domain_code = domain.domain_code;
+  instance.status = "待审核";
+  instance.name = "InstanceOne";
+  instance.creator = creator.auth_user_id;
+  instance.disk_partition = "/dev/sdb1";
+  instance.created_at = MakeTimestamp();
+  instance.volume_id = "vol-1";
+  instance.volume_size = 1024;
+  instance.auth_file = "auth-file";
+  instance.acl = "[{\"file_path\":\"/bin/ls\"}]";
+  instance.extra = "{\"from\":\"smoke\"}";
+  return instance;
+}
+
+FileItem MakeFileItem() {
+  FileItem file_item;
+  file_item.file_code = "file-1";
+  file_item.file_name = "report.txt";
+  file_item.file_path = "/tmp/report.txt";
+  file_item.file_hash = "hash-1";
+  file_item.status = "pending";
+  file_item.file_size = 123;
+  return file_item;
+}
+
+Audit MakeAudit(const DomainInstance& instance) {
+  Audit audit;
+  audit.apply_code = "audit-1";
+  audit.apply_type = 2;
+  audit.instance_code = instance.instance_code;
+  audit.file_count = 1;
+  audit.total_file_size = 123;
+  audit.status = "待审核";
+  audit.apply_time = MakeTimestamp();
+  audit.reason = "need export";
+  audit.file_items.push_back(MakeFileItem());
+  return audit;
+}
+
+Message MakeMessage(const std::string& recipient, const std::string& message_code,
+                    const std::string& content) {
+  Message message;
+  message.recipient = recipient;
+  message.message_code = message_code;
+  message.content = content;
+  message.read = false;
+  message.created_at = MakeTimestamp();
+  message.extra_info = "{\"kind\":\"notice\"}";
+  return message;
 }
 
 }  // namespace
 
 int main() {
-  char temp_dir_template[] = "/tmp/dv-database-smoke.XXXXXX";
-  char* temp_dir = mkdtemp(temp_dir_template);
-  CHECK_OR_FAIL(temp_dir != nullptr, "failed to create temporary HOME");
+  SmokeFixture fixture;
+  CHECK_OR_FAIL(!fixture.temp_dir.empty(), "failed to create temporary HOME");
+  CHECK_OR_FAIL(fixture.home_ready, "failed to set HOME");
 
-  const std::string temp_home = temp_dir;
-  CHECK_OR_FAIL(setenv("HOME", temp_dir, 1) == 0, "failed to set HOME");
-
-  const std::string anonymous_db_path = AnonymousDatabasePath(temp_home);
-  const std::string user_a_db_path = UserDatabasePath(temp_home, kUserAHash);
-  const std::string user_b_db_path = UserDatabasePath(temp_home, kUserBHash);
+  const std::string anonymous_db_path = AnonymousDatabasePath(fixture.home);
+  const std::string user_a_db_path = UserDatabasePath(fixture.home, kUserAHash);
+  const std::string user_b_db_path = UserDatabasePath(fixture.home, kUserBHash);
 
   Database& db = Database::GetInstance();
 
@@ -88,16 +195,8 @@ int main() {
   CHECK_OR_FAIL(db.OpenForAuthUserId(kUserAId), "failed to open user A database");
   CHECK_OR_FAIL(db.IsOpen(), "database should be open for user A");
 
-  User user;
-  user.username = "alice";
-  user.password = "pw";
-  user.auth_user_id = kUserAId;
-  user.auth_user_name = "Alice";
-  user.phone = "13800000000";
-  user.email = "alice@example.com";
-  user.avatar = "avatar://alice";
-  user.last_login_time = MakeTimestamp();
-  user.is_set_password = true;
+  User user = MakeUser(kUserAId, "alice", "Alice", "alice@example.com", "13800000000",
+                       "avatar://alice", "pw");
   CHECK_OR_FAIL(db.UpsertUserByAuthUserId(user), "failed to upsert user A");
   CHECK_OR_FAIL(db.UserExists("alice"), "user A should exist");
   CHECK_OR_FAIL(db.UpdateUserTokensByAuthUserId(user.auth_user_id, "token-1", "refresh-1"),
@@ -121,18 +220,7 @@ int main() {
   db.Close();
   CHECK_OR_FAIL(db.Open(), "failed to reopen current session database");
 
-  Domain domain;
-  domain.domain_code = "domain-1";
-  domain.name = "DomainOne";
-  domain.creator = user.auth_user_id;
-  domain.status = "运行中";
-  domain.payer = "创建者";
-  domain.description = "initial description";
-  domain.public_key = "pub-key-1";
-  domain.private_key = "pri-key-1";
-  domain.created_at = MakeTimestamp();
-  domain.updated_at = MakeTimestamp();
-  domain.visible_users = {{"", user.auth_user_id}, {"", "viewer-1"}};
+  Domain domain = MakeDomain(user);
   CHECK_OR_FAIL(db.AddDomain(domain), "failed to add domain");
   CHECK_OR_FAIL(db.DomainNameExists(domain.name), "domain should exist");
 
@@ -140,19 +228,7 @@ int main() {
   CHECK_OR_FAIL(loaded_domain != nullptr, "failed to load domain by public key");
   CHECK_OR_FAIL(loaded_domain->visible_users.size() == 2, "unexpected visible user count");
 
-  DomainInstance instance;
-  instance.instance_code = "inst-1";
-  instance.domain_code = domain.domain_code;
-  instance.status = "待审核";
-  instance.name = "InstanceOne";
-  instance.creator = user.auth_user_id;
-  instance.disk_partition = "/dev/sdb1";
-  instance.created_at = MakeTimestamp();
-  instance.volume_id = "vol-1";
-  instance.volume_size = 1024;
-  instance.auth_file = "auth-file";
-  instance.acl = "[{\"file_path\":\"/bin/ls\"}]";
-  instance.extra = "{\"from\":\"smoke\"}";
+  DomainInstance instance = MakeInstance(domain, user);
   CHECK_OR_FAIL(db.SaveDomainInstance(instance), "failed to save instance");
 
   bool query_ok = false;
@@ -163,23 +239,8 @@ int main() {
   CHECK_OR_FAIL(db.GetPendingInstances(user.auth_user_id).size() == 1,
                 "pending instance query mismatch");
 
-  Audit audit;
-  audit.apply_code = "audit-1";
-  audit.apply_type = 2;
-  audit.instance_code = instance.instance_code;
-  audit.file_count = 1;
-  audit.total_file_size = 123;
-  audit.status = "待审核";
-  audit.apply_time = MakeTimestamp();
-  audit.reason = "need export";
-  FileItem file_item;
-  file_item.file_code = "file-1";
-  file_item.file_name = "report.txt";
-  file_item.file_path = "/tmp/report.txt";
-  file_item.file_hash = "hash-1";
-  file_item.status = "pending";
-  file_item.file_size = 123;
-  audit.file_items.push_back(file_item);
+  Audit audit = MakeAudit(instance);
+  FileItem file_item = audit.file_items.front();
   CHECK_OR_FAIL(db.CreateAudit(audit), "failed to create audit");
   CHECK_OR_FAIL(audit.domain_code == domain.domain_code, "audit domain should be auto-filled");
   CHECK_OR_FAIL(audit.applicant == instance.creator, "audit applicant should be auto-filled");
@@ -187,13 +248,7 @@ int main() {
   CHECK_OR_FAIL(db.GetPendingApplyAuditsForCreator(user.auth_user_id, 2).size() == 1,
                 "pending creator audit mismatch");
 
-  Message message1;
-  message1.recipient = user.auth_user_id;
-  message1.message_code = "msg-1";
-  message1.content = "hello";
-  message1.read = false;
-  message1.created_at = MakeTimestamp();
-  message1.extra_info = "{\"kind\":\"notice\"}";
+  Message message1 = MakeMessage(user.auth_user_id, "msg-1", "hello");
   CHECK_OR_FAIL(db.AddMessage(message1), "failed to add message1");
   CHECK_OR_FAIL(db.GetUnreadCount(user.auth_user_id) == 1, "unread count mismatch");
   CHECK_OR_FAIL(db.GetMessages(user.auth_user_id, "unread").size() == 1,
@@ -201,11 +256,7 @@ int main() {
   CHECK_OR_FAIL(db.MarkMessageAsReadByCode("msg-1"), "failed to mark message as read");
   CHECK_OR_FAIL(db.GetUnreadCount(user.auth_user_id) == 0, "unread count should be zero");
 
-  Message message2 = message1;
-  message2.message_code = "msg-2";
-  message2.content = "second";
-  message2.created_at = MakeTimestamp();
-  message2.read = false;
+  Message message2 = MakeMessage(user.auth_user_id, "msg-2", "second");
   CHECK_OR_FAIL(db.AddMessage(message2), "failed to add message2");
   CHECK_OR_FAIL(db.MarkAllMessagesAsRead(user.auth_user_id) == 1,
                 "mark-all should return unread count");
@@ -295,12 +346,8 @@ int main() {
   CHECK_OR_FAIL(db.GetDomain("domain-2") == nullptr, "user B should not see user A domain");
   CHECK_OR_FAIL(db.GetMessages(kUserAId, "all").empty(), "user B should not see user A messages");
 
-  User user_b;
-  user_b.username = "bob";
-  user_b.password = "pw-b";
-  user_b.auth_user_id = kUserBId;
-  user_b.auth_user_name = "Bob";
-  user_b.last_login_time = MakeTimestamp();
+  User user_b =
+      MakeUser(kUserBId, "bob", "Bob", "", "", "", "pw-b");
   CHECK_OR_FAIL(db.UpsertUserByAuthUserId(user_b), "failed to upsert user B");
   CHECK_OR_FAIL(db.SaveSession(user_b.auth_user_id), "failed to save user B session");
   CHECK_OR_FAIL(database_path::GetDatabasePath() == user_b_db_path,
@@ -322,7 +369,5 @@ int main() {
   CHECK_OR_FAIL(db.GetTableData("user", columns, rows), "failed to read anonymous user table");
   CHECK_OR_FAIL(rows.empty(), "anonymous user table should remain empty");
 
-  db.Close();
-  fs::remove_all(temp_dir);
   return 0;
 }

@@ -12,6 +12,7 @@
 #include <WCDB/WCDBCpp.h>
 
 #include "database_path.h"
+#include "database_path_internal.h"
 #include "utils/json_helper.h"
 #include "utils/utils.h"
 
@@ -231,10 +232,6 @@ bool ExecutePrepared(Handle& handle, const Statement& statement, Binder&& binder
     handle.finalize();
   }
   return ok;
-}
-
-bool ExecutePrepared(Handle& handle, const Statement& statement) {
-  return ExecutePrepared(handle, statement, [](Handle&) {});
 }
 
 template <typename Binder, typename RowHandler>
@@ -966,34 +963,12 @@ std::string Database::ResolveUserDisplayName(const std::string& auth_user_id) {
 }
 
 bool Database::SaveSession(const std::string& username) {
-  std::string session_path = database_path::GetSessionPath();
-  std::string session_dir = session_path.substr(0, session_path.find_last_of("/\\"));
-
-  database_path::EnsureDirectoryExists(session_dir);
-
-  std::ofstream file(session_path);
-  if (!file.is_open()) return false;
-
-  file << username;
-  file.close();
-  return true;
+  return database_path::internal::WriteSessionAuthUserId(username);
 }
 
-std::string Database::LoadSession() {
-  std::string session_path = database_path::GetSessionPath();
-  std::ifstream file(session_path);
-  if (!file.is_open()) return "";
+std::string Database::LoadSession() { return database_path::internal::ReadSessionAuthUserId(); }
 
-  std::string username;
-  std::getline(file, username);
-  file.close();
-  return username;
-}
-
-bool Database::ClearSession() {
-  std::string session_path = database_path::GetSessionPath();
-  return std::remove(session_path.c_str()) == 0 || errno == ENOENT;
-}
+bool Database::ClearSession() { return database_path::internal::ClearSessionAuthUserId(); }
 
 bool Database::ReplaceVisibleUsers(const std::string& domain_code,
                                    const std::vector<VisibleUser>& visible_users,

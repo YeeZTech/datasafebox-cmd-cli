@@ -65,7 +65,6 @@ class CommandParser {
   std::vector<std::string> args_;
 
   void ParseArgs(int argc, char* argv[]);
-  void ParseGlobalOptions();
   bool ShouldBypassArrearsCheck() const;
   int EnsureCommandAllowedByArrears() const;
 };

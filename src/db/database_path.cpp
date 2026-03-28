@@ -1,6 +1,7 @@
 #include "database_path.h"
 
 #include <cstdint>
+#include <cstdio>
 #include <fstream>
 #include <functional>
 #include <iomanip>
@@ -12,7 +13,17 @@
 #include <sys/types.h>
 #include <unistd.h>
 
+#include "database_path_internal.h"
+
 namespace {
+constexpr const char* kAppDataRelativePath = "/.local/share/yeeztech/datasafebox-client";
+constexpr const char* kAnonymousScopeRelativePath =
+    "/.local/share/yeeztech/datasafebox-client/anonymous";
+constexpr const char* kUsersScopeRelativePath = "/.local/share/yeeztech/datasafebox-client/users/";
+constexpr const char* kDvConfigRelativePath = "/.dv";
+constexpr const char* kConfigFileName = "/config.yaml";
+constexpr const char* kSessionFileName = "/session";
+
 // Real MD5 to match Qt's QCryptographicHash::Md5 output
 uint32_t LeftRotate(uint32_t x, uint32_t c) { return (x << c) | (x >> (32 - c)); }
 
@@ -115,89 +126,30 @@ std::string GetHomeDir() {
   return "/tmp";
 }
 
-char PathSeparator() { return '/'; }
+std::string GetDvConfigDir() { return GetHomeDir() + kDvConfigRelativePath; }
 
-std::string GetSecurityDomainsDatabaseFileName() {
-  return ComputeMd5Hash("SecurityDomainsDB") + ".sqlite";
-}
+std::string GetSessionFilePath() { return GetDvConfigDir() + kSessionFileName; }
 
-std::string GetSecurityDomainsDatabaseInfoFileName() {
-  return ComputeMd5Hash("SecurityDomainsDB") + ".ini";
-}
-
-std::string ReadCurrentAuthUserId() {
-  std::ifstream file(GetHomeDir() + "/.dv/session");
-  if (!file.is_open()) {
-    return "";
-  }
-
-  std::string auth_user_id;
-  std::getline(file, auth_user_id);
-  return auth_user_id;
-}
-
-std::string GetScopeRootPath(const std::string& auth_user_id) {
-  if (auth_user_id.empty()) {
-    return GetHomeDir() + "/.local/share/yeeztech/datasafebox-client/anonymous";
-  }
-
-  return GetHomeDir() + "/.local/share/yeeztech/datasafebox-client/users/" +
-         ComputeMd5Hash(auth_user_id);
-}
-
-std::string GetDatabaseDirForScopeRoot(const std::string& scope_root) {
-  return scope_root + PathSeparator() + "QML" + PathSeparator() + "OfflineStorage" +
-         PathSeparator() + "Databases";
-}
-}  // namespace
-
-namespace database_path {
-
-std::string GetAppDataPath() { return GetHomeDir() + "/.local/share/yeeztech/datasafebox-client"; }
-
-std::string GetDatabaseDir() { return GetDatabaseDirForAuthUserId(ReadCurrentAuthUserId()); }
-
-std::string GetDatabasePath() { return GetDatabasePathForAuthUserId(ReadCurrentAuthUserId()); }
-
-std::string GetDatabaseInfoPath() {
-  return GetDatabaseInfoPathForAuthUserId(ReadCurrentAuthUserId());
-}
-
-std::string GetDatabaseDirForAuthUserId(const std::string& auth_user_id) {
-  return GetDatabaseDirForScopeRoot(GetScopeRootPath(auth_user_id));
-}
-
-std::string GetDatabasePathForAuthUserId(const std::string& auth_user_id) {
-  return GetDatabaseDirForAuthUserId(auth_user_id) + PathSeparator() +
-         GetSecurityDomainsDatabaseFileName();
-}
-
-std::string GetDatabaseInfoPathForAuthUserId(const std::string& auth_user_id) {
-  return GetDatabaseDirForAuthUserId(auth_user_id) + PathSeparator() +
-         GetSecurityDomainsDatabaseInfoFileName();
-}
-
-bool EnsureDirectoryExists(const std::string& path) {
+bool EnsureDirectoryExistsImpl(const std::string& path) {
   std::string current;
-  char sep = PathSeparator();
-
   for (size_t i = 0; i < path.length(); ++i) {
     current += path[i];
-    if (path[i] == sep || path[i] == '/' || path[i] == '\\') {
-      if (!current.empty() && current != "/" && current != "\\") {
-        struct stat st;
-        if (stat(current.c_str(), &st) != 0) {
-          if (mkdir(current.c_str(), 0755) != 0 && errno != EEXIST) {
-            return false;
-          }
-        }
+    if (path[i] != '/') {
+      continue;
+    }
+    if (current == "/") {
+      continue;
+    }
+
+    struct stat st;
+    if (stat(current.c_str(), &st) != 0) {
+      if (mkdir(current.c_str(), 0755) != 0 && errno != EEXIST) {
+        return false;
       }
     }
   }
 
-  // Create final directory if path doesn't end with separator
-  if (!current.empty() && current.back() != sep && current.back() != '/' &&
-      current.back() != '\\') {
+  if (!current.empty() && current.back() != '/') {
     struct stat st;
     if (stat(current.c_str(), &st) != 0) {
       if (mkdir(current.c_str(), 0755) != 0 && errno != EEXIST) {
@@ -209,8 +161,103 @@ bool EnsureDirectoryExists(const std::string& path) {
   return true;
 }
 
-std::string GetConfigPath() { return GetHomeDir() + "/.dv/config.yaml"; }
+std::string ReadFirstLine(const std::string& path) {
+  std::ifstream file(path);
+  if (!file.is_open()) {
+    return "";
+  }
 
-std::string GetSessionPath() { return GetHomeDir() + "/.dv/session"; }
+  std::string value;
+  std::getline(file, value);
+  return value;
+}
+
+bool WriteSingleLine(const std::string& path, const std::string& value) {
+  const size_t split = path.find_last_of('/');
+  if (split != std::string::npos && !EnsureDirectoryExistsImpl(path.substr(0, split))) {
+    return false;
+  }
+
+  std::ofstream file(path);
+  if (!file.is_open()) {
+    return false;
+  }
+
+  file << value;
+  return true;
+}
+
+bool ClearFile(const std::string& path) {
+  return std::remove(path.c_str()) == 0 || errno == ENOENT;
+}
+
+std::string GetSecurityDomainsDatabaseFileName() {
+  return ComputeMd5Hash("SecurityDomainsDB") + ".sqlite";
+}
+
+std::string GetSecurityDomainsDatabaseInfoFileName() {
+  return ComputeMd5Hash("SecurityDomainsDB") + ".ini";
+}
+
+std::string GetScopeRootPath(const std::string& auth_user_id) {
+  if (auth_user_id.empty()) {
+    return GetHomeDir() + kAnonymousScopeRelativePath;
+  }
+
+  return GetHomeDir() + kUsersScopeRelativePath + ComputeMd5Hash(auth_user_id);
+}
+
+std::string GetDatabaseDirForScopeRoot(const std::string& scope_root) {
+  return scope_root + "/QML/OfflineStorage/Databases";
+}
+}  // namespace
+
+namespace database_path {
+namespace internal {
+
+std::string ReadSessionAuthUserId() { return ReadFirstLine(GetSessionFilePath()); }
+
+bool WriteSessionAuthUserId(const std::string& auth_user_id) {
+  return WriteSingleLine(GetSessionFilePath(), auth_user_id);
+}
+
+bool ClearSessionAuthUserId() { return ClearFile(GetSessionFilePath()); }
+
+}  // namespace internal
+}  // namespace database_path
+
+namespace database_path {
+
+std::string GetAppDataPath() { return GetHomeDir() + kAppDataRelativePath; }
+
+std::string GetDatabaseDir() {
+  return GetDatabaseDirForAuthUserId(internal::ReadSessionAuthUserId());
+}
+
+std::string GetDatabasePath() {
+  return GetDatabasePathForAuthUserId(internal::ReadSessionAuthUserId());
+}
+
+std::string GetDatabaseInfoPath() {
+  return GetDatabaseInfoPathForAuthUserId(internal::ReadSessionAuthUserId());
+}
+
+std::string GetDatabaseDirForAuthUserId(const std::string& auth_user_id) {
+  return GetDatabaseDirForScopeRoot(GetScopeRootPath(auth_user_id));
+}
+
+std::string GetDatabasePathForAuthUserId(const std::string& auth_user_id) {
+  return GetDatabaseDirForAuthUserId(auth_user_id) + "/" + GetSecurityDomainsDatabaseFileName();
+}
+
+std::string GetDatabaseInfoPathForAuthUserId(const std::string& auth_user_id) {
+  return GetDatabaseDirForAuthUserId(auth_user_id) + "/" + GetSecurityDomainsDatabaseInfoFileName();
+}
+
+bool EnsureDirectoryExists(const std::string& path) { return EnsureDirectoryExistsImpl(path); }
+
+std::string GetConfigPath() { return GetDvConfigDir() + kConfigFileName; }
+
+std::string GetSessionPath() { return GetSessionFilePath(); }
 
 }  // namespace database_path

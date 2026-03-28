@@ -4,6 +4,7 @@
 
 #include "audit_commands.h"
 #include "auth_commands.h"
+#include "command_support.h"
 #include "db/database.h"
 #include "db_commands.h"
 #include "domain_commands.h"
@@ -18,11 +19,6 @@
 
 namespace {
 
-std::string AccountArrearsBlockMessage(
-    const api_client::Client::BackendResultMeta& backend_result) {
-  return backend_result.result_desc.empty() ? "账号欠费停服，操作受限" : backend_result.result_desc;
-}
-
 std::string ArrearsCheckErrorMessage(const api_client::Client::BackendResultMeta& backend_result,
                                      const std::string& error) {
   if (!backend_result.result_desc.empty()) {
@@ -33,6 +29,12 @@ std::string ArrearsCheckErrorMessage(const api_client::Client::BackendResultMeta
   }
   return "欠费检查失败: 调用 /api/user/arrears/overview 失败";
 }
+
+const cli_support::CommandGroup kCommandGroups[] = {
+    {"auth", auth_commands::Execute},         {"domain", domain_commands::Execute},
+    {"instance", instance_commands::Execute}, {"audit", audit_commands::Execute},
+    {"message", message_commands::Execute},   {"db", db_commands::Execute},
+};
 
 }  // namespace
 
@@ -151,23 +153,8 @@ int CommandParser::Execute() {
     return arrears_check_result;
   }
 
-  if (command_group_ == "auth") {
-    return auth_commands::Execute(action_, options_);
-  } else if (command_group_ == "domain") {
-    return domain_commands::Execute(action_, options_);
-  } else if (command_group_ == "instance") {
-    return instance_commands::Execute(action_, options_);
-  } else if (command_group_ == "audit") {
-    return audit_commands::Execute(action_, options_);
-  } else if (command_group_ == "message") {
-    return message_commands::Execute(action_, options_);
-  } else if (command_group_ == "db") {
-    return db_commands::Execute(action_, options_);
-  } else {
-    output::PrintError("未知命令组: " + command_group_);
-    PrintHelp();
-    return 1;
-  }
+  return cli_support::DispatchCommandGroup(command_group_, action_, options_, kCommandGroups,
+                                           [this]() { PrintHelp(); });
 }
 
 bool CommandParser::ShouldBypassArrearsCheck() const {
@@ -236,34 +223,17 @@ int CommandParser::EnsureCommandAllowedByArrears() const {
     return 0;
   }
 
-  if (!auth_commands::IsLoggedIn()) {
-    output::PrintError("请先登录。使用 'dv auth login' 登录。");
-    return 3;
-  }
-
-  Database& db = Database::GetInstance();
-  if (!db.Open()) {
-    output::PrintError("无法连接到数据库");
-    return 1;
-  }
-  std::string current_user = auth_commands::GetCurrentUser();
-  if (current_user.empty()) {
-    output::PrintError("请先登录。使用 'dv auth login' 登录。");
-    return 3;
-  }
-
-  auto current_user_info = db.GetUserByAuthUserId(current_user);
-  if (!current_user_info || current_user_info->token.empty()) {
-    output::PrintError("当前登录态无效，请重新登录。");
-    return 3;
+  cli_support::CommandRuntime runtime;
+  int runtime_rc = cli_support::PrepareRuntime(
+      &runtime, cli_support::RuntimeRequirements(true, true, "当前登录态无效，请重新登录。"));
+  if (runtime_rc != 0) {
+    return runtime_rc;
   }
 
   api_client::Client::BackendResultMeta backend_result;
   std::string error;
-  auto& api = api_client::Client::Instance();
-  if (!api.CheckCurrentAccountArrears(current_user_info->token, &backend_result, &error)) {
-    if (backend_result.IsAccountArrearsBlock()) {
-      output::PrintError(AccountArrearsBlockMessage(backend_result));
+  if (!runtime.api.CheckCurrentAccountArrears(runtime.token, &backend_result, &error)) {
+    if (cli_support::PrintAccountArrearsBlock(backend_result)) {
       return 1;
     }
 

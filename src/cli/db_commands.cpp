@@ -2,8 +2,36 @@
 
 #include <iostream>
 
+#include "command_support.h"
 #include "db/database.h"
 #include "utils/table_printer.h"
+
+namespace {
+
+void PrintShowHelp() {
+  std::cout << "显示表数据 (dv db show)" << std::endl;
+  std::cout << std::endl;
+  std::cout << "用法: dv db show <tablename>" << std::endl;
+  std::cout << std::endl;
+  std::cout << "示例:" << std::endl;
+  std::cout << "  dv db show domain" << std::endl;
+}
+
+void PrintListTablesHelp() {
+  std::cout << "列出所有表 (dv db list-tables)" << std::endl;
+  std::cout << std::endl;
+  std::cout << "用法: dv db list-tables" << std::endl;
+  std::cout << std::endl;
+  std::cout << "示例:" << std::endl;
+  std::cout << "  dv db list-tables" << std::endl;
+}
+
+const cli_support::CommandAction kActions[] = {
+    {"show", "显示指定表的所有数据", db_commands::Show, PrintShowHelp},
+    {"list-tables", "列出所有表", db_commands::ListTables, PrintListTablesHelp},
+};
+
+}  // namespace
 
 namespace db_commands {
 
@@ -18,15 +46,7 @@ int Execute(const std::string& action, const CommandOptions& options) {
     return 0;
   }
 
-  if (action == "show") {
-    return Show(options);
-  } else if (action == "list-tables") {
-    return ListTables(options);
-  } else {
-    output::PrintError("未知操作: " + action);
-    PrintHelp();
-    return 2;
-  }
+  return cli_support::DispatchAction(action, options, kActions, PrintHelp);
 }
 
 int Show(const CommandOptions& options) {
@@ -102,8 +122,7 @@ void PrintHelp() {
   std::cout << "数据库调试命令 (dv db)" << std::endl;
   std::cout << std::endl;
   std::cout << "操作:" << std::endl;
-  std::cout << "  show     显示指定表的所有数据" << std::endl;
-  std::cout << "  list-tables  列出所有表" << std::endl;
+  cli_support::PrintActionList(kActions);
   std::cout << std::endl;
   std::cout << "示例:" << std::endl;
   std::cout << "  dv db show user" << std::endl;
@@ -111,23 +130,7 @@ void PrintHelp() {
 }
 
 void PrintActionHelp(const std::string& action) {
-  if (action == "show") {
-    std::cout << "显示表数据 (dv db show)" << std::endl;
-    std::cout << std::endl;
-    std::cout << "用法: dv db show <tablename>" << std::endl;
-    std::cout << std::endl;
-    std::cout << "示例:" << std::endl;
-    std::cout << "  dv db show domain" << std::endl;
-  } else if (action == "list-tables") {
-    std::cout << "列出所有表 (dv db list-tables)" << std::endl;
-    std::cout << std::endl;
-    std::cout << "用法: dv db list-tables" << std::endl;
-    std::cout << std::endl;
-    std::cout << "示例:" << std::endl;
-    std::cout << "  dv db list-tables" << std::endl;
-  } else {
-    PrintHelp();
-  }
+  cli_support::PrintActionHelp(action, kActions, PrintHelp);
 }
 
 }  // namespace db_commands

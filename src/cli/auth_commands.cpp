@@ -5,12 +5,14 @@
 #include <iostream>
 #include <sstream>
 
+#include "command_support.h"
 #include "db/database.h"
 #include "net/api_client.h"
 #include "utils/table_printer.h"
 #include "utils/utils.h"
 
 namespace {
+
 std::string TrimTrailingSlashes(std::string value) {
   while (!value.empty() && value.back() == '/') {
     value.pop_back();
@@ -33,9 +35,50 @@ std::string UrlEncode(const std::string& value) {
 
   return out.str();
 }
+
+void PrintLoginHelp() {
+  std::cout << "用户登录 (dv auth login)" << std::endl;
+  std::cout << std::endl;
+  std::cout << "用法: dv auth login" << std::endl;
+  std::cout << std::endl;
+  std::cout << "说明:" << std::endl;
+  std::cout << "  执行后会输出三方登录链接，请在浏览器登录后将授权码输入命令行。" << std::endl;
+  std::cout << std::endl;
+  std::cout << "示例:" << std::endl;
+  std::cout << "  dv auth login" << std::endl;
+}
+
+void PrintLogoutHelp() {
+  std::cout << "用户登出 (dv auth logout)" << std::endl;
+  std::cout << std::endl;
+  std::cout << "用法: dv auth logout" << std::endl;
+  std::cout << std::endl;
+  std::cout << "示例:" << std::endl;
+  std::cout << "  dv auth logout" << std::endl;
+}
+
+void PrintWhoAmIHelp() {
+  std::cout << "查看当前用户 (dv auth whoami)" << std::endl;
+  std::cout << std::endl;
+  std::cout << "用法: dv auth whoami" << std::endl;
+  std::cout << std::endl;
+  std::cout << "示例:" << std::endl;
+  std::cout << "  dv auth whoami" << std::endl;
+}
+
 }  // namespace
 
 namespace auth_commands {
+
+namespace {
+
+const cli_support::CommandAction kActions[] = {
+    {"login", "用户登录", Login, PrintLoginHelp},
+    {"logout", "用户登出", Logout, PrintLogoutHelp},
+    {"whoami", "查看当前用户", WhoAmI, PrintWhoAmIHelp},
+};
+
+}  // namespace
 
 int Execute(const std::string& action, const CommandOptions& options) {
   if (action.empty()) {
@@ -48,17 +91,7 @@ int Execute(const std::string& action, const CommandOptions& options) {
     return 0;
   }
 
-  if (action == "login") {
-    return Login(options);
-  } else if (action == "logout") {
-    return Logout(options);
-  } else if (action == "whoami") {
-    return WhoAmI(options);
-  } else {
-    output::PrintError("未知操作: " + action);
-    PrintHelp();
-    return 2;
-  }
+  return cli_support::DispatchAction(action, options, kActions, PrintHelp);
 }
 
 int Login(const CommandOptions& options) {
@@ -167,24 +200,25 @@ int Login(const CommandOptions& options) {
 
 int Logout(const CommandOptions& options) {
   (void)options;
-  Database& db = Database::GetInstance();
-  std::string current_user = db.LoadSession();
+  const std::string current_user = cli_support::GetCurrentUser();
   if (current_user.empty()) {
     output::PrintInfo("当前未登录。");
     return 0;
   }
 
-  if (!db.Open()) {
-    output::PrintError("无法连接到数据库");
-    return 1;
+  cli_support::CommandRuntime runtime;
+  int runtime_rc =
+      cli_support::PrepareRuntime(&runtime, cli_support::RuntimeRequirements(false, false));
+  if (runtime_rc != 0) {
+    return runtime_rc;
   }
 
-  auto user = db.GetUserByAuthUserId(current_user);
+  auto user = runtime.db.GetUserByAuthUserId(current_user);
   if (user && !user->token.empty()) {
-    db.UpdateUserTokensByAuthUserId(user->auth_user_id, "", "");
+    runtime.db.UpdateUserTokensByAuthUserId(user->auth_user_id, "", "");
   }
 
-  db.ClearSession();
+  runtime.db.ClearSession();
 
   std::cout << std::endl;
   output::PrintSuccess("已退出登录。");
@@ -194,19 +228,20 @@ int Logout(const CommandOptions& options) {
 
 int WhoAmI(const CommandOptions& options) {
   (void)options;
-  Database& db = Database::GetInstance();
-  std::string current_user = db.LoadSession();
+  const std::string current_user = cli_support::GetCurrentUser();
   if (current_user.empty()) {
     output::PrintInfo("当前未登录。请使用 'dv auth login' 登录。");
     return 0;
   }
 
-  if (!db.Open()) {
-    output::PrintError("无法连接到数据库");
-    return 1;
+  cli_support::CommandRuntime runtime;
+  int runtime_rc =
+      cli_support::PrepareRuntime(&runtime, cli_support::RuntimeRequirements(false, false));
+  if (runtime_rc != 0) {
+    return runtime_rc;
   }
 
-  auto user = db.GetUserByAuthUserId(current_user);
+  auto user = runtime.db.GetUserByAuthUserId(current_user);
   std::string auth_user_name =
       (user && !user->auth_user_name.empty()) ? user->auth_user_name : current_user;
 
@@ -218,17 +253,15 @@ int WhoAmI(const CommandOptions& options) {
   return 0;
 }
 
-bool IsLoggedIn() { return !Database::GetInstance().LoadSession().empty(); }
+bool IsLoggedIn() { return cli_support::IsLoggedIn(); }
 
-std::string GetCurrentUser() { return Database::GetInstance().LoadSession(); }
+std::string GetCurrentUser() { return cli_support::GetCurrentUser(); }
 
 void PrintHelp() {
   std::cout << "用户认证命令 (dv auth)" << std::endl;
   std::cout << std::endl;
   std::cout << "操作:" << std::endl;
-  std::cout << "  login     用户登录" << std::endl;
-  std::cout << "  logout    用户登出" << std::endl;
-  std::cout << "  whoami    查看当前用户" << std::endl;
+  cli_support::PrintActionList(kActions);
   std::cout << std::endl;
   std::cout << "登录选项:" << std::endl;
   std::cout << "  无（命令将输出三方登录链接，并要求输入授权码）" << std::endl;
@@ -240,33 +273,7 @@ void PrintHelp() {
 }
 
 void PrintActionHelp(const std::string& action) {
-  if (action == "login") {
-    std::cout << "用户登录 (dv auth login)" << std::endl;
-    std::cout << std::endl;
-    std::cout << "用法: dv auth login" << std::endl;
-    std::cout << std::endl;
-    std::cout << "说明:" << std::endl;
-    std::cout << "  执行后会输出三方登录链接，请在浏览器登录后将授权码输入命令行。" << std::endl;
-    std::cout << std::endl;
-    std::cout << "示例:" << std::endl;
-    std::cout << "  dv auth login" << std::endl;
-  } else if (action == "logout") {
-    std::cout << "用户登出 (dv auth logout)" << std::endl;
-    std::cout << std::endl;
-    std::cout << "用法: dv auth logout" << std::endl;
-    std::cout << std::endl;
-    std::cout << "示例:" << std::endl;
-    std::cout << "  dv auth logout" << std::endl;
-  } else if (action == "whoami") {
-    std::cout << "查看当前用户 (dv auth whoami)" << std::endl;
-    std::cout << std::endl;
-    std::cout << "用法: dv auth whoami" << std::endl;
-    std::cout << std::endl;
-    std::cout << "示例:" << std::endl;
-    std::cout << "  dv auth whoami" << std::endl;
-  } else {
-    PrintHelp();
-  }
+  cli_support::PrintActionHelp(action, kActions, PrintHelp);
 }
 
 }  // namespace auth_commands
