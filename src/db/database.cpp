@@ -1,29 +1,72 @@
 #include "database.h"
 
 #include <algorithm>
-#include <chrono>
+#include <cerrno>
+#include <cstdio>
 #include <cstdlib>
-#include <ctime>
 #include <fstream>
+#include <memory>
 #include <sstream>
+#include <utility>
+
+#include <WCDB/WCDBCpp.h>
 
 #include "database_path.h"
 #include "utils/json_helper.h"
 #include "utils/utils.h"
 
 namespace {
+
+using WCDB::BindParameter;
+using WCDB::Column;
+using WCDB::ColumnConstraint;
+using WCDB::ColumnDef;
+using WCDB::ColumnType;
+using WCDB::CoreFunction;
+using WCDB::Expression;
+using WCDB::Handle;
+using WCDB::Join;
+using WCDB::LiteralValue;
+using WCDB::Pragma;
+using WCDB::QualifiedTable;
+using WCDB::ResultColumns;
+using WCDB::Statement;
+using WCDB::StatementBegin;
+using WCDB::StatementCommit;
+using WCDB::StatementCreateTable;
+using WCDB::StatementDelete;
+using WCDB::StatementInsert;
+using WCDB::StatementOperation;
+using WCDB::StatementPragma;
+using WCDB::StatementRollback;
+using WCDB::StatementSelect;
+using WCDB::StatementUpdate;
+using WCDB::TableConstraint;
+using WCDB::TableOrSubquery;
+using WCDB::UnsafeStringView;
+using WCDB::Upsert;
+
 bool IsNullLiteral(const std::string& value) { return value == "null"; }
 
 std::string NormalizeNullableText(const std::string& value) {
   return IsNullLiteral(value) ? "" : value;
 }
 
-std::string ColumnText(sqlite3_stmt* stmt, int index) {
-  const char* text = reinterpret_cast<const char*>(sqlite3_column_text(stmt, index));
-  return text ? text : "";
+std::string ToStdString(const UnsafeStringView& value) { return std::string(value); }
+
+Column Col(const char* name) { return Column(name); }
+
+Column Col(const char* table, const char* name) {
+  Column column(name);
+  column.table(table);
+  return column;
 }
 
-User ReadUser(sqlite3_stmt* stmt) {
+std::string ColumnText(StatementOperation& stmt, int index) {
+  return stmt.getType(index) == ColumnType::Null ? "" : ToStdString(stmt.getText(index));
+}
+
+User ReadUser(StatementOperation& stmt) {
   User user;
   user.username = ColumnText(stmt, 0);
   user.password = ColumnText(stmt, 1);
@@ -36,18 +79,18 @@ User ReadUser(sqlite3_stmt* stmt) {
   user.email = ColumnText(stmt, 8);
   user.avatar = ColumnText(stmt, 9);
   user.last_login_time = ColumnText(stmt, 10);
-  user.is_set_password = sqlite3_column_int(stmt, 11) == 1;
+  user.is_set_password = stmt.getInteger(11) == 1;
   return user;
 }
 
-VisibleUser ReadVisibleUser(sqlite3_stmt* stmt) {
+VisibleUser ReadVisibleUser(StatementOperation& stmt) {
   VisibleUser user;
   user.domain_code = ColumnText(stmt, 0);
   user.auth_user_id = ColumnText(stmt, 1);
   return user;
 }
 
-Domain ReadDomain(sqlite3_stmt* stmt) {
+Domain ReadDomain(StatementOperation& stmt) {
   Domain domain;
   domain.domain_code = ColumnText(stmt, 0);
   domain.name = ColumnText(stmt, 1);
@@ -77,7 +120,7 @@ void PopulateWhitelist(DomainInstance& instance) {
   }
 }
 
-DomainInstance ReadDomainInstance(sqlite3_stmt* stmt) {
+DomainInstance ReadDomainInstance(StatementOperation& stmt) {
   DomainInstance instance;
   instance.instance_code = ColumnText(stmt, 0);
   instance.domain_code = ColumnText(stmt, 1);
@@ -87,7 +130,7 @@ DomainInstance ReadDomainInstance(sqlite3_stmt* stmt) {
   instance.disk_partition = ColumnText(stmt, 5);
   instance.created_at = ColumnText(stmt, 6);
   instance.volume_id = ColumnText(stmt, 7);
-  instance.volume_size = sqlite3_column_int64(stmt, 8);
+  instance.volume_size = stmt.getInteger(8);
   instance.auth_file = ColumnText(stmt, 9);
   instance.acl = ColumnText(stmt, 10);
   instance.extra = ColumnText(stmt, 11);
@@ -95,15 +138,15 @@ DomainInstance ReadDomainInstance(sqlite3_stmt* stmt) {
   return instance;
 }
 
-Audit ReadAudit(sqlite3_stmt* stmt) {
+Audit ReadAudit(StatementOperation& stmt) {
   Audit audit;
   audit.apply_code = ColumnText(stmt, 0);
-  audit.apply_type = sqlite3_column_int(stmt, 1);
+  audit.apply_type = static_cast<int>(stmt.getInteger(1));
   audit.instance_code = ColumnText(stmt, 2);
   audit.domain_code = ColumnText(stmt, 3);
   audit.applicant = ColumnText(stmt, 4);
-  audit.file_count = sqlite3_column_int(stmt, 5);
-  audit.total_file_size = sqlite3_column_int64(stmt, 6);
+  audit.file_count = static_cast<int>(stmt.getInteger(5));
+  audit.total_file_size = stmt.getInteger(6);
   audit.status = ColumnText(stmt, 7);
   audit.apply_time = ColumnText(stmt, 8);
   audit.reason = ColumnText(stmt, 9);
@@ -114,24 +157,487 @@ Audit ReadAudit(sqlite3_stmt* stmt) {
   return audit;
 }
 
-Message ReadMessage(sqlite3_stmt* stmt) {
+Message ReadMessage(StatementOperation& stmt) {
   Message msg;
   msg.recipient = ColumnText(stmt, 0);
   msg.message_code = ColumnText(stmt, 1);
   msg.content = ColumnText(stmt, 2);
-  msg.read = sqlite3_column_int(stmt, 3) == 1;
+  msg.read = stmt.getInteger(3) == 1;
   msg.created_at = ColumnText(stmt, 4);
   msg.extra_info = ColumnText(stmt, 5);
   return msg;
 }
+
+ResultColumns UserResultColumns() {
+  return ResultColumns{Col("username"),       Col("password"),        Col("created_at"),
+                       Col("token"),          Col("refresh_token"),   Col("auth_user_id"),
+                       Col("auth_user_name"), Col("phone"),           Col("email"),
+                       Col("avatar"),         Col("last_login_time"), Col("is_set_password")};
+}
+
+ResultColumns VisibleUserResultColumns() {
+  return ResultColumns{Col("domain_code"), Col("auth_user_id")};
+}
+
+ResultColumns DomainResultColumns() {
+  return ResultColumns{Col("domain_code"), Col("name"),        Col("creator"),
+                       Col("status"),      Col("payer"),       Col("description"),
+                       Col("public_key"),  Col("private_key"), Col("created_at"),
+                       Col("updated_at")};
+}
+
+ResultColumns DomainInstanceResultColumns() {
+  return ResultColumns{Col("instance_code"), Col("domain_code"), Col("status"),
+                       Col("name"),          Col("creator"),     Col("disk_partition"),
+                       Col("created_at"),    Col("volumn_id"),   Col("volumn_size"),
+                       Col("auth_file"),     Col("acl"),         Col("extra")};
+}
+
+ResultColumns AuditResultColumns() {
+  return ResultColumns{Col("apply_code"),      Col("apply_type"), Col("instance_code"),
+                       Col("domain_code"),     Col("applicant"),  Col("file_count"),
+                       Col("total_file_size"), Col("status"),     Col("apply_time"),
+                       Col("reason"),          Col("file_paths")};
+}
+
+ResultColumns MessageResultColumns() {
+  return ResultColumns{Col("recipient"), Col("message_code"), Col("content"),
+                       Col("read"),      Col("created_at"),   Col("extra_info")};
+}
+
+Expression CoalescedUpdatedAt() {
+  return CoreFunction::coalesce({Col("updated_at"), Col("created_at")});
+}
+
+class ScopedHandle {
+ public:
+  explicit ScopedHandle(WCDB::Database& database) : handle_(database.getHandle()) {}
+  ~ScopedHandle() { handle_.invalidate(); }
+
+  Handle& get() { return handle_; }
+
+ private:
+  Handle handle_;
+};
+
+template <typename Binder>
+bool ExecutePrepared(Handle& handle, const Statement& statement, Binder&& binder) {
+  if (!handle.prepare(statement)) {
+    return false;
+  }
+  binder(handle);
+  bool ok = handle.step();
+  if (handle.isPrepared()) {
+    handle.finalize();
+  }
+  return ok;
+}
+
+bool ExecutePrepared(Handle& handle, const Statement& statement) {
+  return ExecutePrepared(handle, statement, [](Handle&) {});
+}
+
+template <typename Binder, typename RowHandler>
+bool QueryRows(Handle& handle, const Statement& statement, Binder&& binder,
+               RowHandler&& row_handler) {
+  if (!handle.prepare(statement)) {
+    return false;
+  }
+  binder(handle);
+  bool ok = true;
+  while ((ok = handle.step()) && !handle.done()) {
+    row_handler(handle);
+  }
+  if (handle.isPrepared()) {
+    handle.finalize();
+  }
+  return ok;
+}
+
+template <typename RowHandler>
+bool QueryRows(Handle& handle, const Statement& statement, RowHandler&& row_handler) {
+  return QueryRows(
+      handle, statement, [](Handle&) {}, std::forward<RowHandler>(row_handler));
+}
+
+StatementInsert MakeVisibleUserInsertStatement() {
+  Upsert upsert;
+  upsert.onConflict()
+      .indexed(Col("domain_code").asIndex())
+      .indexed(Col("auth_user_id").asIndex())
+      .doNothing();
+
+  StatementInsert statement;
+  statement.insertIntoTable("visible_user")
+      .columns({Col("domain_code"), Col("auth_user_id")})
+      .values({BindParameter(1), BindParameter(2)})
+      .upsert(upsert);
+  return statement;
+}
+
+StatementInsert MakeDomainUpsertStatement() {
+  Upsert upsert;
+  upsert.onConflict()
+      .indexed(Col("domain_code").asIndex())
+      .doUpdate()
+      .set(Col("name"))
+      .to(Col("excluded", "name"))
+      .set(Col("creator"))
+      .to(Col("excluded", "creator"))
+      .set(Col("status"))
+      .to(Col("excluded", "status"))
+      .set(Col("payer"))
+      .to(Col("excluded", "payer"))
+      .set(Col("description"))
+      .to(Col("excluded", "description"))
+      .set(Col("public_key"))
+      .to(Col("excluded", "public_key"))
+      .set(Col("private_key"))
+      .to(Col("excluded", "private_key"))
+      .set(Col("created_at"))
+      .to(Col("excluded", "created_at"))
+      .set(Col("updated_at"))
+      .to(Col("excluded", "updated_at"));
+
+  StatementInsert statement;
+  statement.insertIntoTable("domain")
+      .columns({Col("domain_code"), Col("name"), Col("creator"), Col("status"), Col("payer"),
+                Col("description"), Col("public_key"), Col("private_key"), Col("created_at"),
+                Col("updated_at")})
+      .values({BindParameter(1), BindParameter(2), BindParameter(3), BindParameter(4),
+               BindParameter(5), BindParameter(6), BindParameter(7), BindParameter(8),
+               BindParameter(9), BindParameter(10)})
+      .upsert(upsert);
+  return statement;
+}
+
+StatementInsert MakeUserUpsertStatement() {
+  Upsert upsert;
+  upsert.onConflict()
+      .indexed(Col("auth_user_id").asIndex())
+      .doUpdate()
+      .set(Col("username"))
+      .to(Col("excluded", "username"))
+      .set(Col("password"))
+      .to(Col("excluded", "password"))
+      .set(Col("token"))
+      .to(Col("excluded", "token"))
+      .set(Col("refresh_token"))
+      .to(Col("excluded", "refresh_token"))
+      .set(Col("auth_user_name"))
+      .to(Col("excluded", "auth_user_name"))
+      .set(Col("phone"))
+      .to(Col("excluded", "phone"))
+      .set(Col("email"))
+      .to(Col("excluded", "email"))
+      .set(Col("avatar"))
+      .to(Col("excluded", "avatar"))
+      .set(Col("last_login_time"))
+      .to(Col("excluded", "last_login_time"))
+      .set(Col("is_set_password"))
+      .to(Col("excluded", "is_set_password"))
+      .set(Col("updated_at"))
+      .to(Col("excluded", "updated_at"));
+
+  StatementInsert statement;
+  statement.insertIntoTable("user")
+      .columns({Col("username"), Col("password"), Col("created_at"), Col("token"),
+                Col("refresh_token"), Col("auth_user_id"), Col("auth_user_name"), Col("phone"),
+                Col("email"), Col("avatar"), Col("last_login_time"), Col("is_set_password"),
+                Col("updated_at")})
+      .values({BindParameter(1), BindParameter(2), BindParameter(3), BindParameter(4),
+               BindParameter(5), BindParameter(6), BindParameter(7), BindParameter(8),
+               BindParameter(9), BindParameter(10), BindParameter(11), BindParameter(12),
+               BindParameter(13)})
+      .upsert(upsert);
+  return statement;
+}
+
+StatementInsert MakeDomainInstanceUpsertStatement() {
+  Upsert upsert;
+  upsert.onConflict()
+      .indexed(Col("instance_code").asIndex())
+      .doUpdate()
+      .set(Col("domain_code"))
+      .to(Col("excluded", "domain_code"))
+      .set(Col("status"))
+      .to(Col("excluded", "status"))
+      .set(Col("name"))
+      .to(Col("excluded", "name"))
+      .set(Col("creator"))
+      .to(Col("excluded", "creator"))
+      .set(Col("disk_partition"))
+      .to(Col("excluded", "disk_partition"))
+      .set(Col("created_at"))
+      .to(Col("excluded", "created_at"))
+      .set(Col("volumn_id"))
+      .to(Col("excluded", "volumn_id"))
+      .set(Col("volumn_size"))
+      .to(Col("excluded", "volumn_size"))
+      .set(Col("auth_file"))
+      .to(Col("excluded", "auth_file"))
+      .set(Col("acl"))
+      .to(Col("excluded", "acl"))
+      .set(Col("extra"))
+      .to(Col("excluded", "extra"));
+
+  StatementInsert statement;
+  statement.insertIntoTable("instance")
+      .columns({Col("instance_code"), Col("domain_code"), Col("status"), Col("name"),
+                Col("creator"), Col("disk_partition"), Col("created_at"), Col("volumn_id"),
+                Col("volumn_size"), Col("auth_file"), Col("acl"), Col("extra")})
+      .values({BindParameter(1), BindParameter(2), BindParameter(3), BindParameter(4),
+               BindParameter(5), BindParameter(6), BindParameter(7), BindParameter(8),
+               BindParameter(9), BindParameter(10), BindParameter(11), BindParameter(12)})
+      .upsert(upsert);
+  return statement;
+}
+
+StatementInsert MakeAuditUpsertStatement() {
+  Upsert upsert;
+  upsert.onConflict()
+      .indexed(Col("apply_code").asIndex())
+      .doUpdate()
+      .set(Col("apply_type"))
+      .to(Col("excluded", "apply_type"))
+      .set(Col("instance_code"))
+      .to(Col("excluded", "instance_code"))
+      .set(Col("domain_code"))
+      .to(Col("excluded", "domain_code"))
+      .set(Col("applicant"))
+      .to(Col("excluded", "applicant"))
+      .set(Col("file_count"))
+      .to(Col("excluded", "file_count"))
+      .set(Col("total_file_size"))
+      .to(Col("excluded", "total_file_size"))
+      .set(Col("status"))
+      .to(Col("excluded", "status"))
+      .set(Col("apply_time"))
+      .to(Col("excluded", "apply_time"))
+      .set(Col("reason"))
+      .to(Col("excluded", "reason"))
+      .set(Col("file_paths"))
+      .to(Col("excluded", "file_paths"));
+
+  StatementInsert statement;
+  statement.insertIntoTable("audit")
+      .columns({Col("apply_code"), Col("apply_type"), Col("instance_code"), Col("domain_code"),
+                Col("applicant"), Col("file_count"), Col("total_file_size"), Col("status"),
+                Col("apply_time"), Col("reason"), Col("file_paths")})
+      .values({BindParameter(1), BindParameter(2), BindParameter(3), BindParameter(4),
+               BindParameter(5), BindParameter(6), BindParameter(7), BindParameter(8),
+               BindParameter(9), BindParameter(10), BindParameter(11)})
+      .upsert(upsert);
+  return statement;
+}
+
+StatementInsert MakeMessageUpsertStatement() {
+  Upsert upsert;
+  upsert.onConflict()
+      .indexed(Col("message_code").asIndex())
+      .doUpdate()
+      .set(Col("recipient"))
+      .to(Col("excluded", "recipient"))
+      .set(Col("content"))
+      .to(Col("excluded", "content"))
+      .set(Col("read"))
+      .to(Col("excluded", "read"))
+      .set(Col("created_at"))
+      .to(Col("excluded", "created_at"))
+      .set(Col("extra_info"))
+      .to(Col("excluded", "extra_info"));
+
+  StatementInsert statement;
+  statement.insertIntoTable("message")
+      .columns({Col("recipient"), Col("message_code"), Col("content"), Col("read"),
+                Col("created_at"), Col("extra_info")})
+      .values({BindParameter(1), BindParameter(2), BindParameter(3), BindParameter(4),
+               BindParameter(5), BindParameter(6)})
+      .upsert(upsert);
+  return statement;
+}
+
+StatementCreateTable MakeCreateDomainTableStatement() {
+  StatementCreateTable statement;
+  statement.createTable("domain")
+      .ifNotExists()
+      .define(ColumnDef("id", ColumnType::Integer)
+                  .constraint(ColumnConstraint().primaryKey().autoIncrement()))
+      .define(ColumnDef("domain_code", ColumnType::Text)
+                  .constraint(ColumnConstraint().notNull().unique()))
+      .define(ColumnDef("name", ColumnType::Text).constraint(ColumnConstraint().notNull()))
+      .define(ColumnDef("creator", ColumnType::Text).constraint(ColumnConstraint().notNull()))
+      .define(ColumnDef("status", ColumnType::Text).constraint(ColumnConstraint().notNull()))
+      .define(ColumnDef("payer", ColumnType::Text).constraint(ColumnConstraint().notNull()))
+      .define(ColumnDef("description", ColumnType::Text))
+      .define(ColumnDef("public_key", ColumnType::Text)
+                  .constraint(ColumnConstraint().notNull().unique()))
+      .define(ColumnDef("private_key", ColumnType::Text))
+      .define(ColumnDef("created_at", ColumnType::Text).constraint(ColumnConstraint().notNull()))
+      .define(ColumnDef("updated_at", ColumnType::Text).constraint(ColumnConstraint().notNull()));
+  return statement;
+}
+
+StatementCreateTable MakeCreateVisibleUserTableStatement() {
+  StatementCreateTable statement;
+  statement.createTable("visible_user")
+      .ifNotExists()
+      .define(ColumnDef("id", ColumnType::Integer)
+                  .constraint(ColumnConstraint().primaryKey().autoIncrement()))
+      .define(ColumnDef("domain_code", ColumnType::Text).constraint(ColumnConstraint().notNull()))
+      .define(ColumnDef("auth_user_id", ColumnType::Text).constraint(ColumnConstraint().notNull()))
+      .constraint(TableConstraint()
+                      .unique()
+                      .indexed(Col("domain_code").asIndex())
+                      .indexed(Col("auth_user_id").asIndex()));
+  return statement;
+}
+
+StatementCreateTable MakeCreateInstanceTableStatement() {
+  StatementCreateTable statement;
+  statement.createTable("instance")
+      .ifNotExists()
+      .define(ColumnDef("id", ColumnType::Integer)
+                  .constraint(ColumnConstraint().primaryKey().autoIncrement()))
+      .define(ColumnDef("instance_code", ColumnType::Text)
+                  .constraint(ColumnConstraint().notNull().unique()))
+      .define(ColumnDef("domain_code", ColumnType::Text).constraint(ColumnConstraint().notNull()))
+      .define(ColumnDef("status", ColumnType::Text).constraint(ColumnConstraint().notNull()))
+      .define(ColumnDef("name", ColumnType::Text).constraint(ColumnConstraint().notNull()))
+      .define(ColumnDef("creator", ColumnType::Text).constraint(ColumnConstraint().notNull()))
+      .define(ColumnDef("disk_partition", ColumnType::Text))
+      .define(ColumnDef("created_at", ColumnType::Text))
+      .define(ColumnDef("volumn_id", ColumnType::Text))
+      .define(ColumnDef("volumn_size", ColumnType::Integer))
+      .define(ColumnDef("auth_file", ColumnType::Text))
+      .define(ColumnDef("acl", ColumnType::Text))
+      .define(ColumnDef("extra", ColumnType::Text));
+  return statement;
+}
+
+StatementCreateTable MakeCreateUserTableStatement() {
+  StatementCreateTable statement;
+  statement.createTable("user")
+      .ifNotExists()
+      .define(ColumnDef("id", ColumnType::Integer)
+                  .constraint(ColumnConstraint().primaryKey().autoIncrement()))
+      .define(ColumnDef("username", ColumnType::Text))
+      .define(ColumnDef("password", ColumnType::Text))
+      .define(ColumnDef("created_at", ColumnType::Text)
+                  .constraint(ColumnConstraint().default_(LiteralValue::currentTimestamp())))
+      .define(ColumnDef("token", ColumnType::Text))
+      .define(ColumnDef("refresh_token", ColumnType::Text))
+      .define(ColumnDef("auth_user_id", ColumnType::Text)
+                  .constraint(ColumnConstraint().notNull().unique()))
+      .define(ColumnDef("auth_user_name", ColumnType::Text))
+      .define(ColumnDef("phone", ColumnType::Text))
+      .define(ColumnDef("email", ColumnType::Text))
+      .define(ColumnDef("avatar", ColumnType::Text))
+      .define(ColumnDef("last_login_time", ColumnType::Text))
+      .define(ColumnDef("is_set_password", ColumnType::Integer)
+                  .constraint(ColumnConstraint().default_(0)))
+      .define(ColumnDef("updated_at", ColumnType::Text));
+  return statement;
+}
+
+StatementCreateTable MakeCreateAuditTableStatement() {
+  StatementCreateTable statement;
+  statement.createTable("audit")
+      .ifNotExists()
+      .define(ColumnDef("id", ColumnType::Integer)
+                  .constraint(ColumnConstraint().primaryKey().autoIncrement()))
+      .define(ColumnDef("apply_code", ColumnType::Text)
+                  .constraint(ColumnConstraint().notNull().unique()))
+      .define(ColumnDef("apply_type", ColumnType::Integer).constraint(ColumnConstraint().notNull()))
+      .define(ColumnDef("instance_code", ColumnType::Text).constraint(ColumnConstraint().notNull()))
+      .define(ColumnDef("domain_code", ColumnType::Text).constraint(ColumnConstraint().notNull()))
+      .define(ColumnDef("applicant", ColumnType::Text).constraint(ColumnConstraint().notNull()))
+      .define(ColumnDef("file_count", ColumnType::Integer).constraint(ColumnConstraint().notNull()))
+      .define(ColumnDef("total_file_size", ColumnType::Integer)
+                  .constraint(ColumnConstraint().notNull()))
+      .define(ColumnDef("status", ColumnType::Text).constraint(ColumnConstraint().notNull()))
+      .define(ColumnDef("apply_time", ColumnType::Text).constraint(ColumnConstraint().notNull()))
+      .define(ColumnDef("reason", ColumnType::Text))
+      .define(ColumnDef("file_paths", ColumnType::Text).constraint(ColumnConstraint().notNull()));
+  return statement;
+}
+
+StatementCreateTable MakeCreateMessageTableStatement() {
+  StatementCreateTable statement;
+  statement.createTable("message")
+      .ifNotExists()
+      .define(ColumnDef("id", ColumnType::Integer)
+                  .constraint(ColumnConstraint().primaryKey().autoIncrement()))
+      .define(ColumnDef("recipient", ColumnType::Text).constraint(ColumnConstraint().notNull()))
+      .define(ColumnDef("message_code", ColumnType::Text)
+                  .constraint(ColumnConstraint().notNull().unique()))
+      .define(ColumnDef("content", ColumnType::Text).constraint(ColumnConstraint().notNull()))
+      .define(ColumnDef("read", ColumnType::Integer)
+                  .constraint(ColumnConstraint().notNull().default_(0)))
+      .define(ColumnDef("created_at", ColumnType::Text).constraint(ColumnConstraint().notNull()))
+      .define(ColumnDef("extra_info", ColumnType::Text));
+  return statement;
+}
+
+std::vector<VisibleUser> LoadVisibleUsers(WCDB::Database& database,
+                                          const std::string& domain_code) {
+  std::vector<VisibleUser> visible_users;
+
+  StatementSelect statement;
+  statement.select(VisibleUserResultColumns())
+      .from("visible_user")
+      .where(Col("domain_code") == BindParameter(1));
+
+  ScopedHandle scoped_handle(database);
+  QueryRows(
+      scoped_handle.get(), statement, [&](Handle& handle) { handle.bindText(domain_code, 1); },
+      [&](Handle& handle) { visible_users.push_back(ReadVisibleUser(handle)); });
+  return visible_users;
+}
+
+bool IsSafeIdentifier(const std::string& name) {
+  if (name.empty()) return false;
+  auto is_alpha = [](char c) { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z'); };
+  auto is_digit = [](char c) { return (c >= '0' && c <= '9'); };
+  if (!(is_alpha(name.front()) || name.front() == '_')) return false;
+  for (char c : name) {
+    if (!(is_alpha(c) || is_digit(c) || c == '_')) return false;
+  }
+  return true;
+}
+
+std::string ColumnValueAsString(StatementOperation& stmt, int index) {
+  switch (stmt.getType(index)) {
+    case ColumnType::Null:
+      return "NULL";
+    case ColumnType::Integer:
+      return std::to_string(static_cast<long long>(stmt.getInteger(index)));
+    case ColumnType::Float: {
+      std::ostringstream oss;
+      oss << stmt.getDouble(index);
+      return oss.str();
+    }
+    case ColumnType::BLOB:
+      return "<BLOB " + std::to_string(stmt.getBLOB(index).size()) + " bytes>";
+    case ColumnType::Text:
+    default:
+      return ToStdString(stmt.getText(index));
+  }
+}
+
 }  // namespace
+
+class Database::Impl {
+ public:
+  std::unique_ptr<WCDB::Database> database;
+};
 
 Database& Database::GetInstance() {
   static Database instance;
   return instance;
 }
 
-Database::Database() : db_(nullptr), is_open_(false) {}
+Database::Database() : impl_(std::make_unique<Impl>()), is_open_(false) {}
 
 Database::~Database() { Close(); }
 
@@ -145,8 +651,6 @@ bool Database::Open() {
     return false;
   }
 
-  // Ensure Qt LocalStorage metadata file exists to keep compatibility with Qt
-  // client
   {
     std::string info_path = database_path::GetDatabaseInfoPath();
     std::ifstream info_file(info_path);
@@ -156,7 +660,7 @@ bool Database::Open() {
         out << "[General]\n";
         out << "Name=SecurityDomainsDB\n";
         out << "Version=1.0\n";
-        out << "Description=Security Domains Data Storage\n";
+        out << "Description=SecurityDomains Data Storage\n";
         out << "EstimatedSize=5242880\n";
         out << "Driver=QSQLITE\n";
         out.close();
@@ -164,150 +668,65 @@ bool Database::Open() {
     }
   }
 
-  int rc = sqlite3_open(db_path.c_str(), &db_);
-  if (rc != SQLITE_OK) {
-    if (db_) {
-      sqlite3_close(db_);
-      db_ = nullptr;
-    }
+  impl_->database = std::make_unique<WCDB::Database>(db_path);
+  impl_->database->setConfig(
+      "busy_timeout",
+      [](Handle& handle) {
+        return handle.execute(
+            StatementPragma().pragma(Pragma::busyTimeout()).to(LiteralValue(5000)));
+      },
+      nullptr, WCDB::Database::Priority::High);
+
+  if (!impl_->database->canOpen()) {
+    impl_->database.reset();
     return false;
   }
 
-  sqlite3_busy_timeout(db_, 5000);
-
   is_open_ = true;
-  return InitTables();
+  if (!InitTables()) {
+    Close();
+    return false;
+  }
+  return true;
 }
 
 void Database::Close() {
-  if (db_) {
-    sqlite3_close(db_);
-    db_ = nullptr;
+  if (impl_ && impl_->database) {
+    impl_->database->close();
+    impl_->database.reset();
   }
   is_open_ = false;
 }
 
 bool Database::IsOpen() const { return is_open_; }
 
-bool Database::ExecuteSql(const std::string& sql) {
-  if (!is_open_ || !db_) return false;
-
-  char* err_msg = nullptr;
-  int rc = sqlite3_exec(db_, sql.c_str(), nullptr, nullptr, &err_msg);
-
-  if (rc != SQLITE_OK) {
-    if (err_msg) {
-      sqlite3_free(err_msg);
-    }
-    return false;
-  }
-  return true;
-}
-
-std::string Database::EscapeString(const std::string& str) {
-  std::string result;
-  for (char c : str) {
-    if (c == '\'')
-      result += "''";
-    else
-      result += c;
-  }
-  return result;
-}
-
 bool Database::InitTables() {
-  const char* schema_sql = R"(
-        BEGIN IMMEDIATE;
-        CREATE TABLE IF NOT EXISTS domain(
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            domain_code TEXT NOT NULL UNIQUE,
-            name TEXT NOT NULL,
-            creator TEXT NOT NULL,
-            status TEXT NOT NULL,
-            payer TEXT NOT NULL,
-            description TEXT,
-            public_key TEXT NOT NULL UNIQUE,
-            private_key TEXT,
-            created_at TEXT NOT NULL,
-            updated_at TEXT NOT NULL
-        );
+  if (!is_open_ || !impl_ || !impl_->database) {
+    return false;
+  }
 
-        CREATE TABLE IF NOT EXISTS visible_user(
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            domain_code TEXT NOT NULL,
-            auth_user_id TEXT NOT NULL,
-            UNIQUE(domain_code, auth_user_id)
-        );
+  ScopedHandle scoped_handle(*impl_->database);
+  Handle& handle = scoped_handle.get();
+  if (!handle.execute(StatementBegin().beginImmediate())) {
+    return false;
+  }
 
-        CREATE TABLE IF NOT EXISTS "instance"(
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            instance_code TEXT NOT NULL UNIQUE,
-            domain_code TEXT NOT NULL,
-            status TEXT NOT NULL,
-            name TEXT NOT NULL,
-            creator TEXT NOT NULL,
-            disk_partition TEXT,
-            created_at TEXT,
-            volumn_id TEXT,
-            volumn_size INTEGER,
-            auth_file TEXT,
-            acl TEXT,
-            extra TEXT
-        );
+  bool ok = handle.execute(MakeCreateDomainTableStatement()) &&
+            handle.execute(MakeCreateVisibleUserTableStatement()) &&
+            handle.execute(MakeCreateInstanceTableStatement()) &&
+            handle.execute(MakeCreateUserTableStatement()) &&
+            handle.execute(MakeCreateAuditTableStatement()) &&
+            handle.execute(MakeCreateMessageTableStatement()) &&
+            handle.execute(StatementCommit().commit());
 
-        CREATE TABLE IF NOT EXISTS "user"(
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            username TEXT,
-            password TEXT,
-            created_at TEXT DEFAULT CURRENT_TIMESTAMP,
-            token TEXT,
-            refresh_token TEXT,
-            auth_user_id TEXT NOT NULL UNIQUE,
-            auth_user_name TEXT,
-            phone TEXT,
-            email TEXT,
-            avatar TEXT,
-            last_login_time TEXT,
-            is_set_password INTEGER DEFAULT 0,
-            updated_at TEXT
-        );
-
-        CREATE TABLE IF NOT EXISTS audit(
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            apply_code TEXT NOT NULL UNIQUE,
-            apply_type INTEGER NOT NULL,
-            instance_code TEXT NOT NULL,
-            domain_code TEXT NOT NULL,
-            applicant TEXT NOT NULL,
-            file_count INTEGER NOT NULL,
-            total_file_size INTEGER NOT NULL,
-            status TEXT NOT NULL,
-            apply_time TEXT NOT NULL,
-            reason TEXT,
-            file_paths TEXT NOT NULL
-        );
-
-        CREATE TABLE IF NOT EXISTS message(
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            recipient TEXT NOT NULL,
-            message_code TEXT NOT NULL UNIQUE,
-            content TEXT NOT NULL,
-            read INTEGER NOT NULL DEFAULT 0,
-            created_at TEXT NOT NULL,
-            extra_info TEXT
-        );
-        COMMIT;
-    )";
-
-  if (!ExecuteSql(schema_sql)) {
-    ExecuteSql("ROLLBACK");
+  if (!ok) {
+    handle.execute(StatementRollback().rollback());
     return false;
   }
 
   return true;
 }
 
-// User operations
 bool Database::RegisterUser(const std::string& username, const std::string& password) {
   if (!is_open_ || username.empty()) return false;
 
@@ -323,72 +742,61 @@ std::unique_ptr<User> Database::LoginUser(const std::string& username,
                                           const std::string& password) {
   if (!is_open_) return nullptr;
 
-  std::string sql =
-      "SELECT username, password, created_at, token, refresh_token, auth_user_id, "
-      "auth_user_name, phone, email, avatar, last_login_time, is_set_password "
-      "FROM \"user\" WHERE username = '" +
-      EscapeString(username) + "' AND password = '" + EscapeString(password) + "'";
-
-  sqlite3_stmt* stmt;
-  if (sqlite3_prepare_v2(db_, sql.c_str(), -1, &stmt, nullptr) != SQLITE_OK) {
-    return nullptr;
-  }
+  StatementSelect statement;
+  statement.select(UserResultColumns())
+      .from("user")
+      .where((Col("username") == BindParameter(1)) && (Col("password") == BindParameter(2)))
+      .limit(1);
 
   std::unique_ptr<User> user;
-  if (sqlite3_step(stmt) == SQLITE_ROW) {
-    user = std::make_unique<User>(ReadUser(stmt));
-  }
-
-  sqlite3_finalize(stmt);
+  ScopedHandle scoped_handle(*impl_->database);
+  QueryRows(
+      scoped_handle.get(), statement,
+      [&](Handle& handle) {
+        handle.bindText(username, 1);
+        handle.bindText(password, 2);
+      },
+      [&](Handle& handle) { user = std::make_unique<User>(ReadUser(handle)); });
   return user;
 }
 
 std::unique_ptr<User> Database::GetUserByUsername(const std::string& username) {
   if (!is_open_) return nullptr;
 
-  std::string sql =
-      "SELECT username, password, created_at, token, refresh_token, auth_user_id, "
-      "auth_user_name, phone, email, avatar, last_login_time, is_set_password "
-      "FROM \"user\" WHERE username = '" +
-      EscapeString(username) +
-      "' ORDER BY COALESCE(updated_at, created_at) DESC, created_at DESC, username DESC LIMIT 1";
-
-  sqlite3_stmt* stmt;
-  if (sqlite3_prepare_v2(db_, sql.c_str(), -1, &stmt, nullptr) != SQLITE_OK) {
-    return nullptr;
-  }
+  StatementSelect statement;
+  statement.select(UserResultColumns())
+      .from("user")
+      .where(Col("username") == BindParameter(1))
+      .order(CoalescedUpdatedAt().asDescOrder())
+      .order(Col("created_at").asDescOrder())
+      .order(Col("username").asDescOrder())
+      .limit(1);
 
   std::unique_ptr<User> user;
-  if (sqlite3_step(stmt) == SQLITE_ROW) {
-    user = std::make_unique<User>(ReadUser(stmt));
-  }
-
-  sqlite3_finalize(stmt);
+  ScopedHandle scoped_handle(*impl_->database);
+  QueryRows(
+      scoped_handle.get(), statement, [&](Handle& handle) { handle.bindText(username, 1); },
+      [&](Handle& handle) { user = std::make_unique<User>(ReadUser(handle)); });
   return user;
 }
 
 std::unique_ptr<User> Database::GetUserByAuthUserId(const std::string& auth_user_id) {
   if (!is_open_ || auth_user_id.empty()) return nullptr;
 
-  std::string sql =
-      "SELECT username, password, created_at, token, refresh_token, auth_user_id, "
-      "auth_user_name, phone, email, avatar, last_login_time, is_set_password "
-      "FROM \"user\" WHERE auth_user_id = '" +
-      EscapeString(auth_user_id) +
-      "' ORDER BY COALESCE(updated_at, created_at) DESC, created_at DESC, auth_user_id DESC "
-      "LIMIT 1";
-
-  sqlite3_stmt* stmt = nullptr;
-  if (sqlite3_prepare_v2(db_, sql.c_str(), -1, &stmt, nullptr) != SQLITE_OK) {
-    return nullptr;
-  }
+  StatementSelect statement;
+  statement.select(UserResultColumns())
+      .from("user")
+      .where(Col("auth_user_id") == BindParameter(1))
+      .order(CoalescedUpdatedAt().asDescOrder())
+      .order(Col("created_at").asDescOrder())
+      .order(Col("auth_user_id").asDescOrder())
+      .limit(1);
 
   std::unique_ptr<User> user;
-  if (sqlite3_step(stmt) == SQLITE_ROW) {
-    user = std::make_unique<User>(ReadUser(stmt));
-  }
-
-  sqlite3_finalize(stmt);
+  ScopedHandle scoped_handle(*impl_->database);
+  QueryRows(
+      scoped_handle.get(), statement, [&](Handle& handle) { handle.bindText(auth_user_id, 1); },
+      [&](Handle& handle) { user = std::make_unique<User>(ReadUser(handle)); });
   return user;
 }
 
@@ -396,54 +804,45 @@ std::vector<User> Database::FindUsersByName(const std::string& name) {
   std::vector<User> users;
   if (!is_open_ || name.empty()) return users;
 
-  std::string sql =
-      "SELECT username, password, created_at, token, refresh_token, auth_user_id, "
-      "auth_user_name, phone, email, avatar, last_login_time, is_set_password "
-      "FROM \"user\" WHERE LOWER(COALESCE(auth_user_name, '')) = LOWER('" +
-      EscapeString(name) + "') OR LOWER(COALESCE(username, '')) = LOWER('" + EscapeString(name) +
-      "') ORDER BY COALESCE(updated_at, created_at) DESC, created_at DESC, auth_user_id DESC";
+  Expression auth_user_name =
+      CoreFunction::lower(CoreFunction::coalesce({Col("auth_user_name"), LiteralValue("")}));
+  Expression username_expr =
+      CoreFunction::lower(CoreFunction::coalesce({Col("username"), LiteralValue("")}));
 
-  sqlite3_stmt* stmt = nullptr;
-  if (sqlite3_prepare_v2(db_, sql.c_str(), -1, &stmt, nullptr) != SQLITE_OK) {
-    return users;
-  }
+  StatementSelect statement;
+  statement.select(UserResultColumns())
+      .from("user")
+      .where((auth_user_name == CoreFunction::lower(BindParameter(1))) ||
+             (username_expr == CoreFunction::lower(BindParameter(2))))
+      .order(CoalescedUpdatedAt().asDescOrder())
+      .order(Col("created_at").asDescOrder())
+      .order(Col("auth_user_id").asDescOrder());
 
-  while (sqlite3_step(stmt) == SQLITE_ROW) {
-    users.push_back(ReadUser(stmt));
-  }
-
-  sqlite3_finalize(stmt);
+  ScopedHandle scoped_handle(*impl_->database);
+  QueryRows(
+      scoped_handle.get(), statement,
+      [&](Handle& handle) {
+        handle.bindText(name, 1);
+        handle.bindText(name, 2);
+      },
+      [&](Handle& handle) { users.push_back(ReadUser(handle)); });
   return users;
 }
 
 bool Database::UserExists(const std::string& username) {
   if (!is_open_) return false;
 
-  std::string sql = "SELECT 1 FROM \"user\" WHERE LOWER(username) = LOWER('" +
-                    EscapeString(username) + "') LIMIT 1";
+  StatementSelect statement;
+  statement.select({LiteralValue(1)})
+      .from("user")
+      .where(CoreFunction::lower(Col("username")) == CoreFunction::lower(BindParameter(1)))
+      .limit(1);
 
-  sqlite3_stmt* stmt;
-  if (sqlite3_prepare_v2(db_, sql.c_str(), -1, &stmt, nullptr) != SQLITE_OK) {
-    return false;
-  }
-
-  bool exists = (sqlite3_step(stmt) == SQLITE_ROW);
-  sqlite3_finalize(stmt);
-  return exists;
-}
-
-bool Database::DomainNameExists(const std::string& name) {
-  if (!is_open_ || name.empty()) return false;
-
-  std::string sql = "SELECT 1 FROM domain WHERE name = '" + EscapeString(name) + "' LIMIT 1";
-
-  sqlite3_stmt* stmt;
-  if (sqlite3_prepare_v2(db_, sql.c_str(), -1, &stmt, nullptr) != SQLITE_OK) {
-    return false;
-  }
-
-  bool exists = (sqlite3_step(stmt) == SQLITE_ROW);
-  sqlite3_finalize(stmt);
+  bool exists = false;
+  ScopedHandle scoped_handle(*impl_->database);
+  QueryRows(
+      scoped_handle.get(), statement, [&](Handle& handle) { handle.bindText(username, 1); },
+      [&](Handle&) { exists = true; });
   return exists;
 }
 
@@ -459,12 +858,23 @@ bool Database::UpdateUserTokensByAuthUserId(const std::string& auth_user_id,
                                             const std::string& refresh_token) {
   if (!is_open_ || auth_user_id.empty()) return false;
 
-  std::string sql =
-      "UPDATE \"user\" SET token = '" + EscapeString(token) + "', refresh_token = '" +
-      EscapeString(refresh_token) +
-      "', updated_at = strftime('%Y-%m-%d %H:%M:%f','now') WHERE auth_user_id = '" +
-      EscapeString(auth_user_id) + "'";
-  return ExecuteSql(sql);
+  StatementUpdate statement;
+  statement.update(QualifiedTable("user"))
+      .set({Col("token")})
+      .to(BindParameter(1))
+      .set({Col("refresh_token")})
+      .to(BindParameter(2))
+      .set({Col("updated_at")})
+      .to(BindParameter(3))
+      .where(Col("auth_user_id") == BindParameter(4));
+
+  ScopedHandle scoped_handle(*impl_->database);
+  return ExecutePrepared(scoped_handle.get(), statement, [&](Handle& handle) {
+    handle.bindText(token, 1);
+    handle.bindText(refresh_token, 2);
+    handle.bindText(utils::GetCurrentTimestamp(), 3);
+    handle.bindText(auth_user_id, 4);
+  });
 }
 
 bool Database::UpdateUserInfo(const std::string& username, const User& user) {
@@ -500,32 +910,24 @@ bool Database::UpsertUserByAuthUserId(const User& user) {
     if (!merged.is_set_password) merged.is_set_password = existing->is_set_password;
   }
 
-  std::string created_at = merged.created_at.empty() ? utils::GetCurrentTimestamp() : merged.created_at;
-  std::string sql =
-      "INSERT INTO \"user\" (username, password, created_at, token, refresh_token, auth_user_id, "
-      "auth_user_name, phone, email, avatar, last_login_time, is_set_password, updated_at) "
-      "VALUES ('" +
-      EscapeString(merged.username) + "', '" + EscapeString(merged.password) + "', '" +
-      EscapeString(created_at) + "', '" + EscapeString(merged.token) + "', '" +
-      EscapeString(merged.refresh_token) + "', '" + EscapeString(merged.auth_user_id) + "', '" +
-      EscapeString(merged.auth_user_name) + "', '" + EscapeString(merged.phone) + "', '" +
-      EscapeString(merged.email) + "', '" + EscapeString(merged.avatar) + "', '" +
-      EscapeString(merged.last_login_time) + "', " +
-      std::string(merged.is_set_password ? "1" : "0") +
-      ", strftime('%Y-%m-%d %H:%M:%f','now')) "
-      "ON CONFLICT(auth_user_id) DO UPDATE SET "
-      "username=excluded.username, "
-      "password=excluded.password, "
-      "token=excluded.token, "
-      "refresh_token=excluded.refresh_token, "
-      "auth_user_name=excluded.auth_user_name, "
-      "phone=excluded.phone, "
-      "email=excluded.email, "
-      "avatar=excluded.avatar, "
-      "last_login_time=excluded.last_login_time, "
-      "is_set_password=excluded.is_set_password, "
-      "updated_at=excluded.updated_at";
-  return ExecuteSql(sql);
+  std::string created_at =
+      merged.created_at.empty() ? utils::GetCurrentTimestamp() : merged.created_at;
+  ScopedHandle scoped_handle(*impl_->database);
+  return ExecutePrepared(scoped_handle.get(), MakeUserUpsertStatement(), [&](Handle& handle) {
+    handle.bindText(merged.username, 1);
+    handle.bindText(merged.password, 2);
+    handle.bindText(created_at, 3);
+    handle.bindText(merged.token, 4);
+    handle.bindText(merged.refresh_token, 5);
+    handle.bindText(merged.auth_user_id, 6);
+    handle.bindText(merged.auth_user_name, 7);
+    handle.bindText(merged.phone, 8);
+    handle.bindText(merged.email, 9);
+    handle.bindText(merged.avatar, 10);
+    handle.bindText(merged.last_login_time, 11);
+    handle.bindInteger(merged.is_set_password ? 1 : 0, 12);
+    handle.bindText(utils::GetCurrentTimestamp(), 13);
+  });
 }
 
 std::string Database::ResolveUserDisplayName(const std::string& auth_user_id) {
@@ -540,7 +942,6 @@ std::string Database::ResolveUserDisplayName(const std::string& auth_user_id) {
   return auth_user_id;
 }
 
-// Session management
 bool Database::SaveSession(const std::string& username) {
   std::string session_path = database_path::GetSessionPath();
   std::string session_dir = session_path.substr(0, session_path.find_last_of("/\\"));
@@ -571,29 +972,37 @@ bool Database::ClearSession() {
   return std::remove(session_path.c_str()) == 0 || errno == ENOENT;
 }
 
-// Security Domain operations
 bool Database::ReplaceVisibleUsers(const std::string& domain_code,
                                    const std::vector<VisibleUser>& visible_users,
                                    bool allow_partial) {
-  if (!ExecuteSql("DELETE FROM visible_user WHERE domain_code = '" + EscapeString(domain_code) +
-                  "'")) {
+  if (!is_open_) return false;
+
+  StatementDelete delete_statement;
+  delete_statement.deleteFrom(QualifiedTable("visible_user"))
+      .where(Col("domain_code") == BindParameter(1));
+
+  ScopedHandle scoped_handle(*impl_->database);
+  Handle& handle = scoped_handle.get();
+  if (!ExecutePrepared(handle, delete_statement,
+                       [&](Handle& stmt) { stmt.bindText(domain_code, 1); })) {
     return false;
   }
 
-  for (const auto& vu : visible_users) {
-    std::string visible_domain_code = vu.domain_code.empty() ? domain_code : vu.domain_code;
+  StatementInsert insert_statement = MakeVisibleUserInsertStatement();
+  for (const auto& visible_user : visible_users) {
+    std::string visible_domain_code =
+        visible_user.domain_code.empty() ? domain_code : visible_user.domain_code;
     if (visible_domain_code != domain_code) {
       continue;
     }
-    if (!allow_partial && vu.auth_user_id.empty()) {
+    if (!allow_partial && visible_user.auth_user_id.empty()) {
       continue;
     }
 
-    std::string ins_vu =
-        "INSERT INTO visible_user (domain_code, auth_user_id) VALUES ('" +
-        EscapeString(domain_code) + "', '" + EscapeString(vu.auth_user_id) + "') "
-        "ON CONFLICT(domain_code, auth_user_id) DO NOTHING";
-    if (!ExecuteSql(ins_vu)) {
+    if (!ExecutePrepared(handle, insert_statement, [&](Handle& stmt) {
+          stmt.bindText(domain_code, 1);
+          stmt.bindText(visible_user.auth_user_id, 2);
+        })) {
       return false;
     }
   }
@@ -609,28 +1018,19 @@ bool Database::AddDomain(const Domain& domain) {
     return false;
   }
 
-  std::string sql =
-      "INSERT INTO domain (domain_code, name, creator, status, payer, "
-      "description, public_key, private_key, created_at, updated_at) VALUES "
-      "('" +
-      EscapeString(domain.domain_code) + "', '" + EscapeString(domain.name) + "', '" +
-      EscapeString(domain.creator) + "', '" + EscapeString(domain.status) + "', '" +
-      EscapeString(domain.payer) + "', '" + EscapeString(domain.description) + "', '" +
-      EscapeString(domain.public_key) + "', '" + EscapeString(domain.private_key) + "', '" +
-      EscapeString(domain.created_at) + "', '" + EscapeString(domain.updated_at) +
-      "') "
-      "ON CONFLICT(domain_code) DO UPDATE SET "
-      "name=excluded.name, "
-      "creator=excluded.creator, "
-      "status=excluded.status, "
-      "payer=excluded.payer, "
-      "description=excluded.description, "
-      "public_key=excluded.public_key, "
-      "private_key=excluded.private_key, "
-      "created_at=excluded.created_at, "
-      "updated_at=excluded.updated_at";
-
-  if (!ExecuteSql(sql)) {
+  ScopedHandle scoped_handle(*impl_->database);
+  if (!ExecutePrepared(scoped_handle.get(), MakeDomainUpsertStatement(), [&](Handle& handle) {
+        handle.bindText(domain.domain_code, 1);
+        handle.bindText(domain.name, 2);
+        handle.bindText(domain.creator, 3);
+        handle.bindText(domain.status, 4);
+        handle.bindText(domain.payer, 5);
+        handle.bindText(domain.description, 6);
+        handle.bindText(domain.public_key, 7);
+        handle.bindText(domain.private_key, 8);
+        handle.bindText(domain.created_at, 9);
+        handle.bindText(domain.updated_at, 10);
+      })) {
     return false;
   }
 
@@ -638,37 +1038,44 @@ bool Database::AddDomain(const Domain& domain) {
 }
 
 bool Database::UpsertDomainCache(const Domain& domain) {
-  if (!is_open_) return false;
-  if (domain.domain_code.empty()) {
+  if (!is_open_ || domain.domain_code.empty()) {
     return false;
   }
 
-  std::string sql =
-      "INSERT INTO domain (domain_code, name, creator, status, payer, "
-      "description, public_key, private_key, created_at, updated_at) VALUES "
-      "('" +
-      EscapeString(domain.domain_code) + "', '" + EscapeString(domain.name) + "', '" +
-      EscapeString(domain.creator) + "', '" + EscapeString(domain.status) + "', '" +
-      EscapeString(domain.payer) + "', '" + EscapeString(domain.description) + "', '" +
-      EscapeString(domain.public_key) + "', '" + EscapeString(domain.private_key) + "', '" +
-      EscapeString(domain.created_at) + "', '" + EscapeString(domain.updated_at) +
-      "') "
-      "ON CONFLICT(domain_code) DO UPDATE SET "
-      "name=excluded.name, "
-      "creator=excluded.creator, "
-      "status=excluded.status, "
-      "payer=excluded.payer, "
-      "description=excluded.description, "
-      "public_key=excluded.public_key, "
-      "private_key=excluded.private_key, "
-      "created_at=excluded.created_at, "
-      "updated_at=excluded.updated_at";
-
-  if (!ExecuteSql(sql)) {
+  ScopedHandle scoped_handle(*impl_->database);
+  if (!ExecutePrepared(scoped_handle.get(), MakeDomainUpsertStatement(), [&](Handle& handle) {
+        handle.bindText(domain.domain_code, 1);
+        handle.bindText(domain.name, 2);
+        handle.bindText(domain.creator, 3);
+        handle.bindText(domain.status, 4);
+        handle.bindText(domain.payer, 5);
+        handle.bindText(domain.description, 6);
+        handle.bindText(domain.public_key, 7);
+        handle.bindText(domain.private_key, 8);
+        handle.bindText(domain.created_at, 9);
+        handle.bindText(domain.updated_at, 10);
+      })) {
     return false;
   }
 
   return ReplaceVisibleUsers(domain.domain_code, domain.visible_users, true);
+}
+
+bool Database::DomainNameExists(const std::string& name) {
+  if (!is_open_ || name.empty()) return false;
+
+  StatementSelect statement;
+  statement.select({LiteralValue(1)})
+      .from("domain")
+      .where(Col("name") == BindParameter(1))
+      .limit(1);
+
+  bool exists = false;
+  ScopedHandle scoped_handle(*impl_->database);
+  QueryRows(
+      scoped_handle.get(), statement, [&](Handle& handle) { handle.bindText(name, 1); },
+      [&](Handle&) { exists = true; });
+  return exists;
 }
 
 bool Database::UpdateDomain(const std::string& identifier, const Domain& domain) {
@@ -681,33 +1088,81 @@ bool Database::UpdateDomain(const std::string& identifier, const Domain& domain)
     return false;
   }
 
-  std::string sql = "UPDATE domain SET domain_code = '" + EscapeString(domain.domain_code) +
-                    "', name = '" + EscapeString(domain.name) + "', creator = '" +
-                    EscapeString(domain.creator) + "', status = '" + EscapeString(domain.status) +
-                    "', payer = '" + EscapeString(domain.payer) + "', description = '" +
-                    EscapeString(domain.description) + "', public_key = '" +
-                    EscapeString(domain.public_key) + "', private_key = '" +
-                    EscapeString(domain.private_key) + "', created_at = '" +
-                    EscapeString(domain.created_at) +
-                    "', updated_at = strftime('%Y-%m-%d %H:%M:%f','now') WHERE "
-                    "domain_code = '" +
-                    EscapeString(existing->domain_code) + "'";
+  StatementUpdate update_domain;
+  update_domain.update(QualifiedTable("domain"))
+      .set({Col("domain_code")})
+      .to(BindParameter(1))
+      .set({Col("name")})
+      .to(BindParameter(2))
+      .set({Col("creator")})
+      .to(BindParameter(3))
+      .set({Col("status")})
+      .to(BindParameter(4))
+      .set({Col("payer")})
+      .to(BindParameter(5))
+      .set({Col("description")})
+      .to(BindParameter(6))
+      .set({Col("public_key")})
+      .to(BindParameter(7))
+      .set({Col("private_key")})
+      .to(BindParameter(8))
+      .set({Col("created_at")})
+      .to(BindParameter(9))
+      .set({Col("updated_at")})
+      .to(BindParameter(10))
+      .where(Col("domain_code") == BindParameter(11));
 
-  if (!ExecuteSql(sql)) {
+  ScopedHandle scoped_handle(*impl_->database);
+  Handle& handle = scoped_handle.get();
+  if (!ExecutePrepared(handle, update_domain, [&](Handle& stmt) {
+        stmt.bindText(domain.domain_code, 1);
+        stmt.bindText(domain.name, 2);
+        stmt.bindText(domain.creator, 3);
+        stmt.bindText(domain.status, 4);
+        stmt.bindText(domain.payer, 5);
+        stmt.bindText(domain.description, 6);
+        stmt.bindText(domain.public_key, 7);
+        stmt.bindText(domain.private_key, 8);
+        stmt.bindText(domain.created_at, 9);
+        stmt.bindText(utils::GetCurrentTimestamp(), 10);
+        stmt.bindText(existing->domain_code, 11);
+      })) {
     return false;
   }
 
   if (existing->domain_code != domain.domain_code) {
-    if (!ExecuteSql("UPDATE \"instance\" SET domain_code = '" + EscapeString(domain.domain_code) +
-                    "' WHERE domain_code = '" + EscapeString(existing->domain_code) + "'")) {
+    StatementUpdate update_instances;
+    update_instances.update(QualifiedTable("instance"))
+        .set({Col("domain_code")})
+        .to(BindParameter(1))
+        .where(Col("domain_code") == BindParameter(2));
+
+    if (!ExecutePrepared(handle, update_instances, [&](Handle& stmt) {
+          stmt.bindText(domain.domain_code, 1);
+          stmt.bindText(existing->domain_code, 2);
+        })) {
       return false;
     }
-    if (!ExecuteSql("UPDATE audit SET domain_code = '" + EscapeString(domain.domain_code) +
-                    "' WHERE domain_code = '" + EscapeString(existing->domain_code) + "'")) {
+
+    StatementUpdate update_audits;
+    update_audits.update(QualifiedTable("audit"))
+        .set({Col("domain_code")})
+        .to(BindParameter(1))
+        .where(Col("domain_code") == BindParameter(2));
+
+    if (!ExecutePrepared(handle, update_audits, [&](Handle& stmt) {
+          stmt.bindText(domain.domain_code, 1);
+          stmt.bindText(existing->domain_code, 2);
+        })) {
       return false;
     }
-    if (!ExecuteSql("DELETE FROM visible_user WHERE domain_code = '" +
-                    EscapeString(existing->domain_code) + "'")) {
+
+    StatementDelete delete_visible_users;
+    delete_visible_users.deleteFrom(QualifiedTable("visible_user"))
+        .where(Col("domain_code") == BindParameter(1));
+
+    if (!ExecutePrepared(handle, delete_visible_users,
+                         [&](Handle& stmt) { stmt.bindText(existing->domain_code, 1); })) {
       return false;
     }
   }
@@ -723,56 +1178,61 @@ bool Database::RemoveDomain(const std::string& identifier) {
     return false;
   }
 
-  std::string domain_code = domain->domain_code;
+  ScopedHandle scoped_handle(*impl_->database);
+  Handle& handle = scoped_handle.get();
 
-  std::string sql_vu =
-      "DELETE FROM visible_user WHERE domain_code = '" + EscapeString(domain_code) + "'";
-  std::string sql_ea = "DELETE FROM audit WHERE domain_code = '" + EscapeString(domain_code) + "'";
-  std::string sql_di =
-      "DELETE FROM \"instance\" WHERE domain_code = '" + EscapeString(domain_code) + "'";
-  std::string sql_domain =
-      "DELETE FROM domain WHERE domain_code = '" + EscapeString(domain_code) + "'";
+  StatementDelete delete_visible_users;
+  delete_visible_users.deleteFrom(QualifiedTable("visible_user"))
+      .where(Col("domain_code") == BindParameter(1));
 
-  return ExecuteSql(sql_vu) && ExecuteSql(sql_ea) && ExecuteSql(sql_di) && ExecuteSql(sql_domain);
+  StatementDelete delete_audits;
+  delete_audits.deleteFrom(QualifiedTable("audit")).where(Col("domain_code") == BindParameter(1));
+
+  StatementDelete delete_instances;
+  delete_instances.deleteFrom(QualifiedTable("instance"))
+      .where(Col("domain_code") == BindParameter(1));
+
+  StatementDelete delete_domain;
+  delete_domain.deleteFrom(QualifiedTable("domain")).where(Col("domain_code") == BindParameter(1));
+
+  return ExecutePrepared(handle, delete_visible_users,
+                         [&](Handle& stmt) { stmt.bindText(domain->domain_code, 1); }) &&
+         ExecutePrepared(handle, delete_audits,
+                         [&](Handle& stmt) { stmt.bindText(domain->domain_code, 1); }) &&
+         ExecutePrepared(handle, delete_instances,
+                         [&](Handle& stmt) { stmt.bindText(domain->domain_code, 1); }) &&
+         ExecutePrepared(handle, delete_domain,
+                         [&](Handle& stmt) { stmt.bindText(domain->domain_code, 1); });
 }
 
 std::vector<Domain> Database::GetDomains(const std::string& status_filter) {
   std::vector<Domain> domains;
   if (!is_open_) return domains;
 
-  std::string sql =
-      "SELECT domain_code, name, creator, status, payer, description, "
-      "public_key, private_key, created_at, updated_at FROM domain";
+  StatementSelect statement;
+  statement.select(DomainResultColumns()).from("domain");
   if (!status_filter.empty()) {
-    sql += " WHERE status = '" + EscapeString(status_filter) + "'";
+    statement.where(Col("status") == BindParameter(1));
   }
-  sql += " ORDER BY created_at DESC";
+  statement.order(Col("created_at").asDescOrder());
 
-  sqlite3_stmt* stmt;
-  if (sqlite3_prepare_v2(db_, sql.c_str(), -1, &stmt, nullptr) != SQLITE_OK) {
+  ScopedHandle scoped_handle(*impl_->database);
+  bool ok = QueryRows(
+      scoped_handle.get(), statement,
+      [&](Handle& handle) {
+        if (!status_filter.empty()) {
+          handle.bindText(status_filter, 1);
+        }
+      },
+      [&](Handle& handle) { domains.push_back(ReadDomain(handle)); });
+  if (!ok) {
+    domains.clear();
     return domains;
   }
 
-  while (sqlite3_step(stmt) == SQLITE_ROW) {
-    Domain domain = ReadDomain(stmt);
-
-    if (!domain.domain_code.empty()) {
-      std::string vu_sql =
-          "SELECT domain_code, auth_user_id FROM visible_user WHERE domain_code = '" +
-          EscapeString(domain.domain_code) + "'";
-      sqlite3_stmt* vu_stmt;
-      if (sqlite3_prepare_v2(db_, vu_sql.c_str(), -1, &vu_stmt, nullptr) == SQLITE_OK) {
-        while (sqlite3_step(vu_stmt) == SQLITE_ROW) {
-          domain.visible_users.push_back(ReadVisibleUser(vu_stmt));
-        }
-        sqlite3_finalize(vu_stmt);
-      }
-    }
-
-    domains.push_back(domain);
+  for (auto& domain : domains) {
+    domain.visible_users = LoadVisibleUsers(*impl_->database, domain.domain_code);
   }
-
-  sqlite3_finalize(stmt);
   return domains;
 }
 
@@ -786,47 +1246,48 @@ std::unique_ptr<Domain> Database::FindDomainByIdentifier(const std::string& iden
     return nullptr;
   }
 
-  std::string exact_sql =
-      "SELECT domain_code, name, creator, status, payer, description, "
-      "public_key, private_key, created_at, updated_at FROM domain WHERE "
-      "domain_code = '" + EscapeString(identifier) + "' OR public_key = '" + EscapeString(identifier) +
-      "' ORDER BY CASE "
-      "WHEN domain_code = '" + EscapeString(identifier) + "' THEN 1 "
-      "ELSE 2 END LIMIT 1";
+  auto load_single = [&](const Expression& condition,
+                         const std::string& value) -> std::unique_ptr<Domain> {
+    StatementSelect statement;
+    statement.select(DomainResultColumns()).from("domain").where(condition).limit(1);
 
-  sqlite3_stmt* stmt = nullptr;
-  if (sqlite3_prepare_v2(db_, exact_sql.c_str(), -1, &stmt, nullptr) != SQLITE_OK) {
-    return nullptr;
-  }
+    std::unique_ptr<Domain> domain;
+    ScopedHandle scoped_handle(*impl_->database);
+    QueryRows(
+        scoped_handle.get(), statement, [&](Handle& handle) { handle.bindText(value, 1); },
+        [&](Handle& handle) { domain = std::make_unique<Domain>(ReadDomain(handle)); });
+    return domain;
+  };
 
-  std::unique_ptr<Domain> domain;
-  if (sqlite3_step(stmt) == SQLITE_ROW) {
-    domain = std::make_unique<Domain>(ReadDomain(stmt));
-  }
-  sqlite3_finalize(stmt);
+  auto domain = load_single(Col("domain_code") == BindParameter(1), identifier);
   if (domain) {
     return domain;
   }
 
-  std::string name_sql =
-      "SELECT domain_code, name, creator, status, payer, description, "
-      "public_key, private_key, created_at, updated_at FROM domain WHERE name = '" +
-      EscapeString(identifier) + "' ORDER BY created_at DESC, domain_code DESC";
-  if (sqlite3_prepare_v2(db_, name_sql.c_str(), -1, &stmt, nullptr) != SQLITE_OK) {
-    return nullptr;
+  domain = load_single(Col("public_key") == BindParameter(1), identifier);
+  if (domain) {
+    return domain;
   }
 
+  StatementSelect name_statement;
+  name_statement.select(DomainResultColumns())
+      .from("domain")
+      .where(Col("name") == BindParameter(1))
+      .order(Col("created_at").asDescOrder())
+      .order(Col("domain_code").asDescOrder());
+
   int matches = 0;
-  while (sqlite3_step(stmt) == SQLITE_ROW) {
-    ++matches;
-    if (matches == 1) {
-      domain = std::make_unique<Domain>(ReadDomain(stmt));
-    } else {
-      domain.reset();
-      break;
-    }
-  }
-  sqlite3_finalize(stmt);
+  ScopedHandle scoped_handle(*impl_->database);
+  QueryRows(
+      scoped_handle.get(), name_statement, [&](Handle& handle) { handle.bindText(identifier, 1); },
+      [&](Handle& handle) {
+        ++matches;
+        if (matches == 1) {
+          domain = std::make_unique<Domain>(ReadDomain(handle));
+        } else {
+          domain.reset();
+        }
+      });
 
   if (matches > 1 && error) {
     *error = "安全域名称存在多条匹配，请使用安全域编号或公钥";
@@ -840,41 +1301,20 @@ std::unique_ptr<Domain> Database::GetDomain(const std::string& identifier) {
     return nullptr;
   }
 
-  std::string domain_code = domain->domain_code;
+  domain->visible_users = LoadVisibleUsers(*impl_->database, domain->domain_code);
+  domain->instances = GetDomainInstances(domain->domain_code);
 
-  // Load visible users
-  {
-    std::string vu_sql =
-        "SELECT domain_code, auth_user_id FROM visible_user WHERE domain_code = '" +
-        EscapeString(domain_code) + "'";
-    sqlite3_stmt* vu_stmt;
-    if (sqlite3_prepare_v2(db_, vu_sql.c_str(), -1, &vu_stmt, nullptr) == SQLITE_OK) {
-      while (sqlite3_step(vu_stmt) == SQLITE_ROW) {
-        domain->visible_users.push_back(ReadVisibleUser(vu_stmt));
-      }
-      sqlite3_finalize(vu_stmt);
-    }
-  }
+  StatementSelect audit_statement;
+  audit_statement.select(AuditResultColumns())
+      .from("audit")
+      .where(Col("domain_code") == BindParameter(1))
+      .order(Col("apply_time").asDescOrder());
 
-  // Load instances
-  domain->instances = GetDomainInstances(domain_code);
-
-  // Load audits
-  {
-    std::string sql =
-        "SELECT apply_code, apply_type, instance_code, domain_code, "
-        "applicant, file_count, total_file_size, status, apply_time, reason, "
-        "file_paths "
-        "FROM audit WHERE domain_code = '" +
-        EscapeString(domain_code) + "' ORDER BY apply_time DESC";
-    sqlite3_stmt* stmt;
-    if (sqlite3_prepare_v2(db_, sql.c_str(), -1, &stmt, nullptr) == SQLITE_OK) {
-      while (sqlite3_step(stmt) == SQLITE_ROW) {
-        domain->audits.push_back(ReadAudit(stmt));
-      }
-      sqlite3_finalize(stmt);
-    }
-  }
+  ScopedHandle scoped_handle(*impl_->database);
+  QueryRows(
+      scoped_handle.get(), audit_statement,
+      [&](Handle& handle) { handle.bindText(domain->domain_code, 1); },
+      [&](Handle& handle) { domain->audits.push_back(ReadAudit(handle)); });
 
   return domain;
 }
@@ -887,11 +1327,20 @@ bool Database::UpdateDomainStatus(const std::string& identifier, const std::stri
     return false;
   }
 
-  std::string sql = "UPDATE domain SET status = '" + EscapeString(status) +
-                    "', updated_at = strftime('%Y-%m-%d %H:%M:%f','now') WHERE "
-                    "domain_code = '" +
-                    EscapeString(domain->domain_code) + "'";
-  return ExecuteSql(sql);
+  StatementUpdate statement;
+  statement.update(QualifiedTable("domain"))
+      .set({Col("status")})
+      .to(BindParameter(1))
+      .set({Col("updated_at")})
+      .to(BindParameter(2))
+      .where(Col("domain_code") == BindParameter(3));
+
+  ScopedHandle scoped_handle(*impl_->database);
+  return ExecutePrepared(scoped_handle.get(), statement, [&](Handle& handle) {
+    handle.bindText(status, 1);
+    handle.bindText(utils::GetCurrentTimestamp(), 2);
+    handle.bindText(domain->domain_code, 3);
+  });
 }
 
 bool Database::UpdateDomainStatusAndDescription(const std::string& identifier,
@@ -904,15 +1353,25 @@ bool Database::UpdateDomainStatusAndDescription(const std::string& identifier,
     return false;
   }
 
-  std::string sql = "UPDATE domain SET status = '" + EscapeString(status) + "', description = '" +
-                    EscapeString(description) +
-                    "', updated_at = strftime('%Y-%m-%d %H:%M:%f','now') WHERE "
-                    "domain_code = '" +
-                    EscapeString(domain->domain_code) + "'";
-  return ExecuteSql(sql);
+  StatementUpdate statement;
+  statement.update(QualifiedTable("domain"))
+      .set({Col("status")})
+      .to(BindParameter(1))
+      .set({Col("description")})
+      .to(BindParameter(2))
+      .set({Col("updated_at")})
+      .to(BindParameter(3))
+      .where(Col("domain_code") == BindParameter(4));
+
+  ScopedHandle scoped_handle(*impl_->database);
+  return ExecutePrepared(scoped_handle.get(), statement, [&](Handle& handle) {
+    handle.bindText(status, 1);
+    handle.bindText(description, 2);
+    handle.bindText(utils::GetCurrentTimestamp(), 3);
+    handle.bindText(domain->domain_code, 4);
+  });
 }
 
-// Instance operations
 bool Database::SaveDomainInstance(DomainInstance& detail) {
   if (!is_open_) return false;
   if (detail.instance_code.empty() || detail.domain_code.empty() || detail.status.empty() ||
@@ -920,33 +1379,22 @@ bool Database::SaveDomainInstance(DomainInstance& detail) {
     return false;
   }
 
-  std::string extra_json = detail.extra;
-  std::string sql =
-      "INSERT INTO \"instance\" (instance_code, domain_code, status, name, creator, disk_partition, "
-      "created_at, volumn_id, volumn_size, auth_file, acl, extra) VALUES (";
-  sql += "'" + EscapeString(detail.instance_code) + "', '" + EscapeString(detail.domain_code) +
-         "', '" + EscapeString(detail.status) + "', '" + EscapeString(detail.name) + "', '" +
-         EscapeString(detail.creator) + "', '" + EscapeString(detail.disk_partition) + "', '" +
-         EscapeString(detail.created_at) + "', '" + EscapeString(detail.volume_id) + "', " +
-         std::to_string(detail.volume_size) + ", '" + EscapeString(detail.auth_file) + "', '" +
-         EscapeString(detail.acl) + "', '" + EscapeString(extra_json) + "') "
-         "ON CONFLICT(instance_code) DO UPDATE SET "
-         "domain_code=excluded.domain_code, "
-         "status=excluded.status, "
-         "name=excluded.name, "
-         "creator=excluded.creator, "
-         "disk_partition=excluded.disk_partition, "
-         "created_at=excluded.created_at, "
-         "volumn_id=excluded.volumn_id, "
-         "volumn_size=excluded.volumn_size, "
-         "auth_file=excluded.auth_file, "
-         "acl=excluded.acl, "
-         "extra=excluded.extra";
-
-  if (!ExecuteSql(sql)) {
-    return false;
-  }
-  return true;
+  ScopedHandle scoped_handle(*impl_->database);
+  return ExecutePrepared(scoped_handle.get(), MakeDomainInstanceUpsertStatement(),
+                         [&](Handle& handle) {
+                           handle.bindText(detail.instance_code, 1);
+                           handle.bindText(detail.domain_code, 2);
+                           handle.bindText(detail.status, 3);
+                           handle.bindText(detail.name, 4);
+                           handle.bindText(detail.creator, 5);
+                           handle.bindText(detail.disk_partition, 6);
+                           handle.bindText(detail.created_at, 7);
+                           handle.bindText(detail.volume_id, 8);
+                           handle.bindInteger(detail.volume_size, 9);
+                           handle.bindText(detail.auth_file, 10);
+                           handle.bindText(detail.acl, 11);
+                           handle.bindText(detail.extra, 12);
+                         });
 }
 
 bool Database::UpdateDomainInstanceAuthFileAndAclByCode(const std::string& instance_code,
@@ -954,10 +1402,20 @@ bool Database::UpdateDomainInstanceAuthFileAndAclByCode(const std::string& insta
                                                         const std::string& acl) {
   if (!is_open_ || instance_code.empty()) return false;
 
-  std::string sql = "UPDATE \"instance\" SET auth_file = '" + EscapeString(auth_file) +
-                    "', acl = '" + EscapeString(acl) + "' WHERE instance_code = '" +
-                    EscapeString(instance_code) + "'";
-  return ExecuteSql(sql);
+  StatementUpdate statement;
+  statement.update(QualifiedTable("instance"))
+      .set({Col("auth_file")})
+      .to(BindParameter(1))
+      .set({Col("acl")})
+      .to(BindParameter(2))
+      .where(Col("instance_code") == BindParameter(3));
+
+  ScopedHandle scoped_handle(*impl_->database);
+  return ExecutePrepared(scoped_handle.get(), statement, [&](Handle& handle) {
+    handle.bindText(auth_file, 1);
+    handle.bindText(acl, 2);
+    handle.bindText(instance_code, 3);
+  });
 }
 
 std::unique_ptr<DomainInstance> Database::GetDomainInstance(const std::string& identifier,
@@ -970,42 +1428,44 @@ std::unique_ptr<DomainInstance> Database::GetDomainInstance(const std::string& i
     return nullptr;
   }
 
-  std::string exact_sql =
-      "SELECT instance_code, domain_code, status, name, creator, disk_partition, "
-      "created_at, volumn_id, volumn_size, auth_file, acl, extra FROM \"instance\" WHERE "
-      "instance_code = '" + EscapeString(identifier) + "' LIMIT 1";
-
-  sqlite3_stmt* stmt = nullptr;
-  if (sqlite3_prepare_v2(db_, exact_sql.c_str(), -1, &stmt, nullptr) != SQLITE_OK) {
-    return nullptr;
-  }
+  StatementSelect exact_statement;
+  exact_statement.select(DomainInstanceResultColumns())
+      .from("instance")
+      .where(Col("instance_code") == BindParameter(1))
+      .limit(1);
 
   std::unique_ptr<DomainInstance> detail;
-  if (sqlite3_step(stmt) == SQLITE_ROW) {
-    detail = std::make_unique<DomainInstance>(ReadDomainInstance(stmt));
+  {
+    ScopedHandle scoped_handle(*impl_->database);
+    QueryRows(
+        scoped_handle.get(), exact_statement,
+        [&](Handle& handle) { handle.bindText(identifier, 1); },
+        [&](Handle& handle) {
+          detail = std::make_unique<DomainInstance>(ReadDomainInstance(handle));
+        });
   }
-  sqlite3_finalize(stmt);
 
   if (!detail) {
-    std::string name_sql =
-        "SELECT instance_code, domain_code, status, name, creator, disk_partition, "
-        "created_at, volumn_id, volumn_size, auth_file, acl, extra FROM \"instance\" WHERE name = '" +
-        EscapeString(identifier) + "' ORDER BY created_at DESC, instance_code DESC";
-    if (sqlite3_prepare_v2(db_, name_sql.c_str(), -1, &stmt, nullptr) != SQLITE_OK) {
-      return nullptr;
-    }
+    StatementSelect name_statement;
+    name_statement.select(DomainInstanceResultColumns())
+        .from("instance")
+        .where(Col("name") == BindParameter(1))
+        .order(Col("created_at").asDescOrder())
+        .order(Col("instance_code").asDescOrder());
 
     int matches = 0;
-    while (sqlite3_step(stmt) == SQLITE_ROW) {
-      ++matches;
-      if (matches == 1) {
-        detail = std::make_unique<DomainInstance>(ReadDomainInstance(stmt));
-      } else {
-        detail.reset();
-        break;
-      }
-    }
-    sqlite3_finalize(stmt);
+    ScopedHandle scoped_handle(*impl_->database);
+    QueryRows(
+        scoped_handle.get(), name_statement,
+        [&](Handle& handle) { handle.bindText(identifier, 1); },
+        [&](Handle& handle) {
+          ++matches;
+          if (matches == 1) {
+            detail = std::make_unique<DomainInstance>(ReadDomainInstance(handle));
+          } else {
+            detail.reset();
+          }
+        });
     if (matches > 1 && error) {
       *error = "实例名称存在多条匹配，请使用实例编号";
     }
@@ -1022,37 +1482,34 @@ std::vector<DomainInstance> Database::GetDomainInstances(const std::string& doma
   std::vector<DomainInstance> instances;
   if (!is_open_) return instances;
 
-  std::string sql =
-      "SELECT instance_code, domain_code, status, name, creator, disk_partition, "
-      "created_at, volumn_id, volumn_size, auth_file, acl, extra FROM \"instance\"";
+  StatementSelect statement;
+  statement.select(DomainInstanceResultColumns()).from("instance");
 
-  std::vector<std::string> conditions;
-  if (!domain_code.empty()) {
-    conditions.push_back("domain_code = '" + EscapeString(domain_code) + "'");
-  }
-  if (!status_filter.empty()) {
-    conditions.push_back("status = '" + EscapeString(status_filter) + "'");
-  }
-
-  if (!conditions.empty()) {
-    sql += " WHERE " + conditions[0];
-    for (size_t i = 1; i < conditions.size(); ++i) {
-      sql += " AND " + conditions[i];
-    }
+  if (!domain_code.empty() && !status_filter.empty()) {
+    statement.where((Col("domain_code") == BindParameter(1)) &&
+                    (Col("status") == BindParameter(2)));
+  } else if (!domain_code.empty()) {
+    statement.where(Col("domain_code") == BindParameter(1));
+  } else if (!status_filter.empty()) {
+    statement.where(Col("status") == BindParameter(1));
   }
 
-  sql += " ORDER BY created_at DESC";
+  statement.order(Col("created_at").asDescOrder());
 
-  sqlite3_stmt* stmt;
-  if (sqlite3_prepare_v2(db_, sql.c_str(), -1, &stmt, nullptr) != SQLITE_OK) {
-    return instances;
-  }
-
-  while (sqlite3_step(stmt) == SQLITE_ROW) {
-    instances.push_back(ReadDomainInstance(stmt));
-  }
-
-  sqlite3_finalize(stmt);
+  ScopedHandle scoped_handle(*impl_->database);
+  QueryRows(
+      scoped_handle.get(), statement,
+      [&](Handle& handle) {
+        if (!domain_code.empty() && !status_filter.empty()) {
+          handle.bindText(domain_code, 1);
+          handle.bindText(status_filter, 2);
+        } else if (!domain_code.empty()) {
+          handle.bindText(domain_code, 1);
+        } else if (!status_filter.empty()) {
+          handle.bindText(status_filter, 1);
+        }
+      },
+      [&](Handle& handle) { instances.push_back(ReadDomainInstance(handle)); });
   return instances;
 }
 
@@ -1060,61 +1517,56 @@ bool Database::IsVolumeIdUsed(const std::string& volume_id, bool* query_ok) {
   if (query_ok) *query_ok = false;
   if (!is_open_ || volume_id.empty()) return false;
 
-  const char* sql = "SELECT 1 FROM \"instance\" WHERE volumn_id = ? LIMIT 1";
-  sqlite3_stmt* stmt = nullptr;
-  if (sqlite3_prepare_v2(db_, sql, -1, &stmt, nullptr) != SQLITE_OK) {
-    return false;
-  }
+  StatementSelect statement;
+  statement.select({LiteralValue(1)})
+      .from("instance")
+      .where(Col("volumn_id") == BindParameter(1))
+      .limit(1);
 
-  sqlite3_bind_text(stmt, 1, volume_id.c_str(), -1, SQLITE_TRANSIENT);
-  int rc = sqlite3_step(stmt);
-  bool used = (rc == SQLITE_ROW);
+  bool used = false;
+  ScopedHandle scoped_handle(*impl_->database);
+  bool ok = QueryRows(
+      scoped_handle.get(), statement, [&](Handle& handle) { handle.bindText(volume_id, 1); },
+      [&](Handle&) { used = true; });
   if (query_ok) {
-    *query_ok = (rc == SQLITE_ROW || rc == SQLITE_DONE);
+    *query_ok = ok;
   }
-  sqlite3_finalize(stmt);
   return used;
 }
 
 std::string Database::GetInstanceCodeByVolumeId(const std::string& volume_id) {
   if (!is_open_ || volume_id.empty()) return "";
 
-  const char* sql =
-      "SELECT instance_code FROM \"instance\" WHERE volumn_id = ? ORDER BY created_at "
-      "DESC LIMIT 1";
-  sqlite3_stmt* stmt = nullptr;
-  if (sqlite3_prepare_v2(db_, sql, -1, &stmt, nullptr) != SQLITE_OK) {
-    return "";
-  }
+  StatementSelect statement;
+  statement.select({Col("instance_code")})
+      .from("instance")
+      .where(Col("volumn_id") == BindParameter(1))
+      .order(Col("created_at").asDescOrder())
+      .limit(1);
 
-  sqlite3_bind_text(stmt, 1, volume_id.c_str(), -1, SQLITE_TRANSIENT);
   std::string instance_code;
-  if (sqlite3_step(stmt) == SQLITE_ROW) {
-    const char* val = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 0));
-    instance_code = val ? val : "";
-  }
-  sqlite3_finalize(stmt);
+  ScopedHandle scoped_handle(*impl_->database);
+  QueryRows(
+      scoped_handle.get(), statement, [&](Handle& handle) { handle.bindText(volume_id, 1); },
+      [&](Handle& handle) { instance_code = ColumnText(handle, 0); });
   return instance_code;
 }
 
 std::string Database::GetDiskPartitionByVolumeId(const std::string& volume_id) {
   if (!is_open_ || volume_id.empty()) return "";
 
-  const char* sql =
-      "SELECT disk_partition FROM \"instance\" WHERE volumn_id = ? ORDER BY "
-      "created_at DESC LIMIT 1";
-  sqlite3_stmt* stmt = nullptr;
-  if (sqlite3_prepare_v2(db_, sql, -1, &stmt, nullptr) != SQLITE_OK) {
-    return "";
-  }
+  StatementSelect statement;
+  statement.select({Col("disk_partition")})
+      .from("instance")
+      .where(Col("volumn_id") == BindParameter(1))
+      .order(Col("created_at").asDescOrder())
+      .limit(1);
 
-  sqlite3_bind_text(stmt, 1, volume_id.c_str(), -1, SQLITE_TRANSIENT);
   std::string disk_partition;
-  if (sqlite3_step(stmt) == SQLITE_ROW) {
-    const char* val = reinterpret_cast<const char*>(sqlite3_column_text(stmt, 0));
-    disk_partition = val ? val : "";
-  }
-  sqlite3_finalize(stmt);
+  ScopedHandle scoped_handle(*impl_->database);
+  QueryRows(
+      scoped_handle.get(), statement, [&](Handle& handle) { handle.bindText(volume_id, 1); },
+      [&](Handle& handle) { disk_partition = ColumnText(handle, 0); });
   return disk_partition;
 }
 
@@ -1122,23 +1574,38 @@ bool Database::UpdateInstanceStatusByCode(const std::string& instance_code,
                                           const std::string& status) {
   if (!is_open_ || instance_code.empty()) return false;
 
-  std::string sql = "UPDATE \"instance\" SET status = '" + EscapeString(status) +
-                    "' WHERE instance_code = '" + EscapeString(instance_code) + "'";
-  return ExecuteSql(sql);
+  StatementUpdate statement;
+  statement.update(QualifiedTable("instance"))
+      .set({Col("status")})
+      .to(BindParameter(1))
+      .where(Col("instance_code") == BindParameter(2));
+
+  ScopedHandle scoped_handle(*impl_->database);
+  return ExecutePrepared(scoped_handle.get(), statement, [&](Handle& handle) {
+    handle.bindText(status, 1);
+    handle.bindText(instance_code, 2);
+  });
 }
 
 bool Database::DeleteInstanceByCode(const std::string& instance_code) {
   if (!is_open_ || instance_code.empty()) return false;
 
-  std::string sql1 =
-      "DELETE FROM \"instance\" WHERE instance_code = '" + EscapeString(instance_code) + "'";
-  std::string sql3 = "DELETE FROM audit WHERE instance_code = '" + EscapeString(instance_code) +
-                     "'";
+  ScopedHandle scoped_handle(*impl_->database);
+  Handle& handle = scoped_handle.get();
 
-  return ExecuteSql(sql1) && ExecuteSql(sql3);
+  StatementDelete delete_instance;
+  delete_instance.deleteFrom(QualifiedTable("instance"))
+      .where(Col("instance_code") == BindParameter(1));
+
+  StatementDelete delete_audit;
+  delete_audit.deleteFrom(QualifiedTable("audit")).where(Col("instance_code") == BindParameter(1));
+
+  return ExecutePrepared(handle, delete_instance,
+                         [&](Handle& stmt) { stmt.bindText(instance_code, 1); }) &&
+         ExecutePrepared(handle, delete_audit,
+                         [&](Handle& stmt) { stmt.bindText(instance_code, 1); });
 }
 
-// Audit operations
 bool Database::CreateAudit(Audit& audit) {
   if (!is_open_) return false;
 
@@ -1165,28 +1632,21 @@ bool Database::CreateAudit(Audit& audit) {
   std::string file_paths_json = json_helper::FileItemsToJsonArray(audit.file_items);
   std::string reason_value = NormalizeNullableText(audit.reason);
 
-  std::string sql =
-      "INSERT INTO audit (apply_code, apply_type, instance_code, domain_code, applicant, file_count, "
-      "total_file_size, status, apply_time, reason, file_paths) VALUES (";
-  sql += "'" + EscapeString(audit.apply_code) + "', " + std::to_string(audit.apply_type) + ", '" +
-         EscapeString(audit.instance_code) + "', '" + EscapeString(domain_code_val) + "', '" +
-         EscapeString(applicant_val) + "', " + std::to_string(audit.file_count) + ", " +
-         std::to_string(audit.total_file_size) + ", '" + EscapeString(audit.status) + "', '" +
-         EscapeString(audit.apply_time) + "', '" + EscapeString(reason_value) + "', '" +
-         EscapeString(file_paths_json) + "') "
-         "ON CONFLICT(apply_code) DO UPDATE SET "
-         "apply_type=excluded.apply_type, "
-         "instance_code=excluded.instance_code, "
-         "domain_code=excluded.domain_code, "
-         "applicant=excluded.applicant, "
-         "file_count=excluded.file_count, "
-         "total_file_size=excluded.total_file_size, "
-         "status=excluded.status, "
-         "apply_time=excluded.apply_time, "
-         "reason=excluded.reason, "
-         "file_paths=excluded.file_paths";
-
-  if (!ExecuteSql(sql)) {
+  ScopedHandle scoped_handle(*impl_->database);
+  bool ok = ExecutePrepared(scoped_handle.get(), MakeAuditUpsertStatement(), [&](Handle& handle) {
+    handle.bindText(audit.apply_code, 1);
+    handle.bindInteger(audit.apply_type, 2);
+    handle.bindText(audit.instance_code, 3);
+    handle.bindText(domain_code_val, 4);
+    handle.bindText(applicant_val, 5);
+    handle.bindInteger(audit.file_count, 6);
+    handle.bindInteger(audit.total_file_size, 7);
+    handle.bindText(audit.status, 8);
+    handle.bindText(audit.apply_time, 9);
+    handle.bindText(reason_value, 10);
+    handle.bindText(file_paths_json, 11);
+  });
+  if (!ok) {
     return false;
   }
   audit.domain_code = domain_code_val;
@@ -1197,24 +1657,17 @@ bool Database::CreateAudit(Audit& audit) {
 std::unique_ptr<Audit> Database::GetAuditByApplyCode(const std::string& apply_code) {
   if (!is_open_ || apply_code.empty()) return nullptr;
 
-  std::string sql =
-      "SELECT apply_code, apply_type, instance_code, domain_code, "
-      "applicant, file_count, total_file_size, status, apply_time, reason, "
-      "file_paths "
-      "FROM audit WHERE apply_code = '" +
-      EscapeString(apply_code) + "' LIMIT 1";
-
-  sqlite3_stmt* stmt;
-  if (sqlite3_prepare_v2(db_, sql.c_str(), -1, &stmt, nullptr) != SQLITE_OK) {
-    return nullptr;
-  }
+  StatementSelect statement;
+  statement.select(AuditResultColumns())
+      .from("audit")
+      .where(Col("apply_code") == BindParameter(1))
+      .limit(1);
 
   std::unique_ptr<Audit> request;
-  if (sqlite3_step(stmt) == SQLITE_ROW) {
-    request = std::make_unique<Audit>(ReadAudit(stmt));
-  }
-
-  sqlite3_finalize(stmt);
+  ScopedHandle scoped_handle(*impl_->database);
+  QueryRows(
+      scoped_handle.get(), statement, [&](Handle& handle) { handle.bindText(apply_code, 1); },
+      [&](Handle& handle) { request = std::make_unique<Audit>(ReadAudit(handle)); });
   return request;
 }
 
@@ -1222,39 +1675,34 @@ std::vector<Audit> Database::GetAudits(const std::string& instance_code, int app
   std::vector<Audit> requests;
   if (!is_open_) return requests;
 
-  std::string sql =
-      "SELECT apply_code, apply_type, instance_code, domain_code, "
-      "applicant, file_count, total_file_size, status, apply_time, reason, "
-      "file_paths "
-      "FROM audit";
-  std::vector<std::string> conditions;
-  if (!instance_code.empty()) {
-    conditions.push_back("instance_code = '" + EscapeString(instance_code) + "'");
-  }
-  if (apply_type >= 0) {
-    conditions.push_back("apply_type = " + std::to_string(apply_type));
-  }
-  if (!conditions.empty()) {
-    sql += " WHERE ";
-    for (size_t i = 0; i < conditions.size(); ++i) {
-      if (i > 0) {
-        sql += " AND ";
-      }
-      sql += conditions[i];
-    }
-  }
-  sql += " ORDER BY apply_time DESC";
+  StatementSelect statement;
+  statement.select(AuditResultColumns()).from("audit");
 
-  sqlite3_stmt* stmt;
-  if (sqlite3_prepare_v2(db_, sql.c_str(), -1, &stmt, nullptr) != SQLITE_OK) {
-    return requests;
+  if (!instance_code.empty() && apply_type >= 0) {
+    statement.where((Col("instance_code") == BindParameter(1)) &&
+                    (Col("apply_type") == BindParameter(2)));
+  } else if (!instance_code.empty()) {
+    statement.where(Col("instance_code") == BindParameter(1));
+  } else if (apply_type >= 0) {
+    statement.where(Col("apply_type") == BindParameter(1));
   }
 
-  while (sqlite3_step(stmt) == SQLITE_ROW) {
-    requests.push_back(ReadAudit(stmt));
-  }
+  statement.order(Col("apply_time").asDescOrder());
 
-  sqlite3_finalize(stmt);
+  ScopedHandle scoped_handle(*impl_->database);
+  QueryRows(
+      scoped_handle.get(), statement,
+      [&](Handle& handle) {
+        if (!instance_code.empty() && apply_type >= 0) {
+          handle.bindText(instance_code, 1);
+          handle.bindInteger(apply_type, 2);
+        } else if (!instance_code.empty()) {
+          handle.bindText(instance_code, 1);
+        } else if (apply_type >= 0) {
+          handle.bindInteger(apply_type, 1);
+        }
+      },
+      [&](Handle& handle) { requests.push_back(ReadAudit(handle)); });
   return requests;
 }
 
@@ -1262,49 +1710,64 @@ bool Database::UpdateAuditStatusByApplyCode(const std::string& apply_code,
                                             const std::string& status) {
   if (!is_open_ || apply_code.empty()) return false;
 
-  std::string sql = "UPDATE audit SET status = '" + EscapeString(status) +
-                    "' WHERE apply_code = '" + EscapeString(apply_code) + "'";
-  return ExecuteSql(sql);
+  StatementUpdate statement;
+  statement.update(QualifiedTable("audit"))
+      .set({Col("status")})
+      .to(BindParameter(1))
+      .where(Col("apply_code") == BindParameter(2));
+
+  ScopedHandle scoped_handle(*impl_->database);
+  return ExecutePrepared(scoped_handle.get(), statement, [&](Handle& handle) {
+    handle.bindText(status, 1);
+    handle.bindText(apply_code, 2);
+  });
 }
 
 bool Database::UpdateAuditFileItemsByApplyCode(const std::string& apply_code,
                                                const std::vector<FileItem>& items) {
   if (!is_open_ || apply_code.empty()) return false;
 
+  StatementUpdate statement;
+  statement.update(QualifiedTable("audit"))
+      .set({Col("file_paths")})
+      .to(BindParameter(1))
+      .where(Col("apply_code") == BindParameter(2));
+
   std::string file_paths_json = json_helper::FileItemsToJsonArray(items);
-  std::string sql = "UPDATE audit SET file_paths = '" + EscapeString(file_paths_json) +
-                    "' WHERE apply_code = '" + EscapeString(apply_code) + "'";
-  return ExecuteSql(sql);
+  ScopedHandle scoped_handle(*impl_->database);
+  return ExecutePrepared(scoped_handle.get(), statement, [&](Handle& handle) {
+    handle.bindText(file_paths_json, 1);
+    handle.bindText(apply_code, 2);
+  });
 }
 
 std::vector<Audit> Database::GetPendingAudits(const std::string& domain_code) {
   std::vector<Audit> requests;
   if (!is_open_) return requests;
 
-  std::string sql =
-      "SELECT apply_code, apply_type, instance_code, domain_code, "
-      "applicant, file_count, total_file_size, status, apply_time, reason, "
-      "file_paths "
-      "FROM audit WHERE status = '待审核'";
+  StatementSelect statement;
+  statement.select(AuditResultColumns())
+      .from("audit")
+      .where(Col("status") == BindParameter(1))
+      .order(Col("apply_time").asDescOrder());
   if (!domain_code.empty()) {
-    sql += " AND domain_code = '" + EscapeString(domain_code) + "'";
-  }
-  sql += " ORDER BY apply_time DESC";
-
-  sqlite3_stmt* stmt;
-  if (sqlite3_prepare_v2(db_, sql.c_str(), -1, &stmt, nullptr) != SQLITE_OK) {
-    return requests;
+    statement.where((Col("status") == BindParameter(1)) &&
+                    (Col("domain_code") == BindParameter(2)));
   }
 
-  while (sqlite3_step(stmt) == SQLITE_ROW) {
-    requests.push_back(ReadAudit(stmt));
-  }
-
-  sqlite3_finalize(stmt);
+  ScopedHandle scoped_handle(*impl_->database);
+  QueryRows(
+      scoped_handle.get(), statement,
+      [&](Handle& handle) {
+        handle.bindText("待审核", 1);
+        if (!domain_code.empty()) {
+          handle.bindText(domain_code, 2);
+        }
+      },
+      [&](Handle& handle) { requests.push_back(ReadAudit(handle)); });
   return requests;
 }
 
-// Message operations
 bool Database::AddMessage(const Message& message) {
   if (!is_open_) return false;
   if (message.recipient.empty() || message.message_code.empty() || message.content.empty() ||
@@ -1312,64 +1775,58 @@ bool Database::AddMessage(const Message& message) {
     return false;
   }
 
-  std::string sql =
-      "INSERT INTO message (recipient, message_code, content, read, created_at, extra_info) "
-      "VALUES ('" +
-      EscapeString(message.recipient) + "', '" + EscapeString(message.message_code) + "', '" +
-      EscapeString(message.content) + "', " + (message.read ? "1" : "0") + ", '" +
-      EscapeString(message.created_at) + "', '" + EscapeString(message.extra_info) +
-      "') ON CONFLICT(message_code) DO UPDATE SET "
-      "recipient=excluded.recipient, "
-      "content=excluded.content, "
-      "read=excluded.read, "
-      "created_at=excluded.created_at, "
-      "extra_info=excluded.extra_info";
-  return ExecuteSql(sql);
+  ScopedHandle scoped_handle(*impl_->database);
+  return ExecutePrepared(scoped_handle.get(), MakeMessageUpsertStatement(), [&](Handle& handle) {
+    handle.bindText(message.recipient, 1);
+    handle.bindText(message.message_code, 2);
+    handle.bindText(message.content, 3);
+    handle.bindInteger(message.read ? 1 : 0, 4);
+    handle.bindText(message.created_at, 5);
+    handle.bindText(message.extra_info, 6);
+  });
 }
 
-std::vector<Message> Database::GetMessages(const std::string& recipient, const std::string& filter) {
+std::vector<Message> Database::GetMessages(const std::string& recipient,
+                                           const std::string& filter) {
   std::vector<Message> messages;
   if (!is_open_) return messages;
 
-  std::string sql =
-      "SELECT recipient, message_code, content, read, created_at, extra_info "
-      "FROM message WHERE recipient = '" +
-      EscapeString(recipient) + "'";
+  StatementSelect statement;
+  statement.select(MessageResultColumns())
+      .from("message")
+      .where(Col("recipient") == BindParameter(1))
+      .order(Col("created_at").asDescOrder());
   if (filter == "unread") {
-    sql += " AND read = 0";
-  }
-  sql += " ORDER BY created_at DESC";
-
-  sqlite3_stmt* stmt = nullptr;
-  if (sqlite3_prepare_v2(db_, sql.c_str(), -1, &stmt, nullptr) != SQLITE_OK) {
-    return messages;
+    statement.where((Col("recipient") == BindParameter(1)) && (Col("read") == BindParameter(2)));
   }
 
-  while (sqlite3_step(stmt) == SQLITE_ROW) {
-    messages.push_back(ReadMessage(stmt));
-  }
-  sqlite3_finalize(stmt);
+  ScopedHandle scoped_handle(*impl_->database);
+  QueryRows(
+      scoped_handle.get(), statement,
+      [&](Handle& handle) {
+        handle.bindText(recipient, 1);
+        if (filter == "unread") {
+          handle.bindInteger(0, 2);
+        }
+      },
+      [&](Handle& handle) { messages.push_back(ReadMessage(handle)); });
   return messages;
 }
 
 std::unique_ptr<Message> Database::GetMessageByCode(const std::string& message_code) {
   if (!is_open_ || message_code.empty()) return nullptr;
 
-  std::string sql =
-      "SELECT recipient, message_code, content, read, created_at, extra_info "
-      "FROM message WHERE message_code = '" +
-      EscapeString(message_code) + "' LIMIT 1";
-
-  sqlite3_stmt* stmt = nullptr;
-  if (sqlite3_prepare_v2(db_, sql.c_str(), -1, &stmt, nullptr) != SQLITE_OK) {
-    return nullptr;
-  }
+  StatementSelect statement;
+  statement.select(MessageResultColumns())
+      .from("message")
+      .where(Col("message_code") == BindParameter(1))
+      .limit(1);
 
   std::unique_ptr<Message> msg;
-  if (sqlite3_step(stmt) == SQLITE_ROW) {
-    msg = std::make_unique<Message>(ReadMessage(stmt));
-  }
-  sqlite3_finalize(stmt);
+  ScopedHandle scoped_handle(*impl_->database);
+  QueryRows(
+      scoped_handle.get(), statement, [&](Handle& handle) { handle.bindText(message_code, 1); },
+      [&](Handle& handle) { msg = std::make_unique<Message>(ReadMessage(handle)); });
   return msg;
 }
 
@@ -1388,76 +1845,110 @@ std::unique_ptr<Message> Database::GetMessageByCode(const std::string& recipient
 bool Database::MarkMessageAsReadByCode(const std::string& message_code) {
   if (!is_open_ || message_code.empty()) return false;
 
-  std::string sql =
-      "UPDATE message SET read = 1 WHERE message_code = '" + EscapeString(message_code) + "'";
-  return ExecuteSql(sql);
+  StatementUpdate statement;
+  statement.update(QualifiedTable("message"))
+      .set({Col("read")})
+      .to(BindParameter(1))
+      .where(Col("message_code") == BindParameter(2));
+
+  ScopedHandle scoped_handle(*impl_->database);
+  return ExecutePrepared(scoped_handle.get(), statement, [&](Handle& handle) {
+    handle.bindInteger(1, 1);
+    handle.bindText(message_code, 2);
+  });
 }
 
 int Database::MarkAllMessagesAsRead(const std::string& recipient) {
   if (!is_open_) return 0;
 
   int count = 0;
-  std::string count_sql =
-      "SELECT COUNT(*) FROM message WHERE read = 0 AND recipient = '" + EscapeString(recipient) +
-      "'";
-  sqlite3_stmt* stmt = nullptr;
-  if (sqlite3_prepare_v2(db_, count_sql.c_str(), -1, &stmt, nullptr) == SQLITE_OK) {
-    if (sqlite3_step(stmt) == SQLITE_ROW) {
-      count = sqlite3_column_int(stmt, 0);
-    }
-    sqlite3_finalize(stmt);
+  StatementSelect count_statement;
+  count_statement.select({Expression::function("COUNT").invokeAll()})
+      .from("message")
+      .where((Col("read") == BindParameter(1)) && (Col("recipient") == BindParameter(2)));
+
+  {
+    ScopedHandle scoped_handle(*impl_->database);
+    QueryRows(
+        scoped_handle.get(), count_statement,
+        [&](Handle& handle) {
+          handle.bindInteger(0, 1);
+          handle.bindText(recipient, 2);
+        },
+        [&](Handle& handle) { count = static_cast<int>(handle.getInteger(0)); });
   }
 
-  ExecuteSql("UPDATE message SET read = 1 WHERE recipient = '" + EscapeString(recipient) + "'");
+  StatementUpdate update_statement;
+  update_statement.update(QualifiedTable("message"))
+      .set({Col("read")})
+      .to(BindParameter(1))
+      .where(Col("recipient") == BindParameter(2));
+
+  ScopedHandle scoped_handle(*impl_->database);
+  ExecutePrepared(scoped_handle.get(), update_statement, [&](Handle& handle) {
+    handle.bindInteger(1, 1);
+    handle.bindText(recipient, 2);
+  });
   return count;
 }
 
 bool Database::DeleteMessageByCode(const std::string& message_code) {
   if (!is_open_ || message_code.empty()) return false;
 
-  std::string sql =
-      "DELETE FROM message WHERE message_code = '" + EscapeString(message_code) + "'";
-  return ExecuteSql(sql);
+  StatementDelete statement;
+  statement.deleteFrom(QualifiedTable("message")).where(Col("message_code") == BindParameter(1));
+
+  ScopedHandle scoped_handle(*impl_->database);
+  return ExecutePrepared(scoped_handle.get(), statement,
+                         [&](Handle& handle) { handle.bindText(message_code, 1); });
 }
 
 int Database::GetUnreadCount(const std::string& recipient) {
   if (!is_open_) return 0;
 
+  StatementSelect statement;
+  statement.select({Expression::function("COUNT").invokeAll()})
+      .from("message")
+      .where((Col("read") == BindParameter(1)) && (Col("recipient") == BindParameter(2)));
+
   int count = 0;
-  std::string sql =
-      "SELECT COUNT(*) FROM message WHERE read = 0 AND recipient = '" + EscapeString(recipient) +
-      "'";
-  sqlite3_stmt* stmt = nullptr;
-  if (sqlite3_prepare_v2(db_, sql.c_str(), -1, &stmt, nullptr) == SQLITE_OK) {
-    if (sqlite3_step(stmt) == SQLITE_ROW) {
-      count = sqlite3_column_int(stmt, 0);
-    }
-    sqlite3_finalize(stmt);
-  }
+  ScopedHandle scoped_handle(*impl_->database);
+  QueryRows(
+      scoped_handle.get(), statement,
+      [&](Handle& handle) {
+        handle.bindInteger(0, 1);
+        handle.bindText(recipient, 2);
+      },
+      [&](Handle& handle) { count = static_cast<int>(handle.getInteger(0)); });
   return count;
 }
 
-// Audit operations
 std::vector<DomainInstance> Database::GetPendingInstances(const std::string& creator_username) {
   std::vector<DomainInstance> instances;
   if (!is_open_) return instances;
 
-  std::string sql =
-      "SELECT i.instance_code, i.domain_code, i.status, i.name, i.creator, "
-      "i.disk_partition, i.created_at, i.volumn_id, i.volumn_size, i.auth_file, i.acl, i.extra "
-      "FROM \"instance\" i JOIN domain d ON i.domain_code = d.domain_code "
-      "WHERE i.status = '待审核' AND d.creator = '" +
-      EscapeString(creator_username) + "'";
+  Join join;
+  join.table(TableOrSubquery("instance").as("i"))
+      .join(TableOrSubquery("domain").as("d"))
+      .on(Col("i", "domain_code") == Col("d", "domain_code"));
 
-  sqlite3_stmt* stmt = nullptr;
-  if (sqlite3_prepare_v2(db_, sql.c_str(), -1, &stmt, nullptr) != SQLITE_OK) {
-    return instances;
-  }
+  StatementSelect statement;
+  statement
+      .select({Col("i", "instance_code"), Col("i", "domain_code"), Col("i", "status"),
+               Col("i", "name"), Col("i", "creator"), Col("i", "disk_partition"),
+               Col("i", "created_at"), Col("i", "volumn_id"), Col("i", "volumn_size"),
+               Col("i", "auth_file"), Col("i", "acl"), Col("i", "extra")})
+      .from(join)
+      .where((Col("i", "status") == BindParameter(1)) && (Col("d", "creator") == BindParameter(2)));
 
-  while (sqlite3_step(stmt) == SQLITE_ROW) {
-    instances.push_back(ReadDomainInstance(stmt));
-  }
-  sqlite3_finalize(stmt);
+  ScopedHandle scoped_handle(*impl_->database);
+  QueryRows(
+      scoped_handle.get(), statement,
+      [&](Handle& handle) {
+        handle.bindText("待审核", 1);
+        handle.bindText(creator_username, 2);
+      },
+      [&](Handle& handle) { instances.push_back(ReadDomainInstance(handle)); });
   return instances;
 }
 
@@ -1466,68 +1957,40 @@ std::vector<Audit> Database::GetPendingApplyAuditsForCreator(const std::string& 
   std::vector<Audit> requests;
   if (!is_open_) return requests;
 
-  std::string sql =
-      "SELECT e.apply_code, e.apply_type, e.instance_code, e.domain_code, e.applicant, "
-      "e.file_count, e.total_file_size, e.status, e.apply_time, e.reason, e.file_paths "
-      "FROM audit e JOIN domain d ON e.domain_code = d.domain_code "
-      "WHERE e.status = '待审核' AND d.creator = '" +
-      EscapeString(creator_username) + "'";
+  Join join;
+  join.table(TableOrSubquery("audit").as("e"))
+      .join(TableOrSubquery("domain").as("d"))
+      .on(Col("e", "domain_code") == Col("d", "domain_code"));
+
+  StatementSelect statement;
+  statement
+      .select({Col("e", "apply_code"), Col("e", "apply_type"), Col("e", "instance_code"),
+               Col("e", "domain_code"), Col("e", "applicant"), Col("e", "file_count"),
+               Col("e", "total_file_size"), Col("e", "status"), Col("e", "apply_time"),
+               Col("e", "reason"), Col("e", "file_paths")})
+      .from(join)
+      .where((Col("e", "status") == BindParameter(1)) && (Col("d", "creator") == BindParameter(2)))
+      .order(Col("e", "apply_time").asDescOrder());
+
   if (apply_type >= 0) {
-    sql += " AND e.apply_type = " + std::to_string(apply_type);
-  }
-  sql += " ORDER BY e.apply_time DESC";
-
-  sqlite3_stmt* stmt = nullptr;
-  if (sqlite3_prepare_v2(db_, sql.c_str(), -1, &stmt, nullptr) != SQLITE_OK) {
-    return requests;
+    statement.where((Col("e", "status") == BindParameter(1)) &&
+                    (Col("d", "creator") == BindParameter(2)) &&
+                    (Col("e", "apply_type") == BindParameter(3)));
   }
 
-  while (sqlite3_step(stmt) == SQLITE_ROW) {
-    requests.push_back(ReadAudit(stmt));
-  }
-  sqlite3_finalize(stmt);
+  ScopedHandle scoped_handle(*impl_->database);
+  QueryRows(
+      scoped_handle.get(), statement,
+      [&](Handle& handle) {
+        handle.bindText("待审核", 1);
+        handle.bindText(creator_username, 2);
+        if (apply_type >= 0) {
+          handle.bindInteger(apply_type, 3);
+        }
+      },
+      [&](Handle& handle) { requests.push_back(ReadAudit(handle)); });
   return requests;
 }
-
-namespace {
-bool IsSafeIdentifier(const std::string& name) {
-  if (name.empty()) return false;
-  auto is_alpha = [](char c) { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z'); };
-  auto is_digit = [](char c) { return (c >= '0' && c <= '9'); };
-  if (!(is_alpha(name.front()) || name.front() == '_')) return false;
-  for (char c : name) {
-    if (!(is_alpha(c) || is_digit(c) || c == '_')) return false;
-  }
-  return true;
-}
-
-std::string ColumnValueAsString(sqlite3_stmt* stmt, int index) {
-  int type = sqlite3_column_type(stmt, index);
-  switch (type) {
-    case SQLITE_NULL:
-      return "NULL";
-    case SQLITE_INTEGER: {
-      sqlite3_int64 v = sqlite3_column_int64(stmt, index);
-      return std::to_string(static_cast<long long>(v));
-    }
-    case SQLITE_FLOAT: {
-      double v = sqlite3_column_double(stmt, index);
-      std::ostringstream oss;
-      oss << v;
-      return oss.str();
-    }
-    case SQLITE_BLOB: {
-      int bytes = sqlite3_column_bytes(stmt, index);
-      return "<BLOB " + std::to_string(bytes) + " bytes>";
-    }
-    case SQLITE_TEXT:
-    default: {
-      const unsigned char* text = sqlite3_column_text(stmt, index);
-      return text ? reinterpret_cast<const char*>(text) : "";
-    }
-  }
-}
-}  // namespace
 
 bool Database::GetTableData(const std::string& table, std::vector<std::string>& columns,
                             std::vector<std::vector<std::string>>& rows) {
@@ -1536,63 +1999,62 @@ bool Database::GetTableData(const std::string& table, std::vector<std::string>& 
   columns.clear();
   rows.clear();
 
-  std::string pragma_sql = "PRAGMA table_info(\"" + table + "\")";
-  sqlite3_stmt* pragma_stmt;
-  if (sqlite3_prepare_v2(db_, pragma_sql.c_str(), -1, &pragma_stmt, nullptr) != SQLITE_OK) {
-    return false;
-  }
+  StatementPragma pragma_statement;
+  pragma_statement.pragma(Pragma::tableInfo()).with(table);
 
-  while (sqlite3_step(pragma_stmt) == SQLITE_ROW) {
-    const unsigned char* name = sqlite3_column_text(pragma_stmt, 1);
-    if (name) {
-      columns.emplace_back(reinterpret_cast<const char*>(name));
+  {
+    ScopedHandle scoped_handle(*impl_->database);
+    if (!QueryRows(scoped_handle.get(), pragma_statement,
+                   [&](Handle& handle) { columns.push_back(ColumnText(handle, 1)); })) {
+      return false;
     }
   }
-  sqlite3_finalize(pragma_stmt);
 
   if (columns.empty()) {
     return false;
   }
 
-  std::string sql = "SELECT * FROM \"" + table + "\"";
-  sqlite3_stmt* stmt;
-  if (sqlite3_prepare_v2(db_, sql.c_str(), -1, &stmt, nullptr) != SQLITE_OK) {
+  StatementSelect select_statement;
+  select_statement.select({Column::all()}).from(table);
+
+  ScopedHandle scoped_handle(*impl_->database);
+  Handle& handle = scoped_handle.get();
+  if (!handle.prepare(select_statement)) {
     return false;
   }
 
-  int col_count = sqlite3_column_count(stmt);
-  while (sqlite3_step(stmt) == SQLITE_ROW) {
+  int column_count = handle.getNumberOfColumns();
+  bool ok = true;
+  while ((ok = handle.step()) && !handle.done()) {
     std::vector<std::string> row;
-    row.reserve(col_count);
-    for (int i = 0; i < col_count; ++i) {
-      row.push_back(ColumnValueAsString(stmt, i));
+    row.reserve(static_cast<size_t>(column_count));
+    for (int i = 0; i < column_count; ++i) {
+      row.push_back(ColumnValueAsString(handle, i));
     }
     rows.push_back(std::move(row));
   }
-
-  sqlite3_finalize(stmt);
-  return true;
+  if (handle.isPrepared()) {
+    handle.finalize();
+  }
+  return ok;
 }
 
 bool Database::ListTables(std::vector<std::string>& tables) {
   if (!is_open_) return false;
   tables.clear();
 
-  const char* sql =
-      "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE "
-      "'sqlite_%' ORDER BY name";
-  sqlite3_stmt* stmt;
-  if (sqlite3_prepare_v2(db_, sql, -1, &stmt, nullptr) != SQLITE_OK) {
-    return false;
-  }
+  StatementSelect statement;
+  statement.select({Col("name")})
+      .from(TableOrSubquery::master())
+      .where((Col("type") == BindParameter(1)) && Col("name").notLike(BindParameter(2)))
+      .order(Col("name").asAscOrder());
 
-  while (sqlite3_step(stmt) == SQLITE_ROW) {
-    const unsigned char* name = sqlite3_column_text(stmt, 0);
-    if (name) {
-      tables.emplace_back(reinterpret_cast<const char*>(name));
-    }
-  }
-
-  sqlite3_finalize(stmt);
-  return true;
+  ScopedHandle scoped_handle(*impl_->database);
+  return QueryRows(
+      scoped_handle.get(), statement,
+      [&](Handle& handle) {
+        handle.bindText("table", 1);
+        handle.bindText("sqlite_%", 2);
+      },
+      [&](Handle& handle) { tables.push_back(ColumnText(handle, 0)); });
 }

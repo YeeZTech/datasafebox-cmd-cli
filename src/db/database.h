@@ -6,8 +6,6 @@
 #include <string>
 #include <vector>
 
-#include <sqlite3.h>
-
 struct User {
   std::string username;
   std::string password;
@@ -189,12 +187,9 @@ class Database {
   ~Database();
   Database(const Database&) = delete;
   Database& operator=(const Database&) = delete;
-
-  sqlite3* db_;
+  class Impl;
+  std::unique_ptr<Impl> impl_;
   bool is_open_;
-
-  bool ExecuteSql(const std::string& sql);
-  std::string EscapeString(const std::string& str);
   bool ReplaceVisibleUsers(const std::string& domain_code,
                            const std::vector<VisibleUser>& visible_users, bool allow_partial);
 };

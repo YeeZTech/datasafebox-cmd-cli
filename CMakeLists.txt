@@ -5,6 +5,7 @@ set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
+list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/cmake")
 
 set(CMAKE_LIBRARY_OUTPUT_DIRECTORY ${PROJECT_SOURCE_DIR}/lib/)
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${PROJECT_SOURCE_DIR}/bin/)
@@ -36,13 +37,11 @@ if(NOT CMAKE_SYSTEM_NAME STREQUAL "Linux")
 endif()
 
 # Required dependencies
-find_package(SQLite3 REQUIRED)
 find_package(CURL REQUIRED)
 find_package(OpenSSL REQUIRED)
-
-# Local install paths for third-party libraries
-include_directories(/usr/local/include)
-link_directories(/usr/local/lib)
+find_package(WCDB REQUIRED)
+find_package(YCrypto REQUIRED)
+find_package(secp256k1 REQUIRED)
 
 # Source files
 set(SOURCES
@@ -104,18 +103,38 @@ target_include_directories(${PROJECT_NAME} PRIVATE
 
 # Link libraries
 target_link_libraries(${PROJECT_NAME} PRIVATE
-    SQLite::SQLite3
+    WCDB::WCDB
     CURL::libcurl
     OpenSSL::Crypto
     OpenSSL::SSL
-    ycrypto_toolkit
-    ycrypto_core
-    ycrypto_stdeth
-    secp256k1
+    YCrypto::toolkit
+    YCrypto::core
+    YCrypto::stdeth
+    secp256k1::secp256k1
 )
 
 # Linux-specific settings
 target_link_libraries(${PROJECT_NAME} PRIVATE pthread dl)
+
+enable_testing()
+
+add_executable(database_smoke
+    test/database_smoke.cpp
+    src/db/database.cpp
+    src/db/database_path.cpp
+    src/utils/json_helper.cpp
+    src/utils/utils.cpp
+)
+target_include_directories(database_smoke PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/src
+)
+target_link_libraries(database_smoke PRIVATE
+    WCDB::WCDB
+    OpenSSL::Crypto
+    pthread
+    dl
+)
+add_test(NAME database_smoke COMMAND database_smoke)
 
 # Install target
 install(TARGETS ${PROJECT_NAME}
