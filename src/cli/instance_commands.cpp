@@ -189,9 +189,9 @@ std::vector<api_client::Client::ApplyFile> ParseAclFiles(const std::string& acl_
     }
     auto it_size = item.find("file_size");
     if (it_size != item.end() && !it_size->second.empty()) {
-      try {
-        f.file_size = std::stoll(it_size->second);
-      } catch (...) {
+      long long file_size = 0;
+      if (utils::TryParseLongLong(it_size->second, &file_size)) {
+        f.file_size = file_size;
       }
     }
     if (!f.file_path.empty()) {
@@ -829,11 +829,8 @@ int ParseTrammelDomainId(const std::string& extra) {
   if (it == obj.end() || it->second.empty()) {
     return 0;
   }
-  try {
-    return std::stoi(it->second);
-  } catch (...) {
-    return 0;
-  }
+  int domain_id = 0;
+  return utils::TryParseInt(it->second, &domain_id) ? domain_id : 0;
 }
 
 std::string WithTrammelDomainId(const std::string& extra, int domain_id) {
@@ -972,13 +969,12 @@ bool ParseSha256Hex(const std::string& hash_hex, unsigned char out[TRAMMEL_HASH_
   }
 
   for (size_t i = 0; i < TRAMMEL_HASH_LEN; ++i) {
-    try {
-      out[i] =
-          static_cast<unsigned char>(std::stoul(normalized_hash.substr(i * 2, 2), nullptr, 16));
-    } catch (...) {
+    unsigned char byte = 0;
+    if (!utils::TryParseHexByte(normalized_hash.substr(i * 2, 2), &byte)) {
       error = "文件hash不是有效的十六进制";
       return false;
     }
+    out[i] = byte;
   }
 
   return true;

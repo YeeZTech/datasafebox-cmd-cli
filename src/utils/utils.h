@@ -12,6 +12,11 @@ std::string Trim(const std::string& str);
 std::vector<std::string> Split(const std::string& str, char delimiter);
 std::string Join(const std::vector<std::string>& vec, const std::string& delimiter);
 std::string ToLower(const std::string& str);
+bool TryParseInt(const std::string& value, int* out);
+bool TryParseLongLong(const std::string& value, long long* out);
+bool TryParseHexByte(const std::string& value, unsigned char* out);
+bool ParsePositiveIntOption(const std::string& value, const std::string& option_name,
+                            int default_value, int* out, std::string* error = nullptr);
 size_t Utf8CodePointCount(const std::string& str);
 bool ValidateMaxUtf8Length(const std::string& value, size_t max_chars,
                            const std::string& error_message, std::string* error = nullptr);

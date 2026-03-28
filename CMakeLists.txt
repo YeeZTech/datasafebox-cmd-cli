@@ -57,6 +57,10 @@ set(SOURCES
     src/cli/message_commands.cpp
     src/cli/db_commands.cpp
     src/net/api_client.cpp
+    src/net/api_client_domain.cpp
+    src/net/api_client_instance.cpp
+    src/net/api_client_user.cpp
+    src/net/http_client_internal.cpp
     src/utils/table_printer.cpp
     src/utils/utils.cpp
     src/utils/json_helper.cpp
@@ -75,11 +79,19 @@ set(HEADERS
     src/cli/message_commands.h
     src/cli/db_commands.h
     src/net/api_client.h
+    src/net/api_client_domain.h
+    src/net/api_client_instance.h
+    src/net/api_client_user.h
+    src/net/api_client_internal.h
+    src/net/http_client_internal.h
     src/utils/table_printer.h
     src/utils/utils.h
     src/utils/json_helper.h
     src/crypto/encrypt_utils.h
 )
+
+set(CLI_CORE_SOURCES ${SOURCES})
+list(REMOVE_ITEM CLI_CORE_SOURCES src/main.cpp)
 
 # Create executable
 add_executable(${PROJECT_NAME} ${SOURCES} ${HEADERS})
@@ -137,6 +149,75 @@ target_link_libraries(database_smoke PRIVATE
     dl
 )
 add_test(NAME database_smoke COMMAND database_smoke)
+
+add_executable(cli_contract_smoke
+    test/cli_contract_smoke.cpp
+    ${CLI_CORE_SOURCES}
+)
+target_compile_definitions(cli_contract_smoke PRIVATE
+    DV_VERSION="${PROJECT_VERSION}"
+    DOMAIN_MGR_SERVICE_URL="${DOMAIN_MGR_SERVICE_URL}"
+    DIANSHU_SSO_SERVICE_URL="${DIANSHU_SSO_SERVICE_URL}"
+    CASDOOR_CLIENT_ID="${CASDOOR_CLIENT_ID}"
+    CASDOOR_CLIENT_SECRET="${CASDOOR_CLIENT_SECRET}"
+    CASDOOR_ORGANIZATION_NAME="${CASDOOR_ORGANIZATION_NAME}"
+    CASDOOR_REDIRECT_URI="${CASDOOR_REDIRECT_URI}"
+    CASDOOR_STATE_URL="${CASDOOR_STATE_URL}"
+    OPENBAO_SERVICE_URL="${OPENBAO_SERVICE_URL}"
+    ENABLE_BACKEND_API=${ENABLE_BACKEND_API}
+)
+target_include_directories(cli_contract_smoke PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/src
+)
+target_link_libraries(cli_contract_smoke PRIVATE
+    WCDB::WCDB
+    CURL::libcurl
+    OpenSSL::Crypto
+    OpenSSL::SSL
+    YCrypto::toolkit
+    YCrypto::core
+    YCrypto::stdeth
+    secp256k1::secp256k1
+    pthread
+    dl
+)
+add_test(NAME cli_contract_smoke COMMAND cli_contract_smoke)
+
+add_executable(utils_contract
+    test/utils_contract.cpp
+    src/utils/json_helper.cpp
+    src/utils/utils.cpp
+)
+target_include_directories(utils_contract PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/src
+)
+target_link_libraries(utils_contract PRIVATE
+    OpenSSL::Crypto
+    pthread
+    dl
+)
+add_test(NAME utils_contract COMMAND utils_contract)
+
+add_executable(http_internal_smoke
+    test/http_internal_smoke.cpp
+    src/net/http_client_internal.cpp
+)
+target_include_directories(http_internal_smoke PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/src
+)
+target_link_libraries(http_internal_smoke PRIVATE
+    CURL::libcurl
+    pthread
+)
+add_test(NAME http_internal_smoke COMMAND http_internal_smoke)
+
+add_executable(api_client_header_smoke
+    test/api_client_header_smoke.cpp
+)
+target_include_directories(api_client_header_smoke PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/src
+)
+add_test(NAME api_client_header_smoke COMMAND api_client_header_smoke)
 
 # Install target
 install(TARGETS ${PROJECT_NAME}

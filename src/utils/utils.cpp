@@ -1,13 +1,16 @@
 #include "utils.h"
 
 #include <algorithm>
+#include <cerrno>
 #include <chrono>
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
 #include <ctime>
 #include <fstream>
 #include <iomanip>
 #include <iostream>
+#include <limits>
 #include <random>
 #include <sstream>
 
@@ -25,6 +28,32 @@
 
 namespace utils {
 namespace {
+template <typename IntegerType>
+bool TryParseSignedInteger(const std::string& value, IntegerType* out) {
+  if (!out) {
+    return false;
+  }
+
+  const std::string trimmed = Trim(value);
+  if (trimmed.empty()) {
+    return false;
+  }
+
+  errno = 0;
+  char* end = nullptr;
+  const long long parsed = std::strtoll(trimmed.c_str(), &end, 10);
+  if (errno == ERANGE || end == nullptr || *end != '\0') {
+    return false;
+  }
+  if (parsed < static_cast<long long>(std::numeric_limits<IntegerType>::min()) ||
+      parsed > static_cast<long long>(std::numeric_limits<IntegerType>::max())) {
+    return false;
+  }
+
+  *out = static_cast<IntegerType>(parsed);
+  return true;
+}
+
 bool PathHasMountPrefix(const std::string& path, const std::string& mount_point) {
   if (mount_point.empty()) return false;
   if (mount_point == "/") return !path.empty() && path[0] == '/';
@@ -226,6 +255,67 @@ std::string ToLower(const std::string& str) {
   std::string result = str;
   std::transform(result.begin(), result.end(), result.begin(), ::tolower);
   return result;
+}
+
+bool TryParseInt(const std::string& value, int* out) { return TryParseSignedInteger(value, out); }
+
+bool TryParseLongLong(const std::string& value, long long* out) {
+  return TryParseSignedInteger(value, out);
+}
+
+bool TryParseHexByte(const std::string& value, unsigned char* out) {
+  if (!out) {
+    return false;
+  }
+
+  const std::string trimmed = Trim(value);
+  if (trimmed.empty()) {
+    return false;
+  }
+
+  errno = 0;
+  char* end = nullptr;
+  const unsigned long parsed = std::strtoul(trimmed.c_str(), &end, 16);
+  if (errno == ERANGE || end == nullptr || *end != '\0' ||
+      parsed > static_cast<unsigned long>(std::numeric_limits<unsigned char>::max())) {
+    return false;
+  }
+
+  *out = static_cast<unsigned char>(parsed);
+  return true;
+}
+
+bool ParsePositiveIntOption(const std::string& value, const std::string& option_name,
+                            int default_value, int* out, std::string* error) {
+  if (!out) {
+    if (error) {
+      *error = option_name + " 参数解析失败";
+    }
+    return false;
+  }
+
+  const std::string trimmed = Trim(value);
+  if (trimmed.empty()) {
+    *out = default_value;
+    if (error) {
+      error->clear();
+    }
+    return true;
+  }
+
+  int parsed = 0;
+  if (!TryParseInt(trimmed, &parsed) || parsed < 1) {
+    if (error) {
+      *error = option_name + " 必须是正整数";
+    }
+    return false;
+  }
+
+  *out = parsed;
+  if (error) {
+    error->clear();
+  }
+  return true;
 }
 
 size_t Utf8CodePointCount(const std::string& str) {

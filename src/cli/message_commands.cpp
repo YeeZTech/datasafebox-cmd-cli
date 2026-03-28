@@ -128,10 +128,17 @@ int List(const CommandOptions& options) {
   std::string size_str = options.GetOption("size", "10");
   std::string format = options.format;
 
-  int page = std::stoi(page_str);
-  int page_size = std::stoi(size_str);
-  if (page < 1) page = 1;
-  if (page_size < 1) page_size = 10;
+  int page = 1;
+  int page_size = 10;
+  std::string parse_error;
+  if (!utils::ParsePositiveIntOption(page_str, "--page", 1, &page, &parse_error)) {
+    output::PrintError(parse_error);
+    return 2;
+  }
+  if (!utils::ParsePositiveIntOption(size_str, "--size", 10, &page_size, &parse_error)) {
+    output::PrintError(parse_error);
+    return 2;
+  }
 
   cli_support::CommandRuntime runtime;
   int runtime_rc = PrepareMessageRuntime(&runtime, true);

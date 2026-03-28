@@ -11,27 +11,13 @@
 #include <curl/curl.h>
 #include <openssl/evp.h>
 
+#include "api_client_internal.h"
 #include "utils/json_helper.h"
+#include "utils/utils.h"
 
 namespace api_client {
 
-namespace {
-size_t WriteCallback(char* ptr, size_t size, size_t nmemb, void* userdata) {
-  if (!userdata || !ptr) {
-    return 0;
-  }
-  std::string* out = static_cast<std::string*>(userdata);
-  out->append(ptr, size * nmemb);
-  return size * nmemb;
-}
-
-std::string TrimSlashes(const std::string& input) {
-  std::string out = input;
-  while (!out.empty() && out.back() == '/') {
-    out.pop_back();
-  }
-  return out;
-}
+namespace internal {
 
 bool ShouldLogBackendResponse(const std::string& endpoint) {
   std::string path = endpoint;
@@ -54,9 +40,7 @@ Client::BackendResultMeta ParseBackendResultMeta(const std::string& body) {
   auto parsed = json_helper::ParseJsonObject(body);
   auto code_it = parsed.find("resultCode");
   if (code_it != parsed.end() && !code_it->second.empty()) {
-    try {
-      meta.result_code = std::stoi(code_it->second);
-    } catch (...) {
+    if (!utils::TryParseInt(code_it->second, &meta.result_code)) {
       meta.result_code = 0;
     }
   }
@@ -87,9 +71,7 @@ bool MaybeUseMockArrearsCheckResult(api_client::Client::BackendResultMeta* backe
   }
 
   int result_code = 0;
-  try {
-    result_code = std::stoi(env_code);
-  } catch (...) {
+  if (!utils::TryParseInt(env_code, &result_code)) {
     if (error) {
       *error = "invalid DV_TEST_ARREARS_RESULT_CODE";
     }
@@ -126,8 +108,7 @@ void AssignBackendResultMeta(const Client::BackendResultMeta& meta,
   }
 }
 
-std::string GetHeaderValue(const std::vector<std::pair<std::string, std::string>>& headers,
-                           const std::string& key) {
+std::string GetHeaderValue(const HeaderList& headers, const std::string& key) {
   for (const auto& header : headers) {
     if (header.first == key) {
       return header.second;
@@ -157,109 +138,6 @@ std::string ExtractApiErrorMessage(const std::string& body) {
   return "";
 }
 
-std::string BuildUrlWithQuery(const std::string& base_url, const std::string& endpoint,
-                              const std::vector<std::pair<std::string, std::string>>& query,
-                              std::string& error) {
-  error.clear();
-
-  std::string path = endpoint;
-  if (!path.empty() && path.front() != '/') {
-    path = "/" + path;
-  }
-
-  std::string url = TrimSlashes(base_url) + path;
-  if (query.empty()) {
-    return url;
-  }
-
-  CURL* curl = curl_easy_init();
-  if (!curl) {
-    error = "curl init failed";
-    return "";
-  }
-
-  url += "?";
-  for (size_t i = 0; i < query.size(); ++i) {
-    if (i > 0) url += "&";
-    char* key_escaped = curl_easy_escape(curl, query[i].first.c_str(), 0);
-    char* value_escaped = curl_easy_escape(curl, query[i].second.c_str(), 0);
-    if (key_escaped) {
-      url += key_escaped;
-      curl_free(key_escaped);
-    }
-    url += "=";
-    if (value_escaped) {
-      url += value_escaped;
-      curl_free(value_escaped);
-    }
-  }
-
-  curl_easy_cleanup(curl);
-  return url;
-}
-
-struct SimpleHttpResponse {
-  bool ok = false;
-  long http_code = 0;
-  std::string body;
-  std::string error;
-};
-
-SimpleHttpResponse SimpleRequest(
-    const std::string& method, const std::string& url, const std::string& body,
-    const std::vector<std::pair<std::string, std::string>>& extra_headers,
-    const std::string& content_type) {
-  SimpleHttpResponse resp;
-
-  CURL* curl = curl_easy_init();
-  if (!curl) {
-    resp.error = "curl init failed";
-    return resp;
-  }
-
-  curl_easy_setopt(curl, CURLOPT_URL, url.c_str());
-  curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 1L);
-  curl_easy_setopt(curl, CURLOPT_TIMEOUT, 10L);
-  curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, WriteCallback);
-  curl_easy_setopt(curl, CURLOPT_WRITEDATA, &resp.body);
-
-  struct curl_slist* curl_headers = nullptr;
-  curl_headers = curl_slist_append(curl_headers, "Accept: application/json");
-  if (!content_type.empty()) {
-    curl_headers = curl_slist_append(curl_headers, ("Content-Type: " + content_type).c_str());
-  }
-  for (const auto& header : extra_headers) {
-    if (header.first.empty()) continue;
-    curl_headers = curl_slist_append(curl_headers, (header.first + ": " + header.second).c_str());
-  }
-  curl_easy_setopt(curl, CURLOPT_HTTPHEADER, curl_headers);
-
-  if (method == "POST") {
-    curl_easy_setopt(curl, CURLOPT_POST, 1L);
-    curl_easy_setopt(curl, CURLOPT_POSTFIELDS, body.c_str());
-  } else if (method == "PUT") {
-    curl_easy_setopt(curl, CURLOPT_CUSTOMREQUEST, "PUT");
-    if (!body.empty()) {
-      curl_easy_setopt(curl, CURLOPT_POSTFIELDS, body.c_str());
-    }
-  } else {
-    curl_easy_setopt(curl, CURLOPT_CUSTOMREQUEST, method.c_str());
-  }
-
-  CURLcode code = curl_easy_perform(curl);
-  if (code != CURLE_OK) {
-    resp.error = curl_easy_strerror(code);
-  }
-
-  curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &resp.http_code);
-
-  curl_slist_free_all(curl_headers);
-  curl_easy_cleanup(curl);
-
-  resp.ok = resp.error.empty() && resp.http_code >= 200 && resp.http_code < 300;
-  return resp;
-}
-
 void LogOpenBaoUrl(const std::string& url) { std::cerr << "[openbao] url=" << url << std::endl; }
 
 bool LooksLikeJwt(const std::string& token) {
@@ -277,10 +155,30 @@ std::string GetMeaningfulJsonField(const std::map<std::string, std::string>& obj
   return "";
 }
 
+int ReadIntField(const std::map<std::string, std::string>& obj, const std::string& key,
+                 int default_value) {
+  auto it = obj.find(key);
+  if (it == obj.end()) {
+    return default_value;
+  }
+  int parsed = default_value;
+  return utils::TryParseInt(it->second, &parsed) ? parsed : default_value;
+}
+
+long long ReadLongLongField(const std::map<std::string, std::string>& obj, const std::string& key,
+                            long long default_value) {
+  auto it = obj.find(key);
+  if (it == obj.end()) {
+    return default_value;
+  }
+  long long parsed = default_value;
+  return utils::TryParseLongLong(it->second, &parsed) ? parsed : default_value;
+}
+
 void CacheUserIdentity(const std::string& auth_user_id, const std::string& auth_user_name,
-                       const std::string& username = "", const std::string& phone = "",
-                       const std::string& email = "", const std::string& avatar = "",
-                       const std::string& last_login_time = "") {
+                       const std::string& username, const std::string& phone,
+                       const std::string& email, const std::string& avatar,
+                       const std::string& last_login_time) {
   if (auth_user_id.empty()) {
     return;
   }
@@ -413,7 +311,12 @@ bool OpenBaoLogin(const std::string& open_bao_base_url, const std::string& jwt,
 
   const std::string Url = open_bao_base_url + "/v1/auth/jwt/login";
   LogOpenBaoUrl(Url);
-  auto resp = SimpleRequest("POST", Url, ss.str(), {}, "application/json");
+  RawHttpRequest request;
+  request.method = "POST";
+  request.url = Url;
+  request.body = ss.str();
+  request.content_type = "application/json";
+  auto resp = ExecuteHttpRequest(request);
   if (!resp.ok) {
     auto err = OpenBaoErrorFromBody(resp.body);
     if (!err.empty()) {
@@ -460,7 +363,12 @@ bool OpenBaoEnsureTransitKey(const std::string& open_bao_base_url, const std::st
   std::vector<std::pair<std::string, std::string>> headers = {{"X-Vault-Token", bao_token}};
 
   LogOpenBaoUrl(KeyUrl);
-  auto read_resp = SimpleRequest("GET", KeyUrl, "", headers, "application/json");
+  RawHttpRequest read_request;
+  read_request.method = "GET";
+  read_request.url = KeyUrl;
+  read_request.headers = headers;
+  read_request.content_type = "application/json";
+  auto read_resp = ExecuteHttpRequest(read_request);
   if (read_resp.ok) {
     return true;
   }
@@ -477,7 +385,13 @@ bool OpenBaoEnsureTransitKey(const std::string& open_bao_base_url, const std::st
   }
 
   LogOpenBaoUrl(KeyUrl);
-  auto create_resp = SimpleRequest("POST", KeyUrl, "{}", headers, "application/json");
+  RawHttpRequest create_request;
+  create_request.method = "POST";
+  create_request.url = KeyUrl;
+  create_request.body = "{}";
+  create_request.headers = headers;
+  create_request.content_type = "application/json";
+  auto create_resp = ExecuteHttpRequest(create_request);
   if (create_resp.ok) {
     return true;
   }
@@ -523,7 +437,13 @@ bool OpenBaoTransitEncrypt(const std::string& open_bao_base_url, const std::stri
      << "}";
 
   LogOpenBaoUrl(EncryptUrl);
-  auto resp = SimpleRequest("POST", EncryptUrl, ss.str(), headers, "application/json");
+  RawHttpRequest encrypt_request;
+  encrypt_request.method = "POST";
+  encrypt_request.url = EncryptUrl;
+  encrypt_request.body = ss.str();
+  encrypt_request.headers = headers;
+  encrypt_request.content_type = "application/json";
+  auto resp = ExecuteHttpRequest(encrypt_request);
   if (!resp.ok) {
     auto err = OpenBaoErrorFromBody(resp.body);
     if (!err.empty()) {
@@ -576,7 +496,13 @@ bool OpenBaoTransitDecrypt(const std::string& open_bao_base_url, const std::stri
      << "}";
 
   LogOpenBaoUrl(DecryptUrl);
-  auto resp = SimpleRequest("POST", DecryptUrl, ss.str(), headers, "application/json");
+  RawHttpRequest decrypt_request;
+  decrypt_request.method = "POST";
+  decrypt_request.url = DecryptUrl;
+  decrypt_request.body = ss.str();
+  decrypt_request.headers = headers;
+  decrypt_request.content_type = "application/json";
+  auto resp = ExecuteHttpRequest(decrypt_request);
   if (!resp.ok) {
     auto err = OpenBaoErrorFromBody(resp.body);
     if (!err.empty()) {
@@ -613,7 +539,7 @@ bool OpenBaoTransitDecrypt(const std::string& open_bao_base_url, const std::stri
 bool ResolveOpenBaoSession(const std::string& token, std::string& open_bao_base_url,
                            OpenBaoLoginInfo& login_info, std::string& error) {
   error.clear();
-  open_bao_base_url = TrimSlashes(OPENBAO_SERVICE_URL);
+  open_bao_base_url = TrimTrailingSlashes(OPENBAO_SERVICE_URL);
   if (open_bao_base_url.empty()) {
     error = "OPENBAO_SERVICE_URL empty";
     return false;
@@ -647,7 +573,24 @@ bool ResolveOpenBaoSession(const std::string& token, std::string& open_bao_base_
   return true;
 }
 
-}  // namespace
+}  // namespace internal
+
+using internal::AssignBackendResultMeta;
+using internal::CacheUserIdentity;
+using internal::ExtractApiErrorMessage;
+using internal::GetHeaderValue;
+using internal::GetMeaningfulJsonField;
+using internal::MaybeUseMockArrearsCheckResult;
+using internal::OpenBaoEnsureTransitKey;
+using internal::OpenBaoLoginInfo;
+using internal::OpenBaoTransitDecrypt;
+using internal::OpenBaoTransitEncrypt;
+using internal::ParseBackendResultMeta;
+using internal::ReadIntField;
+using internal::ReadLongLongField;
+using internal::ResolveAuthUserNameFromCache;
+using internal::ResolveOpenBaoSession;
+using internal::ShouldLogBackendResponse;
 
 Client& Client::Instance() {
   static Client client;
@@ -656,7 +599,7 @@ Client& Client::Instance() {
 
 Client::Client() : base_url_(DOMAIN_MGR_SERVICE_URL), enabled_(ENABLE_BACKEND_API != 0) {
   curl_global_init(CURL_GLOBAL_DEFAULT);
-  base_url_ = TrimSlashes(base_url_);
+  base_url_ = internal::TrimTrailingSlashes(base_url_);
 }
 
 bool Client::Enabled() const { return enabled_ && !base_url_.empty(); }
@@ -748,55 +691,24 @@ Client::ApiResponse Client::RequestWithHeaders(
     return resp;
   }
 
-  CURL* curl = curl_easy_init();
-  if (!curl) {
-    resp.error = "curl init failed";
+  std::string url = BuildUrl(endpoint, query);
+  if (url.empty()) {
+    resp.error = "url build failed";
     return resp;
   }
-
-  std::string url = BuildUrl(endpoint, query, curl);
   if (ShouldLogBackendResponse(endpoint)) {
     std::cout << endpoint << " 请求: " << (body.empty() ? "{}" : body) << std::endl;
   }
-  curl_easy_setopt(curl, CURLOPT_URL, url.c_str());
-  curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 1L);
-  curl_easy_setopt(curl, CURLOPT_TIMEOUT, 10L);
-  curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, WriteCallback);
-  curl_easy_setopt(curl, CURLOPT_WRITEDATA, &resp.body);
-
-  struct curl_slist* curl_headers = nullptr;
-  curl_headers = curl_slist_append(curl_headers, "Accept: application/json");
-  if (!content_type.empty()) {
-    curl_headers = curl_slist_append(curl_headers, ("Content-Type: " + content_type).c_str());
-  }
-  for (const auto& header : extra_headers) {
-    if (header.first.empty()) continue;
-    curl_headers = curl_slist_append(curl_headers, (header.first + ": " + header.second).c_str());
-  }
-  curl_easy_setopt(curl, CURLOPT_HTTPHEADER, curl_headers);
-
-  if (method == "POST") {
-    curl_easy_setopt(curl, CURLOPT_POST, 1L);
-    curl_easy_setopt(curl, CURLOPT_POSTFIELDS, body.c_str());
-  } else if (method == "PUT") {
-    curl_easy_setopt(curl, CURLOPT_CUSTOMREQUEST, "PUT");
-    if (!body.empty()) {
-      curl_easy_setopt(curl, CURLOPT_POSTFIELDS, body.c_str());
-    }
-  } else {
-    // For DELETE/GET without body
-    curl_easy_setopt(curl, CURLOPT_CUSTOMREQUEST, method.c_str());
-  }
-
-  CURLcode code = curl_easy_perform(curl);
-  if (code != CURLE_OK) {
-    resp.error = curl_easy_strerror(code);
-  }
-
-  curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &resp.http_code);
-
-  curl_slist_free_all(curl_headers);
-  curl_easy_cleanup(curl);
+  internal::RawHttpRequest request;
+  request.method = method;
+  request.url = url;
+  request.body = body;
+  request.headers = extra_headers;
+  request.content_type = content_type;
+  internal::RawHttpResponse raw_response = internal::ExecuteHttpRequest(request);
+  resp.http_code = raw_response.http_code;
+  resp.body = raw_response.body;
+  resp.error = raw_response.error;
 
   if (ShouldLogBackendResponse(endpoint)) {
     std::cout << endpoint << " 返回: " << (resp.body.empty() ? "{}" : resp.body) << "\n\n";
@@ -817,7 +729,7 @@ Client::ApiResponse Client::HandleLocalUserInfoRequest(
     return resp;
   }
 
-  const std::string sso_base_url = TrimSlashes(DIANSHU_SSO_SERVICE_URL);
+  const std::string sso_base_url = internal::TrimTrailingSlashes(DIANSHU_SSO_SERVICE_URL);
   if (sso_base_url.empty()) {
     resp.error = "DIANSHU_SSO_SERVICE_URL empty";
     return resp;
@@ -825,7 +737,11 @@ Client::ApiResponse Client::HandleLocalUserInfoRequest(
 
   std::vector<std::pair<std::string, std::string>> request_headers;
   request_headers.push_back({"Authorization", "Bearer " + token});
-  auto sso_resp = SimpleRequest("GET", sso_base_url + "/api/get-account", "", request_headers, "");
+  internal::RawHttpRequest request;
+  request.method = "GET";
+  request.url = sso_base_url + "/api/get-account";
+  request.headers = request_headers;
+  internal::RawHttpResponse sso_resp = internal::ExecuteHttpRequest(request);
   if (!sso_resp.ok) {
     auto api_error = ExtractApiErrorMessage(sso_resp.body);
     if (!api_error.empty()) {
@@ -889,7 +805,7 @@ Client::ApiResponse Client::HandleLocalUserSearchRequest(
   }
   const std::string user_name = user_name_it->second;
 
-  const std::string sso_base_url = TrimSlashes(DIANSHU_SSO_SERVICE_URL);
+  const std::string sso_base_url = internal::TrimTrailingSlashes(DIANSHU_SSO_SERVICE_URL);
   if (sso_base_url.empty()) {
     resp.error = "DIANSHU_SSO_SERVICE_URL empty";
     return resp;
@@ -913,19 +829,24 @@ Client::ApiResponse Client::HandleLocalUserSearchRequest(
     return resp;
   }
 
+  std::string url;
   std::string url_error;
   const std::string user_id = organization_name + "/" + user_name;
-  const std::string url = BuildUrlWithQuery(
-      sso_base_url, "/api/get-user",
-      {{"id", user_id}, {"clientId", client_id}, {"clientSecret", client_secret}}, url_error);
-  if (url.empty()) {
+  if (!internal::BuildUrlWithQuery(
+          sso_base_url, "/api/get-user",
+          {{"id", user_id}, {"clientId", client_id}, {"clientSecret", client_secret}}, &url,
+          &url_error)) {
     resp.error = url_error.empty() ? "casdoor get-user url build failed" : url_error;
     return resp;
   }
 
   std::vector<std::pair<std::string, std::string>> request_headers;
   request_headers.push_back({"Authorization", "Bearer " + token});
-  auto sso_resp = SimpleRequest("GET", url, "", request_headers, "");
+  internal::RawHttpRequest request;
+  request.method = "GET";
+  request.url = url;
+  request.headers = request_headers;
+  internal::RawHttpResponse sso_resp = internal::ExecuteHttpRequest(request);
   if (!sso_resp.ok) {
     auto api_error = ExtractApiErrorMessage(sso_resp.body);
     if (!api_error.empty()) {
@@ -1019,1373 +940,13 @@ bool Client::IsResponseSuccess(const ApiResponse& response) const {
 }
 
 std::string Client::BuildUrl(const std::string& endpoint,
-                             const std::vector<std::pair<std::string, std::string>>& query,
-                             void* curl_handle) const {
-  std::string path = endpoint;
-  if (!path.empty() && path.front() != '/') {
-    path = "/" + path;
-  }
-  std::string url = base_url_ + path;
-  if (!query.empty() && curl_handle) {
-    url += "?";
-    for (size_t i = 0; i < query.size(); ++i) {
-      if (i > 0) url += "&";
-      char* key_escaped =
-          curl_easy_escape(static_cast<CURL*>(curl_handle), query[i].first.c_str(), 0);
-      char* val_escaped =
-          curl_easy_escape(static_cast<CURL*>(curl_handle), query[i].second.c_str(), 0);
-      if (key_escaped) {
-        url += key_escaped;
-        curl_free(key_escaped);
-      }
-      url += "=";
-      if (val_escaped) {
-        url += val_escaped;
-        curl_free(val_escaped);
-      }
-    }
+                             const std::vector<std::pair<std::string, std::string>>& query) const {
+  std::string url;
+  std::string error;
+  if (!internal::BuildUrlWithQuery(base_url_, endpoint, query, &url, &error)) {
+    return "";
   }
   return url;
-}
-
-Client::DomainCreateResult Client::CreateDomain(const Domain& domain,
-                                                const std::vector<VisibleUser>& users,
-                                                const std::string& token,
-                                                const std::string& encrypted_domain_private_key) {
-  DomainCreateResult result;
-  result.ok = false;
-
-  if (token.empty()) {
-    result.error = "token required";
-    return result;
-  }
-
-  if (encrypted_domain_private_key.empty()) {
-    result.error = "encrypted domain privateKey required";
-    return result;
-  }
-
-  int pay_type = 0;
-  if (domain.payer == "创建者") {
-    pay_type = 1;
-  } else if (domain.payer == "使用者") {
-    pay_type = 2;
-  }
-
-  std::stringstream ss;
-  ss.imbue(std::locale::classic());
-  ss << "{";
-  bool first = true;
-  auto add_field = [&](const std::string& key, const std::string& value) {
-    if (value.empty()) return;
-    if (!first) ss << ",";
-    ss << "\"" << key << "\":\"" << json_helper::EscapeJsonString(value) << "\"";
-    first = false;
-  };
-  auto add_number = [&](const std::string& key, long long value) {
-    if (!first) ss << ",";
-    ss << "\"" << key << "\":" << value;
-    first = false;
-  };
-
-  add_field("domainName", domain.name);
-  add_field("domainPubKey", domain.public_key);
-  add_field("domainPriKey", encrypted_domain_private_key);
-  add_field("remarks", domain.description);
-  add_number("payType", pay_type);
-
-  if (!users.empty()) {
-    if (!first) ss << ",";
-    ss << "\"visibleNames\":[";
-    for (size_t i = 0; i < users.size(); ++i) {
-      if (i > 0) ss << ",";
-      std::string auth_user_name;
-      if (!ResolveAuthUserNameFromCache(users[i].auth_user_id, auth_user_name)) {
-        result.error = "authUserName cache missing for authUserId: " + users[i].auth_user_id;
-        return result;
-      }
-      ss << "{"
-         << "\"authUserId\":\"" << json_helper::EscapeJsonString(users[i].auth_user_id) << "\","
-         << "\"authUserName\":\"" << json_helper::EscapeJsonString(auth_user_name) << "\""
-         << "}";
-    }
-    ss << "]";
-    first = false;
-  }
-
-  ss << "}";
-
-  std::vector<std::pair<std::string, std::string>> headers;
-  headers.push_back({"token", token});
-  auto resp =
-      RequestWithHeaders("POST", "/api/domain/create", ss.str(), {}, headers, "application/json");
-  result.backend_result = resp.backend_result;
-  if (!resp.ok) {
-    result.error = resp.error.empty() ? "domain create failed" : resp.error;
-    return result;
-  }
-
-  auto parsed = json_helper::ParseJsonObject(resp.body);
-  auto data_it = parsed.find("data");
-  if (data_it != parsed.end() && !data_it->second.empty()) {
-    auto data_obj = json_helper::ParseJsonObject(data_it->second);
-    auto code_it = data_obj.find("domainCode");
-    if (code_it != data_obj.end()) {
-      result.domain_code = code_it->second;
-    }
-  }
-
-  result.ok = true;
-  return result;
-}
-
-Client::DomainListResult Client::ListDomains(const std::string& token, int page_no, int page_size,
-                                             int creator_type) {
-  DomainListResult result;
-  result.ok = false;
-  if (token.empty()) {
-    result.error = "token required";
-    return result;
-  }
-
-  std::stringstream ss;
-  ss.imbue(std::locale::classic());
-  ss << "{"
-     << "\"pageSize\":" << page_size << ","
-     << "\"pageNo\":" << page_no;
-  if (creator_type > 0) {
-    ss << ",\"creatorType\":" << creator_type;
-  }
-  ss << "}";
-
-  std::vector<std::pair<std::string, std::string>> headers;
-  headers.push_back({"token", token});
-  auto resp =
-      RequestWithHeaders("POST", "/api/domain/list", ss.str(), {}, headers, "application/json");
-  if (!resp.ok) {
-    result.error = resp.error.empty() ? "domain list failed" : resp.error;
-    return result;
-  }
-
-  auto parsed = json_helper::ParseJsonObject(resp.body);
-  auto data_it = parsed.find("data");
-  if (data_it != parsed.end() && !data_it->second.empty()) {
-    auto arr = json_helper::ParseJsonArray(data_it->second);
-    for (const auto& item : arr) {
-      DomainListItem row;
-      auto code_it = item.find("domainCode");
-      if (code_it != item.end()) row.domain_code = code_it->second;
-      auto name_it = item.find("domainName");
-      if (name_it != item.end()) row.domain_name = name_it->second;
-      auto pub_key_it = item.find("domainPubKey");
-      if (pub_key_it != item.end()) row.domain_public_key = pub_key_it->second;
-      auto pri_key_it = item.find("domainPriKey");
-      if (pri_key_it != item.end()) row.domain_private_key = pri_key_it->second;
-      auto status_it = item.find("domainStatus");
-      if (status_it != item.end() && !status_it->second.empty()) {
-        try {
-          row.domain_status = std::stoi(status_it->second);
-        } catch (...) {
-          row.domain_status = -1;
-        }
-      }
-      auto audit_it = item.find("auditCount");
-      if (audit_it != item.end() && !audit_it->second.empty()) {
-        try {
-          row.audit_count = std::stoi(audit_it->second);
-        } catch (...) {
-          row.audit_count = 0;
-        }
-      }
-      result.domains.push_back(row);
-    }
-  }
-
-  result.ok = true;
-  return result;
-}
-
-Client::DomainDetailResult Client::DetailDomainInfo(const std::string& token,
-                                                    const std::string& domain_code) {
-  DomainDetailResult result;
-  if (token.empty() || domain_code.empty()) {
-    result.error = "token/domainCode required";
-    return result;
-  }
-
-  std::stringstream ss;
-  ss.imbue(std::locale::classic());
-  ss << "{"
-     << "\"domainCode\":\"" << json_helper::EscapeJsonString(domain_code) << "\""
-     << "}";
-
-  std::vector<std::pair<std::string, std::string>> headers;
-  headers.push_back({"token", token});
-  auto resp =
-      RequestWithHeaders("POST", "/api/domain/detail", ss.str(), {}, headers, "application/json");
-  result.result_code = resp.backend_result.result_code;
-  result.result_desc = resp.backend_result.result_desc;
-  if (!resp.ok) {
-    if (!result.result_desc.empty()) {
-      result.error = result.result_desc;
-    } else {
-      result.error = resp.error.empty() ? "domain detail failed" : resp.error;
-    }
-    return result;
-  }
-
-  auto parsed = json_helper::ParseJsonObject(resp.body);
-  auto data_it = parsed.find("data");
-  if (data_it != parsed.end() && !data_it->second.empty()) {
-    auto data_obj = json_helper::ParseJsonObject(data_it->second);
-    auto it = data_obj.find("domainCode");
-    if (it != data_obj.end()) result.domain_code = it->second;
-    it = data_obj.find("domainName");
-    if (it != data_obj.end()) result.domain_name = it->second;
-    it = data_obj.find("domainPubKey");
-    if (it != data_obj.end()) result.domain_public_key = it->second;
-    it = data_obj.find("remarks");
-    if (it != data_obj.end()) result.remarks = it->second;
-    result.auth_user_id = GetMeaningfulJsonField(data_obj, {"authUserId", "casdoorId"});
-    result.auth_user_name =
-        GetMeaningfulJsonField(data_obj, {"authUserName", "userName", "casdoorName", "name"});
-    result.user_display_name = GetMeaningfulJsonField(data_obj, {"userDisplayName", "displayName"});
-    CacheUserIdentity(result.auth_user_id, result.auth_user_name, result.user_display_name);
-    it = data_obj.find("createTime");
-    if (it != data_obj.end()) result.create_time = it->second;
-    it = data_obj.find("domainStatus");
-    if (it != data_obj.end() && !it->second.empty()) {
-      try {
-        result.domain_status = std::stoi(it->second);
-      } catch (...) {
-        result.domain_status = -1;
-      }
-    }
-    it = data_obj.find("payType");
-    if (it != data_obj.end() && !it->second.empty()) {
-      try {
-        result.pay_type = std::stoi(it->second);
-      } catch (...) {
-        result.pay_type = 0;
-      }
-    }
-    it = data_obj.find("visibleUsers");
-    if (it != data_obj.end() && !it->second.empty()) {
-      auto users = json_helper::ParseJsonArray(it->second);
-      for (const auto& user_obj : users) {
-        VisibleUser user;
-        user.auth_user_id = GetMeaningfulJsonField(user_obj, {"authUserId", "casdoorId"});
-        if (user.auth_user_id.empty()) {
-          continue;
-        }
-        CacheUserIdentity(
-            user.auth_user_id,
-            GetMeaningfulJsonField(user_obj, {"authUserName", "userName", "casdoorName", "name"}),
-            GetMeaningfulJsonField(user_obj, {"userDisplayName", "displayName"}));
-        result.visible_users.push_back(user);
-      }
-    }
-  }
-
-  result.ok = true;
-  return result;
-}
-
-bool Client::DetailDomain(const std::string& token, const std::string& domain_code) {
-  auto result = DetailDomainInfo(token, domain_code);
-  return result.ok;
-}
-
-bool Client::DisableDomain(const std::string& token, const std::string& domain_code,
-                           BackendResultMeta* backend_result) {
-  AssignBackendResultMeta({}, backend_result);
-  if (token.empty() || domain_code.empty()) return false;
-
-  std::stringstream ss;
-  ss.imbue(std::locale::classic());
-  ss << "{\"domainCode\":\"" << json_helper::EscapeJsonString(domain_code) << "\"}";
-
-  std::vector<std::pair<std::string, std::string>> headers;
-  headers.push_back({"token", token});
-  auto resp =
-      RequestWithHeaders("POST", "/api/domain/disable", ss.str(), {}, headers, "application/json");
-  AssignBackendResultMeta(resp.backend_result, backend_result);
-  return resp.ok;
-}
-
-bool Client::UpdateDomainRemarks(const std::string& token, const std::string& domain_code,
-                                 const std::string& remarks, BackendResultMeta* backend_result,
-                                 std::string* error) {
-  AssignBackendResultMeta({}, backend_result);
-  if (error) {
-    error->clear();
-  }
-  if (token.empty() || domain_code.empty()) return false;
-
-  std::stringstream ss;
-  ss.imbue(std::locale::classic());
-  ss << "{"
-     << "\"domainCode\":\"" << json_helper::EscapeJsonString(domain_code) << "\","
-     << "\"remarks\":\"" << json_helper::EscapeJsonString(remarks) << "\""
-     << "}";
-
-  std::vector<std::pair<std::string, std::string>> headers;
-  headers.push_back({"token", token});
-  auto resp = RequestWithHeaders("POST", "/api/domain/update/remarks", ss.str(), {}, headers,
-                                 "application/json");
-  AssignBackendResultMeta(resp.backend_result, backend_result);
-  if (!resp.ok && error) {
-    if (!resp.error.empty()) {
-      *error = resp.error;
-    } else if (resp.http_code < 200 || resp.http_code >= 300) {
-      *error = "http " + std::to_string(resp.http_code);
-    }
-  }
-  return resp.ok;
-}
-
-bool Client::UpdateDomainVisibleUsers(const std::string& token, const std::string& domain_code,
-                                      const std::vector<VisibleUser>& users,
-                                      BackendResultMeta* backend_result, std::string* error) {
-  AssignBackendResultMeta({}, backend_result);
-  if (error) {
-    error->clear();
-  }
-  if (token.empty() || domain_code.empty()) return false;
-
-  std::stringstream ss;
-  ss.imbue(std::locale::classic());
-  ss << "{";
-  ss << "\"domainCode\":\"" << json_helper::EscapeJsonString(domain_code) << "\"";
-  if (!users.empty()) {
-    ss << ",\"visibleNames\":[";
-    for (size_t i = 0; i < users.size(); ++i) {
-      if (i > 0) ss << ",";
-      const auto& u = users[i];
-      std::string auth_user_id = u.auth_user_id;
-      std::string auth_user_name;
-      if (!ResolveAuthUserNameFromCache(auth_user_id, auth_user_name)) {
-        if (error) {
-          *error = "authUserName cache missing for authUserId: " + auth_user_id;
-        }
-        return false;
-      }
-      ss << "{"
-         << "\"authUserId\":\"" << json_helper::EscapeJsonString(auth_user_id) << "\","
-         << "\"authUserName\":\"" << json_helper::EscapeJsonString(auth_user_name) << "\""
-         << "}";
-    }
-    ss << "]";
-  }
-  ss << "}";
-
-  std::vector<std::pair<std::string, std::string>> headers;
-  headers.push_back({"token", token});
-  auto resp =
-      RequestWithHeaders("POST", "/api/domain/update", ss.str(), {}, headers, "application/json");
-  AssignBackendResultMeta(resp.backend_result, backend_result);
-  return resp.ok;
-}
-
-Client::InstanceCreateResult Client::CreateDomainInstance(
-    const DomainInstance& instance, const std::vector<Client::ApplyFile>& files,
-    const std::string& token, const std::string& domain_code) {
-  InstanceCreateResult result;
-  result.ok = false;
-  if (token.empty() || domain_code.empty()) {
-    result.error = "token/domainCode required";
-    return result;
-  }
-  if (instance.volume_id.empty()) {
-    result.error = "instance volume_id required";
-    return result;
-  }
-
-  std::string volume_id = instance.volume_id;
-  long long volume_size_bytes = instance.volume_size >= 0 ? instance.volume_size : 0;
-
-  std::stringstream ss;
-  ss.imbue(std::locale::classic());
-  ss << "{"
-     << "\"domainCode\":\"" << json_helper::EscapeJsonString(domain_code) << "\","
-     << "\"instanceName\":\"" << json_helper::EscapeJsonString(instance.name) << "\","
-     << "\"volumnId\":\"" << json_helper::EscapeJsonString(volume_id) << "\","
-     << "\"volumnPath\":\"" << json_helper::EscapeJsonString(instance.disk_partition) << "\","
-     << "\"volumnSize\":" << volume_size_bytes;
-
-  if (!files.empty()) {
-    ss << ",\"instanceApplyFileList\":[";
-    for (size_t i = 0; i < files.size(); ++i) {
-      if (i > 0) ss << ",";
-      const auto& f = files[i];
-      ss << "{"
-         << "\"fileName\":\"" << json_helper::EscapeJsonString(f.file_name) << "\","
-         << "\"filePath\":\"" << json_helper::EscapeJsonString(f.file_path) << "\","
-         << "\"fileHash\":\"" << json_helper::EscapeJsonString(f.file_hash) << "\","
-         << "\"fileSize\":" << f.file_size;
-      if (f.is_master >= 0) {
-        ss << ",\"isMaster\":" << f.is_master;
-      }
-      ss << "}";
-    }
-    ss << "]";
-  }
-
-  ss << "}";
-
-  std::vector<std::pair<std::string, std::string>> headers;
-  headers.push_back({"token", token});
-  auto resp =
-      RequestWithHeaders("POST", "/api/instance/create", ss.str(), {}, headers, "application/json");
-  result.backend_result = resp.backend_result;
-  if (!resp.ok) {
-    result.error = resp.error.empty() ? "instance create failed" : resp.error;
-    return result;
-  }
-
-  if (!resp.body.empty()) {
-    auto parsed = json_helper::ParseJsonObject(resp.body);
-    auto data_it = parsed.find("data");
-    if (data_it != parsed.end() && !data_it->second.empty()) {
-      auto data_obj = json_helper::ParseJsonObject(data_it->second);
-      auto code_it = data_obj.find("instanceCode");
-      if (code_it != data_obj.end()) {
-        result.instance_code = code_it->second;
-      }
-      auto file_list_it = data_obj.find("fileList");
-      if (file_list_it != data_obj.end() && !file_list_it->second.empty()) {
-        auto list = json_helper::ParseJsonArray(file_list_it->second);
-        for (const auto& item : list) {
-          ApplyFile f;
-          auto it_code = item.find("fileCode");
-          if (it_code != item.end()) f.file_code = it_code->second;
-          auto it_name = item.find("fileName");
-          if (it_name != item.end()) f.file_name = it_name->second;
-          auto it_path = item.find("filePath");
-          if (it_path != item.end()) f.file_path = it_path->second;
-          auto it_hash = item.find("fileHash");
-          if (it_hash != item.end()) f.file_hash = it_hash->second;
-          result.file_list.push_back(f);
-        }
-      }
-    }
-  }
-
-  result.ok = true;
-  return result;
-}
-
-Client::InstanceListResult Client::ListDomainInstances(const std::string& token,
-                                                       const std::string& domain_code, int page_no,
-                                                       int page_size) {
-  InstanceListResult result;
-  result.ok = false;
-  if (token.empty() || domain_code.empty()) {
-    result.error = "token/domainCode required";
-    return result;
-  }
-
-  std::stringstream ss;
-  ss.imbue(std::locale::classic());
-  ss << "{"
-     << "\"pageSize\":" << page_size << ","
-     << "\"pageNo\":" << page_no << ","
-     << "\"domainCode\":\"" << json_helper::EscapeJsonString(domain_code) << "\""
-     << "}";
-
-  std::vector<std::pair<std::string, std::string>> headers;
-  headers.push_back({"token", token});
-  auto resp =
-      RequestWithHeaders("POST", "/api/instance/list", ss.str(), {}, headers, "application/json");
-  if (!resp.ok) {
-    result.error = resp.error.empty() ? "instance list failed" : resp.error;
-    return result;
-  }
-
-  auto parsed = json_helper::ParseJsonObject(resp.body);
-  auto data_it = parsed.find("data");
-  if (data_it != parsed.end() && !data_it->second.empty()) {
-    auto arr = json_helper::ParseJsonArray(data_it->second);
-    for (const auto& item : arr) {
-      InstanceListItem row;
-      auto it = item.find("instanceCode");
-      if (it != item.end()) row.instance_code = it->second;
-      it = item.find("instanceName");
-      if (it != item.end()) row.instance_name = it->second;
-      it = item.find("domainCode");
-      if (it != item.end()) row.domain_code = it->second;
-      it = item.find("domainName");
-      if (it != item.end()) row.domain_name = it->second;
-      row.auth_user_id = GetMeaningfulJsonField(item, {"authUserId", "casdoorId"});
-      it = item.find("userDisplayName");
-      if (it != item.end()) row.user_display_name = it->second;
-      it = item.find("authUserName");
-      if (it != item.end()) row.auth_user_name = it->second;
-      CacheUserIdentity(row.auth_user_id, row.auth_user_name, row.user_display_name);
-      it = item.find("instanceStatus");
-      if (it != item.end() && !it->second.empty()) {
-        try {
-          row.instance_status = std::stoi(it->second);
-        } catch (...) {
-          row.instance_status = -1;
-        }
-      }
-      it = item.find("volumnSize");
-      if (it != item.end() && !it->second.empty()) {
-        try {
-          row.volume_size = std::stoll(it->second);
-        } catch (...) {
-          row.volume_size = 0;
-        }
-      }
-      it = item.find("createTime");
-      if (it != item.end()) row.create_time = it->second;
-
-      result.instances.push_back(row);
-    }
-  }
-
-  result.ok = true;
-  return result;
-}
-
-Client::InstanceListResult Client::ListAuditDomainInstances(const std::string& token, int page_no,
-                                                            int page_size,
-                                                            const std::string& domain_code) {
-  InstanceListResult result;
-  result.ok = false;
-  if (token.empty()) {
-    result.error = "token required";
-    return result;
-  }
-
-  std::stringstream ss;
-  ss.imbue(std::locale::classic());
-  ss << "{"
-     << "\"pageSize\":" << page_size << ","
-     << "\"pageNo\":" << page_no;
-  if (!domain_code.empty()) {
-    ss << ",\"domainCode\":\"" << json_helper::EscapeJsonString(domain_code) << "\"";
-  }
-  ss << "}";
-
-  std::vector<std::pair<std::string, std::string>> headers;
-  headers.push_back({"token", token});
-  auto resp = RequestWithHeaders("POST", "/api/instance/listAudit", ss.str(), {}, headers,
-                                 "application/json");
-  if (!resp.ok) {
-    result.error = resp.error.empty() ? "instance audit list failed" : resp.error;
-    return result;
-  }
-
-  auto parsed = json_helper::ParseJsonObject(resp.body);
-  auto data_it = parsed.find("data");
-  if (data_it != parsed.end() && !data_it->second.empty()) {
-    auto arr = json_helper::ParseJsonArray(data_it->second);
-    for (const auto& item : arr) {
-      InstanceListItem row;
-      auto it = item.find("instanceCode");
-      if (it != item.end()) row.instance_code = it->second;
-      it = item.find("instanceName");
-      if (it != item.end()) row.instance_name = it->second;
-      it = item.find("domainCode");
-      if (it != item.end()) row.domain_code = it->second;
-      it = item.find("domainName");
-      if (it != item.end()) row.domain_name = it->second;
-      row.auth_user_id = GetMeaningfulJsonField(item, {"authUserId", "casdoorId"});
-      it = item.find("userDisplayName");
-      if (it != item.end()) row.user_display_name = it->second;
-      it = item.find("authUserName");
-      if (it != item.end()) row.auth_user_name = it->second;
-      CacheUserIdentity(row.auth_user_id, row.auth_user_name, row.user_display_name);
-      it = item.find("instanceStatus");
-      if (it != item.end() && !it->second.empty()) {
-        try {
-          row.instance_status = std::stoi(it->second);
-        } catch (...) {
-          row.instance_status = -1;
-        }
-      }
-      it = item.find("createTime");
-      if (it != item.end()) row.create_time = it->second;
-
-      result.instances.push_back(row);
-    }
-  }
-
-  result.ok = true;
-  return result;
-}
-
-Client::InstanceDetailResult Client::DetailDomainInstance(const std::string& token,
-                                                          const std::string& instance_code) {
-  InstanceDetailResult result;
-  if (token.empty() || instance_code.empty()) {
-    result.error = "token/instanceCode required";
-    return result;
-  }
-
-  std::stringstream ss;
-  ss.imbue(std::locale::classic());
-  ss << "{"
-     << "\"instanceCode\":\"" << json_helper::EscapeJsonString(instance_code) << "\""
-     << "}";
-
-  std::vector<std::pair<std::string, std::string>> headers;
-  headers.push_back({"token", token});
-  auto resp =
-      RequestWithHeaders("POST", "/api/instance/detail", ss.str(), {}, headers, "application/json");
-  result.result_code = resp.backend_result.result_code;
-  result.result_desc = resp.backend_result.result_desc;
-  auto parsed = json_helper::ParseJsonObject(resp.body);
-  if (!resp.ok) {
-    if (!result.result_desc.empty()) {
-      result.error = result.result_desc;
-    } else {
-      result.error = resp.error.empty() ? "instance detail failed" : resp.error;
-    }
-    return result;
-  }
-
-  auto data_it = parsed.find("data");
-  if (data_it != parsed.end() && !data_it->second.empty()) {
-    auto item = json_helper::ParseJsonObject(data_it->second);
-    auto it = item.find("instanceCode");
-    if (it != item.end()) result.instance.instance_code = it->second;
-    it = item.find("instanceName");
-    if (it != item.end()) result.instance.instance_name = it->second;
-    it = item.find("domainCode");
-    if (it != item.end()) result.instance.domain_code = it->second;
-    it = item.find("domainName");
-    if (it != item.end()) result.instance.domain_name = it->second;
-    result.instance.auth_user_id = GetMeaningfulJsonField(item, {"authUserId", "casdoorId"});
-    it = item.find("userDisplayName");
-    if (it != item.end()) result.instance.user_display_name = it->second;
-    it = item.find("authUserName");
-    if (it != item.end()) result.instance.auth_user_name = it->second;
-    CacheUserIdentity(result.instance.auth_user_id, result.instance.auth_user_name,
-                      result.instance.user_display_name);
-    it = item.find("instanceStatus");
-    if (it != item.end() && !it->second.empty()) {
-      try {
-        result.instance.instance_status = std::stoi(it->second);
-      } catch (...) {
-        result.instance.instance_status = -1;
-      }
-    }
-    it = item.find("volumnSize");
-    if (it != item.end() && !it->second.empty()) {
-      try {
-        result.instance.volume_size = std::stoll(it->second);
-      } catch (...) {
-        result.instance.volume_size = 0;
-      }
-    }
-    it = item.find("createTime");
-    if (it != item.end()) result.instance.create_time = it->second;
-    it = item.find("extra");
-    if (it != item.end()) result.extra = it->second;
-    it = item.find("totalRunTime");
-    if (it != item.end() && !it->second.empty()) {
-      try {
-        result.total_run_time = std::stoi(it->second);
-      } catch (...) {
-        result.total_run_time = 0;
-      }
-    }
-  }
-
-  result.ok = true;
-  return result;
-}
-
-Client::InstanceApplyAuditListResult Client::ListAuditInstanceApplies(
-    const std::string& token, int apply_type, int page_no, int page_size,
-    const std::string& domain_code) {
-  InstanceApplyAuditListResult result;
-  if (token.empty() || apply_type <= 0) {
-    result.error = "token/applyType required";
-    return result;
-  }
-
-  std::stringstream ss;
-  ss.imbue(std::locale::classic());
-  ss << "{"
-     << "\"pageSize\":" << page_size << ","
-     << "\"pageNo\":" << page_no << ","
-     << "\"applyType\":" << apply_type;
-  if (!domain_code.empty()) {
-    ss << ",\"domainCode\":\"" << json_helper::EscapeJsonString(domain_code) << "\"";
-  }
-  ss << "}";
-
-  std::vector<std::pair<std::string, std::string>> headers;
-  headers.push_back({"token", token});
-  auto resp = RequestWithHeaders("POST", "/api/instanceApply/listAudit", ss.str(), {}, headers,
-                                 "application/json");
-  if (!resp.ok) {
-    result.error = resp.error.empty() ? "instanceApply listAudit failed" : resp.error;
-    return result;
-  }
-
-  auto parsed = json_helper::ParseJsonObject(resp.body);
-  auto data_it = parsed.find("data");
-  if (data_it != parsed.end() && !data_it->second.empty()) {
-    auto arr = json_helper::ParseJsonArray(data_it->second);
-    for (const auto& item : arr) {
-      InstanceApplyAuditListItem row;
-      auto it = item.find("applyCode");
-      if (it != item.end()) row.apply_code = it->second;
-      it = item.find("instanceCode");
-      if (it != item.end()) row.instance_code = it->second;
-      it = item.find("instanceName");
-      if (it != item.end()) row.instance_name = it->second;
-      row.auth_user_id = GetMeaningfulJsonField(item, {"authUserId", "casdoorId"});
-      it = item.find("authUserName");
-      if (it != item.end()) row.auth_user_name = it->second;
-      it = item.find("userDisplayName");
-      if (it != item.end()) row.user_display_name = it->second;
-      CacheUserIdentity(row.auth_user_id, row.auth_user_name, row.user_display_name);
-      it = item.find("fileCode");
-      if (it != item.end()) row.file_code = it->second;
-      it = item.find("fileName");
-      if (it != item.end()) row.file_name = it->second;
-      it = item.find("fileSize");
-      if (it != item.end() && !it->second.empty()) {
-        try {
-          row.file_size = std::stoll(it->second);
-        } catch (...) {
-          row.file_size = 0;
-        }
-      }
-      it = item.find("isApproved");
-      if (it != item.end() && !it->second.empty()) {
-        try {
-          row.is_approved = std::stoi(it->second);
-        } catch (...) {
-          row.is_approved = 0;
-        }
-      }
-      it = item.find("applyTime");
-      if (it != item.end()) row.apply_time = it->second;
-
-      result.items.push_back(row);
-    }
-  }
-
-  result.ok = true;
-  return result;
-}
-
-Client::InstanceApplyListResult Client::ListInstanceApplies(const std::string& token,
-                                                            int apply_type,
-                                                            const std::string& domain_code,
-                                                            int page_no, int page_size,
-                                                            const std::string& instance_code) {
-  InstanceApplyListResult result;
-  if (token.empty() || apply_type <= 0 || domain_code.empty()) {
-    result.error = "token/applyType/domainCode required";
-    return result;
-  }
-
-  std::stringstream ss;
-  ss.imbue(std::locale::classic());
-  ss << "{"
-     << "\"pageSize\":" << page_size << ","
-     << "\"pageNo\":" << page_no << ","
-     << "\"applyType\":" << apply_type << ","
-     << "\"domainCode\":\"" << json_helper::EscapeJsonString(domain_code) << "\"";
-  if (!instance_code.empty()) {
-    ss << ",\"instanceCode\":\"" << json_helper::EscapeJsonString(instance_code) << "\"";
-  }
-  ss << "}";
-
-  std::vector<std::pair<std::string, std::string>> headers;
-  headers.push_back({"token", token});
-  auto resp = RequestWithHeaders("POST", "/api/instanceApply/list", ss.str(), {}, headers,
-                                 "application/json");
-  if (!resp.ok) {
-    result.error = resp.error.empty() ? "instanceApply list failed" : resp.error;
-    return result;
-  }
-
-  auto parsed = json_helper::ParseJsonObject(resp.body);
-  auto data_it = parsed.find("data");
-  if (data_it != parsed.end() && !data_it->second.empty()) {
-    auto arr = json_helper::ParseJsonArray(data_it->second);
-    for (const auto& item : arr) {
-      InstanceApplyListItem row;
-      auto it = item.find("applyCode");
-      if (it != item.end()) row.apply_code = it->second;
-      it = item.find("instanceCode");
-      if (it != item.end()) row.instance_code = it->second;
-      it = item.find("instanceName");
-      if (it != item.end()) row.instance_name = it->second;
-      row.auth_user_id = GetMeaningfulJsonField(item, {"authUserId", "casdoorId"});
-      it = item.find("authUserName");
-      if (it != item.end()) row.auth_user_name = it->second;
-      it = item.find("userDisplayName");
-      if (it != item.end()) row.user_display_name = it->second;
-      CacheUserIdentity(row.auth_user_id, row.auth_user_name, row.user_display_name);
-      it = item.find("fileCode");
-      if (it != item.end()) row.file_code = it->second;
-      it = item.find("fileName");
-      if (it != item.end()) row.file_name = it->second;
-      it = item.find("fileSize");
-      if (it != item.end() && !it->second.empty()) {
-        try {
-          row.file_size = std::stoll(it->second);
-        } catch (...) {
-          row.file_size = 0;
-        }
-      }
-      it = item.find("isApproved");
-      if (it != item.end() && !it->second.empty()) {
-        try {
-          row.is_approved = std::stoi(it->second);
-        } catch (...) {
-          row.is_approved = 0;
-        }
-      }
-      it = item.find("applyTime");
-      if (it != item.end()) row.apply_time = it->second;
-
-      result.items.push_back(row);
-    }
-  }
-
-  result.ok = true;
-  return result;
-}
-
-Client::InstanceApplyFileListResult Client::ListInstanceApplyFiles(const std::string& token,
-                                                                   const std::string& apply_code,
-                                                                   int page_no, int page_size) {
-  InstanceApplyFileListResult result;
-  if (token.empty() || apply_code.empty()) {
-    result.error = "token/applyCode required";
-    return result;
-  }
-
-  std::stringstream ss;
-  ss.imbue(std::locale::classic());
-  ss << "{"
-     << "\"pageSize\":" << page_size << ","
-     << "\"pageNo\":" << page_no << ","
-     << "\"applyCode\":\"" << json_helper::EscapeJsonString(apply_code) << "\""
-     << "}";
-
-  std::vector<std::pair<std::string, std::string>> headers;
-  headers.push_back({"token", token});
-  auto resp = RequestWithHeaders("POST", "/api/instanceApply/files", ss.str(), {}, headers,
-                                 "application/json");
-  if (!resp.ok) {
-    result.error = resp.error.empty() ? "instanceApply files failed" : resp.error;
-    return result;
-  }
-
-  auto parsed = json_helper::ParseJsonObject(resp.body);
-  auto data_it = parsed.find("data");
-  if (data_it != parsed.end() && !data_it->second.empty()) {
-    auto arr = json_helper::ParseJsonArray(data_it->second);
-    for (const auto& item : arr) {
-      InstanceApplyFileListItem row;
-      auto it = item.find("applyCode");
-      if (it != item.end()) row.apply_code = it->second;
-      it = item.find("fileCode");
-      if (it != item.end()) row.file_code = it->second;
-      it = item.find("fileName");
-      if (it != item.end()) row.file_name = it->second;
-      it = item.find("fileHash");
-      if (it != item.end()) row.file_hash = it->second;
-      it = item.find("fileSize");
-      if (it != item.end() && !it->second.empty()) {
-        try {
-          row.file_size = std::stoll(it->second);
-        } catch (...) {
-          row.file_size = 0;
-        }
-      }
-      it = item.find("isApproved");
-      if (it != item.end() && !it->second.empty()) {
-        try {
-          row.is_approved = std::stoi(it->second);
-        } catch (...) {
-          row.is_approved = 0;
-        }
-      }
-      it = item.find("approveSign");
-      if (it != item.end()) row.approve_sign = it->second;
-      it = item.find("approveTime");
-      if (it != item.end()) row.approve_time = it->second;
-      it = item.find("rejectReason");
-      if (it != item.end()) row.reject_reason = it->second;
-
-      result.items.push_back(row);
-    }
-  }
-
-  result.ok = true;
-  return result;
-}
-
-Client::InstanceApplyCreateResult Client::CreateInstanceApply(
-    int apply_type, const std::string& apply_reason, const std::string& instance_code,
-    const std::vector<Client::ApplyFile>& files, const std::string& token) {
-  InstanceApplyCreateResult result;
-  result.ok = false;
-  if (token.empty() || instance_code.empty()) {
-    result.error = "token/instanceCode required";
-    return result;
-  }
-
-  std::stringstream ss;
-  ss.imbue(std::locale::classic());
-  ss << "{"
-     << "\"applyType\":" << apply_type << ","
-     << "\"applyReason\":\"" << json_helper::EscapeJsonString(apply_reason) << "\","
-     << "\"instanceCode\":\"" << json_helper::EscapeJsonString(instance_code) << "\"";
-
-  if (!files.empty()) {
-    ss << ",\"instanceApplyFileList\":[";
-    for (size_t i = 0; i < files.size(); ++i) {
-      if (i > 0) ss << ",";
-      const auto& f = files[i];
-      ss << "{"
-         << "\"fileName\":\"" << json_helper::EscapeJsonString(f.file_name) << "\","
-         << "\"filePath\":\"" << json_helper::EscapeJsonString(f.file_path) << "\","
-         << "\"fileHash\":\"" << json_helper::EscapeJsonString(f.file_hash) << "\","
-         << "\"fileSize\":" << f.file_size;
-      if (f.is_master >= 0) {
-        ss << ",\"isMaster\":" << f.is_master;
-      }
-      ss << "}";
-    }
-    ss << "]";
-  }
-
-  ss << "}";
-
-  std::vector<std::pair<std::string, std::string>> headers;
-  headers.push_back({"token", token});
-  auto resp = RequestWithHeaders("POST", "/api/instanceApply/create", ss.str(), {}, headers,
-                                 "application/json");
-  result.backend_result = resp.backend_result;
-  if (!resp.ok) {
-    result.error = resp.error.empty() ? "instance apply create failed" : resp.error;
-    return result;
-  }
-
-  if (!resp.body.empty()) {
-    auto parsed = json_helper::ParseJsonObject(resp.body);
-    auto data_it = parsed.find("data");
-    if (data_it != parsed.end() && !data_it->second.empty()) {
-      auto data_obj = json_helper::ParseJsonObject(data_it->second);
-      auto code_it = data_obj.find("applyCode");
-      if (code_it != data_obj.end()) {
-        result.apply_code = code_it->second;
-      }
-      auto file_list_it = data_obj.find("fileList");
-      if (file_list_it != data_obj.end() && !file_list_it->second.empty()) {
-        auto list = json_helper::ParseJsonArray(file_list_it->second);
-        for (const auto& item : list) {
-          ApplyFile f;
-          auto it_code = item.find("fileCode");
-          if (it_code != item.end()) f.file_code = it_code->second;
-          auto it_name = item.find("fileName");
-          if (it_name != item.end()) f.file_name = it_name->second;
-          auto it_path = item.find("filePath");
-          if (it_path != item.end()) f.file_path = it_path->second;
-          auto it_hash = item.find("fileHash");
-          if (it_hash != item.end()) f.file_hash = it_hash->second;
-          result.file_list.push_back(f);
-        }
-      }
-    }
-  }
-
-  result.ok = true;
-  return result;
-}
-
-bool Client::RemoveInstanceApplyWhitelist(const std::string& token, const std::string& apply_code,
-                                          const std::string& file_code,
-                                          BackendResultMeta* backend_result) {
-  AssignBackendResultMeta({}, backend_result);
-  if (token.empty() || apply_code.empty() || file_code.empty()) return false;
-
-  std::stringstream ss;
-  ss.imbue(std::locale::classic());
-  ss << "{"
-     << "\"applyCode\":\"" << json_helper::EscapeJsonString(apply_code) << "\","
-     << "\"fileCode\":\"" << json_helper::EscapeJsonString(file_code) << "\"}";
-
-  std::vector<std::pair<std::string, std::string>> headers;
-  headers.push_back({"token", token});
-  auto resp = RequestWithHeaders("POST", "/api/instanceApply/removeWhitelist", ss.str(), {},
-                                 headers, "application/json");
-  AssignBackendResultMeta(resp.backend_result, backend_result);
-  return resp.ok;
-}
-
-bool Client::DeleteDomainInstance(const std::string& token, const std::string& instance_code,
-                                  BackendResultMeta* backend_result) {
-  AssignBackendResultMeta({}, backend_result);
-  if (token.empty() || instance_code.empty()) return false;
-
-  std::stringstream ss;
-  ss.imbue(std::locale::classic());
-  ss << "{\"instanceCode\":\"" << json_helper::EscapeJsonString(instance_code) << "\"}";
-
-  std::vector<std::pair<std::string, std::string>> headers;
-  headers.push_back({"token", token});
-  auto resp =
-      RequestWithHeaders("POST", "/api/instance/delete", ss.str(), {}, headers, "application/json");
-  AssignBackendResultMeta(resp.backend_result, backend_result);
-  return resp.ok;
-}
-
-bool Client::RunDomainInstance(const std::string& token, const std::string& instance_code,
-                               BackendResultMeta* backend_result) {
-  AssignBackendResultMeta({}, backend_result);
-  if (token.empty() || instance_code.empty()) return false;
-
-  std::stringstream ss;
-  ss.imbue(std::locale::classic());
-  ss << "{\"instanceCode\":\"" << json_helper::EscapeJsonString(instance_code) << "\"}";
-
-  std::vector<std::pair<std::string, std::string>> headers;
-  headers.push_back({"token", token});
-  auto resp =
-      RequestWithHeaders("POST", "/api/instance/run", ss.str(), {}, headers, "application/json");
-  AssignBackendResultMeta(resp.backend_result, backend_result);
-  return resp.ok;
-}
-
-bool Client::ApproveInstance(const std::string& token, const std::string& instance_code,
-                             int is_approved, const std::string& encrypted_domain_pri_key,
-                             BackendResultMeta* backend_result) {
-  AssignBackendResultMeta({}, backend_result);
-  if (token.empty() || instance_code.empty()) return false;
-
-  std::stringstream ss;
-  ss.imbue(std::locale::classic());
-  ss << "{\"instanceCode\":\"" << json_helper::EscapeJsonString(instance_code)
-     << "\",\"isApproved\":" << is_approved;
-  if (is_approved == 1 && !encrypted_domain_pri_key.empty()) {
-    ss << ",\"encryptedDomainPriKey\":\"" << json_helper::EscapeJsonString(encrypted_domain_pri_key)
-       << "\"";
-  }
-  ss << "}";
-
-  std::vector<std::pair<std::string, std::string>> headers;
-  headers.push_back({"token", token});
-  auto resp = RequestWithHeaders("POST", "/api/instance/approve", ss.str(), {}, headers,
-                                 "application/json");
-  AssignBackendResultMeta(resp.backend_result, backend_result);
-  return resp.ok;
-}
-
-bool Client::ApproveInstanceApply(const std::string& token, const std::string& apply_code,
-                                  const std::string& file_code, int is_approved,
-                                  const std::string& approve_sign, const std::string& reject_reason,
-                                  BackendResultMeta* backend_result) {
-  AssignBackendResultMeta({}, backend_result);
-  if (token.empty() || apply_code.empty()) return false;
-
-  std::stringstream ss;
-  ss.imbue(std::locale::classic());
-  ss << "{"
-     << "\"applyCode\":\"" << json_helper::EscapeJsonString(apply_code) << "\","
-     << "\"fileCode\":\"" << json_helper::EscapeJsonString(file_code) << "\","
-     << "\"isApproved\":" << is_approved;
-  if (!approve_sign.empty()) {
-    ss << ",\"approveSign\":\"" << json_helper::EscapeJsonString(approve_sign) << "\"";
-  }
-  if (!reject_reason.empty()) {
-    ss << ",\"rejectReason\":\"" << json_helper::EscapeJsonString(reject_reason) << "\"";
-  }
-  ss << "}";
-
-  std::vector<std::pair<std::string, std::string>> headers;
-  headers.push_back({"token", token});
-  auto resp = RequestWithHeaders("POST", "/api/instanceApply/approve", ss.str(), {}, headers,
-                                 "application/json");
-  AssignBackendResultMeta(resp.backend_result, backend_result);
-  return resp.ok;
-}
-
-bool Client::ListMessages(const std::string& token, const std::string& recipient, int page_no,
-                          int page_size, int is_read, int message_type) {
-  if (token.empty() || recipient.empty()) return false;
-
-  std::stringstream ss;
-  ss.imbue(std::locale::classic());
-  ss << "{"
-     << "\"pageSize\":" << page_size << ","
-     << "\"pageNo\":" << page_no;
-  if (is_read >= 0) {
-    ss << ",\"isRead\":" << is_read;
-  }
-  if (message_type >= 0) {
-    ss << ",\"messageType\":" << message_type;
-  }
-  ss << "}";
-
-  std::vector<std::pair<std::string, std::string>> headers;
-  headers.push_back({"token", token});
-  auto resp =
-      RequestWithHeaders("POST", "/api/message/list", ss.str(), {}, headers, "application/json");
-  if (!resp.ok) {
-    return false;
-  }
-
-  Database& db = Database::GetInstance();
-  if (!db.Open()) {
-    return false;
-  }
-
-  auto parsed = json_helper::ParseJsonObject(resp.body);
-  auto data_it = parsed.find("data");
-  if (data_it == parsed.end() || data_it->second.empty()) {
-    return true;
-  }
-
-  auto items = json_helper::ParseJsonArray(data_it->second);
-  for (const auto& item : items) {
-    auto code_it = item.find("messageCode");
-    if (code_it == item.end() || code_it->second.empty()) {
-      continue;
-    }
-
-    Message msg;
-    msg.recipient = recipient;
-    msg.message_code = code_it->second;
-
-    auto field_it = item.find("message");
-    if (field_it != item.end()) {
-      msg.content = field_it->second;
-    }
-
-    field_it = item.find("isRead");
-    if (field_it != item.end()) {
-      msg.read = (field_it->second == "1" || field_it->second == "true");
-    }
-
-    field_it = item.find("createTime");
-    if (field_it != item.end()) {
-      msg.created_at = field_it->second;
-    }
-
-    field_it = item.find("extInfo");
-    if (field_it != item.end()) {
-      msg.extra_info = field_it->second;
-    }
-
-    if (!db.AddMessage(msg)) {
-      return false;
-    }
-  }
-
-  return true;
-}
-
-bool Client::UpdateMessage(const std::string& token, const std::string& message_code, int is_read,
-                           int is_deleted) {
-  if (token.empty() || message_code.empty()) return false;
-  if (is_read < 0 && is_deleted < 0) return false;
-
-  std::stringstream ss;
-  ss.imbue(std::locale::classic());
-  ss << "{";
-  bool first = true;
-  auto add_field = [&](const std::string& key, const std::string& value) {
-    if (!first) ss << ",";
-    ss << "\"" << key << "\":\"" << json_helper::EscapeJsonString(value) << "\"";
-    first = false;
-  };
-  auto add_number = [&](const std::string& key, long long value) {
-    if (!first) ss << ",";
-    ss << "\"" << key << "\":" << value;
-    first = false;
-  };
-
-  add_field("messageCode", message_code);
-  if (is_read >= 0) {
-    add_number("isRead", is_read);
-  }
-  if (is_deleted >= 0) {
-    add_number("isDeleted", is_deleted);
-  }
-  ss << "}";
-
-  std::vector<std::pair<std::string, std::string>> headers;
-  headers.push_back({"token", token});
-  auto resp =
-      RequestWithHeaders("POST", "/api/message/update", ss.str(), {}, headers, "application/json");
-  return resp.ok;
-}
-
-Client::UserLoginResult Client::UserLogin(const std::string& code) {
-  UserLoginResult result;
-  result.ok = false;
-  if (code.empty()) {
-    result.error = "code required";
-    return result;
-  }
-
-  std::stringstream ss;
-  ss.imbue(std::locale::classic());
-  ss << "{\"code\":\"" << json_helper::EscapeJsonString(code) << "\"}";
-
-  auto resp = Request("POST", "/api/user/login/callback", ss.str());
-  if (!resp.ok) {
-    result.error = resp.error.empty() ? "user login failed" : resp.error;
-    return result;
-  }
-
-  auto parsed = json_helper::ParseJsonObject(resp.body);
-  auto data_it = parsed.find("data");
-  if (data_it != parsed.end() && !data_it->second.empty()) {
-    auto data_obj = json_helper::ParseJsonObject(data_it->second);
-    auto token_it = data_obj.find("token");
-    if (token_it != data_obj.end()) {
-      result.token = token_it->second;
-    }
-    auto refresh_it = data_obj.find("refreshToken");
-    if (refresh_it != data_obj.end()) {
-      result.refresh_token = refresh_it->second;
-    }
-  }
-
-  result.ok = true;
-  return result;
-}
-
-Client::UserInfoResult Client::UserInfo(const std::string& token) {
-  UserInfoResult result;
-  result.ok = false;
-  if (token.empty()) {
-    result.error = "token required";
-    return result;
-  }
-
-  std::vector<std::pair<std::string, std::string>> headers;
-  headers.push_back({"token", token});
-  auto resp = RequestWithHeaders("POST", "/api/user/info", "{}", {}, headers, "application/json");
-  if (!resp.ok) {
-    result.error = resp.error.empty() ? "user info failed" : resp.error;
-    return result;
-  }
-
-  auto parsed = json_helper::ParseJsonObject(resp.body);
-  auto data_it = parsed.find("data");
-  if (data_it == parsed.end() || data_it->second.empty()) {
-    result.error = "user info missing data";
-    return result;
-  }
-
-  auto data_obj = json_helper::ParseJsonObject(data_it->second);
-  result.info.auth_user_id = GetMeaningfulJsonField(data_obj, {"authUserId", "id", "casdoorId"});
-  result.info.auth_user_name =
-      GetMeaningfulJsonField(data_obj, {"authUserName", "name", "casdoorName"});
-  result.info.display_name = GetMeaningfulJsonField(data_obj, {"displayName", "userDisplayName"});
-  result.info.phone = GetMeaningfulJsonField(data_obj, {"phone"});
-  result.info.email = GetMeaningfulJsonField(data_obj, {"email"});
-  result.info.avatar = GetMeaningfulJsonField(data_obj, {"avatar"});
-  result.info.last_signin_time = GetMeaningfulJsonField(data_obj, {"lastSigninTime"});
-
-  result.ok = true;
-  return result;
-}
-
-bool Client::CheckCurrentAccountArrears(const std::string& token, BackendResultMeta* backend_result,
-                                        std::string* error) {
-  AssignBackendResultMeta({}, backend_result);
-  if (error) {
-    error->clear();
-  }
-
-  if (token.empty()) {
-    if (error) {
-      *error = "token required";
-    }
-    return false;
-  }
-
-  bool mocked_ok = false;
-  if (MaybeUseMockArrearsCheckResult(backend_result, &mocked_ok, error)) {
-    return mocked_ok;
-  }
-
-  std::vector<std::pair<std::string, std::string>> headers;
-  headers.push_back({"token", token});
-  auto resp = RequestWithHeaders("POST", "/api/user/arrears/overview", "", {}, headers, "");
-  AssignBackendResultMeta(resp.backend_result, backend_result);
-  if (resp.ok) {
-    return true;
-  }
-
-  if (error && !resp.backend_result.IsAccountArrearsBlock()) {
-    if (!resp.error.empty()) {
-      *error = resp.error;
-    } else if (resp.http_code < 200 || resp.http_code >= 300) {
-      *error = "http " + std::to_string(resp.http_code);
-    } else if (resp.backend_result.result_code != 0 && resp.backend_result.result_desc.empty()) {
-      *error = "业务返回码 " + std::to_string(resp.backend_result.result_code);
-    } else if (resp.backend_result.result_code == 0) {
-      *error = "调用 /api/user/arrears/overview 失败";
-    }
-  }
-
-  return false;
-}
-
-Client::UserSearchResult Client::UserSearch(const std::string& token,
-                                            const std::string& user_name) {
-  UserSearchResult result;
-  result.ok = false;
-  if (token.empty()) {
-    result.error = "token required";
-    return result;
-  }
-  if (user_name.empty()) {
-    result.error = "userName required";
-    return result;
-  }
-
-  std::stringstream ss;
-  ss.imbue(std::locale::classic());
-  ss << "{\"userName\":\"" << json_helper::EscapeJsonString(user_name) << "\"}";
-
-  std::vector<std::pair<std::string, std::string>> headers;
-  headers.push_back({"token", token});
-  auto resp = RequestWithHeaders("POST", "/api/user/searchUserByName", ss.str(), {}, headers,
-                                 "application/json");
-  if (!resp.ok) {
-    result.error = resp.error.empty() ? "user search failed" : resp.error;
-    return result;
-  }
-
-  auto parsed = json_helper::ParseJsonObject(resp.body);
-  auto data_it = parsed.find("data");
-  if (data_it != parsed.end() && !data_it->second.empty()) {
-    auto data_obj = json_helper::ParseJsonObject(data_it->second);
-    std::string exist = GetMeaningfulJsonField(data_obj, {"exist"});
-    result.info.exist = (exist == "true" || exist == "1");
-    result.info.auth_user_id = GetMeaningfulJsonField(data_obj, {"authUserId", "casdoorId", "id"});
-    result.info.auth_user_name =
-        GetMeaningfulJsonField(data_obj, {"authUserName", "casdoorName", "name"});
-    result.info.user_display_name =
-        GetMeaningfulJsonField(data_obj, {"userDisplayName", "displayName", "name"});
-    if (result.info.exist) {
-      CacheUserIdentity(result.info.auth_user_id, result.info.auth_user_name,
-                        result.info.user_display_name);
-    }
-  }
-
-  result.ok = true;
-  return result;
 }
 
 }  // namespace api_client

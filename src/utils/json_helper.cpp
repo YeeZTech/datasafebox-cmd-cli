@@ -9,6 +9,7 @@
 #include <sstream>
 
 #include "db/database.h"
+#include "utils.h"
 
 namespace json_helper {
 
@@ -398,9 +399,9 @@ std::vector<FileItem> JsonArrayToFileItems(const std::string& json) {
     item.status = pick("status", "");
     std::string size_str = pick("file_size", "fileSize");
     if (!size_str.empty()) {
-      try {
-        item.file_size = std::stoll(size_str);
-      } catch (...) {
+      long long file_size = 0;
+      if (utils::TryParseLongLong(size_str, &file_size)) {
+        item.file_size = file_size;
       }
     }
     if (!item.file_path.empty() || !item.file_name.empty() || !item.file_code.empty()) {

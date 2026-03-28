@@ -36,6 +36,61 @@ const cli_support::CommandGroup kCommandGroups[] = {
     {"message", message_commands::Execute},   {"db", db_commands::Execute},
 };
 
+bool IsOptionToken(const std::string& arg) { return !arg.empty() && arg[0] == '-'; }
+
+bool ParseGlobalOption(const std::vector<std::string>& args, size_t* arg_index,
+                       CommandOptions* options) {
+  if (!arg_index || !options || *arg_index >= args.size()) {
+    return false;
+  }
+
+  const std::string& arg = args[*arg_index];
+  if (arg == "-h" || arg == "--help") {
+    options->help = true;
+    ++(*arg_index);
+    return true;
+  }
+  if (arg == "-v" || arg == "--version") {
+    options->version = true;
+    ++(*arg_index);
+    return true;
+  }
+  if (arg == "--no-color") {
+    options->no_color = true;
+    ++(*arg_index);
+    return true;
+  }
+  if (arg == "-q" || arg == "--quiet") {
+    options->quiet = true;
+    ++(*arg_index);
+    return true;
+  }
+  if (arg == "--debug") {
+    options->debug = true;
+    ++(*arg_index);
+    return true;
+  }
+  if (arg == "--force") {
+    options->force = true;
+    ++(*arg_index);
+    return true;
+  }
+  if (arg == "--format" && *arg_index + 1 < args.size()) {
+    options->format = args[*arg_index + 1];
+    options->options["format"] = options->format;
+    *arg_index += 2;
+    return true;
+  }
+  if (arg.rfind("--format=", 0) == 0) {
+    options->format = arg.substr(std::string("--format=").size());
+    options->options["format"] = options->format;
+    ++(*arg_index);
+    return true;
+  }
+
+  return false;
+}
+
 }  // namespace
 
 CommandParser::CommandParser(int argc, char* argv[]) { ParseArgs(argc, argv); }
@@ -53,28 +108,9 @@ void CommandParser::ParseArgs(int argc, char* argv[]) {
   while (arg_index < args_.size()) {
     const std::string& arg = args_[arg_index];
 
-    if (arg == "-h" || arg == "--help") {
-      options_.help = true;
-      ++arg_index;
-    } else if (arg == "-v" || arg == "--version") {
-      options_.version = true;
-      ++arg_index;
-    } else if (arg == "--no-color") {
-      options_.no_color = true;
-      ++arg_index;
-    } else if (arg == "-q" || arg == "--quiet") {
-      options_.quiet = true;
-      ++arg_index;
-    } else if (arg == "--debug") {
-      options_.debug = true;
-      ++arg_index;
-    } else if (arg == "--force") {
-      options_.force = true;
-      ++arg_index;
-    } else if (arg == "--format" && arg_index + 1 < args_.size()) {
-      options_.format = args_[++arg_index];
-      ++arg_index;
-    } else if (arg[0] != '-') {
+    if (ParseGlobalOption(args_, &arg_index, &options_)) {
+      continue;
+    } else if (!IsOptionToken(arg)) {
       break;  // Not an option, must be command group
     } else {
       ++arg_index;  // Skip unknown option at this level
@@ -82,12 +118,12 @@ void CommandParser::ParseArgs(int argc, char* argv[]) {
   }
 
   // Get command group
-  if (arg_index < args_.size() && args_[arg_index][0] != '-') {
+  if (arg_index < args_.size() && !IsOptionToken(args_[arg_index])) {
     command_group_ = args_[arg_index++];
   }
 
   // Get action
-  if (arg_index < args_.size() && args_[arg_index][0] != '-') {
+  if (arg_index < args_.size() && !IsOptionToken(args_[arg_index])) {
     action_ = args_[arg_index++];
   }
 
@@ -95,25 +131,15 @@ void CommandParser::ParseArgs(int argc, char* argv[]) {
   while (arg_index < args_.size()) {
     const std::string& arg = args_[arg_index];
 
-    if (arg == "-h" || arg == "--help") {
-      options_.help = true;
-    } else if (arg == "-v" || arg == "--version") {
-      options_.version = true;
-    } else if (arg == "--force") {
-      options_.force = true;
-    } else if (arg == "--format" && arg_index + 1 < args_.size()) {
-      options_.format = args_[++arg_index];
-      options_.options["format"] = options_.format;
-    } else if (arg.rfind("--format=", 0) == 0) {
-      options_.format = arg.substr(std::string("--format=").size());
-      options_.options["format"] = options_.format;
+    if (ParseGlobalOption(args_, &arg_index, &options_)) {
+      continue;
     } else if (arg.length() >= 2 && arg[0] == '-' && arg[1] == '-') {
       // Long option
       std::string key = arg.substr(2);
       size_t eq_pos = key.find('=');
       if (eq_pos != std::string::npos) {
         options_.options[key.substr(0, eq_pos)] = key.substr(eq_pos + 1);
-      } else if (arg_index + 1 < args_.size() && args_[arg_index + 1][0] != '-') {
+      } else if (arg_index + 1 < args_.size() && !IsOptionToken(args_[arg_index + 1])) {
         options_.options[key] = args_[++arg_index];
       } else {
         options_.options[key] = "true";
@@ -124,7 +150,7 @@ void CommandParser::ParseArgs(int argc, char* argv[]) {
       std::string key_str(1, key);
       if (arg.length() > 2) {
         options_.options[key_str] = arg.substr(2);
-      } else if (arg_index + 1 < args_.size() && args_[arg_index + 1][0] != '-') {
+      } else if (arg_index + 1 < args_.size() && !IsOptionToken(args_[arg_index + 1])) {
         options_.options[key_str] = args_[++arg_index];
       } else {
         options_.options[key_str] = "true";
