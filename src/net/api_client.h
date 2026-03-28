@@ -188,8 +188,7 @@ class Client {
   bool DisableDomain(const std::string& token, const std::string& domain_code,
                      BackendResultMeta* backend_result = nullptr);
   bool UpdateDomainRemarks(const std::string& token, const std::string& domain_code,
-                           const std::string& remarks,
-                           BackendResultMeta* backend_result = nullptr,
+                           const std::string& remarks, BackendResultMeta* backend_result = nullptr,
                            std::string* error = nullptr);
   bool UpdateDomainVisibleUsers(const std::string& token, const std::string& domain_code,
                                 const std::vector<VisibleUser>& users,
@@ -308,8 +307,7 @@ class Client {
   ApiResponse HandleLocalUserInfoRequest(
       const std::vector<std::pair<std::string, std::string>>& headers);
   ApiResponse HandleLocalUserSearchRequest(
-      const std::string& body,
-      const std::vector<std::pair<std::string, std::string>>& headers);
+      const std::string& body, const std::vector<std::pair<std::string, std::string>>& headers);
   bool IsResponseSuccess(const ApiResponse& response) const;
   std::string BuildUrl(const std::string& endpoint,
                        const std::vector<std::pair<std::string, std::string>>& query,

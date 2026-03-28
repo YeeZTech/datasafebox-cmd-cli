@@ -93,7 +93,8 @@ std::string ChooseCreator(const std::string& auth_user_id, const std::string& fa
   return HasMeaningfulText(auth_user_id) ? auth_user_id : fallback;
 }
 
-void NormalizeVisibleUsers(std::vector<VisibleUser>* visible_users, const std::string& domain_code) {
+void NormalizeVisibleUsers(std::vector<VisibleUser>* visible_users,
+                           const std::string& domain_code) {
   if (!visible_users) {
     return;
   }
@@ -175,7 +176,8 @@ void MergeDomainDetailFromBackend(Domain* domain,
 }
 
 DomainInstance MergeDomainInstanceFromBackend(
-    const DomainInstance* local_instance, const api_client::Client::InstanceListItem& remote_instance,
+    const DomainInstance* local_instance,
+    const api_client::Client::InstanceListItem& remote_instance,
     const std::string& fallback_domain_code) {
   DomainInstance merged = local_instance ? *local_instance : DomainInstance();
   if (HasMeaningfulText(remote_instance.instance_code)) {
@@ -229,7 +231,8 @@ void DeleteStaleLocalDomainInstance(Database& db, const Domain& detail,
   if (local_instance.instance_code.empty()) {
     return;
   }
-  if (HasMeaningfulText(local_instance.domain_code) && local_instance.domain_code != detail.domain_code) {
+  if (HasMeaningfulText(local_instance.domain_code) &&
+      local_instance.domain_code != detail.domain_code) {
     return;
   }
   if (!db.DeleteInstanceByCode(local_instance.instance_code)) {
@@ -316,8 +319,8 @@ bool ResolveVisibleUserInput(Database& db, api_client::Client& api, const std::s
     return false;
   }
   if (!search_result.info.exist || search_result.info.auth_user_id.empty()) {
-    error = "未找到用户: " + input +
-            "；若传入的是 auth_user_id，请先确保本地已缓存其 auth_user_name";
+    error =
+        "未找到用户: " + input + "；若传入的是 auth_user_id，请先确保本地已缓存其 auth_user_name";
     return false;
   }
 
@@ -509,13 +512,11 @@ std::vector<DomainExportRow> BuildExportRowsFromBackend(
     if (item.apply_code.empty()) {
       continue;
     }
-    rows.push_back({item.apply_code,
-                    DisplayApplicant(db, item.auth_user_id),
-                    item.file_name.empty() ? "-" : item.file_name,
-                    output::FormatFileSize(item.file_size),
-                    ApplyStatusFromBackend(item.is_approved),
-                    item.apply_time.empty() ? "-" : item.apply_time,
-                    item.instance_name.empty() ? "-" : item.instance_name});
+    rows.push_back(
+        {item.apply_code, DisplayApplicant(db, item.auth_user_id),
+         item.file_name.empty() ? "-" : item.file_name, output::FormatFileSize(item.file_size),
+         ApplyStatusFromBackend(item.is_approved), item.apply_time.empty() ? "-" : item.apply_time,
+         item.instance_name.empty() ? "-" : item.instance_name});
   }
   return rows;
 }
@@ -533,9 +534,7 @@ std::vector<DomainWhitelistRow> BuildWhitelistRowsFromLocal(
       app_name = DisplayAuditFileName(audit.file_items.front());
     }
 
-    rows.push_back({audit.apply_code,
-                    DisplayAuditApplicant(db, audit),
-                    app_name,
+    rows.push_back({audit.apply_code, DisplayAuditApplicant(db, audit), app_name,
                     audit.status.empty() ? "待审核" : audit.status,
                     audit.apply_time.empty() ? "-" : audit.apply_time,
                     ResolveInstanceName(db, instances, audit.instance_code)});
@@ -561,12 +560,9 @@ std::vector<DomainExportRow> BuildExportRowsFromLocal(
     }
 
     for (const auto& item : audit.file_items) {
-      rows.push_back({audit.apply_code,
-                      applicant,
-                      DisplayAuditFileName(item),
+      rows.push_back({audit.apply_code, applicant, DisplayAuditFileName(item),
                       output::FormatFileSize(item.file_size),
-                      export_audit_utils::NormalizeFileStatus(item.status),
-                      apply_time,
+                      export_audit_utils::NormalizeFileStatus(item.status), apply_time,
                       instance_name});
     }
   }
@@ -638,8 +634,7 @@ int Create(const CommandOptions& options) {
     output::PrintError(validation_error);
     return 2;
   }
-  if (!utils::ValidateMaxUtf8Length(desc, 500, "安全域描述不能超过500个字符",
-                                    &validation_error)) {
+  if (!utils::ValidateMaxUtf8Length(desc, 500, "安全域描述不能超过500个字符", &validation_error)) {
     output::PrintError(validation_error);
     return 2;
   }
@@ -984,10 +979,8 @@ int Show(const CommandOptions& options) {
     section = "info";
   }
 
-  bool needs_instance_sync =
-      is_creator &&
-      (section == "all" || section == "instances" || section == "whitelist" ||
-       section == "exports");
+  bool needs_instance_sync = is_creator && (section == "all" || section == "instances" ||
+                                            section == "whitelist" || section == "exports");
   if (needs_instance_sync && api.Enabled() && !token.empty() && !detail->domain_code.empty()) {
     auto instance_list_result = api.ListDomainInstances(token, detail->domain_code, 1, -1);
     if (instance_list_result.ok) {
@@ -1110,7 +1103,8 @@ int Show(const CommandOptions& options) {
       output::PrintInfo("暂无应用白名单。");
     } else {
       TablePrinter table;
-      table.SetHeaders({"#", "申请编号", "申请方", "应用名称", "状态", "申请时间", "安全域实例名称"});
+      table.SetHeaders(
+          {"#", "申请编号", "申请方", "应用名称", "状态", "申请时间", "安全域实例名称"});
       for (size_t i = 0; i < whitelist_rows.size(); ++i) {
         const auto& row = whitelist_rows[i];
         table.AddRow({std::to_string(i + 1), row.apply_code, row.applicant, row.app_name,
@@ -1157,8 +1151,7 @@ int Update(const CommandOptions& options) {
   }
 
   std::string validation_error;
-  if (!utils::ValidateMaxUtf8Length(desc, 500, "安全域描述不能超过500个字符",
-                                    &validation_error)) {
+  if (!utils::ValidateMaxUtf8Length(desc, 500, "安全域描述不能超过500个字符", &validation_error)) {
     output::PrintError(validation_error);
     return 2;
   }
@@ -1616,7 +1609,8 @@ int Encrypt(const CommandOptions& options) {
   }
 
   if (detail->status == "已关闭") {
-    output::PrintError("安全域 \"" + detail->name + "\" 已关闭，处于只读状态，无法加密文件至安全域");
+    output::PrintError("安全域 \"" + detail->name +
+                       "\" 已关闭，处于只读状态，无法加密文件至安全域");
     return 7;
   }
   if (detail->status != "运行中") {

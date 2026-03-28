@@ -96,11 +96,10 @@ int Login(const CommandOptions& options) {
   const std::string encoded_client_id = UrlEncode(client_id);
   const std::string encoded_redirect_uri = UrlEncode(redirect_uri);
   const std::string encoded_state_url = UrlEncode(state_url);
-  const std::string AuthUrl =
-      sso_base_url +
-      "/login/oauth/authorize?client_id=" + encoded_client_id +
-      "&response_type=code&redirect_uri=" + encoded_redirect_uri +
-      "&scope=read&state=" + encoded_state_url;
+  const std::string AuthUrl = sso_base_url +
+                              "/login/oauth/authorize?client_id=" + encoded_client_id +
+                              "&response_type=code&redirect_uri=" + encoded_redirect_uri +
+                              "&scope=read&state=" + encoded_state_url;
   std::cout << std::endl;
   std::cout << "请在浏览器打开以下链接完成登录:" << std::endl;
   std::cout << AuthUrl << std::endl;
@@ -161,8 +160,9 @@ int Login(const CommandOptions& options) {
   std::cout << std::endl;
   output::PrintSuccess("登录成功！");
   std::cout << "认证用户名: "
-            << (user && !user->auth_user_name.empty() ? user->auth_user_name
-                                                      : db.ResolveUserDisplayName(profile.auth_user_id))
+            << (user && !user->auth_user_name.empty()
+                    ? user->auth_user_name
+                    : db.ResolveUserDisplayName(profile.auth_user_id))
             << std::endl;
   std::cout << "认证用户ID: " << profile.auth_user_id << std::endl;
   std::cout << "登录时间: " << utils::GetCurrentTimestamp() << std::endl;

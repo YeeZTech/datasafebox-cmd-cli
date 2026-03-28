@@ -1,5 +1,7 @@
 #include "audit_commands.h"
 
+#include <cerrno>
+#include <cstring>
 #include <iomanip>
 #include <iostream>
 #include <map>
@@ -7,24 +9,19 @@
 #include <sstream>
 
 #include <core/byte.h>
+#include <fcntl.h>
+#include <sys/ioctl.h>
+#include <unistd.h>
 
 #include "auth_commands.h"
 #include "crypto/encrypt_utils.h"
 #include "db/database.h"
 #include "net/api_client.h"
+#include "trammel_dev.h"
 #include "utils/export_audit_utils.h"
 #include "utils/json_helper.h"
 #include "utils/table_printer.h"
 #include "utils/utils.h"
-
-#include <cerrno>
-#include <cstring>
-
-#include <fcntl.h>
-#include <sys/ioctl.h>
-#include <unistd.h>
-
-#include "trammel_dev.h"
 
 namespace {
 const char* k_trammel_domain_id_key = "trammel_domain_id";
@@ -148,7 +145,8 @@ std::string DisplayFileName(const FileItem& item) {
   return "-";
 }
 
-const FileItem* FindFileItemByCode(const std::vector<FileItem>& items, const std::string& file_code) {
+const FileItem* FindFileItemByCode(const std::vector<FileItem>& items,
+                                   const std::string& file_code) {
   for (const auto& item : items) {
     if (item.file_code == file_code) {
       return &item;
@@ -293,7 +291,8 @@ void BuildAuditFileItemsFromListAudit(
   total_file_size = 0;
 
   for (const auto& remote_item : remote_items) {
-    if (remote_item.file_code.empty() && remote_item.file_name.empty() && remote_item.file_size <= 0) {
+    if (remote_item.file_code.empty() && remote_item.file_name.empty() &&
+        remote_item.file_size <= 0) {
       continue;
     }
 
@@ -557,9 +556,8 @@ int ShowApplyDetailCommon(const CommandOptions& options, int expected_apply_type
   std::vector<std::pair<std::string, std::string>> items = {
       {"申请编号", ctx.request->apply_code},
       {"状态", ctx.request->status},
-      {"申请方",
-       ResolveDisplayName(db, ctx.request->applicant.empty() ? ctx.instance->creator
-                                                             : ctx.request->applicant)},
+      {"申请方", ResolveDisplayName(db, ctx.request->applicant.empty() ? ctx.instance->creator
+                                                                       : ctx.request->applicant)},
       {"申请时间", ctx.request->apply_time},
       {"文件数量", std::to_string(ctx.request->file_count)},
       {"文件大小", output::FormatFileSize(ctx.request->total_file_size)},
@@ -664,15 +662,16 @@ int AuditApplyCommon(const CommandOptions& options, int expected_apply_type) {
       if (is_approved == 1 && item.file_hash.empty()) {
         output::PrintError(ApplyAuditLabel(expected_apply_type) +
                            "中存在缺少 file_hash 的文件，无法调用 /api/instanceApply/approve"
-                           "(fileCode=" + item.file_code + ")");
+                           "(fileCode=" +
+                           item.file_code + ")");
         return 1;
       }
 
       std::string approve_sign;
       if (is_approved == 1) {
         std::string sign_error;
-        if (!encrypt_utils::BuildApproveSign(domain_private_key_hex, item.file_hash,
-                                             approve_sign, sign_error)) {
+        if (!encrypt_utils::BuildApproveSign(domain_private_key_hex, item.file_hash, approve_sign,
+                                             sign_error)) {
           output::PrintError("生成 approveSign 失败(fileCode=" + item.file_code +
                              "): " + sign_error);
           return 1;
@@ -804,9 +803,12 @@ bool SyncPendingApplyAuditsFromAuditApi(Database& db, api_client::Client& api,
     auto it = group_index_by_apply_code.find(item.apply_code);
     if (it == group_index_by_apply_code.end()) {
       group_index_by_apply_code[item.apply_code] = grouped_items.size();
-      grouped_items.push_back(
-          {item.apply_code, item.instance_code, item.instance_name, item.auth_user_id,
-           item.apply_time, {}});
+      grouped_items.push_back({item.apply_code,
+                               item.instance_code,
+                               item.instance_name,
+                               item.auth_user_id,
+                               item.apply_time,
+                               {}});
       it = group_index_by_apply_code.find(item.apply_code);
     }
     grouped_items[it->second].items.push_back(item);
@@ -836,8 +838,8 @@ bool SyncPendingApplyAuditsFromAuditApi(Database& db, api_client::Client& api,
     audit.apply_type = apply_type;
     audit.instance_code = grouped.instance_code;
     audit.domain_code = instance->domain_code;
-    audit.applicant =
-        ChooseApplicant(grouped.auth_user_id, local_audit ? local_audit->applicant : instance->creator);
+    audit.applicant = ChooseApplicant(grouped.auth_user_id,
+                                      local_audit ? local_audit->applicant : instance->creator);
     audit.file_count = static_cast<int>(file_items.size());
     audit.total_file_size = total_file_size;
     audit.status = (apply_type == 2)
@@ -1048,9 +1050,7 @@ bool ResolveDomainCreatorAuthUserId(const Domain& domain, std::string& auth_user
   return true;
 }
 
-bool LooksLikeOpenBaoCiphertext(const std::string& value) {
-  return value.rfind("vault:", 0) == 0;
-}
+bool LooksLikeOpenBaoCiphertext(const std::string& value) { return value.rfind("vault:", 0) == 0; }
 
 bool ResolveStoredDomainPrivateKeyHex(api_client::Client& api, const std::string& token,
                                       const Domain& domain, std::string& private_key_hex,
@@ -1249,11 +1249,8 @@ int List(const CommandOptions& options) {
           instance_name = instance->name;
         }
 
-        table.AddRow({std::to_string(idx++),
-                      audit.apply_code,
-                      ResolveDisplayName(db, audit.applicant),
-                      app_name,
-                      audit.apply_time,
+        table.AddRow({std::to_string(idx++), audit.apply_code,
+                      ResolveDisplayName(db, audit.applicant), app_name, audit.apply_time,
                       instance_name});
       }
       table.Print();
@@ -1301,12 +1298,9 @@ int List(const CommandOptions& options) {
         if (!export_audit_utils::IsPendingFileStatus(item.status)) {
           continue;
         }
-        export_rows.push_back({exp.apply_code,
-                               item.file_code.empty() ? "-" : item.file_code,
-                               ResolveDisplayName(db, exp.applicant),
-                               DisplayFileName(item),
-                               output::FormatFileSize(item.file_size),
-                               exp.apply_time,
+        export_rows.push_back({exp.apply_code, item.file_code.empty() ? "-" : item.file_code,
+                               ResolveDisplayName(db, exp.applicant), DisplayFileName(item),
+                               output::FormatFileSize(item.file_size), exp.apply_time,
                                instance_name});
       }
     }
@@ -1317,8 +1311,8 @@ int List(const CommandOptions& options) {
       output::PrintInfo("暂无待审核的文件导出申请。");
     } else {
       TablePrinter table;
-      table.SetHeaders(
-          {"#", "申请编号", "文件编号", "申请方", "文件名称", "文件大小", "申请时间", "安全域实例名称"});
+      table.SetHeaders({"#", "申请编号", "文件编号", "申请方", "文件名称", "文件大小", "申请时间",
+                        "安全域实例名称"});
 
       int idx = 1;
       for (const auto& row : export_rows) {
@@ -1484,9 +1478,9 @@ int AuditInstance(const CommandOptions& options) {
 
       std::string encrypt_error;
       try {
-        auto b_skey = ycrypto::hex_bytes(domain_private_key_hex.c_str(),
-                                         domain_private_key_hex.size())
-                          .as<ycrypto::bytes>();
+        auto b_skey =
+            ycrypto::hex_bytes(domain_private_key_hex.c_str(), domain_private_key_hex.size())
+                .as<ycrypto::bytes>();
         if (!encrypt_utils::EncryptTextForAuthUserId(
                 std::string(reinterpret_cast<const char*>(b_skey.data()), b_skey.size()),
                 auth_user_id, encrypted_domain_pri_key, encrypt_error)) {
@@ -1582,9 +1576,8 @@ int ExportDetail(const CommandOptions& options) {
       {"申请编号", ctx.request->apply_code},
       {"文件编号", target_item->file_code.empty() ? "-" : target_item->file_code},
       {"状态", export_audit_utils::NormalizeFileStatus(target_item->status)},
-      {"申请方",
-       ResolveDisplayName(db, ctx.request->applicant.empty() ? ctx.instance->creator
-                                                             : ctx.request->applicant)},
+      {"申请方", ResolveDisplayName(db, ctx.request->applicant.empty() ? ctx.instance->creator
+                                                                       : ctx.request->applicant)},
       {"申请时间", ctx.request->apply_time},
       {"文件名称", DisplayFileName(*target_item)},
       {"文件大小", output::FormatFileSize(target_item->file_size)},
@@ -1644,8 +1637,7 @@ int AuditExport(const CommandOptions& options) {
     std::string token = current_user_info ? current_user_info->token : "";
     std::string hydrate_error;
     if (!HydrateApplyAuditFilesFromBackendIfNeeded(db, api, token, *ctx.request, *ctx.instance,
-                                                   file_code, action == "approve",
-                                                   hydrate_error)) {
+                                                   file_code, action == "approve", hydrate_error)) {
       output::PrintError(hydrate_error);
       return 1;
     }
@@ -1702,8 +1694,8 @@ int AuditExport(const CommandOptions& options) {
       if (PrintAccountArrearsBlock(backend_result)) {
         return 1;
       }
-      output::PrintError("调用后端接口失败: 审核文件导出申请(fileCode=" +
-                         target_item->file_code + ")");
+      output::PrintError("调用后端接口失败: 审核文件导出申请(fileCode=" + target_item->file_code +
+                         ")");
       return 1;
     }
   }
@@ -1733,8 +1725,8 @@ int AuditExport(const CommandOptions& options) {
     std::cout << "申请编号 \"" << ctx.request->apply_code << "\" 文件编号 \"" << file_code
               << "\" 状态已更新为: 已拒绝" << std::endl;
   }
-  std::cout << "申请编号 \"" << ctx.request->apply_code << "\" 当前整体状态: "
-            << ctx.request->status << std::endl;
+  std::cout << "申请编号 \"" << ctx.request->apply_code
+            << "\" 当前整体状态: " << ctx.request->status << std::endl;
   if (action == "approve" && ctx.request->status == "已授权") {
     std::cout << "申请者 \"" << ResolveDisplayName(db, ctx.instance->creator)
               << "\" 现在可以导出相关文件。" << std::endl;
@@ -1853,10 +1845,12 @@ void PrintActionHelp(const std::string& action) {
     std::cout << "  --action <操作>  审核操作: approve (同意) / reject (拒绝) (必填)" << std::endl;
     std::cout << std::endl;
     std::cout << "示例:" << std::endl;
-    std::cout << "  dv audit export A17735869339174558 --file-code F17735869339170001 --action approve"
-              << std::endl;
-    std::cout << "  dv audit export A17735869339174558 --file-code F17735869339170001 --action reject"
-              << std::endl;
+    std::cout
+        << "  dv audit export A17735869339174558 --file-code F17735869339170001 --action approve"
+        << std::endl;
+    std::cout
+        << "  dv audit export A17735869339174558 --file-code F17735869339170001 --action reject"
+        << std::endl;
   } else {
     PrintHelp();
   }

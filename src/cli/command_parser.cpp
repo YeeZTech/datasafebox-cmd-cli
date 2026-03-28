@@ -20,12 +20,11 @@ namespace {
 
 std::string AccountArrearsBlockMessage(
     const api_client::Client::BackendResultMeta& backend_result) {
-  return backend_result.result_desc.empty() ? "账号欠费停服，操作受限"
-                                            : backend_result.result_desc;
+  return backend_result.result_desc.empty() ? "账号欠费停服，操作受限" : backend_result.result_desc;
 }
 
-std::string ArrearsCheckErrorMessage(
-    const api_client::Client::BackendResultMeta& backend_result, const std::string& error) {
+std::string ArrearsCheckErrorMessage(const api_client::Client::BackendResultMeta& backend_result,
+                                     const std::string& error) {
   if (!backend_result.result_desc.empty()) {
     return backend_result.result_desc;
   }

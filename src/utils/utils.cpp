@@ -1,8 +1,8 @@
 #include "utils.h"
 
 #include <algorithm>
-#include <cstdint>
 #include <chrono>
+#include <cstdint>
 #include <cstring>
 #include <ctime>
 #include <fstream>
@@ -11,14 +11,14 @@
 #include <random>
 #include <sstream>
 
-#include <openssl/sha.h>
 #include <dirent.h>
 #include <fcntl.h>
 #include <limits.h>
 #include <linux/fs.h>
 #include <mntent.h>
-#include <sys/stat.h>
+#include <openssl/sha.h>
 #include <sys/ioctl.h>
+#include <sys/stat.h>
 #include <sys/statvfs.h>
 #include <termios.h>
 #include <unistd.h>

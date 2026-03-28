@@ -1,6 +1,8 @@
 ﻿#include "instance_commands.h"
+#include <cerrno>
 #include <chrono>
 #include <cstdlib>
+#include <cstring>
 #include <iostream>
 #include <locale>
 #include <map>
@@ -11,27 +13,22 @@
 
 #include <core/byte.h>
 #include <crypto/stdeth.h>
+#include <fcntl.h>
+#include <limits.h>
+#include <sys/ioctl.h>
+#include <sys/wait.h>
 #include <toolkit/terminus.h>
+#include <unistd.h>
 
 #include "auth_commands.h"
 #include "crypto/encrypt_utils.h"
 #include "db/database.h"
 #include "net/api_client.h"
+#include "trammel_dev.h"
 #include "utils/export_audit_utils.h"
 #include "utils/json_helper.h"
 #include "utils/table_printer.h"
 #include "utils/utils.h"
-
-#include <cerrno>
-#include <cstring>
-
-#include <fcntl.h>
-#include <limits.h>
-#include <sys/ioctl.h>
-#include <sys/wait.h>
-#include <unistd.h>
-
-#include "trammel_dev.h"
 
 namespace {
 const char* k_trammel_domain_id_key = "trammel_domain_id";
@@ -228,8 +225,8 @@ const FileItem* GetWhitelistAuditMainItem(const Audit& audit) {
   return &audit.file_items.front();
 }
 
-const Audit* FindLatestMatchingWhitelistAudit(
-    const std::vector<Audit>& audits, const api_client::Client::ApplyFile& acl_file) {
+const Audit* FindLatestMatchingWhitelistAudit(const std::vector<Audit>& audits,
+                                              const api_client::Client::ApplyFile& acl_file) {
   auto find_match = [&](const auto& matcher) -> const Audit* {
     for (const auto& audit : audits) {
       const FileItem* main_item = GetWhitelistAuditMainItem(audit);
@@ -402,11 +399,11 @@ bool SyncInstanceApplyAuditsForShow(Database& db, api_client::Client& api, const
     return false;
   }
 
-  auto list_result =
-      api.ListInstanceApplies(token, apply_type, instance.domain_code, 1, -1, instance.instance_code);
+  auto list_result = api.ListInstanceApplies(token, apply_type, instance.domain_code, 1, -1,
+                                             instance.instance_code);
   if (!list_result.ok) {
-    std::string warning = "调用 /api/instanceApply/list 失败，使用本地" + apply_label + ": " +
-                          instance.instance_code;
+    std::string warning =
+        "调用 /api/instanceApply/list 失败，使用本地" + apply_label + ": " + instance.instance_code;
     if (!list_result.error.empty()) {
       warning += ": " + list_result.error;
     }
@@ -434,8 +431,8 @@ bool SyncInstanceApplyAuditsForShow(Database& db, api_client::Client& api, const
 
     auto files_result = api.ListInstanceApplyFiles(token, grouped.apply_code, 1, -1);
     if (!files_result.ok) {
-      std::string warning = "调用 /api/instanceApply/files 失败，使用本地" + apply_label +
-                            ": " + grouped.apply_code;
+      std::string warning =
+          "调用 /api/instanceApply/files 失败，使用本地" + apply_label + ": " + grouped.apply_code;
       if (!files_result.error.empty()) {
         warning += ": " + files_result.error;
       }
@@ -448,9 +445,10 @@ bool SyncInstanceApplyAuditsForShow(Database& db, api_client::Client& api, const
     audit.apply_type = apply_type;
     audit.instance_code = instance.instance_code;
     audit.domain_code = instance.domain_code;
-    audit.applicant = ChooseApplicant(
-        grouped.auth_user_id,
-        (local_audit && !local_audit->applicant.empty()) ? local_audit->applicant : instance.creator);
+    audit.applicant =
+        ChooseApplicant(grouped.auth_user_id, (local_audit && !local_audit->applicant.empty())
+                                                  ? local_audit->applicant
+                                                  : instance.creator);
     audit.apply_time = grouped.apply_time.empty() ? audit.apply_time : grouped.apply_time;
     if (audit.apply_time.empty()) {
       output::PrintWarning("后端" + apply_label + "缺少申请时间，跳过同步: " + grouped.apply_code);
@@ -468,7 +466,8 @@ bool SyncInstanceApplyAuditsForShow(Database& db, api_client::Client& api, const
     if (apply_type == 2) {
       audit.status = export_audit_utils::AggregateApplyStatus(audit.file_items);
     } else {
-      audit.status = AggregateWhitelistApplyStatus(AggregateWhitelistApplyState(files_result.items));
+      audit.status =
+          AggregateWhitelistApplyStatus(AggregateWhitelistApplyState(files_result.items));
     }
     if (audit.status.empty()) {
       audit.status = local_audit ? local_audit->status : "待审核";
@@ -891,9 +890,7 @@ bool ResolveDomainCreatorAuthUserId(const Domain& domain, std::string& auth_user
   return true;
 }
 
-bool LooksLikeOpenBaoCiphertext(const std::string& value) {
-  return value.rfind("vault:", 0) == 0;
-}
+bool LooksLikeOpenBaoCiphertext(const std::string& value) { return value.rfind("vault:", 0) == 0; }
 
 bool ResolveStoredDomainPrivateKeyHex(api_client::Client& api, const std::string& token,
                                       const Domain& domain, std::string& private_key_hex,
@@ -923,9 +920,8 @@ bool ResolveStoredDomainPrivateKeyHex(api_client::Client& api, const std::string
 }
 
 bool EnsureDomainCreatorForForwardedSkey(Database& db, api_client::Client& api,
-                                         const std::string& token,
-                                         const std::string& current_user, Domain* domain,
-                                         std::string& error) {
+                                         const std::string& token, const std::string& current_user,
+                                         Domain* domain, std::string& error) {
   error.clear();
   (void)current_user;
 
@@ -1249,8 +1245,8 @@ RemoveProcWhitelistResult RemoveProcWhitelistByIoctl(int domain_id, const std::s
       result.already_absent = true;
       return result;
     }
-    result.error = "调用 TRAMMEL_IOCTL_REMOVE_PROC_WHITELIST 失败: " +
-                   std::string(std::strerror(saved_errno));
+    result.error =
+        "调用 TRAMMEL_IOCTL_REMOVE_PROC_WHITELIST 失败: " + std::string(std::strerror(saved_errno));
     return result;
   }
 
@@ -1305,7 +1301,8 @@ std::unique_ptr<Domain> ResolveDomain(Database& db, const std::string& identifie
   return nullptr;
 }
 
-std::unique_ptr<DomainInstance> ResolveInstance(Database& db, const std::string& identifier, int& rc) {
+std::unique_ptr<DomainInstance> ResolveInstance(Database& db, const std::string& identifier,
+                                                int& rc) {
   rc = 0;
   std::string error;
   auto instance = db.GetDomainInstance(identifier, &error);
@@ -1350,7 +1347,8 @@ bool RefreshLocalInstanceForList(Database& db, api_client::Client& api, const st
       return true;
     }
 
-    std::string warning = "调用 /api/instance/detail 失败，使用本地实例缓存: " + instance.instance_code;
+    std::string warning =
+        "调用 /api/instance/detail 失败，使用本地实例缓存: " + instance.instance_code;
     if (!detail_result.error.empty()) {
       warning += ": " + detail_result.error;
     }
@@ -1384,7 +1382,8 @@ bool RefreshLocalInstanceForList(Database& db, api_client::Client& api, const st
 
   DomainInstance refreshed = instance;
   if (!db.SaveDomainInstance(refreshed)) {
-    output::PrintWarning("更新本地实例缓存失败，使用刷新后的内存数据继续展示: " + instance.instance_code);
+    output::PrintWarning("更新本地实例缓存失败，使用刷新后的内存数据继续展示: " +
+                         instance.instance_code);
   }
   return true;
 }
@@ -1610,13 +1609,14 @@ int Create(const CommandOptions& options) {
   std::cout << std::endl;
   output::PrintSuccess("安全域实例创建成功！实例需等待安全域创建者审核。");
 
-  std::vector<std::pair<std::string, std::string>> items = {{"实例编号", instance.instance_code},
-                                                            {"实例名称", name},
-                                                            {"所属安全域", domain_detail->name},
-                                                            {"状态", "待审核"},
-                                                            {"创建者", ResolveDisplayName(db, current_user)},
-                                                            {"磁盘分区", disk},
-                                                            {"申请时间", created_at}};
+  std::vector<std::pair<std::string, std::string>> items = {
+      {"实例编号", instance.instance_code},
+      {"实例名称", name},
+      {"所属安全域", domain_detail->name},
+      {"状态", "待审核"},
+      {"创建者", ResolveDisplayName(db, current_user)},
+      {"磁盘分区", disk},
+      {"申请时间", created_at}};
   output::PrintDetailBox("实例详情", items);
 
   if (!apply_files.empty()) {
@@ -1781,8 +1781,7 @@ int Show(const CommandOptions& options) {
       return 1;
     }
 
-    std::string instance_code =
-        instance->instance_code;
+    std::string instance_code = instance->instance_code;
     auto detail_result = api.DetailDomainInstance(token, instance_code);
     if (!detail_result.ok) {
       output::PrintError("调用后端接口失败: 获取实例详情");
@@ -1889,10 +1888,10 @@ int Show(const CommandOptions& options) {
       TablePrinter table;
       table.SetHeaders({"#", "申请编号", "文件数量", "文件大小", "状态", "申请时间"});
       for (size_t i = 0; i < exports.size(); ++i) {
-        table.AddRow(
-            {std::to_string(i + 1), exports[i].apply_code, std::to_string(exports[i].file_count),
-             output::FormatFileSize(exports[i].total_file_size), exports[i].status,
-             exports[i].apply_time});
+        table.AddRow({std::to_string(i + 1), exports[i].apply_code,
+                      std::to_string(exports[i].file_count),
+                      output::FormatFileSize(exports[i].total_file_size), exports[i].status,
+                      exports[i].apply_time});
       }
       table.Print();
     }
@@ -2163,8 +2162,7 @@ int AddWhitelist(const CommandOptions& options) {
   }
 
   std::string validation_error;
-  if (!utils::ValidateMaxUtf8Length(reason, 500, "申请原因不能超过500个字符",
-                                    &validation_error)) {
+  if (!utils::ValidateMaxUtf8Length(reason, 500, "申请原因不能超过500个字符", &validation_error)) {
     output::PrintError(validation_error);
     return 2;
   }
@@ -2364,9 +2362,8 @@ int RemoveWhitelist(const CommandOptions& options) {
   remaining.reserve(existing_files.size());
   std::string normalized_app_path = utils::NormalizePath(app_path);
   for (const auto& f : existing_files) {
-    if (!removed &&
-        (NormalizeWhitelistPathForMatch(f.file_path) == normalized_app_path ||
-         utils::GetFileName(f.file_path) == app_path)) {
+    if (!removed && (NormalizeWhitelistPathForMatch(f.file_path) == normalized_app_path ||
+                     utils::GetFileName(f.file_path) == app_path)) {
       removed = true;
       removed_name = utils::GetFileName(f.file_path);
       removed_file = f;
@@ -2430,10 +2427,10 @@ int RemoveWhitelist(const CommandOptions& options) {
     api_client::Client::BackendResultMeta backend_result;
     if (!api.RemoveInstanceApplyWhitelist(token, backend_apply_code, backend_file_code,
                                           &backend_result)) {
-      std::string detail = backend_result.result_desc.empty()
-                               ? "调用 /api/instanceApply/removeWhitelist 失败"
-                               : ("调用 /api/instanceApply/removeWhitelist 失败: " +
-                                  backend_result.result_desc);
+      std::string detail =
+          backend_result.result_desc.empty()
+              ? "调用 /api/instanceApply/removeWhitelist 失败"
+              : ("调用 /api/instanceApply/removeWhitelist 失败: " + backend_result.result_desc);
       output::PrintWarning("后端同步移除应用白名单失败: " + removed_file.file_path + " (" + detail +
                            ")");
     }
@@ -2642,8 +2639,7 @@ int ExportFile(const CommandOptions& options) {
   }
 
   std::string validation_error;
-  if (!utils::ValidateMaxUtf8Length(reason, 500, "申请原因不能超过500个字符",
-                                    &validation_error)) {
+  if (!utils::ValidateMaxUtf8Length(reason, 500, "申请原因不能超过500个字符", &validation_error)) {
     output::PrintError(validation_error);
     return 2;
   }
@@ -3173,10 +3169,11 @@ void PrintActionHelp(const std::string& action) {
                  "(支持文件导出/应用白名单申请) (必填)"
               << std::endl;
     std::cout << std::endl;
-    std::cout << "说明: 命令会校验 file_paths 中的 "
-                 "approve_sig；文件导出申请仅提交已授权文件，"
-              << "待审核和已拒绝文件会被跳过；应用白名单申请仍只支持整单已授权并对首项写入应用白名单。"
-              << std::endl;
+    std::cout
+        << "说明: 命令会校验 file_paths 中的 "
+           "approve_sig；文件导出申请仅提交已授权文件，"
+        << "待审核和已拒绝文件会被跳过；应用白名单申请仍只支持整单已授权并对首项写入应用白名单。"
+        << std::endl;
     std::cout << std::endl;
     std::cout << "示例:" << std::endl;
     std::cout << "  dv instance submit I17736332200549411 --apply-code "

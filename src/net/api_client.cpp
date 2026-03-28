@@ -69,8 +69,8 @@ Client::BackendResultMeta ParseBackendResultMeta(const std::string& body) {
   return meta;
 }
 
-bool MaybeUseMockArrearsCheckResult(api_client::Client::BackendResultMeta* backend_result,
-                                    bool* ok, std::string* error) {
+bool MaybeUseMockArrearsCheckResult(api_client::Client::BackendResultMeta* backend_result, bool* ok,
+                                    std::string* error) {
   const char* env_code = std::getenv("DV_TEST_ARREARS_RESULT_CODE");
   if (!env_code || !*env_code) {
     return false;
@@ -818,8 +818,7 @@ Client::ApiResponse Client::HandleLocalUserInfoRequest(
 
   std::vector<std::pair<std::string, std::string>> request_headers;
   request_headers.push_back({"Authorization", "Bearer " + token});
-  auto sso_resp =
-      SimpleRequest("GET", sso_base_url + "/api/get-account", "", request_headers, "");
+  auto sso_resp = SimpleRequest("GET", sso_base_url + "/api/get-account", "", request_headers, "");
   if (!sso_resp.ok) {
     auto api_error = ExtractApiErrorMessage(sso_resp.body);
     if (!api_error.empty()) {
@@ -827,8 +826,7 @@ Client::ApiResponse Client::HandleLocalUserInfoRequest(
     } else if (!sso_resp.error.empty()) {
       resp.error = "casdoor get-account failed: " + sso_resp.error;
     } else {
-      resp.error =
-          "casdoor get-account failed (http " + std::to_string(sso_resp.http_code) + ")";
+      resp.error = "casdoor get-account failed (http " + std::to_string(sso_resp.http_code) + ")";
     }
     resp.http_code = sso_resp.http_code;
     return resp;
@@ -867,8 +865,7 @@ Client::ApiResponse Client::HandleLocalUserInfoRequest(
 }
 
 Client::ApiResponse Client::HandleLocalUserSearchRequest(
-    const std::string& body,
-    const std::vector<std::pair<std::string, std::string>>& headers) {
+    const std::string& body, const std::vector<std::pair<std::string, std::string>>& headers) {
   ApiResponse resp;
 
   const std::string token = GetHeaderValue(headers, "token");
@@ -939,8 +936,8 @@ Client::ApiResponse Client::HandleLocalUserSearchRequest(
   auto status_it = parsed.find("status");
   if (status_it != parsed.end() && !status_it->second.empty() && status_it->second != "ok") {
     auto api_error = ExtractApiErrorMessage(sso_resp.body);
-    resp.error = api_error.empty() ? "casdoor get-user failed"
-                                   : ("casdoor get-user failed: " + api_error);
+    resp.error =
+        api_error.empty() ? "casdoor get-user failed" : ("casdoor get-user failed: " + api_error);
     resp.http_code = sso_resp.http_code;
     return resp;
   }
@@ -1241,8 +1238,8 @@ Client::DomainDetailResult Client::DetailDomainInfo(const std::string& token,
     it = data_obj.find("remarks");
     if (it != data_obj.end()) result.remarks = it->second;
     result.auth_user_id = GetMeaningfulJsonField(data_obj, {"authUserId", "casdoorId"});
-    result.auth_user_name = GetMeaningfulJsonField(data_obj, {"authUserName", "userName",
-                                                              "casdoorName", "name"});
+    result.auth_user_name =
+        GetMeaningfulJsonField(data_obj, {"authUserName", "userName", "casdoorName", "name"});
     result.user_display_name = GetMeaningfulJsonField(data_obj, {"userDisplayName", "displayName"});
     CacheUserIdentity(result.auth_user_id, result.auth_user_name, result.user_display_name);
     it = data_obj.find("createTime");
@@ -1272,10 +1269,10 @@ Client::DomainDetailResult Client::DetailDomainInfo(const std::string& token,
         if (user.auth_user_id.empty()) {
           continue;
         }
-        CacheUserIdentity(user.auth_user_id,
-                          GetMeaningfulJsonField(user_obj, {"authUserName", "userName",
-                                                           "casdoorName", "name"}),
-                          GetMeaningfulJsonField(user_obj, {"userDisplayName", "displayName"}));
+        CacheUserIdentity(
+            user.auth_user_id,
+            GetMeaningfulJsonField(user_obj, {"authUserName", "userName", "casdoorName", "name"}),
+            GetMeaningfulJsonField(user_obj, {"userDisplayName", "displayName"}));
         result.visible_users.push_back(user);
       }
     }
@@ -1308,8 +1305,8 @@ bool Client::DisableDomain(const std::string& token, const std::string& domain_c
 }
 
 bool Client::UpdateDomainRemarks(const std::string& token, const std::string& domain_code,
-                                 const std::string& remarks,
-                                 BackendResultMeta* backend_result, std::string* error) {
+                                 const std::string& remarks, BackendResultMeta* backend_result,
+                                 std::string* error) {
   AssignBackendResultMeta({}, backend_result);
   if (error) {
     error->clear();
@@ -2082,8 +2079,7 @@ bool Client::ApproveInstance(const std::string& token, const std::string& instan
 
 bool Client::ApproveInstanceApply(const std::string& token, const std::string& apply_code,
                                   const std::string& file_code, int is_approved,
-                                  const std::string& approve_sign,
-                                  const std::string& reject_reason,
+                                  const std::string& approve_sign, const std::string& reject_reason,
                                   BackendResultMeta* backend_result) {
   AssignBackendResultMeta({}, backend_result);
   if (token.empty() || apply_code.empty()) return false;
