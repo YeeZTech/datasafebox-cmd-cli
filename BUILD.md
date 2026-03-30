@@ -55,6 +55,7 @@
 | `CASDOOR_REDIRECT_URI` | Casdoor OAuth redirect URI，用于 CLI 登录 |
 | `CASDOOR_STATE_URL` | Casdoor OAuth state URL，用于 CLI 登录 |
 | `ENABLE_BACKEND_API` | 是否启用后端 API |
+| `DEBUG_LOG` | 是否启用网络调试日志，默认关闭 |
 
 Linux 示例：
 
@@ -67,13 +68,15 @@ Linux 示例：
         -DDIANSHU_SSO_SERVICE_URL="https://test-sso.dianshudata.com" \
         -DCASDOOR_REDIRECT_URI="https://test-account.dianshudata.com/callback/" \
         -DCASDOOR_STATE_URL="https://test.dianshudata.com/cliCallback" \
-        -DENABLE_BACKEND_API=1
+        -DENABLE_BACKEND_API=1 \
+        -DDEBUG_LOG=ON
 
     export CASDOOR_CLIENT_ID="your-client-id"
     export CASDOOR_CLIENT_SECRET="your-client-secret"
     export CASDOOR_ORGANIZATION_NAME="your-org"
 
 > 说明：上述后端/Casdoor 配置均为编译期宏，修改后需要重新执行 `cmake ..` 重新生成。
+> `DEBUG_LOG` 接受 CMake BOOL 值（如 `ON/OFF`、`1/0`），默认关闭。
 
 ### 3. 编译
 
@@ -163,6 +166,7 @@ Linux：
     chmod +x tools/build_deb.sh
     OPENBAO_SERVICE_URL="https://kms.dianshudata.com:8200" \
     DOMAIN_MGR_SERVICE_URL="http://10.100.100.240:8001/" \
+    DEBUG_LOG=1 \
     ./tools/build_deb.sh
 
 安装：

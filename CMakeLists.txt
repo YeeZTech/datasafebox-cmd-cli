@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.14)
-project(dv VERSION 1.0.4 LANGUAGES CXX)
+project(dv VERSION 1.0.5 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -23,6 +23,12 @@ set(CASDOOR_ORGANIZATION_NAME "$ENV{CASDOOR_ORGANIZATION_NAME}" CACHE STRING
 set(CASDOOR_REDIRECT_URI "" CACHE STRING "Casdoor OAuth redirect URI for CLI login")
 set(CASDOOR_STATE_URL "" CACHE STRING "Casdoor OAuth state URL for CLI login")
 set(ENABLE_BACKEND_API "1" CACHE STRING "Enable backend API calls (1/0)")
+option(DEBUG_LOG "Enable network debug logging" OFF)
+
+set(DEBUG_LOG_VALUE 0)
+if(DEBUG_LOG)
+    set(DEBUG_LOG_VALUE 1)
+endif()
 
 # OpenBao configuration (compile-time)
 # Must be provided explicitly (no default) to avoid accidentally sending plaintext keys.
@@ -95,11 +101,7 @@ set(HEADERS
 set(CLI_CORE_SOURCES ${SOURCES})
 list(REMOVE_ITEM CLI_CORE_SOURCES src/main.cpp)
 
-# Create executable
-add_executable(${PROJECT_NAME} ${SOURCES} ${HEADERS})
-
-# Backend API compile-time definitions
-target_compile_definitions(${PROJECT_NAME} PRIVATE
+set(BACKEND_COMPILE_DEFINITIONS
     DV_VERSION="${PROJECT_VERSION}"
     DOMAIN_MGR_SERVICE_URL="${DOMAIN_MGR_SERVICE_URL}"
     DIANSHU_SSO_SERVICE_URL="${DIANSHU_SSO_SERVICE_URL}"
@@ -110,7 +112,14 @@ target_compile_definitions(${PROJECT_NAME} PRIVATE
     CASDOOR_STATE_URL="${CASDOOR_STATE_URL}"
     OPENBAO_SERVICE_URL="${OPENBAO_SERVICE_URL}"
     ENABLE_BACKEND_API=${ENABLE_BACKEND_API}
+    DEBUG_LOG=${DEBUG_LOG_VALUE}
 )
+
+# Create executable
+add_executable(${PROJECT_NAME} ${SOURCES} ${HEADERS})
+
+# Backend API compile-time definitions
+target_compile_definitions(${PROJECT_NAME} PRIVATE ${BACKEND_COMPILE_DEFINITIONS})
 
 # Include directories
 target_include_directories(${PROJECT_NAME} PRIVATE
@@ -156,18 +165,7 @@ add_executable(cli_contract_smoke
     test/cli_contract_smoke.cpp
     ${CLI_CORE_SOURCES}
 )
-target_compile_definitions(cli_contract_smoke PRIVATE
-    DV_VERSION="${PROJECT_VERSION}"
-    DOMAIN_MGR_SERVICE_URL="${DOMAIN_MGR_SERVICE_URL}"
-    DIANSHU_SSO_SERVICE_URL="${DIANSHU_SSO_SERVICE_URL}"
-    CASDOOR_CLIENT_ID="${CASDOOR_CLIENT_ID}"
-    CASDOOR_CLIENT_SECRET="${CASDOOR_CLIENT_SECRET}"
-    CASDOOR_ORGANIZATION_NAME="${CASDOOR_ORGANIZATION_NAME}"
-    CASDOOR_REDIRECT_URI="${CASDOOR_REDIRECT_URI}"
-    CASDOOR_STATE_URL="${CASDOOR_STATE_URL}"
-    OPENBAO_SERVICE_URL="${OPENBAO_SERVICE_URL}"
-    ENABLE_BACKEND_API=${ENABLE_BACKEND_API}
-)
+target_compile_definitions(cli_contract_smoke PRIVATE ${BACKEND_COMPILE_DEFINITIONS})
 target_include_directories(cli_contract_smoke PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/src
 )

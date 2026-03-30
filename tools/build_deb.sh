@@ -9,7 +9,7 @@ ARCH="${ARCH:-$(dpkg --print-architecture)}"
 VERSION="${VERSION:-$(sed -n 's/^project(dv VERSION \([0-9][0-9.]*\).*/\1/p' "${ROOT_DIR}/CMakeLists.txt" | head -n 1)}"
 
 if [[ -z "${VERSION}" ]]; then
-  VERSION="1.0.4"
+  VERSION="1.0.5"
 fi
 
 DOMAIN_MGR_SERVICE_URL="${DOMAIN_MGR_SERVICE_URL:-https://test-dsbox.dianshudata.com}"
@@ -21,6 +21,7 @@ CASDOOR_REDIRECT_URI="${CASDOOR_REDIRECT_URI:-https://test-account.dianshudata.c
 CASDOOR_STATE_URL="${CASDOOR_STATE_URL:-https://test.dianshudata.com/cliCallback}"
 OPENBAO_SERVICE_URL="${OPENBAO_SERVICE_URL:-https://kms.dianshudata.com:8200}"
 ENABLE_BACKEND_API="${ENABLE_BACKEND_API:-1}"
+DEBUG_LOG="${DEBUG_LOG:-0}"
 ENABLE_SYNC_API="${ENABLE_SYNC_API:-0}"
 
 DIST_DIR="${ROOT_DIR}/dist"
@@ -37,6 +38,7 @@ cmake -S "${ROOT_DIR}" -B "${BUILD_DIR}" \
   -DCASDOOR_STATE_URL="${CASDOOR_STATE_URL}" \
   -DOPENBAO_SERVICE_URL="${OPENBAO_SERVICE_URL}" \
   -DENABLE_BACKEND_API="${ENABLE_BACKEND_API}" \
+  -DDEBUG_LOG="${DEBUG_LOG}" \
   -DENABLE_SYNC_API="${ENABLE_SYNC_API}"
 cmake --build "${BUILD_DIR}" -j"$(nproc)"
 

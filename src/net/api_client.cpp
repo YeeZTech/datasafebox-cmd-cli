@@ -15,9 +15,39 @@
 #include "utils/json_helper.h"
 #include "utils/utils.h"
 
+#ifndef DEBUG_LOG
+#define DEBUG_LOG 0
+#endif
+
 namespace api_client {
 
 namespace internal {
+
+std::string DebugLogPayload(const std::string& payload) { return payload.empty() ? "{}" : payload; }
+
+void LogBackendRequest(const std::string& endpoint, const std::string& body) {
+#if DEBUG_LOG
+  if (!ShouldLogBackendResponse(endpoint)) {
+    return;
+  }
+  std::cout << endpoint << " 请求: " << DebugLogPayload(body) << std::endl;
+#else
+  (void)endpoint;
+  (void)body;
+#endif
+}
+
+void LogBackendResponse(const std::string& endpoint, const std::string& body) {
+#if DEBUG_LOG
+  if (!ShouldLogBackendResponse(endpoint)) {
+    return;
+  }
+  std::cout << endpoint << " 返回: " << DebugLogPayload(body) << "\n\n";
+#else
+  (void)endpoint;
+  (void)body;
+#endif
+}
 
 bool ShouldLogBackendResponse(const std::string& endpoint) {
   std::string path = endpoint;
@@ -138,7 +168,13 @@ std::string ExtractApiErrorMessage(const std::string& body) {
   return "";
 }
 
-void LogOpenBaoUrl(const std::string& url) { std::cerr << "[openbao] url=" << url << std::endl; }
+void LogOpenBaoUrl(const std::string& url) {
+#if DEBUG_LOG
+  std::cerr << "[openbao] url=" << url << std::endl;
+#else
+  (void)url;
+#endif
+}
 
 bool LooksLikeJwt(const std::string& token) {
   return std::count(token.begin(), token.end(), '.') == 2;
@@ -590,6 +626,8 @@ using internal::ReadIntField;
 using internal::ReadLongLongField;
 using internal::ResolveAuthUserNameFromCache;
 using internal::ResolveOpenBaoSession;
+using internal::LogBackendRequest;
+using internal::LogBackendResponse;
 using internal::ShouldLogBackendResponse;
 
 Client& Client::Instance() {
@@ -666,23 +704,15 @@ Client::ApiResponse Client::RequestWithHeaders(
     const std::string& content_type) {
   ApiResponse resp;
   if (method == "POST" && endpoint == "/api/user/info") {
-    if (ShouldLogBackendResponse(endpoint)) {
-      std::cout << endpoint << " 请求: " << (body.empty() ? "{}" : body) << std::endl;
-    }
+    LogBackendRequest(endpoint, body);
     resp = HandleLocalUserInfoRequest(extra_headers);
-    if (ShouldLogBackendResponse(endpoint)) {
-      std::cout << endpoint << " 返回: " << (resp.body.empty() ? "{}" : resp.body) << "\n\n";
-    }
+    LogBackendResponse(endpoint, resp.body);
     return resp;
   }
   if (method == "POST" && endpoint == "/api/user/searchUserByName") {
-    if (ShouldLogBackendResponse(endpoint)) {
-      std::cout << endpoint << " 请求: " << (body.empty() ? "{}" : body) << std::endl;
-    }
+    LogBackendRequest(endpoint, body);
     resp = HandleLocalUserSearchRequest(body, extra_headers);
-    if (ShouldLogBackendResponse(endpoint)) {
-      std::cout << endpoint << " 返回: " << (resp.body.empty() ? "{}" : resp.body) << "\n\n";
-    }
+    LogBackendResponse(endpoint, resp.body);
     return resp;
   }
 
@@ -696,9 +726,7 @@ Client::ApiResponse Client::RequestWithHeaders(
     resp.error = "url build failed";
     return resp;
   }
-  if (ShouldLogBackendResponse(endpoint)) {
-    std::cout << endpoint << " 请求: " << (body.empty() ? "{}" : body) << std::endl;
-  }
+  LogBackendRequest(endpoint, body);
   internal::RawHttpRequest request;
   request.method = method;
   request.url = url;
@@ -710,9 +738,7 @@ Client::ApiResponse Client::RequestWithHeaders(
   resp.body = raw_response.body;
   resp.error = raw_response.error;
 
-  if (ShouldLogBackendResponse(endpoint)) {
-    std::cout << endpoint << " 返回: " << (resp.body.empty() ? "{}" : resp.body) << "\n\n";
-  }
+  LogBackendResponse(endpoint, resp.body);
 
   resp.backend_result = ParseBackendResultMeta(resp.body);
   resp.ok = IsResponseSuccess(resp);
