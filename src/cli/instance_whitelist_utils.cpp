@@ -124,6 +124,16 @@ void AppendUniqueEntry(std::vector<std::string>& values, std::set<std::string>& 
   }
 }
 
+std::string DisplayExportApplyFileName(const FileItem& item) {
+  if (!item.file_name.empty()) {
+    return item.file_name;
+  }
+  if (!item.file_path.empty()) {
+    return utils::GetFileName(item.file_path);
+  }
+  return "-";
+}
+
 bool CollectLinuxDynamicDependencyPaths(const std::string& executable_path,
                                         std::vector<std::string>& dependency_paths,
                                         std::vector<std::string>& skipped_virtual_deps,
@@ -237,6 +247,25 @@ bool BuildApplyFileFromPath(const std::string& file_path, api_client::Client::Ap
   apply_file.file_hash = hash;
   apply_file.file_size = size;
   return true;
+}
+
+std::string BuildExportApplyFileNameSummary(const std::vector<FileItem>& file_items) {
+  if (file_items.empty()) {
+    return "-";
+  }
+
+  std::vector<std::string> display_names;
+  const size_t summary_count = std::min<size_t>(2, file_items.size());
+  display_names.reserve(summary_count);
+  for (size_t i = 0; i < summary_count; ++i) {
+    display_names.push_back(DisplayExportApplyFileName(file_items[i]));
+  }
+
+  std::string summary = utils::Join(display_names, "、");
+  if (file_items.size() > summary_count) {
+    summary += "...";
+  }
+  return summary.empty() ? "-" : summary;
 }
 
 WhitelistApplyFilesResult BuildWhitelistApplyFiles(

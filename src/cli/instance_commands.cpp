@@ -1542,9 +1542,10 @@ int Show(const CommandOptions& options) {
       output::PrintInfo("暂无文件导出申请。");
     } else {
       TablePrinter table;
-      table.SetHeaders({"#", "申请编号", "文件数量", "文件大小", "状态", "申请时间"});
+      table.SetHeaders({"#", "申请编号", "文件名称", "文件数量", "文件大小", "状态", "申请时间"});
       for (size_t i = 0; i < exports.size(); ++i) {
         table.AddRow({std::to_string(i + 1), exports[i].apply_code,
+                      internal::BuildExportApplyFileNameSummary(exports[i].file_items),
                       std::to_string(exports[i].file_count),
                       output::FormatFileSize(exports[i].total_file_size), exports[i].status,
                       exports[i].apply_time});

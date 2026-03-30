@@ -80,9 +80,62 @@ std::string ChooseDynamicExecutable() {
   return "";
 }
 
+FileItem MakeFileItem(const std::string& file_name, const std::string& file_path) {
+  FileItem item;
+  item.file_name = file_name;
+  item.file_path = file_path;
+  return item;
+}
+
 }  // namespace
 
 int main() {
+  {
+    const std::vector<FileItem> items;
+    CHECK_OR_FAIL(instance_commands::internal::BuildExportApplyFileNameSummary(items) == "-",
+                  "empty export apply summary should be dash");
+  }
+
+  {
+    const std::vector<FileItem> items = {MakeFileItem("report.txt", "/tmp/report.txt")};
+    CHECK_OR_FAIL(
+        instance_commands::internal::BuildExportApplyFileNameSummary(items) == "report.txt",
+        "single file summary should use file_name");
+  }
+
+  {
+    const std::vector<FileItem> items = {MakeFileItem("", "/tmp/alpha.csv")};
+    CHECK_OR_FAIL(
+        instance_commands::internal::BuildExportApplyFileNameSummary(items) == "alpha.csv",
+        "single file summary should fall back to basename");
+  }
+
+  {
+    const std::vector<FileItem> items = {MakeFileItem("alpha.csv", "/tmp/alpha.csv"),
+                                         MakeFileItem("beta.csv", "/tmp/beta.csv")};
+    CHECK_OR_FAIL(
+        instance_commands::internal::BuildExportApplyFileNameSummary(items) == "alpha.csv、beta.csv",
+        "two file summary should join with ideographic comma");
+  }
+
+  {
+    const std::vector<FileItem> items = {MakeFileItem("alpha.csv", "/tmp/alpha.csv"),
+                                         MakeFileItem("", "/tmp/beta.csv"),
+                                         MakeFileItem("gamma.csv", "/tmp/gamma.csv")};
+    CHECK_OR_FAIL(
+        instance_commands::internal::BuildExportApplyFileNameSummary(items) == "alpha.csv、beta.csv...",
+        "three file summary should keep first two names and append ellipsis");
+  }
+
+  {
+    const std::vector<FileItem> items = {MakeFileItem("second.csv", "/tmp/second.csv"),
+                                         MakeFileItem("first.csv", "/tmp/first.csv"),
+                                         MakeFileItem("third.csv", "/tmp/third.csv")};
+    CHECK_OR_FAIL(
+        instance_commands::internal::BuildExportApplyFileNameSummary(items) == "second.csv、first.csv...",
+        "file summary should preserve input order");
+  }
+
   const std::string target = ChooseDynamicExecutable();
   CHECK_OR_FAIL(!target.empty(), "no executable candidate available");
 

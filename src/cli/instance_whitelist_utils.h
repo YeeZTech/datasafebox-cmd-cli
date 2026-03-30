@@ -4,6 +4,7 @@
 #include <string>
 #include <vector>
 
+#include "db/database.h"
 #include "net/api_client.h"
 
 namespace instance_commands {
@@ -18,6 +19,8 @@ struct WhitelistApplyFilesResult {
 
 bool BuildApplyFileFromPath(const std::string& file_path, api_client::Client::ApplyFile& apply_file,
                             std::string& error);
+
+std::string BuildExportApplyFileNameSummary(const std::vector<FileItem>& file_items);
 
 WhitelistApplyFilesResult BuildWhitelistApplyFiles(const std::string& main_path);
 WhitelistApplyFilesResult BuildWhitelistApplyFiles(
