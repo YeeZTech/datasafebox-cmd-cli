@@ -4,9 +4,12 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 PKG_NAME="datasafebox-cmd-cli"
 APP_DIR="/opt/${PKG_NAME}"
+TRAMMEL_DIR="${ROOT_DIR}/trammel_lkm"
 BUILD_DIR="${BUILD_DIR:-${ROOT_DIR}/build}"
 ARCH="${ARCH:-$(dpkg --print-architecture)}"
 VERSION="${VERSION:-$(sed -n 's/^project(dv VERSION \([0-9][0-9.]*\).*/\1/p' "${ROOT_DIR}/CMakeLists.txt" | head -n 1)}"
+KERNEL_RELEASE="${KERNEL_RELEASE:-$(uname -r)}"
+KERNEL_BUILD_DIR="/lib/modules/${KERNEL_RELEASE}/build"
 
 if [[ -z "${VERSION}" ]]; then
   VERSION="1.0.5"
@@ -28,8 +31,160 @@ DIST_DIR="${ROOT_DIR}/dist"
 STAGE_DIR="${DIST_DIR}/${PKG_NAME}_${VERSION}_${ARCH}"
 DEB_WITH_VER="${DIST_DIR}/${PKG_NAME}_${VERSION}_${ARCH}.deb"
 DEB_FINAL="${DIST_DIR}/${PKG_NAME}.deb"
+MODULE_INSTALL_DIR="/lib/modules/${KERNEL_RELEASE}/extra"
+MODULE_STAGE_PATH="${STAGE_DIR}${MODULE_INSTALL_DIR}/trammel.ko"
+MODULE_AUTOLOAD_CONF="${STAGE_DIR}/etc/modules-load.d/${PKG_NAME}-trammel.conf"
+STAGED_DV_PATH="${STAGE_DIR}${APP_DIR}/bin/dv"
+STAGED_WRAPPER_PATH="${STAGE_DIR}/usr/bin/dv"
 
-echo "[1/5] Configure + build"
+fail() {
+  echo "ERROR: $*" >&2
+  exit 1
+}
+
+resolve_dv_binary() {
+  if [[ -f "${ROOT_DIR}/bin/dv" ]]; then
+    printf '%s\n' "${ROOT_DIR}/bin/dv"
+    return 0
+  fi
+  if [[ -f "${BUILD_DIR}/dv" ]]; then
+    printf '%s\n' "${BUILD_DIR}/dv"
+    return 0
+  fi
+  fail "dv binary not found in ${ROOT_DIR}/bin or ${BUILD_DIR}"
+}
+
+validate_sha256() {
+  local sha="$1"
+  if [[ ! "${sha}" =~ ^[0-9a-f]{64}$ ]]; then
+    fail "invalid SHA-256 value: ${sha}"
+  fi
+}
+
+write_preinst() {
+  cat > "${STAGE_DIR}/DEBIAN/preinst" <<EOF
+#!/bin/sh
+set -eu
+
+EXPECTED_KERNEL_RELEASE='${KERNEL_RELEASE}'
+CURRENT_KERNEL_RELEASE="\$(uname -r)"
+
+if [ "\${CURRENT_KERNEL_RELEASE}" != "\${EXPECTED_KERNEL_RELEASE}" ]; then
+  echo "ERROR: ${PKG_NAME} only supports kernel \${EXPECTED_KERNEL_RELEASE}, current kernel is \${CURRENT_KERNEL_RELEASE}." >&2
+  exit 1
+fi
+EOF
+  chmod 0755 "${STAGE_DIR}/DEBIAN/preinst"
+}
+
+write_postinst() {
+  cat > "${STAGE_DIR}/DEBIAN/postinst" <<EOF
+#!/bin/sh
+set -eu
+
+KERNEL_RELEASE='${KERNEL_RELEASE}'
+MODULE_PATH='${MODULE_INSTALL_DIR}/trammel.ko'
+
+unload_module() {
+  if lsmod | grep -q '^trammel '; then
+    modprobe -r trammel >/dev/null 2>&1 || rmmod trammel >/dev/null 2>&1
+  fi
+}
+
+wait_for_device() {
+  attempt=0
+  while [ "\${attempt}" -lt 20 ]; do
+    if [ -e /dev/trammel ]; then
+      return 0
+    fi
+    sleep 0.1
+    attempt=\$((attempt + 1))
+  done
+  return 1
+}
+
+case "\${1:-}" in
+  configure)
+    depmod "\${KERNEL_RELEASE}"
+
+    if lsmod | grep -q '^trammel '; then
+      if ! unload_module; then
+        echo "ERROR: failed to unload existing trammel module." >&2
+        exit 1
+      fi
+    fi
+
+    if lsmod | grep -q '^trammel '; then
+      echo "ERROR: existing trammel module is still loaded after unload attempt." >&2
+      exit 1
+    fi
+
+    if ! modprobe trammel; then
+      if ! insmod "\${MODULE_PATH}"; then
+        echo "ERROR: failed to load trammel kernel module." >&2
+        exit 1
+      fi
+    fi
+
+    if ! wait_for_device; then
+      echo "ERROR: /dev/trammel was not created after loading trammel." >&2
+      exit 1
+    fi
+    ;;
+esac
+EOF
+  chmod 0755 "${STAGE_DIR}/DEBIAN/postinst"
+}
+
+write_prerm() {
+  cat > "${STAGE_DIR}/DEBIAN/prerm" <<'EOF'
+#!/bin/sh
+set -eu
+
+unload_module() {
+  if lsmod | grep -q '^trammel '; then
+    modprobe -r trammel >/dev/null 2>&1 || rmmod trammel >/dev/null 2>&1
+  fi
+}
+
+case "${1:-}" in
+  remove|upgrade)
+    if lsmod | grep -q '^trammel '; then
+      if ! unload_module; then
+        echo "ERROR: failed to unload trammel module." >&2
+        exit 1
+      fi
+    fi
+
+    if lsmod | grep -q '^trammel '; then
+      echo "ERROR: trammel module is still loaded after unload attempt." >&2
+      exit 1
+    fi
+    ;;
+esac
+EOF
+  chmod 0755 "${STAGE_DIR}/DEBIAN/prerm"
+}
+
+write_postrm() {
+  cat > "${STAGE_DIR}/DEBIAN/postrm" <<EOF
+#!/bin/sh
+set -eu
+
+KERNEL_RELEASE='${KERNEL_RELEASE}'
+
+case "\${1:-}" in
+  remove|purge|upgrade|failed-upgrade|disappear)
+    if ! depmod "\${KERNEL_RELEASE}"; then
+      echo "WARNING: depmod failed for \${KERNEL_RELEASE}." >&2
+    fi
+    ;;
+esac
+EOF
+  chmod 0755 "${STAGE_DIR}/DEBIAN/postrm"
+}
+
+echo "[1/7] Configure + build"
 cmake -S "${ROOT_DIR}" -B "${BUILD_DIR}" \
   -DCMAKE_BUILD_TYPE=Release \
   -DDOMAIN_MGR_SERVICE_URL="${DOMAIN_MGR_SERVICE_URL}" \
@@ -42,22 +197,47 @@ cmake -S "${ROOT_DIR}" -B "${BUILD_DIR}" \
   -DENABLE_SYNC_API="${ENABLE_SYNC_API}"
 cmake --build "${BUILD_DIR}" -j"$(nproc)"
 
-echo "[2/5] Prepare staging tree"
+if [[ ! -d "${TRAMMEL_DIR}" ]]; then
+  fail "trammel kernel module directory not found: ${TRAMMEL_DIR}"
+fi
+if [[ ! -d "${KERNEL_BUILD_DIR}" ]]; then
+  fail "kernel build directory not found: ${KERNEL_BUILD_DIR}"
+fi
+
+DV_BIN_SOURCE="$(resolve_dv_binary)"
+
+echo "[2/7] Prepare staging tree"
 rm -rf "${STAGE_DIR}"
 mkdir -p "${STAGE_DIR}/DEBIAN"
 mkdir -p "${STAGE_DIR}${APP_DIR}/bin"
 mkdir -p "${STAGE_DIR}${APP_DIR}/lib"
 mkdir -p "${STAGE_DIR}${APP_DIR}/include"
 mkdir -p "${STAGE_DIR}/usr/bin"
+mkdir -p "${STAGE_DIR}${MODULE_INSTALL_DIR}"
+mkdir -p "${STAGE_DIR}/etc/modules-load.d"
 
-if [[ -f "${ROOT_DIR}/bin/dv" ]]; then
-  install -m 0755 "${ROOT_DIR}/bin/dv" "${STAGE_DIR}${APP_DIR}/bin/dv"
-elif [[ -f "${BUILD_DIR}/dv" ]]; then
-  install -m 0755 "${BUILD_DIR}/dv" "${STAGE_DIR}${APP_DIR}/bin/dv"
-else
-  echo "ERROR: dv binary not found in ${ROOT_DIR}/bin or ${BUILD_DIR}" >&2
-  exit 1
+install -m 0755 "${DV_BIN_SOURCE}" "${STAGED_DV_PATH}"
+
+DV_SHA256="$(sha256sum "${STAGED_DV_PATH}" | awk '{print $1}')"
+validate_sha256 "${DV_SHA256}"
+
+echo "[3/7] Build trammel kernel module"
+echo "Target kernel release: ${KERNEL_RELEASE}"
+echo "Packaged dv SHA-256: ${DV_SHA256}"
+make -C "${TRAMMEL_DIR}" clean module \
+  KERNEL_RELEASE="${KERNEL_RELEASE}" \
+  DVAGENT_HASH_OVERRIDE="${DV_SHA256}"
+
+TRAMMEL_KO_SOURCE="${TRAMMEL_DIR}/trammel.ko"
+if [[ ! -f "${TRAMMEL_KO_SOURCE}" ]]; then
+  fail "trammel kernel module was not generated: ${TRAMMEL_KO_SOURCE}"
 fi
+if ! strings -a "${TRAMMEL_KO_SOURCE}" | grep -Fx -- "${DV_SHA256}" >/dev/null; then
+  fail "trammel.ko does not embed the expected dv SHA-256"
+fi
+
+install -m 0644 "${TRAMMEL_KO_SOURCE}" "${MODULE_STAGE_PATH}"
+printf 'trammel\n' > "${MODULE_AUTOLOAD_CONF}"
 
 if [[ -d "${ROOT_DIR}/lib" ]]; then
   cp -a "${ROOT_DIR}/lib/." "${STAGE_DIR}${APP_DIR}/lib/" || true
@@ -83,9 +263,9 @@ for f in \
 done
 shopt -u nullglob
 
-echo "[3/5] Collect runtime dependencies"
+echo "[4/7] Collect runtime dependencies"
 declare -A seen
-queue=("${STAGE_DIR}${APP_DIR}/bin/dv")
+queue=("${STAGED_DV_PATH}")
 
 collect_deps() {
   local file="$1"
@@ -126,15 +306,15 @@ while ((${#queue[@]} > 0)); do
   done < <(collect_deps "${current}")
 done
 
-cat > "${STAGE_DIR}/usr/bin/dv" <<'EOF'
+cat > "${STAGED_WRAPPER_PATH}" <<'EOF'
 #!/bin/sh
 APP_ROOT="/opt/datasafebox-cmd-cli"
 export LD_LIBRARY_PATH="${APP_ROOT}/lib${LD_LIBRARY_PATH:+:${LD_LIBRARY_PATH}}"
 exec "${APP_ROOT}/bin/dv" "$@"
 EOF
-chmod 0755 "${STAGE_DIR}/usr/bin/dv"
+chmod 0755 "${STAGED_WRAPPER_PATH}"
 
-echo "[4/5] Write DEBIAN/control"
+echo "[5/7] Write package metadata"
 cat > "${STAGE_DIR}/DEBIAN/control" <<EOF
 Package: ${PKG_NAME}
 Version: ${VERSION}
@@ -142,14 +322,21 @@ Section: utils
 Priority: optional
 Architecture: ${ARCH}
 Maintainer: DataSafeBox Team <support@datasafebox.local>
-Depends: libc6
+Depends: libc6, kmod
 Description: DataSafeBox command line tool
- This package installs dv and bundles required third-party libraries
- under /opt/${PKG_NAME}.
+ This package installs dv, bundles required third-party libraries
+ under /opt/${PKG_NAME}, and installs the trammel kernel module for
+ Linux ${KERNEL_RELEASE}.
 EOF
 chmod 0644 "${STAGE_DIR}/DEBIAN/control"
 
-echo "[5/5] Build deb"
+echo "[6/7] Write maintainer scripts"
+write_preinst
+write_postinst
+write_prerm
+write_postrm
+
+echo "[7/7] Build deb"
 mkdir -p "${DIST_DIR}"
 dpkg-deb --build --root-owner-group "${STAGE_DIR}" "${DEB_WITH_VER}"
 cp -f "${DEB_WITH_VER}" "${DEB_FINAL}"

@@ -156,9 +156,19 @@ Linux：
 已提供一键脚本：`tools/build_deb.sh`。脚本会：
 
 - 编译项目
+- 对打包入 deb 的真实 `dv` ELF 计算 SHA-256
+- 使用该哈希编译 `trammel_lkm/trammel.ko`
 - 打包 `bin/`、`lib/`、`include/` 内容
 - 打包运行时依赖共享库（包含 `/usr/local/lib` 下关键依赖和 `ldd` 递归依赖）
+- 将 `trammel.ko` 安装到 `/lib/modules/<KERNEL_RELEASE>/extra/trammel.ko`
+- 写入 `/etc/modules-load.d/datasafebox-cmd-cli-trammel.conf`，用于重启后自动加载模块
+- 生成 `preinst/postinst/prerm/postrm`，在 `dpkg -i` 时校验内核版本并自动加载 `trammel`
 - 生成可安装包：`dist/datasafebox-cmd-cli.deb`
+
+注意：
+
+- 该 deb 绑定打包时使用的 `KERNEL_RELEASE`，目标机 `uname -r` 必须完全一致，否则安装会在 `preinst` 阶段失败。
+- `trammel.ko` 中写入的是包内真实 `dv` ELF 的哈希，不是 `/usr/bin/dv` wrapper 的哈希。
 
 使用方法：
 
@@ -166,6 +176,7 @@ Linux：
     chmod +x tools/build_deb.sh
     OPENBAO_SERVICE_URL="https://kms.dianshudata.com:8200" \
     DOMAIN_MGR_SERVICE_URL="http://10.100.100.240:8001/" \
+    KERNEL_RELEASE="$(uname -r)" \
     DEBUG_LOG=1 \
     ./tools/build_deb.sh
 
@@ -173,6 +184,11 @@ Linux：
 
     sudo dpkg -i dist/datasafebox-cmd-cli.deb
 
-安装后可直接运行：
+安装后将自动加载 `trammel`，并在重启后自动重新加载。可执行：
+
+    lsmod | grep '^trammel'
+    test -e /dev/trammel && echo ok
+
+安装后也可直接运行：
 
     dv --version
