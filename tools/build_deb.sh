@@ -12,16 +12,16 @@ KERNEL_RELEASE="${KERNEL_RELEASE:-$(uname -r)}"
 KERNEL_BUILD_DIR="/lib/modules/${KERNEL_RELEASE}/build"
 
 if [[ -z "${VERSION}" ]]; then
-  VERSION="1.0.5"
+  VERSION="1.0.0"
 fi
 
-DOMAIN_MGR_SERVICE_URL="${DOMAIN_MGR_SERVICE_URL:-https://test-dsbox.dianshudata.com}"
-DIANSHU_SSO_SERVICE_URL="${DIANSHU_SSO_SERVICE_URL:-https://test-sso.dianshudata.com}"
+DOMAIN_MGR_SERVICE_URL="${DOMAIN_MGR_SERVICE_URL:-https://dsbox.dianshudata.com}"
+DIANSHU_SSO_SERVICE_URL="${DIANSHU_SSO_SERVICE_URL:-https://sso.dianshudata.com}"
 CASDOOR_CLIENT_ID="${CASDOOR_CLIENT_ID:?CASDOOR_CLIENT_ID environment variable is required}"
 CASDOOR_CLIENT_SECRET="${CASDOOR_CLIENT_SECRET:?CASDOOR_CLIENT_SECRET environment variable is required}"
 CASDOOR_ORGANIZATION_NAME="${CASDOOR_ORGANIZATION_NAME:?CASDOOR_ORGANIZATION_NAME environment variable is required}"
-CASDOOR_REDIRECT_URI="${CASDOOR_REDIRECT_URI:-https://test-account.dianshudata.com/callback/}"
-CASDOOR_STATE_URL="${CASDOOR_STATE_URL:-https://test.dianshudata.com/cliCallback}"
+CASDOOR_REDIRECT_URI="${CASDOOR_REDIRECT_URI:-https://account.dianshudata.com/callback/}"
+CASDOOR_STATE_URL="${CASDOOR_STATE_URL:-https://dianshudata.com/cliCallback}"
 OPENBAO_SERVICE_URL="${OPENBAO_SERVICE_URL:-https://kms.dianshudata.com:8200}"
 ENABLE_BACKEND_API="${ENABLE_BACKEND_API:-1}"
 DEBUG_LOG="${DEBUG_LOG:-0}"

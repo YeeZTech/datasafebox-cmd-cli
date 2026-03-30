@@ -1,194 +1,331 @@
-﻿# 数据安全柜命令行工具 (dv) Linux 编译说明
+# 数据安全柜命令行工具（dv）Linux 编译说明
 
-## 系统要求
+本文档以当前 `CMakeLists.txt`、`cmake/Find*.cmake` 和 `tools/build_deb.sh` 为准，描述当前仓库可用的构建方式。
 
+## 1. 系统要求
+
+- Linux
 - CMake 3.14 或更高
 - C++17 兼容编译器
-  - Linux: GCC 7+ 或 Clang 5+
-- SQLite3 开发库
-- libcurl 开发库
-- YCrypto 加密库（必须）
-- OpenSSL 开发库（必须）
-- secp256k1 库（必须）
+  - GCC 7+
+  - Clang 5+
 
-## 依赖安装
+当前工程是 Linux only：
 
-### Linux (Ubuntu/Debian)
+- `CMakeLists.txt` 会在非 Linux 平台直接报错
+- 默认可执行文件输出到 `bin/`
+- 默认共享库和静态库输出到 `lib/`
 
-    sudo apt-get update
-    sudo apt-get install cmake build-essential libsqlite3-dev libcurl4-openssl-dev
+## 2. 依赖概览
 
-### Linux (CentOS/RHEL/Fedora)
+当前构建所需依赖：
 
-    sudo yum install cmake gcc-c++ sqlite-devel libcurl-devel
-    # 或较新版本
-    sudo dnf install cmake gcc-c++ sqlite-devel libcurl-devel
-
-## 编译步骤
-
-### 1. 创建构建目录
-
-    cd datasafebox-cmd-cli
-    mkdir build
-    cd build
-
-### 2. 配置项目
-
-**必须配置以下变量（环境变量或 CMake 变量皆可）：**
-
-| 变量名 | 说明 |
-|-------|------|
-| `YCRYPTO_ROOT_DIR` | YCrypto 根目录 |
-| `OPENSSL_ROOT_DIR` | OpenSSL 根目录 |
-| `SECP256K1_ROOT_DIR` | secp256k1 根目录 |
-| `OPENBAO_SERVICE_URL` | OpenBao 服务地址（用于加密安全域私钥） |
-
-**后端 API 编译期配置（通过 -D 传入）：**
-
-| 变量名 | 说明 | 
-|-------|------|
-| `DOMAIN_MGR_SERVICE_URL` | 后端服务地址 | 
-| `DIANSHU_SSO_SERVICE_URL` | Casdoor SSO 服务地址 |
-| `CASDOOR_CLIENT_ID` | Casdoor client ID，用于 CLI 直连查询用户 |
-| `CASDOOR_CLIENT_SECRET` | Casdoor client secret，用于 CLI 直连查询用户 |
-| `CASDOOR_ORGANIZATION_NAME` | Casdoor organization name，用于拼接用户 ID |
-| `CASDOOR_REDIRECT_URI` | Casdoor OAuth redirect URI，用于 CLI 登录 |
-| `CASDOOR_STATE_URL` | Casdoor OAuth state URL，用于 CLI 登录 |
-| `ENABLE_BACKEND_API` | 是否启用后端 API |
-| `DEBUG_LOG` | 是否启用网络调试日志，默认关闭 |
-
-Linux 示例：
-
-    cmake .. \
-        -DYCRYPTO_ROOT_DIR=/path/to/ycrypto \
-        -DOPENSSL_ROOT_DIR=/path/to/openssl \
-        -DSECP256K1_ROOT_DIR=/path/to/secp256k1 \
-        -DOPENBAO_SERVICE_URL="https://kms.dianshudata.com:8200" \
-        -DDOMAIN_MGR_SERVICE_URL="https://test-dsbox.dianshudata.com" \
-        -DDIANSHU_SSO_SERVICE_URL="https://test-sso.dianshudata.com" \
-        -DCASDOOR_REDIRECT_URI="https://test-account.dianshudata.com/callback/" \
-        -DCASDOOR_STATE_URL="https://test.dianshudata.com/cliCallback" \
-        -DENABLE_BACKEND_API=1 \
-        -DDEBUG_LOG=ON
-
-    export CASDOOR_CLIENT_ID="your-client-id"
-    export CASDOOR_CLIENT_SECRET="your-client-secret"
-    export CASDOOR_ORGANIZATION_NAME="your-org"
-
-> 说明：上述后端/Casdoor 配置均为编译期宏，修改后需要重新执行 `cmake ..` 重新生成。
-> `DEBUG_LOG` 接受 CMake BOOL 值（如 `ON/OFF`、`1/0`），默认关闭。
-
-### 3. 编译
-
-    cmake --build . --config Release
-
-## 编译输出
-
-- Linux: `build/dv`
-
-## 验证
-
-    ./dv --version
-    ./dv --help
-
-## 数据库路径
-
-命令行工具的本地数据库按当前用户作用域分目录保存：
-
-| 作用域 | 路径 |
-|------|------|
-| 未登录匿名作用域 | `~/.local/share/yeeztech/datasafebox-client/anonymous/QML/OfflineStorage/Databases/` |
-| 已登录用户作用域 | `~/.local/share/yeeztech/datasafebox-client/users/<md5(auth_user_id)>/QML/OfflineStorage/Databases/` |
+- `CURL`
+- `OpenSSL`
+- `WCDB`
+- `YCrypto`
+- `secp256k1`
 
 说明：
 
-- 会话文件保持全局：`~/.dv/session`
-- 配置文件保持全局：`~/.dv/config.yaml`
+- 本地存储访问层已经切换到 `WCDB`，不再直接依赖 `SQLite3` 的 CMake 包。
+- `OPENBAO_SERVICE_URL` 是必填的编译期变量；未提供时，配置阶段会直接失败。
+
+## 3. 常见系统包
+
+Ubuntu / Debian 上，建议先安装基础工具链和常见系统库：
+
+```bash
+sudo apt-get update
+sudo apt-get install -y cmake build-essential pkg-config libcurl4-openssl-dev libssl-dev
+```
+
+其余依赖说明：
+
+- `WCDB`、`YCrypto`、`secp256k1` 可以来自系统目录、`/usr/local`，或你自己的自定义安装目录
+- 如果 CMake 自动搜索不到这些依赖，请使用下一节的显式覆盖变量
+
+## 4. CMake 配置输入
+
+### 4.1 必填变量
+
+| 变量名 | 说明 |
+| --- | --- |
+| `OPENBAO_SERVICE_URL` | OpenBao 服务地址；当前配置阶段必须显式传入 |
+
+### 4.2 常用编译期变量
+
+| 变量名 | 说明 |
+| --- | --- |
+| `DOMAIN_MGR_SERVICE_URL` | 域管理后端地址 |
+| `DIANSHU_SSO_SERVICE_URL` | Casdoor SSO 地址 |
+| `CASDOOR_REDIRECT_URI` | CLI 登录回调地址 |
+| `CASDOOR_STATE_URL` | CLI 登录 state 地址 |
+| `ENABLE_BACKEND_API` | 是否启用后端接口，`1/0` |
+| `DEBUG_LOG` | 是否启用网络调试日志，`ON/OFF` 或 `1/0` |
+
+### 4.3 从环境变量读取的 Casdoor 配置
+
+以下变量在配置阶段从环境变量读取，并写入 CMake cache：
+
+- `CASDOOR_CLIENT_ID`
+- `CASDOOR_CLIENT_SECRET`
+- `CASDOOR_ORGANIZATION_NAME`
+
+推荐在执行 `cmake -S . -B build ...` 之前先导出：
+
+```bash
+export CASDOOR_CLIENT_ID="your-client-id"
+export CASDOOR_CLIENT_SECRET="your-client-secret"
+export CASDOOR_ORGANIZATION_NAME="your-org"
+```
+
+## 5. 依赖路径覆盖变量
+
+当前仓库里的 `cmake/Find*.cmake` 使用 `find_path()` 和 `find_library()` 搜索依赖。若依赖不在标准搜索路径中，可显式传入以下变量：
+
+### 5.1 WCDB
+
+| 变量名 | 说明 |
+| --- | --- |
+| `WCDB_INCLUDE_DIR` | 包含 `WCDB/WCDBCpp.h` 的目录 |
+| `WCDB_LIBRARY` | `libWCDB.so` 或等价库文件路径 |
+
+### 5.2 YCrypto
+
+| 变量名 | 说明 |
+| --- | --- |
+| `YCrypto_INCLUDE_DIR` | 包含 `core/byte.h`、`crypto/stdeth.h`、`toolkit/terminus.h` 的目录 |
+| `YCrypto_CORE_LIBRARY` | `libycrypto_core` 路径 |
+| `YCrypto_STDETH_LIBRARY` | `libycrypto_stdeth` 路径 |
+| `YCrypto_TOOLKIT_LIBRARY` | `libycrypto_toolkit` 路径 |
+
+### 5.3 secp256k1
+
+| 变量名 | 说明 |
+| --- | --- |
+| `secp256k1_INCLUDE_DIR` | 包含 `secp256k1.h` 的目录 |
+| `secp256k1_LIBRARY` | `libsecp256k1` 路径 |
+
+## 6. 配置与编译
+
+推荐从仓库根目录执行：
+
+```bash
+cd datasafebox-cmd-cli
+```
+
+### 6.1 最小配置示例
+
+```bash
+cmake -S . -B build \
+  -DCMAKE_BUILD_TYPE=Release \
+  -DOPENBAO_SERVICE_URL="https://kms.example.com:8200"
+```
+
+### 6.2 带后端配置的常用示例
+
+```bash
+export CASDOOR_CLIENT_ID="your-client-id"
+export CASDOOR_CLIENT_SECRET="your-client-secret"
+export CASDOOR_ORGANIZATION_NAME="your-org"
+
+cmake -S . -B build \
+  -DCMAKE_BUILD_TYPE=Release \
+  -DOPENBAO_SERVICE_URL="https://kms.example.com:8200" \
+  -DDOMAIN_MGR_SERVICE_URL="https://dsbox.example.com" \
+  -DDIANSHU_SSO_SERVICE_URL="https://sso.example.com" \
+  -DCASDOOR_REDIRECT_URI="https://account.example.com/callback/" \
+  -DCASDOOR_STATE_URL="https://example.com/cliCallback" \
+  -DENABLE_BACKEND_API=1 \
+  -DDEBUG_LOG=OFF
+```
+
+### 6.3 依赖不在默认路径时的示例
+
+```bash
+cmake -S . -B build \
+  -DCMAKE_BUILD_TYPE=Release \
+  -DOPENBAO_SERVICE_URL="https://kms.example.com:8200" \
+  -DWCDB_INCLUDE_DIR=/opt/wcdb/include \
+  -DWCDB_LIBRARY=/opt/wcdb/lib/libWCDB.so \
+  -DYCrypto_INCLUDE_DIR=/opt/ycrypto/include \
+  -DYCrypto_CORE_LIBRARY=/opt/ycrypto/lib/libycrypto_core.so \
+  -DYCrypto_STDETH_LIBRARY=/opt/ycrypto/lib/libycrypto_stdeth.so \
+  -DYCrypto_TOOLKIT_LIBRARY=/opt/ycrypto/lib/libycrypto_toolkit.so \
+  -Dsecp256k1_INCLUDE_DIR=/opt/secp256k1/include \
+  -Dsecp256k1_LIBRARY=/opt/secp256k1/lib/libsecp256k1.so
+```
+
+### 6.4 编译
+
+```bash
+cmake --build build -j"$(nproc)"
+```
+
+编译输出：
+
+- 可执行文件：`bin/dv`
+- 运行时库/归档库：`lib/`
+
+## 7. 测试、格式化与检查
+
+### 7.1 运行测试
+
+```bash
+ctest --test-dir build --output-on-failure
+```
+
+当前 CMake 注册了以下测试目标：
+
+- `database_smoke`
+- `cli_contract_smoke`
+- `utils_contract`
+- `http_internal_smoke`
+- `api_client_header_smoke`
+- `instance_whitelist_utils_smoke`
+
+### 7.2 代码格式化
+
+```bash
+tools/format_cpp.sh
+cmake --build build --target format_cpp
+```
+
+### 7.3 静态检查
+
+```bash
+tools/lint_cpp.sh
+cmake --build build --target lint_cpp
+```
+
+## 8. 运行与验证
+
+编译完成后可直接运行：
+
+```bash
+./bin/dv --version
+./bin/dv --help
+```
+
+若需要快速做一次交互验证：
+
+```bash
+./bin/dv auth login
+./bin/dv domain list
+```
+
+## 9. 本地数据库路径
+
+当前 CLI 的本地数据库按用户作用域分目录存储：
+
+| 作用域 | 路径 |
+| --- | --- |
+| 未登录匿名作用域 | `~/.local/share/yeeztech/datasafebox-client/anonymous/QML/OfflineStorage/Databases/` |
+| 已登录用户作用域 | `~/.local/share/yeeztech/datasafebox-client/users/<md5(auth_user_id)>/QML/OfflineStorage/Databases/` |
+
+补充说明：
+
+- 当前 session 文件：`~/.dv/session`
+- 当前配置文件：`~/.dv/config.yaml`
+- session 中保存的是 `auth_user_id`
 - 旧共享数据库不会自动迁移到新目录结构
 
-## 常见问题
+更详细的 schema 和多用户隔离说明见 [`SQLITE.md`](SQLITE.md)。
 
-### 1. 缺少 YCRYPTO_ROOT_DIR / OPENSSL_ROOT_DIR / SECP256K1_ROOT_DIR
+## 10. 打包 DEB（含 `dv` 与 `trammel.ko`）
 
-请确保这些路径包含 `include` 和 `lib` 子目录，并在 cmake 命令中正确传入：
+当前仓库提供一键打包脚本：`tools/build_deb.sh`。
 
-    cmake .. -DYCRYPTO_ROOT_DIR=/path/to/ycrypto \
-             -DOPENSSL_ROOT_DIR=/path/to/openssl \
-             -DSECP256K1_ROOT_DIR=/path/to/secp256k1 \
-             -DOPENBAO_SERVICE_URL="http://127.0.0.1:8200"
+脚本当前行为：
 
-### 2. CMake 找不到 SQLite3
+- 用当前 CMake 配置构建 `dv`
+- 将打包入 deb 的真实 `dv` ELF 复制到 staging 目录后计算 SHA-256
+- 使用该 SHA-256 通过 `DVAGENT_HASH_OVERRIDE` 构建 `trammel_lkm/trammel.ko`
+- 校验 `trammel.ko` 中已写入目标哈希
+- 打包 `bin/`、`lib/`、`include/` 和运行时依赖
+- 将模块安装到 `/lib/modules/<KERNEL_RELEASE>/extra/trammel.ko`
+- 写入 `/etc/modules-load.d/datasafebox-cmd-cli-trammel.conf`
+- 生成 `preinst/postinst/prerm/postrm`
+- 输出安装包到 `dist/datasafebox-cmd-cli.deb`
 
-    cmake .. -DSQLite3_INCLUDE_DIR=/path/to/sqlite3/include \
-             -DSQLite3_LIBRARY=/path/to/sqlite3/lib/libsqlite3.so
+### 10.1 打包前准备
 
-### 3. 运行时找不到动态库
+脚本会读取以下环境变量：
 
-Linux：
+- `CASDOOR_CLIENT_ID`
+- `CASDOOR_CLIENT_SECRET`
+- `CASDOOR_ORGANIZATION_NAME`
+- `OPENBAO_SERVICE_URL`
+- `DOMAIN_MGR_SERVICE_URL`
+- `DIANSHU_SSO_SERVICE_URL`
+- `CASDOOR_REDIRECT_URI`
+- `CASDOOR_STATE_URL`
+- `ENABLE_BACKEND_API`
+- `DEBUG_LOG`
+- `KERNEL_RELEASE`
 
-    export LD_LIBRARY_PATH=/path/to/sqlite3/lib:/path/to/curl/lib:$LD_LIBRARY_PATH
+其中：
 
-## 开发模式
+- `CASDOOR_CLIENT_ID`、`CASDOOR_CLIENT_SECRET`、`CASDOOR_ORGANIZATION_NAME` 当前是必填
+- `KERNEL_RELEASE` 默认取当前机器 `uname -r`
 
-    cmake .. -DCMAKE_BUILD_TYPE=Debug
-    cmake --build . --config Debug
+### 10.2 打包示例
 
-## 清理构建
+```bash
+export CASDOOR_CLIENT_ID="your-client-id"
+export CASDOOR_CLIENT_SECRET="your-client-secret"
+export CASDOOR_ORGANIZATION_NAME="your-org"
 
-    rm -rf build
+OPENBAO_SERVICE_URL="https://kms.example.com:8200" \
+DOMAIN_MGR_SERVICE_URL="https://dsbox.example.com" \
+KERNEL_RELEASE="$(uname -r)" \
+./tools/build_deb.sh
+```
 
-## 快速开始
+### 10.3 安装与语义
 
-    # 编译
-    mkdir build && cd build
-    cmake .. -DYCRYPTO_ROOT_DIR=/path/to/ycrypto \
-             -DOPENSSL_ROOT_DIR=/path/to/openssl \
-             -DSECP256K1_ROOT_DIR=/path/to/secp256k1
-    cmake --build . --config Release
+```bash
+sudo dpkg -i dist/datasafebox-cmd-cli.deb
+```
 
-    # 运行
-    ./dv auth login
-    ./dv domain create -n "测试安全域" --payer admin
-    ./dv domain list
+当前包的安装语义：
 
-## 打包 DEB（含 bin/lib/include 与依赖库）
+- 包内 `trammel.ko` 绑定构建时的 `KERNEL_RELEASE`
+- 安装时会在 `preinst` 中校验目标机 `uname -r` 必须与包内内核版本完全一致
+- `postinst` 会执行 `depmod` 并加载 `trammel`
+- 重启后会通过 `modules-load.d` 自动重新加载模块
 
-已提供一键脚本：`tools/build_deb.sh`。脚本会：
+安装后可验证：
 
-- 编译项目
-- 对打包入 deb 的真实 `dv` ELF 计算 SHA-256
-- 使用该哈希编译 `trammel_lkm/trammel.ko`
-- 打包 `bin/`、`lib/`、`include/` 内容
-- 打包运行时依赖共享库（包含 `/usr/local/lib` 下关键依赖和 `ldd` 递归依赖）
-- 将 `trammel.ko` 安装到 `/lib/modules/<KERNEL_RELEASE>/extra/trammel.ko`
-- 写入 `/etc/modules-load.d/datasafebox-cmd-cli-trammel.conf`，用于重启后自动加载模块
-- 生成 `preinst/postinst/prerm/postrm`，在 `dpkg -i` 时校验内核版本并自动加载 `trammel`
-- 生成可安装包：`dist/datasafebox-cmd-cli.deb`
+```bash
+lsmod | grep '^trammel'
+test -e /dev/trammel && echo ok
+dv --version
+```
 
-注意：
+## 11. 常见问题
 
-- 该 deb 绑定打包时使用的 `KERNEL_RELEASE`，目标机 `uname -r` 必须完全一致，否则安装会在 `preinst` 阶段失败。
-- `trammel.ko` 中写入的是包内真实 `dv` ELF 的哈希，不是 `/usr/bin/dv` wrapper 的哈希。
+### 11.1 `OPENBAO_SERVICE_URL` 未设置
 
-使用方法：
+配置阶段会直接失败。请显式传入：
 
-    cd datasafebox-cmd-cli
-    chmod +x tools/build_deb.sh
-    OPENBAO_SERVICE_URL="https://kms.dianshudata.com:8200" \
-    DOMAIN_MGR_SERVICE_URL="http://10.100.100.240:8001/" \
-    KERNEL_RELEASE="$(uname -r)" \
-    DEBUG_LOG=1 \
-    ./tools/build_deb.sh
+```bash
+cmake -S . -B build -DOPENBAO_SERVICE_URL="https://kms.example.com:8200"
+```
 
-安装：
+### 11.2 CMake 找不到 WCDB / YCrypto / secp256k1
 
-    sudo dpkg -i dist/datasafebox-cmd-cli.deb
+优先检查依赖是否安装到系统默认搜索路径或 `/usr/local`。若仍无法找到，请显式传入本文件第 5 节中的覆盖变量。
 
-安装后将自动加载 `trammel`，并在重启后自动重新加载。可执行：
+### 11.3 运行时找不到动态库
 
-    lsmod | grep '^trammel'
-    test -e /dev/trammel && echo ok
+如果依赖库位于自定义目录，请确保运行时动态库搜索路径可见，例如：
 
-安装后也可直接运行：
+```bash
+export LD_LIBRARY_PATH=/opt/wcdb/lib:/opt/ycrypto/lib:/opt/secp256k1/lib:$LD_LIBRARY_PATH
+```
 
-    dv --version
+### 11.4 打包时找不到内核头文件
+
+`tools/build_deb.sh` 会检查 `/lib/modules/<KERNEL_RELEASE>/build`。请先安装与目标内核匹配的头文件后再打包。
