@@ -53,6 +53,7 @@ set(SOURCES
     src/cli/auth_commands.cpp
     src/cli/domain_commands.cpp
     src/cli/instance_commands.cpp
+    src/cli/instance_whitelist_utils.cpp
     src/cli/audit_commands.cpp
     src/cli/message_commands.cpp
     src/cli/db_commands.cpp
@@ -75,6 +76,7 @@ set(HEADERS
     src/cli/auth_commands.h
     src/cli/domain_commands.h
     src/cli/instance_commands.h
+    src/cli/instance_whitelist_utils.h
     src/cli/audit_commands.h
     src/cli/message_commands.h
     src/cli/db_commands.h
@@ -218,6 +220,21 @@ target_include_directories(api_client_header_smoke PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/src
 )
 add_test(NAME api_client_header_smoke COMMAND api_client_header_smoke)
+
+add_executable(instance_whitelist_utils_smoke
+    test/instance_whitelist_utils_smoke.cpp
+    src/cli/instance_whitelist_utils.cpp
+    src/utils/utils.cpp
+)
+target_include_directories(instance_whitelist_utils_smoke PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/src
+)
+target_link_libraries(instance_whitelist_utils_smoke PRIVATE
+    OpenSSL::Crypto
+    pthread
+    dl
+)
+add_test(NAME instance_whitelist_utils_smoke COMMAND instance_whitelist_utils_smoke)
 
 # Install target
 install(TARGETS ${PROJECT_NAME}
