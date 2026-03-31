@@ -23,7 +23,17 @@ set(CASDOOR_ORGANIZATION_NAME "$ENV{CASDOOR_ORGANIZATION_NAME}" CACHE STRING
 set(CASDOOR_REDIRECT_URI "" CACHE STRING "Casdoor OAuth redirect URI for CLI login")
 set(CASDOOR_STATE_URL "" CACHE STRING "Casdoor OAuth state URL for CLI login")
 set(ENABLE_BACKEND_API "1" CACHE STRING "Enable backend API calls (1/0)")
+set(ENABLE_SYNC_API "0" CACHE STRING "Enable sync API calls (1/0)")
 option(DEBUG_LOG "Enable network debug logging" OFF)
+
+function(validate_binary_flag flag_name)
+    if(NOT "${${flag_name}}" MATCHES "^[01]$")
+        message(FATAL_ERROR "${flag_name} must be 0 or 1, got '${${flag_name}}'")
+    endif()
+endfunction()
+
+validate_binary_flag(ENABLE_BACKEND_API)
+validate_binary_flag(ENABLE_SYNC_API)
 
 set(DEBUG_LOG_VALUE 0)
 if(DEBUG_LOG)
@@ -112,6 +122,7 @@ set(BACKEND_COMPILE_DEFINITIONS
     CASDOOR_STATE_URL="${CASDOOR_STATE_URL}"
     OPENBAO_SERVICE_URL="${OPENBAO_SERVICE_URL}"
     ENABLE_BACKEND_API=${ENABLE_BACKEND_API}
+    ENABLE_SYNC_API=${ENABLE_SYNC_API}
     DEBUG_LOG=${DEBUG_LOG_VALUE}
 )
 

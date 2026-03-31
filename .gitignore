@@ -37,6 +37,9 @@
 # Generated logs and caches
 *.log
 *.cache
+/tools/build_env/*.env
+/build-prod-profile/
+/build-test-profile/
 
 # IDE/editor
 .vscode/

@@ -3,16 +3,65 @@ set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 PKG_NAME="datasafebox-cmd-cli"
+ARCH="${ARCH:-$(dpkg --print-architecture)}"
 VERSION="$(sed -n 's/^project(dv VERSION \([0-9][0-9.]*\).*/\1/p' "${ROOT_DIR}/CMakeLists.txt" | head -n 1)"
+BUILD_ENV=""
 
 if [[ -z "${VERSION}" ]]; then
   VERSION="1.0.0"
 fi
 
-DEB_PATH="${ROOT_DIR}/dist/${PKG_NAME}_${VERSION}_amd64.deb"
+fail() {
+  echo "ERROR: $*" >&2
+  exit 1
+}
+
+usage() {
+  cat <<EOF
+Usage: $(basename "$0") --env <test|prod>
+EOF
+}
+
+parse_args() {
+  while (($# > 0)); do
+    case "$1" in
+      --env)
+        shift
+        [[ $# -gt 0 ]] || fail "missing value for --env"
+        BUILD_ENV="$1"
+        ;;
+      --env=*)
+        BUILD_ENV="${1#*=}"
+        ;;
+      -h|--help)
+        usage
+        exit 0
+        ;;
+      *)
+        fail "unknown argument: $1"
+        ;;
+    esac
+    shift
+  done
+
+  case "${BUILD_ENV}" in
+    test|prod)
+      ;;
+    "")
+      fail "missing required argument --env <test|prod>"
+      ;;
+    *)
+      fail "invalid --env value '${BUILD_ENV}', expected 'test' or 'prod'"
+      ;;
+  esac
+}
+
+parse_args "$@"
+
+DEB_PATH="${ROOT_DIR}/dist/${PKG_NAME}_${VERSION}_${BUILD_ENV}_${ARCH}.deb"
 
 echo "[1/3] Build deb package"
-"${ROOT_DIR}/tools/build_deb.sh"
+"${ROOT_DIR}/tools/build_deb.sh" --env "${BUILD_ENV}"
 
 echo "[2/3] Remove existing package"
 apt remove -y "${PKG_NAME}"

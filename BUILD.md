@@ -62,6 +62,7 @@ sudo apt-get install -y cmake build-essential pkg-config libcurl4-openssl-dev li
 | `CASDOOR_REDIRECT_URI` | CLI 登录回调地址 |
 | `CASDOOR_STATE_URL` | CLI 登录 state 地址 |
 | `ENABLE_BACKEND_API` | 是否启用后端接口，`1/0` |
+| `ENABLE_SYNC_API` | 是否启用同步接口，`1/0` |
 | `DEBUG_LOG` | 是否启用网络调试日志，`ON/OFF` 或 `1/0` |
 
 ### 4.3 从环境变量读取的 Casdoor 配置
@@ -138,6 +139,7 @@ cmake -S . -B build \
   -DCASDOOR_REDIRECT_URI="https://account.example.com/callback/" \
   -DCASDOOR_STATE_URL="https://example.com/cliCallback" \
   -DENABLE_BACKEND_API=1 \
+  -DENABLE_SYNC_API=0 \
   -DDEBUG_LOG=OFF
 ```
 
@@ -247,11 +249,35 @@ cmake --build build --target lint_cpp
 - 将模块安装到 `/lib/modules/<KERNEL_RELEASE>/extra/trammel.ko`
 - 写入 `/etc/modules-load.d/datasafebox-cmd-cli-trammel.conf`
 - 生成 `preinst/postinst/prerm/postrm`
-- 输出安装包到 `dist/datasafebox-cmd-cli.deb`
+- 输出安装包到 `dist/datasafebox-cmd-cli_<env>.deb`
 
 ### 10.1 打包前准备
 
-脚本会读取以下环境变量：
+打包时必须显式指定环境：
+
+```bash
+./tools/build_deb.sh --env test
+./tools/build_deb.sh --env prod
+```
+
+脚本会先加载对应 profile 文件：
+
+- `tools/build_env/test.env`
+- `tools/build_env/prod.env`
+
+仓库提交的模板文件：
+
+- `tools/build_env/test.env.example`
+- `tools/build_env/prod.env.example`
+
+推荐先复制模板：
+
+```bash
+cp tools/build_env/test.env.example tools/build_env/test.env
+cp tools/build_env/prod.env.example tools/build_env/prod.env
+```
+
+profile 文件和可选覆盖环境变量都使用以下键：
 
 - `CASDOOR_CLIENT_ID`
 - `CASDOOR_CLIENT_SECRET`
@@ -262,31 +288,37 @@ cmake --build build --target lint_cpp
 - `CASDOOR_REDIRECT_URI`
 - `CASDOOR_STATE_URL`
 - `ENABLE_BACKEND_API`
+- `ENABLE_SYNC_API`
 - `DEBUG_LOG`
-- `KERNEL_RELEASE`
 
 其中：
 
-- `CASDOOR_CLIENT_ID`、`CASDOOR_CLIENT_SECRET`、`CASDOOR_ORGANIZATION_NAME` 当前是必填
-- `KERNEL_RELEASE` 默认取当前机器 `uname -r`
+- `tools/build_env/*.env` 为本地真实配置文件，已加入 `.gitignore`
+- `CASDOOR_CLIENT_ID`、`CASDOOR_CLIENT_SECRET`、`CASDOOR_ORGANIZATION_NAME` 在 profile 或当前 shell 环境中必须提供
+- `ENABLE_BACKEND_API`、`ENABLE_SYNC_API`、`DEBUG_LOG` 只接受 `0/1`
+- 当前 shell 中已导出的同名环境变量优先级高于 profile 文件，可用于临时覆盖单个值
+- `KERNEL_RELEASE` 不在 profile 文件中维护；若不显式传入，默认取当前机器 `uname -r`
 
 ### 10.2 打包示例
 
 ```bash
-export CASDOOR_CLIENT_ID="your-client-id"
-export CASDOOR_CLIENT_SECRET="your-client-secret"
-export CASDOOR_ORGANIZATION_NAME="your-org"
+cp tools/build_env/test.env.example tools/build_env/test.env
+# 编辑 tools/build_env/test.env，填入真实 test 环境配置
 
-OPENBAO_SERVICE_URL="https://kms.example.com:8200" \
-DOMAIN_MGR_SERVICE_URL="https://dsbox.example.com" \
 KERNEL_RELEASE="$(uname -r)" \
-./tools/build_deb.sh
+./tools/build_deb.sh --env test
+```
+
+使用 shell 环境变量覆盖 profile 示例：
+
+```bash
+DEBUG_LOG=1 ENABLE_SYNC_API=0 ./tools/build_deb.sh --env test
 ```
 
 ### 10.3 安装与语义
 
 ```bash
-sudo dpkg -i dist/datasafebox-cmd-cli.deb
+sudo dpkg -i dist/datasafebox-cmd-cli_test.deb
 ```
 
 当前包的安装语义：

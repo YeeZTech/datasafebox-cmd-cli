@@ -5,6 +5,7 @@ ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 PKG_NAME="datasafebox-cmd-cli"
 APP_DIR="/opt/${PKG_NAME}"
 TRAMMEL_DIR="${ROOT_DIR}/trammel_lkm"
+BUILD_ENV_DIR="${ROOT_DIR}/tools/build_env"
 BUILD_DIR="${BUILD_DIR:-${ROOT_DIR}/build}"
 ARCH="${ARCH:-$(dpkg --print-architecture)}"
 VERSION="${VERSION:-$(sed -n 's/^project(dv VERSION \([0-9][0-9.]*\).*/\1/p' "${ROOT_DIR}/CMakeLists.txt" | head -n 1)}"
@@ -15,32 +16,159 @@ if [[ -z "${VERSION}" ]]; then
   VERSION="1.0.0"
 fi
 
-DOMAIN_MGR_SERVICE_URL="${DOMAIN_MGR_SERVICE_URL:-https://dsbox.dianshudata.com}"
-DIANSHU_SSO_SERVICE_URL="${DIANSHU_SSO_SERVICE_URL:-https://sso.dianshudata.com}"
-CASDOOR_CLIENT_ID="${CASDOOR_CLIENT_ID:?CASDOOR_CLIENT_ID environment variable is required}"
-CASDOOR_CLIENT_SECRET="${CASDOOR_CLIENT_SECRET:?CASDOOR_CLIENT_SECRET environment variable is required}"
-CASDOOR_ORGANIZATION_NAME="${CASDOOR_ORGANIZATION_NAME:?CASDOOR_ORGANIZATION_NAME environment variable is required}"
-CASDOOR_REDIRECT_URI="${CASDOOR_REDIRECT_URI:-https://account.dianshudata.com/callback/}"
-CASDOOR_STATE_URL="${CASDOOR_STATE_URL:-https://dianshudata.com/cliCallback}"
-OPENBAO_SERVICE_URL="${OPENBAO_SERVICE_URL:-https://kms.dianshudata.com:8200}"
-ENABLE_BACKEND_API="${ENABLE_BACKEND_API:-1}"
-DEBUG_LOG="${DEBUG_LOG:-0}"
-ENABLE_SYNC_API="${ENABLE_SYNC_API:-0}"
+CONFIG_KEYS=(
+  DOMAIN_MGR_SERVICE_URL
+  DIANSHU_SSO_SERVICE_URL
+  CASDOOR_CLIENT_ID
+  CASDOOR_CLIENT_SECRET
+  CASDOOR_ORGANIZATION_NAME
+  CASDOOR_REDIRECT_URI
+  CASDOOR_STATE_URL
+  OPENBAO_SERVICE_URL
+  ENABLE_BACKEND_API
+  DEBUG_LOG
+  ENABLE_SYNC_API
+)
+BOOLEAN_KEYS=(
+  ENABLE_BACKEND_API
+  DEBUG_LOG
+  ENABLE_SYNC_API
+)
+BUILD_ENV=""
+ENV_FILE=""
+ENV_EXAMPLE_FILE=""
 
-DIST_DIR="${ROOT_DIR}/dist"
-STAGE_DIR="${DIST_DIR}/${PKG_NAME}_${VERSION}_${ARCH}"
-DEB_WITH_VER="${DIST_DIR}/${PKG_NAME}_${VERSION}_${ARCH}.deb"
-DEB_FINAL="${DIST_DIR}/${PKG_NAME}.deb"
 MODULE_INSTALL_DIR="/lib/modules/${KERNEL_RELEASE}/extra"
-MODULE_STAGE_PATH="${STAGE_DIR}${MODULE_INSTALL_DIR}/trammel.ko"
-MODULE_AUTOLOAD_CONF="${STAGE_DIR}/etc/modules-load.d/${PKG_NAME}-trammel.conf"
-STAGED_DV_PATH="${STAGE_DIR}${APP_DIR}/bin/dv"
-STAGED_WRAPPER_PATH="${STAGE_DIR}/usr/bin/dv"
 
 fail() {
   echo "ERROR: $*" >&2
   exit 1
 }
+
+usage() {
+  cat <<EOF
+Usage: $(basename "$0") --env <test|prod>
+
+Build the ${PKG_NAME} deb package using the selected environment profile.
+
+Required profile files:
+  ${BUILD_ENV_DIR}/test.env
+  ${BUILD_ENV_DIR}/prod.env
+
+Template files:
+  ${BUILD_ENV_DIR}/test.env.example
+  ${BUILD_ENV_DIR}/prod.env.example
+
+Environment variables exported before invoking this script override values from
+the selected profile file.
+EOF
+}
+
+parse_args() {
+  while (($# > 0)); do
+    case "$1" in
+      --env)
+        shift
+        [[ $# -gt 0 ]] || fail "missing value for --env"
+        BUILD_ENV="$1"
+        ;;
+      --env=*)
+        BUILD_ENV="${1#*=}"
+        ;;
+      -h|--help)
+        usage
+        exit 0
+        ;;
+      *)
+        fail "unknown argument: $1"
+        ;;
+    esac
+    shift
+  done
+
+  case "${BUILD_ENV}" in
+    test|prod)
+      ;;
+    "")
+      fail "missing required argument --env <test|prod>"
+      ;;
+    *)
+      fail "invalid --env value '${BUILD_ENV}', expected 'test' or 'prod'"
+      ;;
+  esac
+
+  ENV_FILE="${BUILD_ENV_DIR}/${BUILD_ENV}.env"
+  ENV_EXAMPLE_FILE="${BUILD_ENV_DIR}/${BUILD_ENV}.env.example"
+}
+
+load_build_profile() {
+  local key
+  local -A preserved_values=()
+  local -A preserved_is_set=()
+
+  if [[ ! -f "${ENV_FILE}" ]]; then
+    fail "profile file not found: ${ENV_FILE}. Copy ${ENV_EXAMPLE_FILE} to ${ENV_FILE} and fill in real values."
+  fi
+
+  for key in "${CONFIG_KEYS[@]}"; do
+    if [[ ${!key+x} == x ]]; then
+      preserved_is_set["${key}"]=1
+      preserved_values["${key}"]="${!key}"
+    fi
+  done
+
+  set -a
+  # shellcheck disable=SC1090
+  source "${ENV_FILE}"
+  set +a
+
+  for key in "${CONFIG_KEYS[@]}"; do
+    if [[ -n "${preserved_is_set[${key}]:-}" ]]; then
+      printf -v "${key}" '%s' "${preserved_values[${key}]}"
+      export "${key}"
+    fi
+  done
+}
+
+validate_required_value() {
+  local key="$1"
+  if [[ -z "${!key:-}" ]]; then
+    fail "${key} must be set via ${ENV_FILE} or the shell environment"
+  fi
+}
+
+validate_boolean_value() {
+  local key="$1"
+  case "${!key:-}" in
+    0|1)
+      ;;
+    *)
+      fail "${key} must be 0 or 1, got '${!key:-}'"
+      ;;
+  esac
+}
+
+parse_args "$@"
+load_build_profile
+
+for key in "${CONFIG_KEYS[@]}"; do
+  validate_required_value "${key}"
+done
+
+for key in "${BOOLEAN_KEYS[@]}"; do
+  validate_boolean_value "${key}"
+done
+
+export CASDOOR_CLIENT_ID CASDOOR_CLIENT_SECRET CASDOOR_ORGANIZATION_NAME
+
+DIST_DIR="${ROOT_DIR}/dist"
+STAGE_DIR="${DIST_DIR}/${PKG_NAME}_${VERSION}_${BUILD_ENV}_${ARCH}"
+DEB_WITH_VER="${DIST_DIR}/${PKG_NAME}_${VERSION}_${BUILD_ENV}_${ARCH}.deb"
+DEB_FINAL="${DIST_DIR}/${PKG_NAME}_${BUILD_ENV}.deb"
+MODULE_STAGE_PATH="${STAGE_DIR}${MODULE_INSTALL_DIR}/trammel.ko"
+MODULE_AUTOLOAD_CONF="${STAGE_DIR}/etc/modules-load.d/${PKG_NAME}-trammel.conf"
+STAGED_DV_PATH="${STAGE_DIR}${APP_DIR}/bin/dv"
+STAGED_WRAPPER_PATH="${STAGE_DIR}/usr/bin/dv"
 
 resolve_dv_binary() {
   if [[ -f "${ROOT_DIR}/bin/dv" ]]; then
@@ -184,6 +312,8 @@ EOF
   chmod 0755 "${STAGE_DIR}/DEBIAN/postrm"
 }
 
+echo "Build environment: ${BUILD_ENV}"
+echo "Using profile: ${ENV_FILE}"
 echo "[1/7] Configure + build"
 cmake -S "${ROOT_DIR}" -B "${BUILD_DIR}" \
   -DCMAKE_BUILD_TYPE=Release \
