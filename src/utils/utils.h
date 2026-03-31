@@ -43,12 +43,18 @@ std::string GetFileName(const std::string& path);
 std::string GetFileExtension(const std::string& path);
 std::string Sha256File(const std::string& path);
 bool GetVolumeInfo(const std::string& path, std::string& volume_id, long long& size_bytes);
+bool ResolveRealPath(const std::string& input, std::string& output);
+bool ResolveMountInfoForPath(const std::string& path, std::string& resolved_path,
+                             std::string& mount_point, std::string& mount_source);
+bool BuildDevicePathFromMountSource(const std::string& mount_source, std::string& device_path);
 
 // Path utilities
 std::string NormalizePath(const std::string& path);
 bool IsAbsolutePath(const std::string& path);
 
 // Console input utilities
+bool ExactInputMatches(const std::string& input, const std::string& expected);
+bool ConfirmExactInput(const std::string& prompt, const std::string& expected);
 std::string ReadPassword(const std::string& prompt);
 }  // namespace utils
 

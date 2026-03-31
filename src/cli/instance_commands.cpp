@@ -16,6 +16,8 @@
 #include <fcntl.h>
 #include <limits.h>
 #include <sys/ioctl.h>
+#include <sys/mount.h>
+#include <sys/stat.h>
 #include <sys/wait.h>
 #include <toolkit/terminus.h>
 #include <unistd.h>
@@ -677,6 +679,216 @@ bool EnsureDomainCreatorForForwardedSkey(Database& db, api_client::Client& api,
   return true;
 }
 
+instance_commands::internal::DeleteFormatHooks& DeleteFormatHooksState() {
+  static instance_commands::internal::DeleteFormatHooks hooks;
+  return hooks;
+}
+
+bool IsBlockDevicePath(const std::string& path, std::string& error) {
+  error.clear();
+  if (path.empty()) {
+    error = "设备路径为空";
+    return false;
+  }
+
+  struct stat st {};
+  if (stat(path.c_str(), &st) != 0) {
+    error = "访问设备路径失败: " + path + ": " + std::string(std::strerror(errno));
+    return false;
+  }
+  if (!S_ISBLK(st.st_mode)) {
+    error = "设备路径不是块设备: " + path;
+    return false;
+  }
+  return true;
+}
+
+bool ResolveDeleteFormatTargetDefault(const std::string& instance_disk_path,
+                                      instance_commands::internal::DeleteFormatTarget& target,
+                                      std::string& error) {
+  error.clear();
+  target = {};
+
+  if (instance_disk_path.empty()) {
+    error = "实例磁盘路径为空";
+    return false;
+  }
+
+  if (!utils::ResolveMountInfoForPath(instance_disk_path, target.resolved_path, target.mount_point,
+                                      target.mount_source)) {
+    error = "解析实例磁盘路径挂载信息失败: " + instance_disk_path;
+    return false;
+  }
+  if (target.resolved_path != target.mount_point) {
+    error = "实例路径不是独立挂载点，拒绝格式化。实例路径: " + instance_disk_path +
+            "，实际挂载点: " + target.mount_point;
+    return false;
+  }
+  if (!utils::BuildDevicePathFromMountSource(target.mount_source, target.device_path)) {
+    error = "挂载源不是可格式化的块设备: " + target.mount_source;
+    return false;
+  }
+  if (!IsBlockDevicePath(target.device_path, error)) {
+    return false;
+  }
+  return true;
+}
+
+bool ResolveDeleteFormatTarget(const std::string& instance_disk_path,
+                               instance_commands::internal::DeleteFormatTarget& target,
+                               std::string& error) {
+  const auto& hooks = DeleteFormatHooksState();
+  if (hooks.resolve_format_target) {
+    return hooks.resolve_format_target(instance_disk_path, target, error);
+  }
+  return ResolveDeleteFormatTargetDefault(instance_disk_path, target, error);
+}
+
+struct CommandCaptureResult {
+  bool ok = false;
+  int exit_code = -1;
+  std::string output;
+  std::string error;
+};
+
+CommandCaptureResult RunCommandCaptureOutput(const std::vector<std::string>& argv) {
+  CommandCaptureResult result;
+  if (argv.empty() || argv.front().empty()) {
+    result.error = "命令路径为空";
+    return result;
+  }
+  if (!utils::FileExists(argv.front())) {
+    result.error = "未找到命令: " + argv.front();
+    return result;
+  }
+
+  int pipefd[2] = {-1, -1};
+  if (pipe(pipefd) != 0) {
+    result.error = "创建管道失败: " + std::string(std::strerror(errno));
+    return result;
+  }
+
+  pid_t pid = fork();
+  if (pid < 0) {
+    const int saved_errno = errno;
+    close(pipefd[0]);
+    close(pipefd[1]);
+    result.error = "创建子进程失败: " + std::string(std::strerror(saved_errno));
+    return result;
+  }
+
+  if (pid == 0) {
+    dup2(pipefd[1], STDOUT_FILENO);
+    dup2(pipefd[1], STDERR_FILENO);
+    close(pipefd[0]);
+    close(pipefd[1]);
+
+    std::vector<char*> exec_argv;
+    exec_argv.reserve(argv.size() + 1);
+    for (const auto& arg : argv) {
+      exec_argv.push_back(const_cast<char*>(arg.c_str()));
+    }
+    exec_argv.push_back(nullptr);
+
+    execv(argv.front().c_str(), exec_argv.data());
+    _exit(127);
+  }
+
+  close(pipefd[1]);
+  char buffer[4096];
+  while (true) {
+    const ssize_t count = read(pipefd[0], buffer, sizeof(buffer));
+    if (count > 0) {
+      result.output.append(buffer, static_cast<size_t>(count));
+      continue;
+    }
+    if (count == 0) {
+      break;
+    }
+    if (errno == EINTR) {
+      continue;
+    }
+
+    const int saved_errno = errno;
+    close(pipefd[0]);
+    int status = 0;
+    while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {
+    }
+    result.error = "读取命令输出失败: " + std::string(std::strerror(saved_errno));
+    return result;
+  }
+  close(pipefd[0]);
+
+  int status = 0;
+  while (waitpid(pid, &status, 0) < 0) {
+    if (errno != EINTR) {
+      result.error = "等待命令结束失败: " + std::string(std::strerror(errno));
+      return result;
+    }
+  }
+
+  if (!WIFEXITED(status)) {
+    result.error = "命令异常退出";
+    return result;
+  }
+
+  result.ok = true;
+  result.exit_code = WEXITSTATUS(status);
+  return result;
+}
+
+bool UnmountDeleteMountPointDefault(const std::string& mount_point, std::string& error) {
+  error.clear();
+  if (mount_point.empty()) {
+    error = "挂载点为空";
+    return false;
+  }
+  if (umount(mount_point.c_str()) != 0) {
+    error = "卸载挂载点失败: " + mount_point + ": " + std::string(std::strerror(errno));
+    return false;
+  }
+  return true;
+}
+
+bool UnmountDeleteMountPoint(const std::string& mount_point, std::string& error) {
+  const auto& hooks = DeleteFormatHooksState();
+  if (hooks.unmount_mount_point) {
+    return hooks.unmount_mount_point(mount_point, error);
+  }
+  return UnmountDeleteMountPointDefault(mount_point, error);
+}
+
+bool FormatDeviceExt4Default(const std::string& device_path, std::string& error) {
+  error.clear();
+  if (device_path.empty()) {
+    error = "设备路径为空";
+    return false;
+  }
+
+  const auto result = RunCommandCaptureOutput({"/usr/sbin/mkfs.ext4", "-F", "--", device_path});
+  if (!result.ok) {
+    error = result.error;
+    return false;
+  }
+  if (result.exit_code != 0) {
+    error = "调用 /usr/sbin/mkfs.ext4 失败(exitCode=" + std::to_string(result.exit_code) + ")";
+    const std::string output_summary = utils::Trim(result.output);
+    if (!output_summary.empty()) {
+      error += ": " + output_summary;
+    }
+    return false;
+  }
+  return true;
+}
+
+bool FormatDeviceExt4(const std::string& device_path, std::string& error) {
+  const auto& hooks = DeleteFormatHooksState();
+  if (hooks.format_device_ext4) {
+    return hooks.format_device_ext4(device_path, error);
+  }
+  return FormatDeviceExt4Default(device_path, error);
+}
+
 struct TrammelResult {
   bool ok = false;
   int domain_id = 0;
@@ -1070,6 +1282,16 @@ bool RefreshLocalInstanceForList(Database& db, api_client::Client& api, const st
 }  // namespace
 
 namespace instance_commands {
+
+namespace internal {
+
+void SetDeleteFormatHooksForTest(const DeleteFormatHooks& hooks) {
+  DeleteFormatHooksState() = hooks;
+}
+
+void ResetDeleteFormatHooksForTest() { DeleteFormatHooksState() = {}; }
+
+}  // namespace internal
 
 int Execute(const std::string& action, const CommandOptions& options) {
   if (action.empty()) {
@@ -1749,6 +1971,13 @@ int DeleteInstance(const CommandOptions& options) {
     return 4;
   }
 
+  internal::DeleteFormatTarget format_target;
+  std::string format_target_error;
+  if (!ResolveDeleteFormatTarget(instance->disk_partition, format_target, format_target_error)) {
+    output::PrintError("删除实例失败：无法确认待格式化设备。原因: " + format_target_error);
+    return 1;
+  }
+
   if (!force) {
     std::cout << std::endl;
     output::PrintWarning("删除安全域实例后，实例内的所有数据将无法恢复。");
@@ -1756,6 +1985,20 @@ int DeleteInstance(const CommandOptions& options) {
       output::PrintInfo("操作已取消。");
       return 0;
     }
+  }
+
+  std::cout << std::endl;
+  output::PrintWarning("删除实例会卸载并格式化对应磁盘分区，所有数据将无法恢复。");
+  output::PrintDetailBox("格式化确认", {{"实例名称", instance->name},
+                                        {"实例路径", instance->disk_partition},
+                                        {"挂载点", format_target.mount_point},
+                                        {"设备路径", format_target.device_path},
+                                        {"目标文件系统", "ext4"}});
+  output::PrintInfo("请输入以下设备路径以确认格式化：");
+  output::PrintInfo(format_target.device_path);
+  if (!utils::ConfirmExactInput("设备路径", format_target.device_path)) {
+    output::PrintInfo("操作已取消。");
+    return 0;
   }
 
   // Direct API call
@@ -1793,13 +2036,30 @@ int DeleteInstance(const CommandOptions& options) {
     return 1;
   }
 
+  std::string unmount_error;
+  if (!UnmountDeleteMountPoint(format_target.mount_point, unmount_error)) {
+    output::PrintError(
+        "删除实例失败：卸载实例挂载点失败。后端实例可能已删除，本地分区未完成清理。原因: " +
+        unmount_error);
+    return 1;
+  }
+
+  std::string mkfs_error;
+  if (!FormatDeviceExt4(format_target.device_path, mkfs_error)) {
+    output::PrintError(
+        "删除实例失败：格式化实例磁盘分区失败。后端实例可能已删除，本地分区未完成清理。原因: " +
+        mkfs_error);
+    return 1;
+  }
+
   if (!db.DeleteInstanceByCode(instance->instance_code)) {
     output::PrintError("删除实例失败");
     return 1;
   }
 
   std::cout << std::endl;
-  output::PrintSuccess("安全域实例 \"" + instance->name + "\" 已删除。");
+  output::PrintSuccess("安全域实例 \"" + instance->name + "\" 已删除，设备 \"" +
+                       format_target.device_path + "\" 已格式化为 ext4。");
 
   return 0;
 }
@@ -2754,7 +3014,11 @@ void PrintDeleteHelp() {
   std::cout << "用法: dv instance delete <实例名称或编号> [选项]" << std::endl;
   std::cout << std::endl;
   std::cout << "选项:" << std::endl;
-  std::cout << "  --force  跳过确认提示" << std::endl;
+  std::cout << "  --force  跳过删除确认，仍需输入设备路径确认格式化" << std::endl;
+  std::cout << std::endl;
+  std::cout << "说明:" << std::endl;
+  std::cout << "  仅当实例路径对应独立块设备挂载点时，才允许删除并格式化。" << std::endl;
+  std::cout << "  删除前会要求输入待格式化设备路径，必须与提示内容完全一致。" << std::endl;
   std::cout << std::endl;
   std::cout << "示例:" << std::endl;
   std::cout << "  dv instance delete \"开发实例1\"" << std::endl;

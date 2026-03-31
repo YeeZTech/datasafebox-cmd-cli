@@ -69,7 +69,8 @@ bool ResolvePath(const std::string& input, std::string& out) {
   return true;
 }
 
-bool GetMountSourceForPath(const std::string& path, std::string& source_out) {
+bool GetMountInfoForResolvedPath(const std::string& path, std::string& mount_point_out,
+                                 std::string& source_out) {
   FILE* fp = setmntent("/proc/self/mounts", "r");
   if (!fp) return false;
 
@@ -88,6 +89,7 @@ bool GetMountSourceForPath(const std::string& path, std::string& source_out) {
   endmntent(fp);
 
   if (best_source.empty()) return false;
+  mount_point_out = best_mount;
   source_out = best_source;
   return true;
 }
@@ -504,8 +506,10 @@ bool GetVolumeInfo(const std::string& path, std::string& volume_id, long long& s
       static_cast<unsigned long long>(fs.f_frsize) * static_cast<unsigned long long>(fs.f_blocks);
   volume_id = resolved_path;
 
+  std::string mount_point;
   std::string mount_source;
-  if (GetMountSourceForPath(resolved_path, mount_source) && !mount_source.empty()) {
+  if (GetMountInfoForResolvedPath(resolved_path, mount_point, mount_source) &&
+      !mount_source.empty()) {
     unsigned long long device_bytes = 0;
     // /proc/mounts can directly expose UUID=<uuid>
     const std::string UuidPrefix = "UUID=";
@@ -531,6 +535,53 @@ bool GetVolumeInfo(const std::string& path, std::string& volume_id, long long& s
   return true;
 }
 
+bool ResolveRealPath(const std::string& input, std::string& output) {
+  if (input.empty()) {
+    output.clear();
+    return false;
+  }
+  return ResolvePath(NormalizePath(input), output);
+}
+
+bool ResolveMountInfoForPath(const std::string& path, std::string& resolved_path,
+                             std::string& mount_point, std::string& mount_source) {
+  resolved_path.clear();
+  mount_point.clear();
+  mount_source.clear();
+  if (path.empty()) return false;
+
+  resolved_path = NormalizePath(path);
+  if (!ResolvePath(resolved_path, resolved_path)) {
+    return false;
+  }
+
+  return GetMountInfoForResolvedPath(resolved_path, mount_point, mount_source);
+}
+
+bool BuildDevicePathFromMountSource(const std::string& mount_source, std::string& device_path) {
+  device_path.clear();
+  if (mount_source.empty()) {
+    return false;
+  }
+
+  const std::string kUuidPrefix = "UUID=";
+  if (mount_source.rfind(kUuidPrefix, 0) == 0) {
+    const std::string uuid = mount_source.substr(kUuidPrefix.size());
+    if (uuid.empty()) {
+      return false;
+    }
+    device_path = "/dev/disk/by-uuid/" + uuid;
+    return true;
+  }
+
+  if (mount_source.rfind("/dev/", 0) == 0) {
+    device_path = NormalizePath(mount_source);
+    return true;
+  }
+
+  return false;
+}
+
 std::string NormalizePath(const std::string& path) {
   std::string result = path;
   std::replace(result.begin(), result.end(), '\\', '/');
@@ -540,6 +591,19 @@ std::string NormalizePath(const std::string& path) {
 bool IsAbsolutePath(const std::string& path) {
   if (path.empty()) return false;
   return path[0] == '/';
+}
+
+bool ExactInputMatches(const std::string& input, const std::string& expected) {
+  return input == expected;
+}
+
+bool ConfirmExactInput(const std::string& prompt, const std::string& expected) {
+  std::cout << prompt << ": ";
+  std::string input;
+  if (!std::getline(std::cin, input)) {
+    return false;
+  }
+  return ExactInputMatches(input, expected);
 }
 
 std::string ReadPassword(const std::string& prompt) {

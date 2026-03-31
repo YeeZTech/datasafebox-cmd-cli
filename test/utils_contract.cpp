@@ -94,5 +94,30 @@ int main() {
                   "JsonArrayToFileItems should default invalid sizes to 0");
   }
 
+  {
+    std::string device_path;
+    CHECK_OR_FAIL(utils::BuildDevicePathFromMountSource("/dev/nvme0n1p1", device_path) &&
+                      device_path == "/dev/nvme0n1p1",
+                  "BuildDevicePathFromMountSource should keep /dev path");
+    CHECK_OR_FAIL(utils::BuildDevicePathFromMountSource("UUID=abc-123", device_path) &&
+                      device_path == "/dev/disk/by-uuid/abc-123",
+                  "BuildDevicePathFromMountSource should expand UUID source");
+    CHECK_OR_FAIL(!utils::BuildDevicePathFromMountSource("tmpfs", device_path),
+                  "BuildDevicePathFromMountSource should reject non-device source");
+  }
+
+  {
+    CHECK_OR_FAIL(utils::ExactInputMatches("/dev/sdb1", "/dev/sdb1"),
+                  "ExactInputMatches should accept identical strings");
+    CHECK_OR_FAIL(!utils::ExactInputMatches("/dev/sdb1", "/dev/sdb2"),
+                  "ExactInputMatches should reject different strings");
+    CHECK_OR_FAIL(!utils::ExactInputMatches(" /dev/sdb1", "/dev/sdb1"),
+                  "ExactInputMatches should not trim leading spaces");
+    CHECK_OR_FAIL(!utils::ExactInputMatches("/dev/sdb1 ", "/dev/sdb1"),
+                  "ExactInputMatches should not trim trailing spaces");
+    CHECK_OR_FAIL(!utils::ExactInputMatches("/DEV/SDB1", "/dev/sdb1"),
+                  "ExactInputMatches should remain case-sensitive");
+  }
+
   return 0;
 }

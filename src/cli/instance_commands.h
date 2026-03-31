@@ -1,6 +1,9 @@
 #ifndef DATASAFEBOX_CMD_CLI_SRC_CLI_INSTANCE_COMMANDS_H_
 #define DATASAFEBOX_CMD_CLI_SRC_CLI_INSTANCE_COMMANDS_H_
 
+#include <functional>
+#include <string>
+
 #include "command_parser.h"
 
 namespace instance_commands {
@@ -19,6 +22,26 @@ int Submit(const CommandOptions& options);
 
 void PrintHelp();
 void PrintActionHelp(const std::string& action);
+
+namespace internal {
+
+struct DeleteFormatTarget {
+  std::string resolved_path;
+  std::string mount_point;
+  std::string mount_source;
+  std::string device_path;
+};
+
+struct DeleteFormatHooks {
+  std::function<bool(const std::string&, DeleteFormatTarget&, std::string&)> resolve_format_target;
+  std::function<bool(const std::string&, std::string&)> unmount_mount_point;
+  std::function<bool(const std::string&, std::string&)> format_device_ext4;
+};
+
+void SetDeleteFormatHooksForTest(const DeleteFormatHooks& hooks);
+void ResetDeleteFormatHooksForTest();
+
+}  // namespace internal
 }  // namespace instance_commands
 
 #endif  // DATASAFEBOX_CMD_CLI_SRC_CLI_INSTANCE_COMMANDS_H_
