@@ -45,8 +45,8 @@ int main() {
   }
 
   {
-    CommandParser parser = MakeParser(
-        {"dv", "--format=table", "--debug", "message", "list", "--unknown", "value"});
+    CommandParser parser =
+        MakeParser({"dv", "--format=table", "--debug", "message", "list", "--unknown", "value"});
     const CommandOptions& options = parser.GetOptions();
     CHECK_OR_FAIL(parser.GetCommandGroup() == "message", "prefix command group parse failed");
     CHECK_OR_FAIL(parser.GetAction() == "list", "prefix action parse failed");

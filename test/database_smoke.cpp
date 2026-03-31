@@ -34,9 +34,8 @@ std::string JoinPath(const std::string& base, const std::string& suffix) { retur
 
 std::string AnonymousDatabasePath(const std::string& home) {
   return JoinPath(
-      home,
-      "/.local/share/yeeztech/datasafebox-client/anonymous/QML/OfflineStorage/Databases/" +
-          std::string(kDbFile));
+      home, "/.local/share/yeeztech/datasafebox-client/anonymous/QML/OfflineStorage/Databases/" +
+                std::string(kDbFile));
 }
 
 std::string UserDatabasePath(const std::string& home, const std::string& user_hash) {
@@ -69,9 +68,8 @@ struct SmokeFixture {
 };
 
 User MakeUser(const std::string& auth_user_id, const std::string& username,
-              const std::string& auth_user_name, const std::string& email,
-              const std::string& phone, const std::string& avatar,
-              const std::string& password) {
+              const std::string& auth_user_name, const std::string& email, const std::string& phone,
+              const std::string& avatar, const std::string& password) {
   User user;
   user.username = username;
   user.password = password;
@@ -346,8 +344,7 @@ int main() {
   CHECK_OR_FAIL(db.GetDomain("domain-2") == nullptr, "user B should not see user A domain");
   CHECK_OR_FAIL(db.GetMessages(kUserAId, "all").empty(), "user B should not see user A messages");
 
-  User user_b =
-      MakeUser(kUserBId, "bob", "Bob", "", "", "", "pw-b");
+  User user_b = MakeUser(kUserBId, "bob", "Bob", "", "", "", "pw-b");
   CHECK_OR_FAIL(db.UpsertUserByAuthUserId(user_b), "failed to upsert user B");
   CHECK_OR_FAIL(db.SaveSession(user_b.auth_user_id), "failed to save user B session");
   CHECK_OR_FAIL(database_path::GetDatabasePath() == user_b_db_path,

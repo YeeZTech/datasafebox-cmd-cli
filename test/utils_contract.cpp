@@ -58,8 +58,9 @@ int main() {
   }
 
   {
-    const std::string json = "{\"name\":\"line1\\nline2\",\"data\":{\"value\":1},"
-                             "\"items\":[{\"id\":\"one\"}],\"status\":null}";
+    const std::string json =
+        "{\"name\":\"line1\\nline2\",\"data\":{\"value\":1},"
+        "\"items\":[{\"id\":\"one\"}],\"status\":null}";
     auto obj = json_helper::ParseJsonObject(json);
     CHECK_OR_FAIL(obj["name"] == "line1\nline2", "ParseJsonObject should unescape strings");
     CHECK_OR_FAIL(obj["data"] == "{\"value\":1}", "ParseJsonObject should keep nested objects");
