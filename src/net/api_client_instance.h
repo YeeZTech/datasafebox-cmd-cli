@@ -118,6 +118,24 @@ struct InstanceDetailResult {
   int total_run_time = 0;
 };
 
+struct MessageListItem {
+  std::string message_code;
+  std::string content;
+  bool read = false;
+  std::string created_at;
+  std::string extra_info;
+};
+
+struct MessageListResult {
+  bool ok = false;
+  std::string error;
+  std::vector<MessageListItem> items;
+  int total_count = 0;
+  int total_pages = 0;
+  int page_no = 1;
+  int page_size = 10;
+};
+
 InstanceCreateResult CreateDomainInstance(const DomainInstance& instance,
                                           const std::vector<ApplyFile>& files,
                                           const std::string& token, const std::string& domain_code);
@@ -156,8 +174,9 @@ bool ApproveInstanceApply(const std::string& token, const std::string& apply_cod
                           const std::string& file_code, int is_approved,
                           const std::string& approve_sign, const std::string& reject_reason,
                           BackendResultMeta* backend_result = nullptr);
-bool ListMessages(const std::string& token, const std::string& recipient, int page_no = 1,
-                  int page_size = 10, int is_read = -1, int message_type = -1);
+MessageListResult ListMessages(const std::string& token, const std::string& recipient,
+                               int page_no = 1, int page_size = 10, int is_read = -1,
+                               int message_type = -1);
 
 // POST /message/update: update read/deleted status by messageCode.
 // Use -1 to omit a field (leave unchanged).

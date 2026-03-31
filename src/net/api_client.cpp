@@ -616,6 +616,8 @@ using internal::CacheUserIdentity;
 using internal::ExtractApiErrorMessage;
 using internal::GetHeaderValue;
 using internal::GetMeaningfulJsonField;
+using internal::LogBackendRequest;
+using internal::LogBackendResponse;
 using internal::MaybeUseMockArrearsCheckResult;
 using internal::OpenBaoEnsureTransitKey;
 using internal::OpenBaoLoginInfo;
@@ -626,8 +628,6 @@ using internal::ReadIntField;
 using internal::ReadLongLongField;
 using internal::ResolveAuthUserNameFromCache;
 using internal::ResolveOpenBaoSession;
-using internal::LogBackendRequest;
-using internal::LogBackendResponse;
 using internal::ShouldLogBackendResponse;
 
 Client& Client::Instance() {
@@ -637,6 +637,10 @@ Client& Client::Instance() {
 
 Client::Client() : base_url_(DOMAIN_MGR_SERVICE_URL), enabled_(ENABLE_BACKEND_API != 0) {
   curl_global_init(CURL_GLOBAL_DEFAULT);
+  const char* env_base_url = std::getenv("DV_TEST_DOMAIN_MGR_SERVICE_URL");
+  if (env_base_url && *env_base_url) {
+    base_url_ = env_base_url;
+  }
   base_url_ = internal::TrimTrailingSlashes(base_url_);
 }
 

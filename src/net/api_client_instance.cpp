@@ -656,9 +656,16 @@ bool Client::ApproveInstanceApply(const std::string& token, const std::string& a
   return resp.ok;
 }
 
-bool Client::ListMessages(const std::string& token, const std::string& recipient, int page_no,
-                          int page_size, int is_read, int message_type) {
-  if (token.empty() || recipient.empty()) return false;
+Client::MessageListResult Client::ListMessages(const std::string& token,
+                                               const std::string& recipient, int page_no,
+                                               int page_size, int is_read, int message_type) {
+  MessageListResult result;
+  result.page_no = page_no;
+  result.page_size = page_size;
+  if (token.empty() || recipient.empty()) {
+    result.error = "token/recipient required";
+    return result;
+  }
 
   std::stringstream ss;
   ss.imbue(std::locale::classic());
@@ -678,57 +685,112 @@ bool Client::ListMessages(const std::string& token, const std::string& recipient
   auto resp =
       RequestWithHeaders("POST", "/api/message/list", ss.str(), {}, headers, "application/json");
   if (!resp.ok) {
-    return false;
-  }
-
-  Database& db = Database::GetInstance();
-  if (!db.Open()) {
-    return false;
+    result.error = resp.error.empty() ? "message list failed" : resp.error;
+    return result;
   }
 
   auto parsed = json_helper::ParseJsonObject(resp.body);
+  auto page_it = parsed.find("page");
+  if (page_it != parsed.end() && !page_it->second.empty()) {
+    auto page_obj = json_helper::ParseJsonObject(page_it->second);
+    int page_value = ReadIntField(page_obj, "pageNo", 0);
+    if (page_value > 0) {
+      result.page_no = page_value;
+    }
+    page_value = ReadIntField(page_obj, "pageSize", 0);
+    if (page_value > 0) {
+      result.page_size = page_value;
+    }
+    page_value = ReadIntField(page_obj, "count", -1);
+    if (page_value >= 0) {
+      result.total_count = page_value;
+    }
+    page_value = ReadIntField(page_obj, "totalPage", -1);
+    if (page_value >= 0) {
+      result.total_pages = page_value;
+    }
+  }
+
   auto data_it = parsed.find("data");
-  if (data_it == parsed.end() || data_it->second.empty()) {
-    return true;
-  }
+  if (data_it != parsed.end() && !data_it->second.empty()) {
+    auto items = json_helper::ParseJsonArray(data_it->second);
+    for (const auto& item : items) {
+      auto code_it = item.find("messageCode");
+      if (code_it == item.end() || code_it->second.empty()) {
+        continue;
+      }
 
-  auto items = json_helper::ParseJsonArray(data_it->second);
-  for (const auto& item : items) {
-    auto code_it = item.find("messageCode");
-    if (code_it == item.end() || code_it->second.empty()) {
-      continue;
-    }
+      MessageListItem row;
+      row.message_code = code_it->second;
 
-    Message msg;
-    msg.recipient = recipient;
-    msg.message_code = code_it->second;
+      auto field_it = item.find("message");
+      if (field_it != item.end()) {
+        row.content = field_it->second;
+      }
 
-    auto field_it = item.find("message");
-    if (field_it != item.end()) {
-      msg.content = field_it->second;
-    }
+      field_it = item.find("isRead");
+      if (field_it != item.end()) {
+        row.read = (field_it->second == "1" || field_it->second == "true");
+      }
 
-    field_it = item.find("isRead");
-    if (field_it != item.end()) {
-      msg.read = (field_it->second == "1" || field_it->second == "true");
-    }
+      field_it = item.find("createTime");
+      if (field_it != item.end()) {
+        row.created_at = field_it->second;
+      }
 
-    field_it = item.find("createTime");
-    if (field_it != item.end()) {
-      msg.created_at = field_it->second;
-    }
+      field_it = item.find("extInfo");
+      if (field_it != item.end()) {
+        row.extra_info = field_it->second;
+      }
 
-    field_it = item.find("extInfo");
-    if (field_it != item.end()) {
-      msg.extra_info = field_it->second;
-    }
-
-    if (!db.AddMessage(msg)) {
-      return false;
+      result.items.push_back(row);
     }
   }
 
-  return true;
+  if (result.total_count < 0) {
+    result.total_count = 0;
+  }
+  if (result.total_count == 0 && !result.items.empty()) {
+    result.total_count = static_cast<int>(result.items.size());
+  }
+  if (result.page_no <= 0) {
+    result.page_no = page_no;
+  }
+  if (result.page_size <= 0) {
+    result.page_size = page_size;
+  }
+  if (result.total_pages <= 0) {
+    if (result.total_count > 0 && result.page_size > 0) {
+      result.total_pages = (result.total_count + result.page_size - 1) / result.page_size;
+    } else if (!result.items.empty()) {
+      result.total_pages = 1;
+    }
+  }
+
+  Database& db = Database::GetInstance();
+  if (!result.items.empty()) {
+    if (!db.IsOpen() && !db.Open()) {
+      result.error = "message cache open failed";
+      return result;
+    }
+
+    for (const auto& item : result.items) {
+      Message msg;
+      msg.recipient = recipient;
+      msg.message_code = item.message_code;
+      msg.content = item.content;
+      msg.read = item.read;
+      msg.created_at = item.created_at;
+      msg.extra_info = item.extra_info;
+      if (!db.AddMessage(msg)) {
+        result.error = "message cache update failed";
+        return result;
+      }
+    }
+  }
+
+  result.ok = true;
+  return result;
 }
 
 bool Client::UpdateMessage(const std::string& token, const std::string& message_code, int is_read,

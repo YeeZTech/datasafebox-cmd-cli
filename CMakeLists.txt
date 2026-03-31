@@ -245,6 +245,28 @@ target_link_libraries(instance_whitelist_utils_smoke PRIVATE
 )
 add_test(NAME instance_whitelist_utils_smoke COMMAND instance_whitelist_utils_smoke)
 
+add_executable(message_list_smoke
+    test/message_list_smoke.cpp
+    ${CLI_CORE_SOURCES}
+)
+target_compile_definitions(message_list_smoke PRIVATE ${BACKEND_COMPILE_DEFINITIONS})
+target_include_directories(message_list_smoke PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/src
+)
+target_link_libraries(message_list_smoke PRIVATE
+    WCDB::WCDB
+    CURL::libcurl
+    OpenSSL::Crypto
+    OpenSSL::SSL
+    YCrypto::toolkit
+    YCrypto::core
+    YCrypto::stdeth
+    secp256k1::secp256k1
+    pthread
+    dl
+)
+add_test(NAME message_list_smoke COMMAND message_list_smoke)
+
 # Install target
 install(TARGETS ${PROJECT_NAME}
     RUNTIME DESTINATION bin

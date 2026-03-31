@@ -156,21 +156,25 @@ int List(const CommandOptions& options) {
     is_read = 0;
   }
 
-  if (!runtime.api.ListMessages(runtime.token, runtime.current_user, page, page_size, is_read,
-                                -1)) {
-    output::PrintError("调用后端接口失败: 获取消息列表");
+  auto list_result =
+      runtime.api.ListMessages(runtime.token, runtime.current_user, page, page_size, is_read, -1);
+  if (!list_result.ok) {
+    output::PrintError(list_result.error.empty() ? "调用后端接口失败: 获取消息列表"
+                                                 : ("调用后端接口失败: " + list_result.error));
     return 1;
   }
 
-  auto messages = runtime.db.GetMessages(runtime.current_user, filter);
-
-  int total_messages = static_cast<int>(messages.size());
-  int total_pages = (total_messages + page_size - 1) / page_size;
-  if (total_pages < 1) total_pages = 1;
-  if (page > total_pages) page = total_pages;
-
-  int start_index = (page - 1) * page_size;
-  int end_index = std::min(start_index + page_size, total_messages);
+  const int effective_page_no = list_result.page_no > 0 ? list_result.page_no : page;
+  const int effective_page_size = list_result.page_size > 0 ? list_result.page_size : page_size;
+  const int total_messages = list_result.total_count >= 0
+                                 ? list_result.total_count
+                                 : static_cast<int>(list_result.items.size());
+  const int total_pages =
+      list_result.total_pages > 0
+          ? list_result.total_pages
+          : ((total_messages > 0 && effective_page_size > 0)
+                 ? (total_messages + effective_page_size - 1) / effective_page_size
+                 : 0);
 
   std::cout << std::endl;
   if (filter == "unread") {
@@ -179,7 +183,7 @@ int List(const CommandOptions& options) {
     std::cout << "消息列表 (共 " << total_messages << " 条)" << std::endl;
   }
 
-  if (messages.empty()) {
+  if (list_result.items.empty()) {
     output::PrintInfo("暂无消息。");
     return 0;
   }
@@ -187,10 +191,12 @@ int List(const CommandOptions& options) {
   TablePrinter table;
   table.SetHeaders({"#", "消息编号", "状态", "内容", "时间"});
 
-  for (int i = start_index; i < end_index; ++i) {
-    const auto& msg = messages[i];
+  for (size_t i = 0; i < list_result.items.size(); ++i) {
+    const auto& msg = list_result.items[i];
     std::string status = msg.read ? "已读" : "未读";
-    table.AddRow({std::to_string(i + 1), msg.message_code, status, msg.content, msg.created_at});
+    const int row_number = (effective_page_no - 1) * effective_page_size + static_cast<int>(i) + 1;
+    table.AddRow(
+        {std::to_string(row_number), msg.message_code, status, msg.content, msg.created_at});
   }
 
   if (format == "json") {
@@ -200,7 +206,7 @@ int List(const CommandOptions& options) {
   }
 
   std::cout << std::endl;
-  std::cout << "页码: " << page << "/" << total_pages << std::endl;
+  std::cout << "页码: " << effective_page_no << "/" << total_pages << std::endl;
 
   return 0;
 }
