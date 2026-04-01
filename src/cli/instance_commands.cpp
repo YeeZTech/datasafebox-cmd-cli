@@ -1042,6 +1042,21 @@ TrammelResult TrammelRemoveDomain(int domain_id) {
   return result;
 }
 
+bool RemoveDeleteTrammelDomain(int domain_id, std::string& error) {
+  error.clear();
+  const auto& hooks = DeleteFormatHooksState();
+  if (hooks.remove_trammel_domain) {
+    return hooks.remove_trammel_domain(domain_id, error);
+  }
+
+  auto result = TrammelRemoveDomain(domain_id);
+  if (!result.ok) {
+    error = result.error;
+    return false;
+  }
+  return true;
+}
+
 bool AddFileWhitelistByIoctl(const std::string& path, const std::string& hash_hex,
                              std::string& error) {
   error.clear();
@@ -1224,6 +1239,33 @@ void DeleteStaleLocalInstance(Database& db, const DomainInstance& instance) {
   }
 }
 
+void ApplyInstanceDetailToLocalInstance(const api_client::Client::InstanceDetailResult& detail_result,
+                                        DomainInstance& instance) {
+  if (!detail_result.instance.domain_code.empty()) {
+    instance.domain_code = detail_result.instance.domain_code;
+  }
+  if (!detail_result.instance.instance_name.empty()) {
+    instance.name = detail_result.instance.instance_name;
+  }
+
+  std::string refreshed_status = InstanceStatusFromBackend(detail_result.instance.instance_status);
+  if (!refreshed_status.empty()) {
+    instance.status = refreshed_status;
+  }
+  if (!detail_result.instance.auth_user_id.empty()) {
+    instance.creator = detail_result.instance.auth_user_id;
+  }
+  if (!detail_result.instance.create_time.empty()) {
+    instance.created_at = detail_result.instance.create_time;
+  }
+  if (detail_result.instance.volume_size > 0) {
+    instance.volume_size = detail_result.instance.volume_size;
+  }
+  if (!detail_result.extra.empty() && !IsNullLiteral(detail_result.extra)) {
+    instance.extra = detail_result.extra;
+  }
+}
+
 bool RefreshLocalInstanceForList(Database& db, api_client::Client& api, const std::string& token,
                                  DomainInstance& instance, bool& removed) {
   removed = false;
@@ -1248,29 +1290,7 @@ bool RefreshLocalInstanceForList(Database& db, api_client::Client& api, const st
     return true;
   }
 
-  if (!detail_result.instance.domain_code.empty()) {
-    instance.domain_code = detail_result.instance.domain_code;
-  }
-  if (!detail_result.instance.instance_name.empty()) {
-    instance.name = detail_result.instance.instance_name;
-  }
-
-  std::string refreshed_status = InstanceStatusFromBackend(detail_result.instance.instance_status);
-  if (!refreshed_status.empty()) {
-    instance.status = refreshed_status;
-  }
-  if (!detail_result.instance.auth_user_id.empty()) {
-    instance.creator = detail_result.instance.auth_user_id;
-  }
-  if (!detail_result.instance.create_time.empty()) {
-    instance.created_at = detail_result.instance.create_time;
-  }
-  if (detail_result.instance.volume_size > 0) {
-    instance.volume_size = detail_result.instance.volume_size;
-  }
-  if (!detail_result.extra.empty() && !IsNullLiteral(detail_result.extra)) {
-    instance.extra = detail_result.extra;
-  }
+  ApplyInstanceDetailToLocalInstance(detail_result, instance);
 
   DomainInstance refreshed = instance;
   if (!db.SaveDomainInstance(refreshed)) {
@@ -1278,6 +1298,32 @@ bool RefreshLocalInstanceForList(Database& db, api_client::Client& api, const st
                          instance.instance_code);
   }
   return true;
+}
+
+std::string ResolveDeleteEffectiveStatus(Database& db, api_client::Client& api, const std::string& token,
+                                         DomainInstance& instance) {
+  if (!api.Enabled() || token.empty() || instance.instance_code.empty()) {
+    return instance.status;
+  }
+
+  auto detail_result = api.DetailDomainInstance(token, instance.instance_code);
+  if (!detail_result.ok) {
+    std::string warning = "调用 /api/instance/detail 失败，使用本地实例缓存: " + instance.instance_code;
+    if (!detail_result.error.empty()) {
+      warning += ": " + detail_result.error;
+    }
+    output::PrintWarning(warning);
+    return instance.status;
+  }
+
+  ApplyInstanceDetailToLocalInstance(detail_result, instance);
+
+  DomainInstance refreshed = instance;
+  if (!db.SaveDomainInstance(refreshed)) {
+    output::PrintWarning("更新本地实例缓存失败，使用刷新后的内存状态继续删除: " +
+                         instance.instance_code);
+  }
+  return instance.status;
 }
 }  // namespace
 
@@ -1971,45 +2017,56 @@ int DeleteInstance(const CommandOptions& options) {
     return 4;
   }
 
+  auto& api = api_client::Client::Instance();
+  std::string token;
+  if (api.Enabled()) {
+    auto current_user_info = db.GetUserByAuthUserId(current_user);
+    if (current_user_info) {
+      token = current_user_info->token;
+    }
+  }
+
+  const std::string effective_status = ResolveDeleteEffectiveStatus(db, api, token, *instance);
+  const bool should_format = (effective_status == "运行中");
+
   internal::DeleteFormatTarget format_target;
-  std::string format_target_error;
-  if (!ResolveDeleteFormatTarget(instance->disk_partition, format_target, format_target_error)) {
-    output::PrintError("删除实例失败：无法确认待格式化设备。原因: " + format_target_error);
-    return 1;
+  if (should_format) {
+    std::string format_target_error;
+    if (!ResolveDeleteFormatTarget(instance->disk_partition, format_target, format_target_error)) {
+      output::PrintError("删除实例失败：无法确认待格式化设备。原因: " + format_target_error);
+      return 1;
+    }
   }
 
   if (!force) {
     std::cout << std::endl;
-    output::PrintWarning("删除安全域实例后，实例内的所有数据将无法恢复。");
+    if (should_format) {
+      output::PrintWarning("删除安全域实例后，实例内的所有数据将无法恢复。");
+    }
     if (!output::Confirm("确认删除实例 \"" + instance->name + "\"？", false)) {
       output::PrintInfo("操作已取消。");
       return 0;
     }
   }
 
-  std::cout << std::endl;
-  output::PrintWarning("删除实例会卸载并格式化对应磁盘分区，所有数据将无法恢复。");
-  output::PrintDetailBox("格式化确认", {{"实例名称", instance->name},
-                                        {"实例路径", instance->disk_partition},
-                                        {"挂载点", format_target.mount_point},
-                                        {"设备路径", format_target.device_path},
-                                        {"目标文件系统", "ext4"}});
-  output::PrintInfo("请输入以下设备路径以确认格式化：");
-  output::PrintInfo(format_target.device_path);
-  if (!utils::ConfirmExactInput("设备路径", format_target.device_path)) {
-    output::PrintInfo("操作已取消。");
-    return 0;
+  if (should_format) {
+    std::cout << std::endl;
+    output::PrintWarning("删除实例会卸载并格式化对应磁盘分区，所有数据将无法恢复。");
+    output::PrintDetailBox("格式化确认", {{"实例名称", instance->name},
+                                          {"实例路径", instance->disk_partition},
+                                          {"挂载点", format_target.mount_point},
+                                          {"设备路径", format_target.device_path},
+                                          {"目标文件系统", "ext4"}});
+    output::PrintInfo("请输入以下设备路径以确认格式化：");
+    output::PrintInfo(format_target.device_path);
+    if (!utils::ConfirmExactInput("设备路径", format_target.device_path)) {
+      output::PrintInfo("操作已取消。");
+      return 0;
+    }
   }
 
-  // Direct API call
-  auto& api = api_client::Client::Instance();
   if (api.Enabled()) {
     api_client::Client::BackendResultMeta backend_result;
-    std::string token;
-    auto current_user_info = db.GetUserByAuthUserId(current_user);
-    if (current_user_info) {
-      token = current_user_info->token;
-    }
     std::string instance_code = instance->instance_code;
     if (token.empty()) {
       output::PrintError("未获取到token，无法调用 /api/instance/delete");
@@ -2024,32 +2081,34 @@ int DeleteInstance(const CommandOptions& options) {
     }
   }
 
-  int trammel_domain_id = ParseTrammelDomainId(instance->extra);
-  if (trammel_domain_id > 0) {
-    auto trammel_remove_result = TrammelRemoveDomain(trammel_domain_id);
-    if (!trammel_remove_result.ok) {
-      output::PrintError("删除实例失败：内核移除安全域失败。原因: " + trammel_remove_result.error);
+  if (should_format) {
+    int trammel_domain_id = ParseTrammelDomainId(instance->extra);
+    if (trammel_domain_id > 0) {
+      std::string trammel_error;
+      if (!RemoveDeleteTrammelDomain(trammel_domain_id, trammel_error)) {
+        output::PrintError("删除实例失败：内核移除安全域失败。原因: " + trammel_error);
+        return 1;
+      }
+    } else {
+      output::PrintError("删除实例失败：实例处于运行中，但未找到内核domain_id。");
       return 1;
     }
-  } else if (instance->status == "运行中") {
-    output::PrintError("删除实例失败：实例处于运行中，但未找到内核domain_id。");
-    return 1;
-  }
 
-  std::string unmount_error;
-  if (!UnmountDeleteMountPoint(format_target.mount_point, unmount_error)) {
-    output::PrintError(
-        "删除实例失败：卸载实例挂载点失败。后端实例可能已删除，本地分区未完成清理。原因: " +
-        unmount_error);
-    return 1;
-  }
+    std::string unmount_error;
+    if (!UnmountDeleteMountPoint(format_target.mount_point, unmount_error)) {
+      output::PrintError(
+          "删除实例失败：卸载实例挂载点失败。后端实例可能已删除，本地分区未完成清理。原因: " +
+          unmount_error);
+      return 1;
+    }
 
-  std::string mkfs_error;
-  if (!FormatDeviceExt4(format_target.device_path, mkfs_error)) {
-    output::PrintError(
-        "删除实例失败：格式化实例磁盘分区失败。后端实例可能已删除，本地分区未完成清理。原因: " +
-        mkfs_error);
-    return 1;
+    std::string mkfs_error;
+    if (!FormatDeviceExt4(format_target.device_path, mkfs_error)) {
+      output::PrintError(
+          "删除实例失败：格式化实例磁盘分区失败。后端实例可能已删除，本地分区未完成清理。原因: " +
+          mkfs_error);
+      return 1;
+    }
   }
 
   if (!db.DeleteInstanceByCode(instance->instance_code)) {
@@ -2058,8 +2117,12 @@ int DeleteInstance(const CommandOptions& options) {
   }
 
   std::cout << std::endl;
-  output::PrintSuccess("安全域实例 \"" + instance->name + "\" 已删除，设备 \"" +
-                       format_target.device_path + "\" 已格式化为 ext4。");
+  if (should_format) {
+    output::PrintSuccess("安全域实例 \"" + instance->name + "\" 已删除，设备 \"" +
+                         format_target.device_path + "\" 已格式化为 ext4。");
+  } else {
+    output::PrintSuccess("安全域实例 \"" + instance->name + "\" 已删除，未格式化对应磁盘。");
+  }
 
   return 0;
 }
@@ -3014,11 +3077,13 @@ void PrintDeleteHelp() {
   std::cout << "用法: dv instance delete <实例名称或编号> [选项]" << std::endl;
   std::cout << std::endl;
   std::cout << "选项:" << std::endl;
-  std::cout << "  --force  跳过删除确认，仍需输入设备路径确认格式化" << std::endl;
+  std::cout << "  --force  跳过删除确认；运行中实例仍需输入设备路径确认格式化" << std::endl;
   std::cout << std::endl;
   std::cout << "说明:" << std::endl;
-  std::cout << "  仅当实例路径对应独立块设备挂载点时，才允许删除并格式化。" << std::endl;
-  std::cout << "  删除前会要求输入待格式化设备路径，必须与提示内容完全一致。" << std::endl;
+  std::cout << "  运行中的实例会卸载并格式化对应块设备；非运行中的实例只删除实例记录，不格式化磁盘。"
+            << std::endl;
+  std::cout << "  删除运行中实例前会要求输入待格式化设备路径，必须与提示内容完全一致。"
+            << std::endl;
   std::cout << std::endl;
   std::cout << "示例:" << std::endl;
   std::cout << "  dv instance delete \"开发实例1\"" << std::endl;

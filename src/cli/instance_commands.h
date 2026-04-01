@@ -36,6 +36,7 @@ struct DeleteFormatHooks {
   std::function<bool(const std::string&, DeleteFormatTarget&, std::string&)> resolve_format_target;
   std::function<bool(const std::string&, std::string&)> unmount_mount_point;
   std::function<bool(const std::string&, std::string&)> format_device_ext4;
+  std::function<bool(int, std::string&)> remove_trammel_domain;
 };
 
 void SetDeleteFormatHooksForTest(const DeleteFormatHooks& hooks);

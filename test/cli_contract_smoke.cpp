@@ -58,6 +58,49 @@ std::string Trim(const std::string& value) {
   return value.substr(start, end - start + 1);
 }
 
+std::string JsonEscape(const std::string& value) {
+  std::string out;
+  out.reserve(value.size());
+  for (char ch : value) {
+    if (ch == '\\' || ch == '"') {
+      out.push_back('\\');
+    }
+    out.push_back(ch);
+  }
+  return out;
+}
+
+PlannedResponse MakeInstanceDetailResponse(const std::string& instance_code,
+                                           const std::string& instance_name, int instance_status,
+                                           const std::string& auth_user_id,
+                                           const std::string& extra = "") {
+  std::ostringstream body;
+  body << "{\"resultCode\":200,\"resultDesc\":\"OK\",\"data\":{"
+       << "\"instanceCode\":\"" << JsonEscape(instance_code) << "\","
+       << "\"instanceName\":\"" << JsonEscape(instance_name) << "\","
+       << "\"domainCode\":\"domain-smoke\","
+       << "\"domainName\":\"SmokeDomain\","
+       << "\"authUserId\":\"" << JsonEscape(auth_user_id) << "\","
+       << "\"authUserName\":\"tester\","
+       << "\"userDisplayName\":\"Tester\","
+       << "\"instanceStatus\":" << instance_status << ","
+       << "\"volumnSize\":2048,"
+       << "\"createTime\":\"2026-04-01T12:10:00.000+08:00\"";
+  if (!extra.empty()) {
+    body << ",\"extra\":\"" << JsonEscape(extra) << "\"";
+  }
+  body << "}}";
+  return {200, body.str(), "application/json"};
+}
+
+PlannedResponse MakeBackendErrorResponse(int status_code, int result_code,
+                                         const std::string& result_desc) {
+  std::ostringstream body;
+  body << "{\"resultCode\":" << result_code << ",\"resultDesc\":\"" << JsonEscape(result_desc)
+       << "\"}";
+  return {status_code, body.str(), "application/json"};
+}
+
 class MiniHttpServer {
  public:
   explicit MiniHttpServer(std::vector<PlannedResponse> responses)
@@ -267,15 +310,18 @@ User MakeUser(const std::string& auth_user_id, const std::string& token) {
 
 DomainInstance MakeDeleteInstance(const std::string& instance_code, const std::string& creator,
                                   const std::string& disk_partition,
-                                  const std::string& instance_name) {
+                                  const std::string& instance_name,
+                                  const std::string& status = "已授权",
+                                  const std::string& extra = "") {
   DomainInstance instance;
   instance.instance_code = instance_code;
   instance.domain_code = "domain-smoke";
-  instance.status = "已授权";
+  instance.status = status;
   instance.name = instance_name;
   instance.creator = creator;
   instance.disk_partition = disk_partition;
   instance.created_at = "2026-03-31T00:00:00.000+00:00";
+  instance.extra = extra;
   return instance;
 }
 
@@ -324,7 +370,24 @@ std::string CaptureAuditListOutput(const CommandOptions& options, int* rc) {
 
 int main() {
   MiniHttpServer server(
-      {{200, "{\"resultCode\":200,\"resultDesc\":\"OK\"}"},
+      {MakeInstanceDetailResponse("inst-force", "删除测试 force", 3, "user-delete-force"),
+       MakeInstanceDetailResponse("inst-success", "删除测试 success", 3, "user-delete-success",
+                                  "{\"trammel_domain_id\":\"501\"}"),
+       {200, "{\"resultCode\":200,\"resultDesc\":\"OK\"}"},
+       MakeInstanceDetailResponse("inst-nonrunning-force", "删除测试 nonrunning force", 1,
+                                  "user-delete-nonrunning-force",
+                                  "{\"trammel_domain_id\":\"601\"}"),
+       {200, "{\"resultCode\":200,\"resultDesc\":\"OK\"}"},
+       MakeInstanceDetailResponse("inst-nonrunning-confirm", "删除测试 nonrunning confirm", 1,
+                                  "user-delete-nonrunning-confirm",
+                                  "{\"trammel_domain_id\":\"602\"}"),
+       {200, "{\"resultCode\":200,\"resultDesc\":\"OK\"}"},
+       MakeInstanceDetailResponse("inst-remote-running", "删除测试 remote running", 3,
+                                  "user-delete-remote-running",
+                                  "{\"trammel_domain_id\":\"701\"}"),
+       {200, "{\"resultCode\":200,\"resultDesc\":\"OK\"}"},
+       MakeBackendErrorResponse(500, 500, "detail failed"),
+       {200, "{\"resultCode\":200,\"resultDesc\":\"OK\"}"},
        {200,
         "{\"resultCode\":200,\"resultDesc\":\"OK\",\"data\":[{\"domainCode\":\"domain-audit\","
         "\"domainName\":\"AuditDomain\",\"domainPubKey\":\"pub-audit\",\"domainPriKey\":"
@@ -404,12 +467,14 @@ int main() {
     CHECK_OR_FAIL(fixture.ready, "smoke fixture should prepare HOME");
     CHECK_OR_FAIL(SeedDeleteFixture("user-delete-force", "token-delete-force",
                                     MakeDeleteInstance("inst-force", "user-delete-force",
-                                                       "/mnt/delete-force", "删除测试 force")),
+                                                       "/mnt/delete-force", "删除测试 force",
+                                                       "运行中")),
                   "force delete fixture should seed");
 
     int resolve_calls = 0;
     int unmount_calls = 0;
     int format_calls = 0;
+    int trammel_calls = 0;
     instance_commands::internal::DeleteFormatHooks hooks;
     hooks.resolve_format_target = [&](const std::string& instance_disk_path,
                                       instance_commands::internal::DeleteFormatTarget& target,
@@ -432,6 +497,11 @@ int main() {
       error.clear();
       return true;
     };
+    hooks.remove_trammel_domain = [&](int, std::string& error) {
+      ++trammel_calls;
+      error.clear();
+      return true;
+    };
     ScopedDeleteFormatHooks scoped_hooks(hooks);
 
     CommandOptions options;
@@ -444,6 +514,7 @@ int main() {
     CHECK_OR_FAIL(resolve_calls == 1, "force delete mismatch should resolve format target");
     CHECK_OR_FAIL(unmount_calls == 0, "force delete mismatch should not unmount");
     CHECK_OR_FAIL(format_calls == 0, "force delete mismatch should not format");
+    CHECK_OR_FAIL(trammel_calls == 0, "force delete mismatch should not remove trammel domain");
     CHECK_OR_FAIL(output.find("操作已取消。") != std::string::npos,
                   "force delete mismatch should print cancellation");
     CHECK_OR_FAIL(output.find("/dev/mock-force") != std::string::npos,
@@ -457,7 +528,8 @@ int main() {
     CHECK_OR_FAIL(fixture.ready, "smoke fixture should prepare HOME");
     CHECK_OR_FAIL(SeedDeleteFixture("user-delete-success", "token-delete-success",
                                     MakeDeleteInstance("inst-success", "user-delete-success",
-                                                       "/mnt/delete-success", "删除测试 success")),
+                                                       "/mnt/delete-success", "删除测试 success",
+                                                       "运行中")),
                   "success delete fixture should seed");
 
     std::vector<std::string> calls;
@@ -482,6 +554,11 @@ int main() {
       calls.push_back("mkfs:" + device_path);
       return true;
     };
+    hooks.remove_trammel_domain = [&](int domain_id, std::string& error) {
+      error.clear();
+      calls.push_back("trammel:" + std::to_string(domain_id));
+      return true;
+    };
     ScopedDeleteFormatHooks scoped_hooks(hooks);
 
     CommandOptions options;
@@ -490,10 +567,13 @@ int main() {
     const std::string output = CaptureDeleteOutput(options, "y\n/dev/mock-success\n", &rc);
 
     CHECK_OR_FAIL(rc == 0, "successful delete should return 0");
-    CHECK_OR_FAIL(calls.size() == 2, "successful delete should unmount then format");
-    CHECK_OR_FAIL(calls[0] == "umount:/mnt/delete-success",
+    CHECK_OR_FAIL(calls.size() == 3,
+                  "successful delete should remove trammel domain, unmount, then format");
+    CHECK_OR_FAIL(calls[0] == "trammel:501",
+                  "successful delete should remove expected trammel domain");
+    CHECK_OR_FAIL(calls[1] == "umount:/mnt/delete-success",
                   "successful delete should unmount expected mount point");
-    CHECK_OR_FAIL(calls[1] == "mkfs:/dev/mock-success",
+    CHECK_OR_FAIL(calls[2] == "mkfs:/dev/mock-success",
                   "successful delete should format expected device");
     CHECK_OR_FAIL(output.find("确认删除实例 \"删除测试 success\"？") != std::string::npos,
                   "successful delete should prompt for normal confirmation");
@@ -507,6 +587,250 @@ int main() {
     CHECK_OR_FAIL(db.Open(), "database should reopen after delete");
     CHECK_OR_FAIL(!db.GetDomainInstance("inst-success"),
                   "successful delete should remove instance from local database");
+  }
+
+  {
+    SmokeFixture fixture;
+    CHECK_OR_FAIL(fixture.ready, "smoke fixture should prepare HOME");
+    CHECK_OR_FAIL(SeedDeleteFixture("user-delete-nonrunning-force", "token-delete-nonrunning-force",
+                                    MakeDeleteInstance("inst-nonrunning-force",
+                                                       "user-delete-nonrunning-force",
+                                                       "/mnt/nonrunning-force",
+                                                       "删除测试 nonrunning force", "已授权",
+                                                       "{\"trammel_domain_id\":\"800\"}")),
+                  "non-running force delete fixture should seed");
+
+    int resolve_calls = 0;
+    int unmount_calls = 0;
+    int format_calls = 0;
+    int trammel_calls = 0;
+    instance_commands::internal::DeleteFormatHooks hooks;
+    hooks.resolve_format_target = [&](const std::string&,
+                                      instance_commands::internal::DeleteFormatTarget&,
+                                      std::string& error) {
+      ++resolve_calls;
+      error.clear();
+      return true;
+    };
+    hooks.unmount_mount_point = [&](const std::string&, std::string& error) {
+      ++unmount_calls;
+      error.clear();
+      return true;
+    };
+    hooks.format_device_ext4 = [&](const std::string&, std::string& error) {
+      ++format_calls;
+      error.clear();
+      return true;
+    };
+    hooks.remove_trammel_domain = [&](int, std::string& error) {
+      ++trammel_calls;
+      error.clear();
+      return true;
+    };
+    ScopedDeleteFormatHooks scoped_hooks(hooks);
+
+    CommandOptions options;
+    options.force = true;
+    options.positional_args.push_back("inst-nonrunning-force");
+    int rc = 0;
+    const std::string output = CaptureDeleteOutput(options, "", &rc);
+
+    CHECK_OR_FAIL(rc == 0, "non-running force delete should return 0");
+    CHECK_OR_FAIL(resolve_calls == 0, "non-running force delete should skip format target");
+    CHECK_OR_FAIL(unmount_calls == 0, "non-running force delete should not unmount");
+    CHECK_OR_FAIL(format_calls == 0, "non-running force delete should not format");
+    CHECK_OR_FAIL(trammel_calls == 0,
+                  "non-running force delete should not remove trammel domain");
+    CHECK_OR_FAIL(output.find("确认删除实例") == std::string::npos,
+                  "non-running force delete should skip normal confirmation");
+    CHECK_OR_FAIL(output.find("请输入以下设备路径以确认格式化") == std::string::npos,
+                  "non-running force delete should not prompt for device path");
+    CHECK_OR_FAIL(output.find("未格式化对应磁盘。") != std::string::npos,
+                  "non-running force delete should report non-destructive delete");
+
+    Database& db = Database::GetInstance();
+    CHECK_OR_FAIL(db.Open(), "database should reopen after non-running force delete");
+    CHECK_OR_FAIL(!db.GetDomainInstance("inst-nonrunning-force"),
+                  "non-running force delete should remove instance from local database");
+  }
+
+  {
+    SmokeFixture fixture;
+    CHECK_OR_FAIL(fixture.ready, "smoke fixture should prepare HOME");
+    CHECK_OR_FAIL(SeedDeleteFixture("user-delete-nonrunning-confirm",
+                                    "token-delete-nonrunning-confirm",
+                                    MakeDeleteInstance("inst-nonrunning-confirm",
+                                                       "user-delete-nonrunning-confirm",
+                                                       "/mnt/nonrunning-confirm",
+                                                       "删除测试 nonrunning confirm", "待审核",
+                                                       "{\"trammel_domain_id\":\"801\"}")),
+                  "non-running confirm delete fixture should seed");
+
+    int resolve_calls = 0;
+    int unmount_calls = 0;
+    int format_calls = 0;
+    int trammel_calls = 0;
+    instance_commands::internal::DeleteFormatHooks hooks;
+    hooks.resolve_format_target = [&](const std::string&,
+                                      instance_commands::internal::DeleteFormatTarget&,
+                                      std::string& error) {
+      ++resolve_calls;
+      error.clear();
+      return true;
+    };
+    hooks.unmount_mount_point = [&](const std::string&, std::string& error) {
+      ++unmount_calls;
+      error.clear();
+      return true;
+    };
+    hooks.format_device_ext4 = [&](const std::string&, std::string& error) {
+      ++format_calls;
+      error.clear();
+      return true;
+    };
+    hooks.remove_trammel_domain = [&](int, std::string& error) {
+      ++trammel_calls;
+      error.clear();
+      return true;
+    };
+    ScopedDeleteFormatHooks scoped_hooks(hooks);
+
+    CommandOptions options;
+    options.positional_args.push_back("inst-nonrunning-confirm");
+    int rc = 0;
+    const std::string output = CaptureDeleteOutput(options, "y\n", &rc);
+
+    CHECK_OR_FAIL(rc == 0, "non-running delete with confirmation should return 0");
+    CHECK_OR_FAIL(resolve_calls == 0, "non-running delete should skip format target");
+    CHECK_OR_FAIL(unmount_calls == 0, "non-running delete should not unmount");
+    CHECK_OR_FAIL(format_calls == 0, "non-running delete should not format");
+    CHECK_OR_FAIL(trammel_calls == 0, "non-running delete should not remove trammel domain");
+    CHECK_OR_FAIL(output.find("确认删除实例 \"删除测试 nonrunning confirm\"？") != std::string::npos,
+                  "non-running delete should prompt for normal confirmation");
+    CHECK_OR_FAIL(output.find("请输入以下设备路径以确认格式化") == std::string::npos,
+                  "non-running delete should not prompt for device path");
+    CHECK_OR_FAIL(output.find("未格式化对应磁盘。") != std::string::npos,
+                  "non-running delete should report non-destructive delete");
+  }
+
+  {
+    SmokeFixture fixture;
+    CHECK_OR_FAIL(fixture.ready, "smoke fixture should prepare HOME");
+    CHECK_OR_FAIL(SeedDeleteFixture("user-delete-remote-running", "token-delete-remote-running",
+                                    MakeDeleteInstance("inst-remote-running",
+                                                       "user-delete-remote-running",
+                                                       "/mnt/remote-running",
+                                                       "删除测试 remote running", "已授权")),
+                  "remote running delete fixture should seed");
+
+    std::vector<std::string> calls;
+    instance_commands::internal::DeleteFormatHooks hooks;
+    hooks.resolve_format_target = [&](const std::string& instance_disk_path,
+                                      instance_commands::internal::DeleteFormatTarget& target,
+                                      std::string& error) {
+      error.clear();
+      target.resolved_path = instance_disk_path;
+      target.mount_point = "/mnt/remote-running";
+      target.mount_source = "/dev/mock-remote-running";
+      target.device_path = "/dev/mock-remote-running";
+      return true;
+    };
+    hooks.unmount_mount_point = [&](const std::string& mount_point, std::string& error) {
+      error.clear();
+      calls.push_back("umount:" + mount_point);
+      return true;
+    };
+    hooks.format_device_ext4 = [&](const std::string& device_path, std::string& error) {
+      error.clear();
+      calls.push_back("mkfs:" + device_path);
+      return true;
+    };
+    hooks.remove_trammel_domain = [&](int domain_id, std::string& error) {
+      error.clear();
+      calls.push_back("trammel:" + std::to_string(domain_id));
+      return true;
+    };
+    ScopedDeleteFormatHooks scoped_hooks(hooks);
+
+    CommandOptions options;
+    options.force = true;
+    options.positional_args.push_back("inst-remote-running");
+    int rc = 0;
+    const std::string output = CaptureDeleteOutput(options, "/dev/mock-remote-running\n", &rc);
+
+    CHECK_OR_FAIL(rc == 0, "remote running delete should return 0");
+    CHECK_OR_FAIL(calls.size() == 3, "remote running delete should execute formatting flow");
+    CHECK_OR_FAIL(calls[0] == "trammel:701",
+                  "remote running delete should use trammel id from backend detail");
+    CHECK_OR_FAIL(calls[1] == "umount:/mnt/remote-running",
+                  "remote running delete should unmount expected mount point");
+    CHECK_OR_FAIL(calls[2] == "mkfs:/dev/mock-remote-running",
+                  "remote running delete should format expected device");
+    CHECK_OR_FAIL(output.find("确认删除实例") == std::string::npos,
+                  "remote running delete should skip normal confirmation with force");
+    CHECK_OR_FAIL(output.find("请输入以下设备路径以确认格式化") != std::string::npos,
+                  "remote running delete should prompt for device path");
+  }
+
+  {
+    SmokeFixture fixture;
+    CHECK_OR_FAIL(fixture.ready, "smoke fixture should prepare HOME");
+    CHECK_OR_FAIL(SeedDeleteFixture("user-delete-detail-fallback", "token-delete-detail-fallback",
+                                    MakeDeleteInstance("inst-detail-fallback",
+                                                       "user-delete-detail-fallback",
+                                                       "/mnt/detail-fallback",
+                                                       "删除测试 detail fallback", "运行中",
+                                                       "{\"trammel_domain_id\":\"901\"}")),
+                  "detail fallback delete fixture should seed");
+
+    std::vector<std::string> calls;
+    instance_commands::internal::DeleteFormatHooks hooks;
+    hooks.resolve_format_target = [&](const std::string& instance_disk_path,
+                                      instance_commands::internal::DeleteFormatTarget& target,
+                                      std::string& error) {
+      error.clear();
+      target.resolved_path = instance_disk_path;
+      target.mount_point = "/mnt/detail-fallback";
+      target.mount_source = "/dev/mock-detail-fallback";
+      target.device_path = "/dev/mock-detail-fallback";
+      return true;
+    };
+    hooks.unmount_mount_point = [&](const std::string& mount_point, std::string& error) {
+      error.clear();
+      calls.push_back("umount:" + mount_point);
+      return true;
+    };
+    hooks.format_device_ext4 = [&](const std::string& device_path, std::string& error) {
+      error.clear();
+      calls.push_back("mkfs:" + device_path);
+      return true;
+    };
+    hooks.remove_trammel_domain = [&](int domain_id, std::string& error) {
+      error.clear();
+      calls.push_back("trammel:" + std::to_string(domain_id));
+      return true;
+    };
+    ScopedDeleteFormatHooks scoped_hooks(hooks);
+
+    CommandOptions options;
+    options.force = true;
+    options.positional_args.push_back("inst-detail-fallback");
+    int rc = 0;
+    const std::string output = CaptureDeleteOutput(options, "/dev/mock-detail-fallback\n", &rc);
+
+    CHECK_OR_FAIL(rc == 0, "detail fallback delete should return 0");
+    CHECK_OR_FAIL(calls.size() == 3, "detail fallback delete should execute formatting flow");
+    CHECK_OR_FAIL(calls[0] == "trammel:901",
+                  "detail fallback delete should use local trammel id after detail failure");
+    CHECK_OR_FAIL(calls[1] == "umount:/mnt/detail-fallback",
+                  "detail fallback delete should unmount expected mount point");
+    CHECK_OR_FAIL(calls[2] == "mkfs:/dev/mock-detail-fallback",
+                  "detail fallback delete should format expected device");
+    CHECK_OR_FAIL(output.find("调用 /api/instance/detail 失败，使用本地实例缓存: inst-detail-fallback: "
+                              "detail failed") != std::string::npos,
+                  "detail fallback delete should warn and use local status");
+    CHECK_OR_FAIL(output.find("请输入以下设备路径以确认格式化") != std::string::npos,
+                  "detail fallback delete should still prompt for device path");
   }
 
   {
@@ -538,21 +862,60 @@ int main() {
                   "audit list happy path should not require instance detail hydration");
 
     const auto& requests = server.requests();
-    CHECK_OR_FAIL(requests.size() == 6, "cli contract smoke should issue expected remote requests");
-    CHECK_OR_FAIL(requests[0].target == "/api/instance/delete",
-                  "successful delete should hit instance delete API");
-    CHECK_OR_FAIL(requests[1].target == "/api/domain/list",
+    CHECK_OR_FAIL(requests.size() == 16, "cli contract smoke should issue expected remote requests");
+    CHECK_OR_FAIL(requests[0].target == "/api/instance/detail" &&
+                      requests[0].body.find("\"instanceCode\":\"inst-force\"") != std::string::npos,
+                  "force-cancel delete should refresh instance status first");
+    CHECK_OR_FAIL(requests[1].target == "/api/instance/detail" &&
+                      requests[1].body.find("\"instanceCode\":\"inst-success\"") != std::string::npos,
+                  "running delete should fetch backend detail first");
+    CHECK_OR_FAIL(requests[2].target == "/api/instance/delete" &&
+                      requests[2].body.find("\"instanceCode\":\"inst-success\"") != std::string::npos,
+                  "running delete should hit instance delete API");
+    CHECK_OR_FAIL(requests[3].target == "/api/instance/detail" &&
+                      requests[3].body.find("\"instanceCode\":\"inst-nonrunning-force\"") !=
+                          std::string::npos,
+                  "non-running force delete should fetch backend detail first");
+    CHECK_OR_FAIL(requests[4].target == "/api/instance/delete" &&
+                      requests[4].body.find("\"instanceCode\":\"inst-nonrunning-force\"") !=
+                          std::string::npos,
+                  "non-running force delete should hit instance delete API");
+    CHECK_OR_FAIL(requests[5].target == "/api/instance/detail" &&
+                      requests[5].body.find("\"instanceCode\":\"inst-nonrunning-confirm\"") !=
+                          std::string::npos,
+                  "non-running confirmed delete should fetch backend detail first");
+    CHECK_OR_FAIL(requests[6].target == "/api/instance/delete" &&
+                      requests[6].body.find("\"instanceCode\":\"inst-nonrunning-confirm\"") !=
+                          std::string::npos,
+                  "non-running confirmed delete should hit instance delete API");
+    CHECK_OR_FAIL(requests[7].target == "/api/instance/detail" &&
+                      requests[7].body.find("\"instanceCode\":\"inst-remote-running\"") !=
+                          std::string::npos,
+                  "remote-running delete should fetch backend detail first");
+    CHECK_OR_FAIL(requests[8].target == "/api/instance/delete" &&
+                      requests[8].body.find("\"instanceCode\":\"inst-remote-running\"") !=
+                          std::string::npos,
+                  "remote-running delete should hit instance delete API");
+    CHECK_OR_FAIL(requests[9].target == "/api/instance/detail" &&
+                      requests[9].body.find("\"instanceCode\":\"inst-detail-fallback\"") !=
+                          std::string::npos,
+                  "detail-fallback delete should still attempt backend detail");
+    CHECK_OR_FAIL(requests[10].target == "/api/instance/delete" &&
+                      requests[10].body.find("\"instanceCode\":\"inst-detail-fallback\"") !=
+                          std::string::npos,
+                  "detail-fallback delete should still hit instance delete API");
+    CHECK_OR_FAIL(requests[11].target == "/api/domain/list",
                   "audit list should preload creator domains first");
-    CHECK_OR_FAIL(requests[2].target == "/api/instance/list" &&
-                      requests[2].body.find("\"domainCode\":\"domain-audit\"") != std::string::npos,
+    CHECK_OR_FAIL(requests[12].target == "/api/instance/list" &&
+                      requests[12].body.find("\"domainCode\":\"domain-audit\"") != std::string::npos,
                   "audit list should preload instances for each creator domain");
-    CHECK_OR_FAIL(requests[3].target == "/api/instance/listAudit",
+    CHECK_OR_FAIL(requests[13].target == "/api/instance/listAudit",
                   "audit list should fetch pending instance audits");
-    CHECK_OR_FAIL(requests[4].target == "/api/instanceApply/listAudit" &&
-                      requests[4].body.find("\"applyType\":1") != std::string::npos,
+    CHECK_OR_FAIL(requests[14].target == "/api/instanceApply/listAudit" &&
+                      requests[14].body.find("\"applyType\":1") != std::string::npos,
                   "audit list should fetch whitelist audits");
-    CHECK_OR_FAIL(requests[5].target == "/api/instanceApply/listAudit" &&
-                      requests[5].body.find("\"applyType\":2") != std::string::npos,
+    CHECK_OR_FAIL(requests[15].target == "/api/instanceApply/listAudit" &&
+                      requests[15].body.find("\"applyType\":2") != std::string::npos,
                   "audit list should fetch export audits");
 
     Database& db = Database::GetInstance();
