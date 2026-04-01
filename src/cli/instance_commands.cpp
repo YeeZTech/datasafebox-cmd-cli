@@ -703,9 +703,9 @@ bool IsBlockDevicePath(const std::string& path, std::string& error) {
   return true;
 }
 
-bool ResolveDeleteFormatTargetDefault(const std::string& instance_disk_path,
-                                      instance_commands::internal::DeleteFormatTarget& target,
-                                      std::string& error) {
+bool ResolveStandaloneDiskPartitionTargetDefault(
+    const std::string& instance_disk_path, instance_commands::internal::DeleteFormatTarget& target,
+    std::string& error) {
   error.clear();
   target = {};
 
@@ -720,12 +720,12 @@ bool ResolveDeleteFormatTargetDefault(const std::string& instance_disk_path,
     return false;
   }
   if (target.resolved_path != target.mount_point) {
-    error = "实例路径不是独立挂载点，拒绝格式化。实例路径: " + instance_disk_path +
+    error = "实例路径不是独立磁盘分区挂载点。实例路径: " + instance_disk_path +
             "，实际挂载点: " + target.mount_point;
     return false;
   }
   if (!utils::BuildDevicePathFromMountSource(target.mount_source, target.device_path)) {
-    error = "挂载源不是可格式化的块设备: " + target.mount_source;
+    error = "挂载源不是块设备: " + target.mount_source;
     return false;
   }
   if (!IsBlockDevicePath(target.device_path, error)) {
@@ -734,14 +734,14 @@ bool ResolveDeleteFormatTargetDefault(const std::string& instance_disk_path,
   return true;
 }
 
-bool ResolveDeleteFormatTarget(const std::string& instance_disk_path,
-                               instance_commands::internal::DeleteFormatTarget& target,
-                               std::string& error) {
+bool ResolveStandaloneDiskPartitionTarget(const std::string& instance_disk_path,
+                                          instance_commands::internal::DeleteFormatTarget& target,
+                                          std::string& error) {
   const auto& hooks = DeleteFormatHooksState();
   if (hooks.resolve_format_target) {
     return hooks.resolve_format_target(instance_disk_path, target, error);
   }
-  return ResolveDeleteFormatTargetDefault(instance_disk_path, target, error);
+  return ResolveStandaloneDiskPartitionTargetDefault(instance_disk_path, target, error);
 }
 
 struct CommandCaptureResult {
@@ -1400,6 +1400,14 @@ int Create(const CommandOptions& options) {
     return 7;
   }
 
+  internal::DeleteFormatTarget disk_target;
+  std::string disk_target_error;
+  if (!ResolveStandaloneDiskPartitionTarget(disk, disk_target, disk_target_error)) {
+    output::PrintError("创建安全域实例失败：实例路径必须是独立磁盘分区挂载点，且挂载源必须是块设备。原因: " +
+                       disk_target_error);
+    return 2;
+  }
+
   std::string current_user = auth_commands::GetCurrentUser();
   std::string created_at = utils::GetCurrentTimestamp();
   std::string volume_id;
@@ -2032,7 +2040,8 @@ int DeleteInstance(const CommandOptions& options) {
   internal::DeleteFormatTarget format_target;
   if (should_format) {
     std::string format_target_error;
-    if (!ResolveDeleteFormatTarget(instance->disk_partition, format_target, format_target_error)) {
+    if (!ResolveStandaloneDiskPartitionTarget(instance->disk_partition, format_target,
+                                              format_target_error)) {
       output::PrintError("删除实例失败：无法确认待格式化设备。原因: " + format_target_error);
       return 1;
     }
@@ -2981,7 +2990,7 @@ void PrintHelp() {
   std::cout << "create 选项:" << std::endl;
   std::cout << "  -d, --domain <安全域>  所属安全域 (必填)" << std::endl;
   std::cout << "  -n, --name <名称>      实例名称 (必填)" << std::endl;
-  std::cout << "  --disk <路径>          磁盘分区路径 (必填)" << std::endl;
+  std::cout << "  --disk <路径>          独立磁盘分区挂载点 (必填)" << std::endl;
   std::cout << "  --whitelist <路径>     应用白名单主程序路径" << std::endl;
   std::cout << std::endl;
   std::cout << "list 选项:" << std::endl;
@@ -3016,8 +3025,11 @@ void PrintCreateHelp() {
   std::cout << "选项:" << std::endl;
   std::cout << "  -d, --domain <安全域>  所属安全域名称、安全域编号或公钥 (必填)" << std::endl;
   std::cout << "  -n, --name <名称>      实例名称 (必填)" << std::endl;
-  std::cout << "  --disk <路径>          磁盘分区路径 (必填)" << std::endl;
+  std::cout << "  --disk <路径>          独立磁盘分区挂载点 (必填)" << std::endl;
   std::cout << "  --whitelist <路径>     应用白名单主程序路径" << std::endl;
+  std::cout << std::endl;
+  std::cout << "说明:" << std::endl;
+  std::cout << "  --disk 必须是独立磁盘分区的挂载点，不能是某个分区下的子目录。" << std::endl;
   std::cout << std::endl;
   std::cout << "示例:" << std::endl;
   std::cout << "  dv instance create -d \"研发数据域\" -n \"开发实例1\" --disk /data/safebox"

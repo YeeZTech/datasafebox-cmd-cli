@@ -248,13 +248,18 @@ CommandParser MakeParser(const std::vector<std::string>& args) {
 }
 
 struct ScopedOutputCapture {
-  ScopedOutputCapture() : old(std::cout.rdbuf(stream.rdbuf())) {}
-  ~ScopedOutputCapture() { std::cout.rdbuf(old); }
+  ScopedOutputCapture() : old_cout(std::cout.rdbuf(stream.rdbuf())),
+                          old_cerr(std::cerr.rdbuf(stream.rdbuf())) {}
+  ~ScopedOutputCapture() {
+    std::cout.rdbuf(old_cout);
+    std::cerr.rdbuf(old_cerr);
+  }
 
   std::string str() const { return stream.str(); }
 
   std::ostringstream stream;
-  std::streambuf* old;
+  std::streambuf* old_cout;
+  std::streambuf* old_cerr;
 };
 
 struct ScopedInputCapture {
@@ -308,6 +313,22 @@ User MakeUser(const std::string& auth_user_id, const std::string& token) {
   return user;
 }
 
+Domain MakeCreateDomain(const std::string& auth_user_id) {
+  Domain domain;
+  domain.domain_code = "domain-create";
+  domain.name = "CreateDomain";
+  domain.creator = auth_user_id;
+  domain.status = "运行中";
+  domain.payer = "创建者";
+  domain.description = "create fixture";
+  domain.public_key = "pub-create";
+  domain.private_key = "pri-create";
+  domain.created_at = "2026-03-31T00:00:00.000+00:00";
+  domain.updated_at = "2026-03-31T00:00:00.000+00:00";
+  domain.visible_users = {{"domain-create", auth_user_id}};
+  return domain;
+}
+
 DomainInstance MakeDeleteInstance(const std::string& instance_code, const std::string& creator,
                                   const std::string& disk_partition,
                                   const std::string& instance_name,
@@ -345,6 +366,26 @@ bool SeedAuditListFixture(const std::string& auth_user_id, const std::string& to
     return false;
   }
   return db.UpsertUserByAuthUserId(MakeUser(auth_user_id, token));
+}
+
+bool SeedCreateFixture(const std::string& auth_user_id, const std::string& token) {
+  Database& db = Database::GetInstance();
+  db.Close();
+  if (!db.SaveSession(auth_user_id) || !db.Open()) {
+    return false;
+  }
+
+  return db.UpsertUserByAuthUserId(MakeUser(auth_user_id, token)) &&
+         db.UpsertDomainCache(MakeCreateDomain(auth_user_id));
+}
+
+std::string CaptureCreateOutput(const CommandOptions& options, int* rc) {
+  ScopedOutputCapture scoped_output;
+  const int result = instance_commands::Create(options);
+  if (rc) {
+    *rc = result;
+  }
+  return scoped_output.str();
 }
 
 std::string CaptureDeleteOutput(const CommandOptions& options, const std::string& input, int* rc) {
@@ -388,6 +429,8 @@ int main() {
        {200, "{\"resultCode\":200,\"resultDesc\":\"OK\"}"},
        MakeBackendErrorResponse(500, 500, "detail failed"),
        {200, "{\"resultCode\":200,\"resultDesc\":\"OK\"}"},
+       {200,
+        "{\"resultCode\":200,\"resultDesc\":\"OK\",\"data\":{\"instanceCode\":\"inst-create-valid\"}}"},
        {200,
         "{\"resultCode\":200,\"resultDesc\":\"OK\",\"data\":[{\"domainCode\":\"domain-audit\","
         "\"domainName\":\"AuditDomain\",\"domainPubKey\":\"pub-audit\",\"domainPriKey\":"
@@ -836,6 +879,129 @@ int main() {
   {
     SmokeFixture fixture;
     CHECK_OR_FAIL(fixture.ready, "smoke fixture should prepare HOME");
+    CHECK_OR_FAIL(SeedCreateFixture("user-create-subdir", "token-create-subdir"),
+                  "create subdir fixture should seed");
+
+    instance_commands::internal::DeleteFormatHooks hooks;
+    hooks.resolve_format_target =
+        [&](const std::string&, instance_commands::internal::DeleteFormatTarget&,
+            std::string& error) {
+          error = "实例路径不是独立磁盘分区挂载点。实例路径: /mnt/shared/app，实际挂载点: /mnt/shared";
+          return false;
+        };
+    ScopedDeleteFormatHooks scoped_hooks(hooks);
+
+    const size_t request_count_before = server.requests().size();
+    CommandOptions options;
+    options.options["d"] = "domain-create";
+    options.options["n"] = "CreateSubdir";
+    options.options["disk"] = "/mnt/shared/app";
+    int rc = 0;
+    const std::string output = CaptureCreateOutput(options, &rc);
+
+    CHECK_OR_FAIL(rc == 2, "create should reject subdirectory mount targets");
+    CHECK_OR_FAIL(server.requests().size() == request_count_before,
+                  "create subdirectory failure should not call backend");
+    CHECK_OR_FAIL(output.find("实例路径必须是独立磁盘分区挂载点") != std::string::npos,
+                  "create subdirectory failure should explain mount requirement");
+    CHECK_OR_FAIL(output.find("实际挂载点: /mnt/shared") != std::string::npos,
+                  "create subdirectory failure should surface actual mount point");
+
+    Database& db = Database::GetInstance();
+    CHECK_OR_FAIL(db.Open(), "database should reopen after create subdirectory failure");
+    CHECK_OR_FAIL(db.GetDomainInstances().empty(),
+                  "create subdirectory failure should not persist instance");
+  }
+
+  {
+    SmokeFixture fixture;
+    CHECK_OR_FAIL(fixture.ready, "smoke fixture should prepare HOME");
+    CHECK_OR_FAIL(SeedCreateFixture("user-create-tmpfs", "token-create-tmpfs"),
+                  "create tmpfs fixture should seed");
+
+    instance_commands::internal::DeleteFormatHooks hooks;
+    hooks.resolve_format_target =
+        [&](const std::string&, instance_commands::internal::DeleteFormatTarget&,
+            std::string& error) {
+          error = "挂载源不是块设备: tmpfs";
+          return false;
+        };
+    ScopedDeleteFormatHooks scoped_hooks(hooks);
+
+    const size_t request_count_before = server.requests().size();
+    CommandOptions options;
+    options.options["d"] = "domain-create";
+    options.options["n"] = "CreateTmpfs";
+    options.options["disk"] = "/mnt/tmpfs";
+    int rc = 0;
+    const std::string output = CaptureCreateOutput(options, &rc);
+
+    CHECK_OR_FAIL(rc == 2, "create should reject non-block-device mount sources");
+    CHECK_OR_FAIL(server.requests().size() == request_count_before,
+                  "create non-block-device failure should not call backend");
+    CHECK_OR_FAIL(output.find("挂载源必须是块设备") != std::string::npos ||
+                      output.find("挂载源不是块设备") != std::string::npos,
+                  "create non-block-device failure should explain block-device requirement");
+
+    Database& db = Database::GetInstance();
+    CHECK_OR_FAIL(db.Open(), "database should reopen after create tmpfs failure");
+    CHECK_OR_FAIL(db.GetDomainInstances().empty(),
+                  "create non-block-device failure should not persist instance");
+  }
+
+  {
+    SmokeFixture fixture;
+    CHECK_OR_FAIL(fixture.ready, "smoke fixture should prepare HOME");
+    CHECK_OR_FAIL(SeedCreateFixture("user-create-valid", "token-create-valid"),
+                  "create valid fixture should seed");
+
+    instance_commands::internal::DeleteFormatHooks hooks;
+    hooks.resolve_format_target =
+        [&](const std::string& instance_disk_path,
+            instance_commands::internal::DeleteFormatTarget& target, std::string& error) {
+          error.clear();
+          target.resolved_path = instance_disk_path;
+          target.mount_point = instance_disk_path;
+          target.mount_source = "/dev/mock-create-valid";
+          target.device_path = "/dev/mock-create-valid";
+          return true;
+        };
+    ScopedDeleteFormatHooks scoped_hooks(hooks);
+
+    const size_t request_count_before = server.requests().size();
+    CommandOptions options;
+    options.options["d"] = "domain-create";
+    options.options["n"] = "CreateValid";
+    options.options["disk"] = fixture.home;
+    int rc = 0;
+    const std::string output = CaptureCreateOutput(options, &rc);
+
+    CHECK_OR_FAIL(rc == 0, "create should succeed for validated standalone partition");
+    CHECK_OR_FAIL(server.requests().size() == request_count_before + 1,
+                  "create success should issue one backend request");
+    const auto& request = server.requests().back();
+    CHECK_OR_FAIL(request.target == "/api/instance/create",
+                  "create success should call instance create API");
+    CHECK_OR_FAIL(request.body.find("\"domainCode\":\"domain-create\"") != std::string::npos,
+                  "create success should send domain code");
+    CHECK_OR_FAIL(request.body.find("\"instanceName\":\"CreateValid\"") != std::string::npos,
+                  "create success should send instance name");
+    CHECK_OR_FAIL(request.body.find("\"volumnPath\":\"" + fixture.home + "\"") != std::string::npos,
+                  "create success should send disk path");
+    CHECK_OR_FAIL(output.find("安全域实例创建成功") != std::string::npos,
+                  "create success should print success message");
+
+    Database& db = Database::GetInstance();
+    CHECK_OR_FAIL(db.Open(), "database should reopen after create success");
+    auto created = db.GetDomainInstance("inst-create-valid");
+    CHECK_OR_FAIL(created != nullptr, "create success should persist local instance");
+    CHECK_OR_FAIL(created->disk_partition == fixture.home,
+                  "create success should persist requested disk path");
+  }
+
+  {
+    SmokeFixture fixture;
+    CHECK_OR_FAIL(fixture.ready, "smoke fixture should prepare HOME");
     CHECK_OR_FAIL(SeedAuditListFixture("domain-owner", "token-audit-list"),
                   "audit list fixture should seed");
 
@@ -862,7 +1028,7 @@ int main() {
                   "audit list happy path should not require instance detail hydration");
 
     const auto& requests = server.requests();
-    CHECK_OR_FAIL(requests.size() == 16, "cli contract smoke should issue expected remote requests");
+    CHECK_OR_FAIL(requests.size() == 17, "cli contract smoke should issue expected remote requests");
     CHECK_OR_FAIL(requests[0].target == "/api/instance/detail" &&
                       requests[0].body.find("\"instanceCode\":\"inst-force\"") != std::string::npos,
                   "force-cancel delete should refresh instance status first");
@@ -904,18 +1070,21 @@ int main() {
                       requests[10].body.find("\"instanceCode\":\"inst-detail-fallback\"") !=
                           std::string::npos,
                   "detail-fallback delete should still hit instance delete API");
-    CHECK_OR_FAIL(requests[11].target == "/api/domain/list",
+    CHECK_OR_FAIL(requests[11].target == "/api/instance/create" &&
+                      requests[11].body.find("\"instanceName\":\"CreateValid\"") != std::string::npos,
+                  "valid create should hit instance create API before audit list");
+    CHECK_OR_FAIL(requests[12].target == "/api/domain/list",
                   "audit list should preload creator domains first");
-    CHECK_OR_FAIL(requests[12].target == "/api/instance/list" &&
-                      requests[12].body.find("\"domainCode\":\"domain-audit\"") != std::string::npos,
+    CHECK_OR_FAIL(requests[13].target == "/api/instance/list" &&
+                      requests[13].body.find("\"domainCode\":\"domain-audit\"") != std::string::npos,
                   "audit list should preload instances for each creator domain");
-    CHECK_OR_FAIL(requests[13].target == "/api/instance/listAudit",
+    CHECK_OR_FAIL(requests[14].target == "/api/instance/listAudit",
                   "audit list should fetch pending instance audits");
-    CHECK_OR_FAIL(requests[14].target == "/api/instanceApply/listAudit" &&
-                      requests[14].body.find("\"applyType\":1") != std::string::npos,
-                  "audit list should fetch whitelist audits");
     CHECK_OR_FAIL(requests[15].target == "/api/instanceApply/listAudit" &&
-                      requests[15].body.find("\"applyType\":2") != std::string::npos,
+                      requests[15].body.find("\"applyType\":1") != std::string::npos,
+                  "audit list should fetch whitelist audits");
+    CHECK_OR_FAIL(requests[16].target == "/api/instanceApply/listAudit" &&
+                      requests[16].body.find("\"applyType\":2") != std::string::npos,
                   "audit list should fetch export audits");
 
     Database& db = Database::GetInstance();
