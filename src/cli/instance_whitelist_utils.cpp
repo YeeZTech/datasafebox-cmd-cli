@@ -255,16 +255,12 @@ std::string BuildExportApplyFileNameSummary(const std::vector<FileItem>& file_it
   }
 
   std::vector<std::string> display_names;
-  const size_t summary_count = std::min<size_t>(2, file_items.size());
-  display_names.reserve(summary_count);
-  for (size_t i = 0; i < summary_count; ++i) {
-    display_names.push_back(DisplayExportApplyFileName(file_items[i]));
+  display_names.reserve(file_items.size());
+  for (const auto& item : file_items) {
+    display_names.push_back(DisplayExportApplyFileName(item));
   }
 
-  std::string summary = utils::Join(display_names, "、");
-  if (file_items.size() > summary_count) {
-    summary += "...";
-  }
+  std::string summary = utils::Join(display_names, "，");
   return summary.empty() ? "-" : summary;
 }
 

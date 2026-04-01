@@ -114,8 +114,8 @@ int main() {
     const std::vector<FileItem> items = {MakeFileItem("alpha.csv", "/tmp/alpha.csv"),
                                          MakeFileItem("beta.csv", "/tmp/beta.csv")};
     CHECK_OR_FAIL(instance_commands::internal::BuildExportApplyFileNameSummary(items) ==
-                      "alpha.csv、beta.csv",
-                  "two file summary should join with ideographic comma");
+                      "alpha.csv，beta.csv",
+                  "two file summary should join with full-width comma");
   }
 
   {
@@ -123,8 +123,8 @@ int main() {
                                          MakeFileItem("", "/tmp/beta.csv"),
                                          MakeFileItem("gamma.csv", "/tmp/gamma.csv")};
     CHECK_OR_FAIL(instance_commands::internal::BuildExportApplyFileNameSummary(items) ==
-                      "alpha.csv、beta.csv...",
-                  "three file summary should keep first two names and append ellipsis");
+                      "alpha.csv，beta.csv，gamma.csv",
+                  "three file summary should include every file name");
   }
 
   {
@@ -132,7 +132,7 @@ int main() {
                                          MakeFileItem("first.csv", "/tmp/first.csv"),
                                          MakeFileItem("third.csv", "/tmp/third.csv")};
     CHECK_OR_FAIL(instance_commands::internal::BuildExportApplyFileNameSummary(items) ==
-                      "second.csv、first.csv...",
+                      "second.csv，first.csv，third.csv",
                   "file summary should preserve input order");
   }
 
