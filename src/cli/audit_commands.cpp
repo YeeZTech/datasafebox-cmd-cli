@@ -100,6 +100,242 @@ std::string ApplyAuditReadOnlyAction(int apply_type) {
   return apply_type == 1 ? "审核应用白名单申请" : "审核文件导出申请";
 }
 
+std::string DomainStatusFromBackend(int status) {
+  if (status == 1) {
+    return "运行中";
+  }
+  if (status == 0) {
+    return "已关闭";
+  }
+  return "未知";
+}
+
+bool PersistAuditInstanceCache(Database& db, DomainInstance& instance,
+                               const std::string& current_user, const std::string& fallback_name,
+                               const std::string& fallback_creator,
+                               const std::string& fallback_domain_name, std::string& warning);
+
+void MergeCreatorDomainCacheFromListItem(Domain* domain,
+                                         const api_client::Client::DomainListItem& remote,
+                                         const std::string& current_user) {
+  if (!domain) {
+    return;
+  }
+
+  if (HasMeaningfulText(remote.domain_code)) {
+    domain->domain_code = remote.domain_code;
+  }
+  if (HasMeaningfulText(remote.domain_name)) {
+    domain->name = remote.domain_name;
+  }
+  if (HasMeaningfulText(remote.domain_public_key)) {
+    domain->public_key = remote.domain_public_key;
+  }
+  if (HasMeaningfulText(remote.domain_private_key)) {
+    domain->private_key = remote.domain_private_key;
+  }
+  if (remote.domain_status >= 0) {
+    domain->status = DomainStatusFromBackend(remote.domain_status);
+  }
+  if (domain->creator.empty() && HasMeaningfulText(current_user)) {
+    domain->creator = current_user;
+  }
+
+  std::string now = utils::GetCurrentTimestamp();
+  if (domain->created_at.empty()) {
+    domain->created_at = now;
+  }
+  domain->updated_at = now;
+}
+
+DomainInstance MergeAuditInstanceFromBackend(
+    const DomainInstance* local_instance,
+    const api_client::Client::InstanceListItem& remote_instance,
+    const std::string& fallback_domain_code) {
+  DomainInstance merged = local_instance ? *local_instance : DomainInstance();
+  if (HasMeaningfulText(remote_instance.instance_code)) {
+    merged.instance_code = remote_instance.instance_code;
+  }
+  if (HasMeaningfulText(remote_instance.domain_code)) {
+    merged.domain_code = remote_instance.domain_code;
+  } else if (merged.domain_code.empty()) {
+    merged.domain_code = fallback_domain_code;
+  }
+  if (remote_instance.instance_status >= 0) {
+    merged.status = InstanceStatusFromBackend(remote_instance.instance_status);
+  } else if (merged.status.empty()) {
+    merged.status = "未知";
+  }
+  if (merged.name.empty() && HasMeaningfulText(remote_instance.instance_name)) {
+    merged.name = remote_instance.instance_name;
+  }
+  std::string creator = ChooseCreator(remote_instance.auth_user_id, merged.creator);
+  if (HasMeaningfulText(creator)) {
+    merged.creator = creator;
+  }
+  if (merged.created_at.empty() && HasMeaningfulText(remote_instance.create_time)) {
+    merged.created_at = remote_instance.create_time;
+  }
+  if (merged.volume_size <= 0 && remote_instance.volume_size > 0) {
+    merged.volume_size = remote_instance.volume_size;
+  }
+  return merged;
+}
+
+bool EnsureAuditDomainCache(Database& db, const std::string& domain_code,
+                            const std::string& domain_name, const std::string& current_user,
+                            const std::string& status, const std::string& public_key,
+                            const std::string& private_key, std::string& warning) {
+  warning.clear();
+  if (!HasMeaningfulText(domain_code)) {
+    warning = "实例缺少所属安全域编号";
+    return false;
+  }
+
+  auto existing = db.GetDomain(domain_code);
+  Domain domain = existing ? *existing : Domain();
+  domain.domain_code = domain_code;
+  if (domain.name.empty() && HasMeaningfulText(domain_name)) {
+    domain.name = domain_name;
+  }
+  if (domain.creator.empty() && HasMeaningfulText(current_user)) {
+    domain.creator = current_user;
+  }
+  if (HasMeaningfulText(status) && (domain.status.empty() || domain.status == "未知")) {
+    domain.status = status;
+  }
+  if (domain.public_key.empty() && HasMeaningfulText(public_key)) {
+    domain.public_key = public_key;
+  }
+  if (domain.private_key.empty() && HasMeaningfulText(private_key)) {
+    domain.private_key = private_key;
+  }
+
+  std::string now = utils::GetCurrentTimestamp();
+  if (domain.created_at.empty()) {
+    domain.created_at = now;
+  }
+  domain.updated_at = now;
+
+  if (!db.UpsertDomainCache(domain)) {
+    warning = "保存本地安全域缓存失败: " + domain_code;
+    return false;
+  }
+  return true;
+}
+
+void WarmCreatorDomainsAndInstancesForAuditList(
+    Database& db, api_client::Client& api, const std::string& token,
+    const std::string& current_user, std::map<std::string, DomainInstance>& instance_cache) {
+  auto list_result = api.ListDomains(token, 1, -1, 1);
+  if (!list_result.ok) {
+    std::string warning = "调用 /api/domain/list 失败，审核列表将使用最小安全域缓存";
+    if (!list_result.error.empty()) {
+      warning += ": " + list_result.error;
+    }
+    output::PrintWarning(warning);
+    return;
+  }
+
+  for (const auto& remote : list_result.domains) {
+    if (!HasMeaningfulText(remote.domain_code)) {
+      continue;
+    }
+
+    auto existing = db.GetDomain(remote.domain_code);
+    Domain domain = existing ? *existing : Domain();
+    MergeCreatorDomainCacheFromListItem(&domain, remote, current_user);
+    if (!db.UpsertDomainCache(domain)) {
+      output::PrintWarning("保存本地安全域缓存失败: " + remote.domain_code);
+    }
+
+    auto instance_list_result = api.ListDomainInstances(token, remote.domain_code, 1, -1);
+    if (!instance_list_result.ok) {
+      std::string warning = "调用 /api/instance/list 失败(domainCode=" + remote.domain_code + ")";
+      if (!instance_list_result.error.empty()) {
+        warning += ": " + instance_list_result.error;
+      }
+      output::PrintWarning(warning);
+      continue;
+    }
+
+    for (const auto& remote_instance : instance_list_result.instances) {
+      if (!HasMeaningfulText(remote_instance.instance_code)) {
+        output::PrintWarning("后端返回存在缺少 instanceCode 的实例记录，已跳过。");
+        continue;
+      }
+
+      const DomainInstance* local_instance = nullptr;
+      auto cache_it = instance_cache.find(remote_instance.instance_code);
+      if (cache_it != instance_cache.end()) {
+        local_instance = &cache_it->second;
+      } else {
+        auto local = db.GetDomainInstance(remote_instance.instance_code);
+        if (local) {
+          instance_cache[remote_instance.instance_code] = *local;
+          local_instance = &instance_cache[remote_instance.instance_code];
+        }
+      }
+
+      DomainInstance merged =
+          MergeAuditInstanceFromBackend(local_instance, remote_instance, remote.domain_code);
+      std::string warning;
+      if (!PersistAuditInstanceCache(db, merged, current_user, remote_instance.instance_name,
+                                     remote_instance.auth_user_id, remote.domain_name, warning)) {
+        output::PrintWarning(warning);
+        continue;
+      }
+      instance_cache[merged.instance_code] = merged;
+    }
+  }
+}
+
+bool PersistAuditInstanceCache(Database& db, DomainInstance& instance,
+                               const std::string& current_user, const std::string& fallback_name,
+                               const std::string& fallback_creator,
+                               const std::string& fallback_domain_name, std::string& warning) {
+  warning.clear();
+  if (!HasMeaningfulText(instance.instance_code)) {
+    warning = "实例缺少 instanceCode";
+    return false;
+  }
+  if (!HasMeaningfulText(instance.domain_code)) {
+    warning = "实例缺少所属安全域编号: " + instance.instance_code;
+    return false;
+  }
+
+  if (instance.status.empty()) {
+    instance.status = "未知";
+  }
+  if (instance.name.empty()) {
+    instance.name = HasMeaningfulText(fallback_name) ? fallback_name : instance.instance_code;
+  }
+  if (instance.creator.empty()) {
+    instance.creator = HasMeaningfulText(fallback_creator) ? fallback_creator : current_user;
+  }
+  if (instance.creator.empty()) {
+    warning = "实例缺少创建者信息: " + instance.instance_code;
+    return false;
+  }
+  if (instance.created_at.empty()) {
+    instance.created_at = utils::GetCurrentTimestamp();
+  }
+
+  if (!EnsureAuditDomainCache(db, instance.domain_code, fallback_domain_name, current_user, "", "",
+                              "", warning)) {
+    return false;
+  }
+  if (!db.SaveDomainInstance(instance)) {
+    warning = "保存本地实例缓存失败: " + instance.instance_code;
+    return false;
+  }
+  return true;
+}
+
+bool NeedsAuditApplyInstanceDisplayHydration(const DomainInstance& instance) {
+  return instance.name.empty() || instance.creator.empty();
+}
+
 bool EnsureDomainNotClosedForAudit(const Domain& detail, const std::string& action_text) {
   if (detail.status != "已关闭") {
     return true;
@@ -275,7 +511,8 @@ bool NeedsInstanceHydration(const DomainInstance& instance, bool require_volume_
 
 bool HydrateInstanceFromBackendIfNeeded(Database& db, api_client::Client& api,
                                         const std::string& token, DomainInstance& instance,
-                                        bool require_volume_size, std::string& error) {
+                                        bool require_volume_size, const std::string& current_user,
+                                        std::string& error) {
   error.clear();
   if (!NeedsInstanceHydration(instance, require_volume_size)) {
     return true;
@@ -316,6 +553,10 @@ bool HydrateInstanceFromBackendIfNeeded(Database& db, api_client::Client& api,
     merged.extra = detail_result.extra;
   }
 
+  if (HasMeaningfulText(detail_result.instance.domain_code)) {
+    merged.domain_code = detail_result.instance.domain_code;
+  }
+
   if (merged.domain_code.empty()) {
     std::unique_ptr<Domain> domain;
     if (HasMeaningfulText(detail_result.instance.domain_code)) {
@@ -329,8 +570,16 @@ bool HydrateInstanceFromBackendIfNeeded(Database& db, api_client::Client& api,
     }
   }
 
-  if (!db.SaveDomainInstance(merged)) {
-    error = "保存本地实例缓存失败: " + instance.instance_code;
+  if (!HasMeaningfulText(merged.domain_code)) {
+    instance = merged;
+    return true;
+  }
+
+  std::string warning;
+  if (!PersistAuditInstanceCache(db, merged, current_user, detail_result.instance.instance_name,
+                                 detail_result.instance.auth_user_id,
+                                 detail_result.instance.domain_name, warning)) {
+    error = warning;
     return false;
   }
 
@@ -648,7 +897,9 @@ int AuditApplyCommon(const CommandOptions& options, int expected_apply_type) {
 }
 
 bool SyncPendingInstancesFromAuditApi(Database& db, api_client::Client& api,
-                                      const std::string& token, std::string& error) {
+                                      const std::string& token, const std::string& current_user,
+                                      std::map<std::string, DomainInstance>& instance_cache,
+                                      std::string& error) {
   error.clear();
 
   auto list_result = api.ListAuditDomainInstances(token, 1, -1, "");
@@ -666,9 +917,23 @@ bool SyncPendingInstancesFromAuditApi(Database& db, api_client::Client& api,
     }
 
     std::string remote_status = InstanceStatusFromBackend(remote.instance_status);
-    auto local = db.GetDomainInstance(remote.instance_code);
-    DomainInstance instance = local ? *local : DomainInstance();
+    const DomainInstance* local_instance = nullptr;
+    auto cache_it = instance_cache.find(remote.instance_code);
+    if (cache_it != instance_cache.end()) {
+      local_instance = &cache_it->second;
+    } else {
+      auto local = db.GetDomainInstance(remote.instance_code);
+      if (local) {
+        instance_cache[remote.instance_code] = *local;
+        local_instance = &instance_cache[remote.instance_code];
+      }
+    }
+
+    DomainInstance instance = local_instance ? *local_instance : DomainInstance();
     instance.instance_code = remote.instance_code;
+    if (instance.domain_code.empty() && HasMeaningfulText(remote.domain_code)) {
+      instance.domain_code = remote.domain_code;
+    }
     if (!remote_status.empty()) {
       instance.status = remote_status;
     }
@@ -685,21 +950,19 @@ bool SyncPendingInstancesFromAuditApi(Database& db, api_client::Client& api,
       instance.volume_size = remote.volume_size;
     }
 
-    std::unique_ptr<Domain> domain;
-    if (instance.domain_code.empty() && !remote.domain_code.empty()) {
-      domain = db.FindDomainByIdentifier(remote.domain_code);
-    }
-    if (instance.domain_code.empty() && !domain && !remote.domain_name.empty()) {
-      domain = db.FindDomainByIdentifier(remote.domain_name);
-    }
-    if (instance.domain_code.empty() && domain) {
-      instance.domain_code = domain->domain_code;
+    std::string warning;
+    if (!EnsureAuditDomainCache(db, instance.domain_code, remote.domain_name, current_user, "", "",
+                                "", warning)) {
+      output::PrintWarning(warning);
+      continue;
     }
 
-    if (!db.SaveDomainInstance(instance)) {
-      error = "保存本地实例缓存失败: " + remote.instance_code;
-      return false;
+    if (!PersistAuditInstanceCache(db, instance, current_user, remote.instance_name,
+                                   remote.auth_user_id, remote.domain_name, warning)) {
+      output::PrintWarning(warning);
+      continue;
     }
+    instance_cache[instance.instance_code] = instance;
   }
 
   return true;
@@ -707,7 +970,12 @@ bool SyncPendingInstancesFromAuditApi(Database& db, api_client::Client& api,
 
 bool SyncPendingApplyAuditsFromAuditApi(Database& db, api_client::Client& api,
                                         const std::string& token, int apply_type,
-                                        const std::string& apply_label, std::string& error) {
+                                        const std::string& apply_label,
+                                        const std::string& current_user,
+                                        std::map<std::string, DomainInstance>& instance_cache,
+                                        std::set<std::string>& detail_attempted_instance_codes,
+                                        std::set<std::string>& warned_instance_codes,
+                                        std::string& error) {
   error.clear();
 
   auto list_result = api.ListAuditInstanceApplies(token, apply_type, 1, -1, "");
@@ -750,30 +1018,69 @@ bool SyncPendingApplyAuditsFromAuditApi(Database& db, api_client::Client& api,
 
   for (const auto& grouped : grouped_items) {
     auto local_audit = db.GetAuditByApplyCode(grouped.apply_code);
+    auto cache_it = instance_cache.find(grouped.instance_code);
+    if (cache_it == instance_cache.end()) {
+      auto local_instance = db.GetDomainInstance(grouped.instance_code);
+      if (local_instance) {
+        instance_cache[grouped.instance_code] = *local_instance;
+        cache_it = instance_cache.find(grouped.instance_code);
+      }
+    }
 
-    auto instance = db.GetDomainInstance(grouped.instance_code);
-    if (!instance) {
-      output::PrintWarning("未找到本地实例，跳过同步" + apply_label + ": " + grouped.instance_code);
+    DomainInstance instance =
+        cache_it != instance_cache.end() ? cache_it->second : DomainInstance();
+    instance.instance_code = grouped.instance_code;
+    if (instance.name.empty() && HasMeaningfulText(grouped.instance_name)) {
+      instance.name = grouped.instance_name;
+    }
+    if (instance.creator.empty() && HasMeaningfulText(grouped.auth_user_id)) {
+      instance.creator = grouped.auth_user_id;
+    }
+    if (instance.status.empty()) {
+      instance.status = "未知";
+    }
+
+    if (NeedsAuditApplyInstanceDisplayHydration(instance) &&
+        detail_attempted_instance_codes.insert(grouped.instance_code).second) {
+      std::string hydrate_error;
+      if (!HydrateInstanceFromBackendIfNeeded(db, api, token, instance, false, current_user,
+                                              hydrate_error)) {
+        output::PrintWarning("获取实例详情失败，使用已有实例信息继续同步" + apply_label + ": " +
+                             grouped.instance_code + " (" + hydrate_error + ")");
+      }
+    }
+    instance_cache[grouped.instance_code] = instance;
+
+    if (!HasMeaningfulText(instance.domain_code)) {
+      if (warned_instance_codes.insert(grouped.instance_code).second) {
+        output::PrintWarning("未找到本地实例所属安全域，跳过同步" + apply_label + ": " +
+                             grouped.instance_code + " (实例缺少所属安全域编号)");
+      }
       continue;
     }
-    if (instance->domain_code.empty()) {
-      output::PrintWarning("本地实例缺少所属安全域编号，跳过同步" + apply_label + ": " +
-                           grouped.instance_code);
-      continue;
+
+    std::string warning;
+    if (!PersistAuditInstanceCache(db, instance, current_user, grouped.instance_name,
+                                   grouped.auth_user_id, "", warning)) {
+      if (warned_instance_codes.insert(grouped.instance_code).second) {
+        output::PrintWarning(warning);
+      }
+    } else {
+      instance_cache[grouped.instance_code] = instance;
     }
 
     std::vector<FileItem> file_items;
     long long total_file_size = 0;
-    BuildAuditFileItemsFromListAudit(local_audit.get(), *instance, apply_type, grouped.items,
+    BuildAuditFileItemsFromListAudit(local_audit.get(), instance, apply_type, grouped.items,
                                      file_items, total_file_size);
 
     Audit audit;
     audit.apply_code = grouped.apply_code;
     audit.apply_type = apply_type;
     audit.instance_code = grouped.instance_code;
-    audit.domain_code = instance->domain_code;
+    audit.domain_code = instance.domain_code;
     audit.applicant = ChooseApplicant(grouped.auth_user_id,
-                                      local_audit ? local_audit->applicant : instance->creator);
+                                      local_audit ? local_audit->applicant : instance.creator);
     audit.file_count = static_cast<int>(file_items.size());
     audit.total_file_size = total_file_size;
     audit.status = (apply_type == 2)
@@ -786,8 +1093,7 @@ bool SyncPendingApplyAuditsFromAuditApi(Database& db, api_client::Client& api,
     audit.file_items = file_items;
 
     if (!db.CreateAudit(audit)) {
-      error = "保存本地" + apply_label + "失败: " + grouped.apply_code;
-      return false;
+      output::PrintWarning("保存本地" + apply_label + "失败: " + grouped.apply_code);
     }
   }
 
@@ -884,10 +1190,16 @@ int List(const CommandOptions& options) {
       return 1;
     }
 
+    std::map<std::string, DomainInstance> instance_cache;
+    std::set<std::string> detail_attempted_instance_codes;
+    std::set<std::string> warned_instance_codes;
+    WarmCreatorDomainsAndInstancesForAuditList(db, api, token, current_user, instance_cache);
+
     if (type_filter == "all" || type_filter == "instance" || type_filter == "export" ||
         type_filter == "whitelist") {
       std::string sync_error;
-      if (!SyncPendingInstancesFromAuditApi(db, api, token, sync_error)) {
+      if (!SyncPendingInstancesFromAuditApi(db, api, token, current_user, instance_cache,
+                                            sync_error)) {
         output::PrintError(sync_error);
         return 1;
       }
@@ -895,7 +1207,9 @@ int List(const CommandOptions& options) {
 
     if (type_filter == "all" || type_filter == "whitelist") {
       std::string sync_error;
-      if (!SyncPendingApplyAuditsFromAuditApi(db, api, token, 1, "应用白名单申请", sync_error)) {
+      if (!SyncPendingApplyAuditsFromAuditApi(db, api, token, 1, "应用白名单申请", current_user,
+                                              instance_cache, detail_attempted_instance_codes,
+                                              warned_instance_codes, sync_error)) {
         output::PrintError(sync_error);
         return 1;
       }
@@ -903,7 +1217,9 @@ int List(const CommandOptions& options) {
 
     if (type_filter == "all" || type_filter == "export") {
       std::string sync_error;
-      if (!SyncPendingApplyAuditsFromAuditApi(db, api, token, 2, "文件导出申请", sync_error)) {
+      if (!SyncPendingApplyAuditsFromAuditApi(db, api, token, 2, "文件导出申请", current_user,
+                                              instance_cache, detail_attempted_instance_codes,
+                                              warned_instance_codes, sync_error)) {
         output::PrintError(sync_error);
         return 1;
       }
@@ -1103,7 +1419,8 @@ int InstanceDetail(const CommandOptions& options) {
     auto current_user_info = db.GetUserByAuthUserId(current_user);
     std::string token = current_user_info ? current_user_info->token : "";
     std::string hydrate_error;
-    if (!HydrateInstanceFromBackendIfNeeded(db, api, token, *instance, true, hydrate_error)) {
+    if (!HydrateInstanceFromBackendIfNeeded(db, api, token, *instance, true, current_user,
+                                            hydrate_error)) {
       output::PrintError(hydrate_error);
       return 1;
     }
@@ -1193,7 +1510,8 @@ int AuditInstance(const CommandOptions& options) {
       return 1;
     }
     std::string hydrate_error;
-    if (!HydrateInstanceFromBackendIfNeeded(db, api, token, *instance, false, hydrate_error)) {
+    if (!HydrateInstanceFromBackendIfNeeded(db, api, token, *instance, false, current_user,
+                                            hydrate_error)) {
       output::PrintError(hydrate_error);
       return 1;
     }

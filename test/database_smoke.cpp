@@ -335,6 +335,59 @@ int main() {
   CHECK_OR_FAIL(db.GetDomainInstance("inst-2") == nullptr, "second instance should be deleted");
   CHECK_OR_FAIL(db.GetAuditByApplyCode("audit-2") == nullptr, "second audit should be deleted");
 
+  Domain minimal_cached_domain;
+  minimal_cached_domain.domain_code = "domain-cache";
+  minimal_cached_domain.creator = user.auth_user_id;
+  minimal_cached_domain.updated_at = MakeTimestamp();
+  CHECK_OR_FAIL(db.UpsertDomainCache(minimal_cached_domain),
+                "failed to upsert minimal cached domain");
+
+  DomainInstance hydrated_instance;
+  hydrated_instance.instance_code = "inst-cache";
+  hydrated_instance.domain_code = minimal_cached_domain.domain_code;
+  hydrated_instance.status = "待审核";
+  hydrated_instance.name = "InstanceCache";
+  hydrated_instance.creator = user.auth_user_id;
+  hydrated_instance.created_at = MakeTimestamp();
+  CHECK_OR_FAIL(db.SaveDomainInstance(hydrated_instance),
+                "failed to save hydrated instance for cached domain");
+
+  Audit cached_audit;
+  cached_audit.apply_code = "audit-cache";
+  cached_audit.apply_type = 1;
+  cached_audit.instance_code = hydrated_instance.instance_code;
+  cached_audit.domain_code = minimal_cached_domain.domain_code;
+  cached_audit.applicant = user.auth_user_id;
+  cached_audit.file_count = 1;
+  cached_audit.total_file_size = 123;
+  cached_audit.status = "待审核";
+  cached_audit.apply_time = MakeTimestamp();
+  cached_audit.file_items.push_back(MakeFileItem());
+  CHECK_OR_FAIL(db.CreateAudit(cached_audit), "failed to create cached audit");
+
+  bool found_cached_instance = false;
+  for (const auto& pending_instance : db.GetPendingInstances(user.auth_user_id)) {
+    if (pending_instance.instance_code == "inst-cache") {
+      found_cached_instance = true;
+      break;
+    }
+  }
+  CHECK_OR_FAIL(found_cached_instance,
+                "pending instance query should work with minimal cached domain");
+
+  bool found_cached_audit = false;
+  for (const auto& pending_audit : db.GetPendingApplyAuditsForCreator(user.auth_user_id, 1)) {
+    if (pending_audit.apply_code == "audit-cache") {
+      CHECK_OR_FAIL(pending_audit.domain_code == minimal_cached_domain.domain_code,
+                    "pending creator audit should retain domain code for join query");
+      found_cached_audit = true;
+      break;
+    }
+  }
+  CHECK_OR_FAIL(found_cached_audit,
+                "pending creator audit query should work with minimal cached domain");
+  CHECK_OR_FAIL(db.RemoveDomain("domain-cache"), "failed to remove cached domain fixture");
+
   CHECK_OR_FAIL(db.GetTableData("domain", columns, rows), "failed to read domain table");
   CHECK_OR_FAIL(!rows.empty(), "domain table should not be empty");
 

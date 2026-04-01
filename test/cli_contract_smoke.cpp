@@ -13,6 +13,7 @@
 #include <sys/socket.h>
 #include <unistd.h>
 
+#include "cli/audit_commands.h"
 #include "cli/command_parser.h"
 #include "cli/instance_commands.h"
 #include "cli/message_commands.h"
@@ -291,6 +292,15 @@ bool SeedDeleteFixture(const std::string& auth_user_id, const std::string& token
          db.SaveDomainInstance(local_instance);
 }
 
+bool SeedAuditListFixture(const std::string& auth_user_id, const std::string& token) {
+  Database& db = Database::GetInstance();
+  db.Close();
+  if (!db.SaveSession(auth_user_id) || !db.Open()) {
+    return false;
+  }
+  return db.UpsertUserByAuthUserId(MakeUser(auth_user_id, token));
+}
+
 std::string CaptureDeleteOutput(const CommandOptions& options, const std::string& input, int* rc) {
   ScopedInputCapture scoped_input(input);
   ScopedOutputCapture scoped_output;
@@ -301,12 +311,49 @@ std::string CaptureDeleteOutput(const CommandOptions& options, const std::string
   return scoped_output.str();
 }
 
+std::string CaptureAuditListOutput(const CommandOptions& options, int* rc) {
+  ScopedOutputCapture scoped_output;
+  const int result = audit_commands::List(options);
+  if (rc) {
+    *rc = result;
+  }
+  return scoped_output.str();
+}
+
 }  // namespace
 
 int main() {
-  MiniHttpServer server({{200, "{\"resultCode\":200,\"resultDesc\":\"OK\"}"},
-                         {200, "{\"resultCode\":200,\"resultDesc\":\"OK\"}"},
-                         {200, "{\"resultCode\":200,\"resultDesc\":\"OK\"}"}});
+  MiniHttpServer server(
+      {{200, "{\"resultCode\":200,\"resultDesc\":\"OK\"}"},
+       {200,
+        "{\"resultCode\":200,\"resultDesc\":\"OK\",\"data\":[{\"domainCode\":\"domain-audit\","
+        "\"domainName\":\"AuditDomain\",\"domainPubKey\":\"pub-audit\",\"domainPriKey\":"
+        "\"vault:pri-audit\",\"domainStatus\":1,\"auditCount\":2}]}"},
+       {200,
+        "{\"resultCode\":200,\"resultDesc\":\"OK\",\"data\":[{\"instanceCode\":\"inst-apply\","
+        "\"instanceName\":\"apply-instance\",\"authUserId\":\"applicant-apply\","
+        "\"authUserName\":\"bob\",\"userDisplayName\":\"Bob\",\"instanceStatus\":3,"
+        "\"volumnSize\":2048,\"createTime\":\"2026-04-01T12:10:00.000+08:00\"}]}"},
+       {200,
+        "{\"resultCode\":200,\"resultDesc\":\"OK\",\"data\":[{\"instanceCode\":\"inst-pending\","
+        "\"instanceName\":\"pending-instance\",\"domainCode\":\"domain-audit\","
+        "\"domainName\":\"AuditDomain\",\"authUserId\":\"applicant-instance\","
+        "\"authUserName\":\"alice\",\"userDisplayName\":\"Alice\",\"instanceStatus\":0,"
+        "\"createTime\":\"2026-04-01T12:13:30.000+08:00\"}]}"},
+       {200,
+        "{\"resultCode\":200,\"resultDesc\":\"OK\",\"data\":[{\"applyCode\":\"apply-whitelist\","
+        "\"instanceCode\":\"inst-apply\",\"instanceName\":\"apply-instance\","
+        "\"authUserId\":\"applicant-apply\",\"authUserName\":\"bob\","
+        "\"userDisplayName\":\"Bob\",\"fileCode\":\"file-whitelist\","
+        "\"fileName\":\"pending-app\",\"fileSize\":1024,\"isApproved\":0,"
+        "\"applyTime\":\"2026-04-01T12:11:45.000+08:00\"}]}"},
+       {200,
+        "{\"resultCode\":200,\"resultDesc\":\"OK\",\"data\":[{\"applyCode\":\"apply-export\","
+        "\"instanceCode\":\"inst-apply\",\"instanceName\":\"apply-instance\","
+        "\"authUserId\":\"applicant-apply\",\"authUserName\":\"bob\","
+        "\"userDisplayName\":\"Bob\",\"fileCode\":\"file-export\",\"fileName\":\"report.csv\","
+        "\"fileSize\":2048,\"isApproved\":0,"
+        "\"applyTime\":\"2026-04-01T12:13:01.000+08:00\"}]}"}});
   CHECK_OR_FAIL(server.ok(), "mini http server should start");
   CHECK_OR_FAIL(setenv("DV_TEST_DOMAIN_MGR_SERVICE_URL", server.BaseUrl().c_str(), 1) == 0,
                 "should set DV_TEST_DOMAIN_MGR_SERVICE_URL");
@@ -460,6 +507,67 @@ int main() {
     CHECK_OR_FAIL(db.Open(), "database should reopen after delete");
     CHECK_OR_FAIL(!db.GetDomainInstance("inst-success"),
                   "successful delete should remove instance from local database");
+  }
+
+  {
+    SmokeFixture fixture;
+    CHECK_OR_FAIL(fixture.ready, "smoke fixture should prepare HOME");
+    CHECK_OR_FAIL(SeedAuditListFixture("domain-owner", "token-audit-list"),
+                  "audit list fixture should seed");
+
+    CommandOptions options;
+    int rc = 0;
+    const std::string output = CaptureAuditListOutput(options, &rc);
+
+    CHECK_OR_FAIL(rc == 0, "audit list should succeed without prior domain cache");
+    CHECK_OR_FAIL(output.find("inst-pending") != std::string::npos,
+                  "audit list should show pending instance from remote audit API");
+    CHECK_OR_FAIL(output.find("apply-whitelist") != std::string::npos,
+                  "audit list should show whitelist apply code");
+    CHECK_OR_FAIL(output.find("pending-app") != std::string::npos,
+                  "audit list should show whitelist file summary");
+    CHECK_OR_FAIL(output.find("apply-export") != std::string::npos,
+                  "audit list should show export apply code");
+    CHECK_OR_FAIL(output.find("report.csv") != std::string::npos,
+                  "audit list should show export file name");
+    CHECK_OR_FAIL(output.find("保存本地实例缓存失败") == std::string::npos,
+                  "audit list should not abort on missing local cache");
+    CHECK_OR_FAIL(output.find("缺少所属安全域编号") == std::string::npos,
+                  "audit list should not skip applies because instance domain code is missing");
+    CHECK_OR_FAIL(output.find("获取实例详情失败") == std::string::npos,
+                  "audit list happy path should not require instance detail hydration");
+
+    const auto& requests = server.requests();
+    CHECK_OR_FAIL(requests.size() == 6, "cli contract smoke should issue expected remote requests");
+    CHECK_OR_FAIL(requests[0].target == "/api/instance/delete",
+                  "successful delete should hit instance delete API");
+    CHECK_OR_FAIL(requests[1].target == "/api/domain/list",
+                  "audit list should preload creator domains first");
+    CHECK_OR_FAIL(requests[2].target == "/api/instance/list" &&
+                      requests[2].body.find("\"domainCode\":\"domain-audit\"") != std::string::npos,
+                  "audit list should preload instances for each creator domain");
+    CHECK_OR_FAIL(requests[3].target == "/api/instance/listAudit",
+                  "audit list should fetch pending instance audits");
+    CHECK_OR_FAIL(requests[4].target == "/api/instanceApply/listAudit" &&
+                      requests[4].body.find("\"applyType\":1") != std::string::npos,
+                  "audit list should fetch whitelist audits");
+    CHECK_OR_FAIL(requests[5].target == "/api/instanceApply/listAudit" &&
+                      requests[5].body.find("\"applyType\":2") != std::string::npos,
+                  "audit list should fetch export audits");
+
+    Database& db = Database::GetInstance();
+    CHECK_OR_FAIL(db.Open(), "database should stay available after audit list");
+    CHECK_OR_FAIL(db.GetDomain("domain-audit") != nullptr,
+                  "audit list should cache creator domain");
+    auto cached_apply_instance = db.GetDomainInstance("inst-apply");
+    CHECK_OR_FAIL(cached_apply_instance != nullptr,
+                  "audit list should cache apply instance from creator domain preload");
+    CHECK_OR_FAIL(cached_apply_instance->domain_code == "domain-audit",
+                  "audit list should backfill apply instance domain code from creator domain");
+    CHECK_OR_FAIL(db.GetAuditByApplyCode("apply-whitelist") != nullptr,
+                  "audit list should persist whitelist audit");
+    CHECK_OR_FAIL(db.GetAuditByApplyCode("apply-export") != nullptr,
+                  "audit list should persist export audit");
   }
 
   return 0;
