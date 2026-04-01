@@ -273,6 +273,8 @@ Client::InstanceDetailResult Client::DetailDomainInstance(const std::string& tok
     result.instance.volume_size = ReadLongLongField(item, "volumnSize", 0);
     it = item.find("createTime");
     if (it != item.end()) result.instance.create_time = it->second;
+    it = item.find("encryptedDomainPriKey");
+    if (it != item.end()) result.encrypted_domain_pri_key = it->second;
     it = item.find("extra");
     if (it != item.end()) result.extra = it->second;
     result.total_run_time = ReadIntField(item, "totalRunTime", 0);

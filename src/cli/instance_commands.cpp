@@ -679,8 +679,43 @@ bool EnsureDomainCreatorForForwardedSkey(Database& db, api_client::Client& api,
   return true;
 }
 
+bool DecryptForwardedSkeyToPrivateKeyHex(const std::string& forwarded_skey,
+                                         const std::string& auth_user_id,
+                                         std::string& private_key_hex, std::string& error) {
+  private_key_hex.clear();
+  error.clear();
+
+  std::string decrypted_private_key;
+  if (!encrypt_utils::DecryptTextForAuthUserId(forwarded_skey, auth_user_id, decrypted_private_key,
+                                               error)) {
+    return false;
+  }
+
+  try {
+    ycrypto::bytes decrypted_private_key_bytes(decrypted_private_key.data(),
+                                               decrypted_private_key.size());
+    auto decrypted_private_key_hex = decrypted_private_key_bytes.as<ycrypto::hex_bytes>();
+    private_key_hex.assign(reinterpret_cast<const char*>(decrypted_private_key_hex.data()),
+                           decrypted_private_key_hex.size());
+  } catch (const std::exception& e) {
+    error = e.what();
+    return false;
+  }
+
+  if (private_key_hex.empty()) {
+    error = "解析后的私钥为空";
+    return false;
+  }
+  return true;
+}
+
 instance_commands::internal::DeleteFormatHooks& DeleteFormatHooksState() {
   static instance_commands::internal::DeleteFormatHooks hooks;
+  return hooks;
+}
+
+instance_commands::internal::StartHooks& StartHooksState() {
+  static instance_commands::internal::StartHooks hooks;
   return hooks;
 }
 
@@ -1042,6 +1077,31 @@ TrammelResult TrammelRemoveDomain(int domain_id) {
   return result;
 }
 
+TrammelResult AddStartTrammelDomain(const std::string& path) {
+  const auto& hooks = StartHooksState();
+  if (hooks.add_trammel_domain) {
+    TrammelResult result;
+    result.ok = hooks.add_trammel_domain(path, result.domain_id, result.error);
+    return result;
+  }
+  return TrammelAddDomain(path);
+}
+
+bool RemoveStartTrammelDomain(int domain_id, std::string& error) {
+  error.clear();
+  const auto& hooks = StartHooksState();
+  if (hooks.remove_trammel_domain) {
+    return hooks.remove_trammel_domain(domain_id, error);
+  }
+
+  auto result = TrammelRemoveDomain(domain_id);
+  if (!result.ok) {
+    error = result.error;
+    return false;
+  }
+  return true;
+}
+
 bool RemoveDeleteTrammelDomain(int domain_id, std::string& error) {
   error.clear();
   const auto& hooks = DeleteFormatHooksState();
@@ -1239,8 +1299,8 @@ void DeleteStaleLocalInstance(Database& db, const DomainInstance& instance) {
   }
 }
 
-void ApplyInstanceDetailToLocalInstance(const api_client::Client::InstanceDetailResult& detail_result,
-                                        DomainInstance& instance) {
+void ApplyInstanceDetailToLocalInstance(
+    const api_client::Client::InstanceDetailResult& detail_result, DomainInstance& instance) {
   if (!detail_result.instance.domain_code.empty()) {
     instance.domain_code = detail_result.instance.domain_code;
   }
@@ -1300,15 +1360,16 @@ bool RefreshLocalInstanceForList(Database& db, api_client::Client& api, const st
   return true;
 }
 
-std::string ResolveDeleteEffectiveStatus(Database& db, api_client::Client& api, const std::string& token,
-                                         DomainInstance& instance) {
+std::string ResolveDeleteEffectiveStatus(Database& db, api_client::Client& api,
+                                         const std::string& token, DomainInstance& instance) {
   if (!api.Enabled() || token.empty() || instance.instance_code.empty()) {
     return instance.status;
   }
 
   auto detail_result = api.DetailDomainInstance(token, instance.instance_code);
   if (!detail_result.ok) {
-    std::string warning = "调用 /api/instance/detail 失败，使用本地实例缓存: " + instance.instance_code;
+    std::string warning =
+        "调用 /api/instance/detail 失败，使用本地实例缓存: " + instance.instance_code;
     if (!detail_result.error.empty()) {
       warning += ": " + detail_result.error;
     }
@@ -1336,6 +1397,10 @@ void SetDeleteFormatHooksForTest(const DeleteFormatHooks& hooks) {
 }
 
 void ResetDeleteFormatHooksForTest() { DeleteFormatHooksState() = {}; }
+
+void SetStartHooksForTest(const StartHooks& hooks) { StartHooksState() = hooks; }
+
+void ResetStartHooksForTest() { StartHooksState() = {}; }
 
 }  // namespace internal
 
@@ -1403,8 +1468,9 @@ int Create(const CommandOptions& options) {
   internal::DeleteFormatTarget disk_target;
   std::string disk_target_error;
   if (!ResolveStandaloneDiskPartitionTarget(disk, disk_target, disk_target_error)) {
-    output::PrintError("创建安全域实例失败：实例路径必须是独立磁盘分区挂载点，且挂载源必须是块设备。原因: " +
-                       disk_target_error);
+    output::PrintError(
+        "创建安全域实例失败：实例路径必须是独立磁盘分区挂载点，且挂载源必须是块设备。原因: " +
+        disk_target_error);
     return 2;
   }
 
@@ -1835,11 +1901,14 @@ int Show(const CommandOptions& options) {
 
 int Start(const CommandOptions& options) {
   std::string identifier = options.GetPositionalArg(0);
-  std::string forwarded_skey = options.GetOption("domain-key");
   bool force = options.force;
 
   if (identifier.empty()) {
     output::PrintError("请提供实例名称或编号");
+    return 2;
+  }
+  if (options.HasOption("domain-key")) {
+    output::PrintError("参数 --domain-key 已不再支持，请直接执行 dv instance start");
     return 2;
   }
 
@@ -1905,54 +1974,54 @@ int Start(const CommandOptions& options) {
     }
   }
   std::string instance_code = instance->instance_code;
-  std::string runtime_private_key_hex;
-  if (!forwarded_skey.empty()) {
-    if (!api.Enabled()) {
-      output::PrintError("后端接口未启用，无法解密 domain-key");
-      return 1;
-    }
-    if (token.empty()) {
-      output::PrintError("未获取到token，无法解密 domain-key");
-      return 1;
-    }
-    if (domain_detail->domain_code.empty()) {
-      output::PrintError("解密 domain-key 失败: 安全域缺少domainCode");
-      return 1;
-    }
-    if (domain_detail->creator.empty()) {
-      std::string refresh_error;
-      if (!EnsureDomainCreatorForForwardedSkey(db, api, token, current_user, domain_detail.get(),
-                                               refresh_error)) {
-        output::PrintError("解密 domain-key 失败: " + refresh_error);
-        return 1;
-      }
-    }
+  if (!api.Enabled()) {
+    output::PrintError("后端接口未启用，无法调用 /api/instance/detail");
+    return 1;
+  }
+  if (token.empty()) {
+    output::PrintError("未获取到token，无法调用 /api/instance/detail");
+    return 1;
+  }
 
-    std::string auth_user_id;
-    std::string resolve_error;
-    if (!ResolveDomainCreatorAuthUserId(*domain_detail, auth_user_id, resolve_error)) {
-      output::PrintError("查询安全域创建者失败: " + resolve_error);
-      return 1;
-    }
-
-    std::string decrypted_forwarded_skey_text;
-    std::string decrypt_error;
-    if (!encrypt_utils::DecryptTextForAuthUserId(forwarded_skey, auth_user_id,
-                                                 decrypted_forwarded_skey_text, decrypt_error)) {
-      output::PrintError("解密 domain-key 失败: " + decrypt_error);
-      return 1;
-    }
-  } else {
-    std::string decrypt_error;
-    if (!ResolveStoredDomainPrivateKeyHex(api, token, *domain_detail, runtime_private_key_hex,
-                                          decrypt_error)) {
-      output::PrintError("解密安全域私钥失败: " + decrypt_error);
+  auto detail_result = api.DetailDomainInstance(token, instance_code);
+  if (!detail_result.ok) {
+    output::PrintError("调用后端接口失败: 获取实例详情");
+    return 1;
+  }
+  if (detail_result.encrypted_domain_pri_key.empty()) {
+    output::PrintError("获取实例详情失败: 缺少 encryptedDomainPriKey");
+    return 1;
+  }
+  if (domain_detail->domain_code.empty()) {
+    output::PrintError("解密转发私钥失败: 安全域缺少domainCode");
+    return 1;
+  }
+  if (domain_detail->creator.empty()) {
+    std::string refresh_error;
+    if (!EnsureDomainCreatorForForwardedSkey(db, api, token, current_user, domain_detail.get(),
+                                             refresh_error)) {
+      output::PrintError("解密转发私钥失败: " + refresh_error);
       return 1;
     }
   }
+
+  std::string auth_user_id;
+  std::string resolve_error;
+  if (!ResolveDomainCreatorAuthUserId(*domain_detail, auth_user_id, resolve_error)) {
+    output::PrintError("查询安全域创建者失败: " + resolve_error);
+    return 1;
+  }
+
+  std::string runtime_private_key_hex;
+  std::string decrypt_error;
+  if (!DecryptForwardedSkeyToPrivateKeyHex(detail_result.encrypted_domain_pri_key, auth_user_id,
+                                           runtime_private_key_hex, decrypt_error)) {
+    output::PrintError("解析 encryptedDomainPriKey 失败: " + decrypt_error);
+    return 1;
+  }
   (void)runtime_private_key_hex;
 
-  auto trammel_add_result = TrammelAddDomain(instance->disk_partition);
+  auto trammel_add_result = AddStartTrammelDomain(instance->disk_partition);
   if (!trammel_add_result.ok) {
     output::PrintError("启动实例失败：内核注册安全域失败。原因: " + trammel_add_result.error);
     return 1;
@@ -1963,12 +2032,14 @@ int Start(const CommandOptions& options) {
   if (api.Enabled()) {
     api_client::Client::BackendResultMeta backend_result;
     if (token.empty()) {
-      TrammelRemoveDomain(trammel_domain_id);
+      std::string trammel_error;
+      RemoveStartTrammelDomain(trammel_domain_id, trammel_error);
       output::PrintError("未获取到token，无法调用 /api/instance/run");
       return 1;
     }
     if (!api.RunDomainInstance(token, instance_code, &backend_result)) {
-      TrammelRemoveDomain(trammel_domain_id);
+      std::string trammel_error;
+      RemoveStartTrammelDomain(trammel_domain_id, trammel_error);
       if (PrintAccountArrearsBlock(backend_result)) {
         return 1;
       }
@@ -1982,11 +2053,10 @@ int Start(const CommandOptions& options) {
   if (trammel_domain_id > 0) {
     instance->extra = WithTrammelDomainId(instance->extra, trammel_domain_id);
   }
-  if (!forwarded_skey.empty()) {
-    instance->extra = WithForwardedSkey(instance->extra, forwarded_skey);
-  }
+  instance->extra = WithForwardedSkey(instance->extra, detail_result.encrypted_domain_pri_key);
   if (!db.SaveDomainInstance(*instance)) {
-    TrammelRemoveDomain(trammel_domain_id);
+    std::string trammel_error;
+    RemoveStartTrammelDomain(trammel_domain_id, trammel_error);
     output::PrintError("启动实例失败");
     return 1;
   }
@@ -2544,19 +2614,12 @@ int ImportFile(const CommandOptions& options) {
           return 1;
         }
 
-        std::string decrypted_private_key;
         std::string decrypt_error;
-        if (!encrypt_utils::DecryptTextForAuthUserId(forwarded_it->second, auth_user_id,
-                                                     decrypted_private_key, decrypt_error)) {
+        if (!DecryptForwardedSkeyToPrivateKeyHex(forwarded_it->second, auth_user_id,
+                                                 private_key_hex, decrypt_error)) {
           output::PrintError("解析 forwarded_skey 失败: " + decrypt_error);
           return 1;
         }
-
-        ycrypto::bytes decrypted_private_key_bytes(decrypted_private_key.data(),
-                                                   decrypted_private_key.size());
-        auto decrypted_private_key_hex = decrypted_private_key_bytes.as<ycrypto::hex_bytes>();
-        private_key_hex.assign(reinterpret_cast<const char*>(decrypted_private_key_hex.data()),
-                               decrypted_private_key_hex.size());
       } else {
         std::string decrypt_error;
         if (!ResolveStoredDomainPrivateKeyHex(api, token, *domain_detail, private_key_hex,
@@ -3007,7 +3070,6 @@ void PrintHelp() {
   std::cout << "  dv instance list" << std::endl;
   std::cout << "  dv instance show \"开发实例1\"" << std::endl;
   std::cout << "  dv instance start \"开发实例1\"" << std::endl;
-  std::cout << "  dv instance start \"开发实例1\" --domain-key \"BASE64_SKEY\"" << std::endl;
   std::cout << "  说明: instance add-whitelist/export 的 --reason 最多500字符" << std::endl;
   std::cout << "  dv instance export \"开发实例1\" -f \"/data/report.pdf\" "
                "--reason \"项目汇报\""
@@ -3068,19 +3130,17 @@ void PrintShowHelp() {
 void PrintStartHelp() {
   std::cout << "启动安全域实例 (dv instance start)" << std::endl;
   std::cout << std::endl;
-  std::cout << "用法: dv instance start <实例名称或编号> [选项]" << std::endl;
+  std::cout << "用法: dv instance start <实例名称或编号> [--force]" << std::endl;
   std::cout << std::endl;
-  std::cout << "选项:" << std::endl;
-  std::cout << "  --domain-key <base64>  保存到实例 extra.forwarded_skey 的 base64 字符串"
+  std::cout << "说明: 启动时会调用 /api/instance/detail 获取 encryptedDomainPriKey，"
+               "并在内存中解密为安全域私钥。"
             << std::endl;
-  std::cout << std::endl;
-  std::cout << "说明: --domain-key 为密文，启动期间会解密到内存中，明文不会落盘保存。" << std::endl;
+  std::cout << "说明: 若实例详情缺少 encryptedDomainPriKey，则启动失败。" << std::endl;
   std::cout << std::endl;
   std::cout << "注意: 只有状态为\"已授权\"的实例才能启动。" << std::endl;
   std::cout << std::endl;
   std::cout << "示例:" << std::endl;
   std::cout << "  dv instance start \"开发实例1\"" << std::endl;
-  std::cout << "  dv instance start \"开发实例1\" --domain-key \"BASE64_SKEY\"" << std::endl;
 }
 
 void PrintDeleteHelp() {
@@ -3092,8 +3152,9 @@ void PrintDeleteHelp() {
   std::cout << "  --force  跳过删除确认；运行中实例仍需输入设备路径确认格式化" << std::endl;
   std::cout << std::endl;
   std::cout << "说明:" << std::endl;
-  std::cout << "  运行中的实例会卸载并格式化对应块设备；非运行中的实例只删除实例记录，不格式化磁盘。"
-            << std::endl;
+  std::cout
+      << "  运行中的实例会卸载并格式化对应块设备；非运行中的实例只删除实例记录，不格式化磁盘。"
+      << std::endl;
   std::cout << "  删除运行中实例前会要求输入待格式化设备路径，必须与提示内容完全一致。"
             << std::endl;
   std::cout << std::endl;

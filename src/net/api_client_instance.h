@@ -114,6 +114,7 @@ struct InstanceDetailResult {
   int result_code = 0;
   std::string result_desc;
   InstanceListItem instance;
+  std::string encrypted_domain_pri_key;
   std::string extra;
   int total_run_time = 0;
 };

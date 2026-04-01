@@ -17,6 +17,7 @@
 #include "cli/command_parser.h"
 #include "cli/instance_commands.h"
 #include "cli/message_commands.h"
+#include "crypto/encrypt_utils.h"
 #include "db/database.h"
 
 namespace {
@@ -73,7 +74,8 @@ std::string JsonEscape(const std::string& value) {
 PlannedResponse MakeInstanceDetailResponse(const std::string& instance_code,
                                            const std::string& instance_name, int instance_status,
                                            const std::string& auth_user_id,
-                                           const std::string& extra = "") {
+                                           const std::string& extra = "",
+                                           const std::string& encrypted_domain_pri_key = "") {
   std::ostringstream body;
   body << "{\"resultCode\":200,\"resultDesc\":\"OK\",\"data\":{"
        << "\"instanceCode\":\"" << JsonEscape(instance_code) << "\","
@@ -86,10 +88,28 @@ PlannedResponse MakeInstanceDetailResponse(const std::string& instance_code,
        << "\"instanceStatus\":" << instance_status << ","
        << "\"volumnSize\":2048,"
        << "\"createTime\":\"2026-04-01T12:10:00.000+08:00\"";
+  if (!encrypted_domain_pri_key.empty()) {
+    body << ",\"encryptedDomainPriKey\":\"" << JsonEscape(encrypted_domain_pri_key) << "\"";
+  }
   if (!extra.empty()) {
     body << ",\"extra\":\"" << JsonEscape(extra) << "\"";
   }
   body << "}}";
+  return {200, body.str(), "application/json"};
+}
+
+PlannedResponse MakeDomainDetailResponse(const std::string& domain_code,
+                                         const std::string& auth_user_id) {
+  std::ostringstream body;
+  body << "{\"resultCode\":200,\"resultDesc\":\"OK\",\"data\":{"
+       << "\"domainCode\":\"" << JsonEscape(domain_code) << "\","
+       << "\"domainName\":\"SmokeDomain\","
+       << "\"domainPubKey\":\"pub-smoke\","
+       << "\"authUserId\":\"" << JsonEscape(auth_user_id) << "\","
+       << "\"authUserName\":\"owner\","
+       << "\"userDisplayName\":\"Owner\","
+       << "\"domainStatus\":1"
+       << "}}";
   return {200, body.str(), "application/json"};
 }
 
@@ -248,8 +268,8 @@ CommandParser MakeParser(const std::vector<std::string>& args) {
 }
 
 struct ScopedOutputCapture {
-  ScopedOutputCapture() : old_cout(std::cout.rdbuf(stream.rdbuf())),
-                          old_cerr(std::cerr.rdbuf(stream.rdbuf())) {}
+  ScopedOutputCapture()
+      : old_cout(std::cout.rdbuf(stream.rdbuf())), old_cerr(std::cerr.rdbuf(stream.rdbuf())) {}
   ~ScopedOutputCapture() {
     std::cout.rdbuf(old_cout);
     std::cerr.rdbuf(old_cerr);
@@ -304,6 +324,14 @@ struct ScopedDeleteFormatHooks {
   ~ScopedDeleteFormatHooks() { instance_commands::internal::ResetDeleteFormatHooksForTest(); }
 };
 
+struct ScopedStartHooks {
+  explicit ScopedStartHooks(const instance_commands::internal::StartHooks& hooks) {
+    instance_commands::internal::SetStartHooksForTest(hooks);
+  }
+
+  ~ScopedStartHooks() { instance_commands::internal::ResetStartHooksForTest(); }
+};
+
 User MakeUser(const std::string& auth_user_id, const std::string& token) {
   User user;
   user.username = "tester";
@@ -326,6 +354,24 @@ Domain MakeCreateDomain(const std::string& auth_user_id) {
   domain.created_at = "2026-03-31T00:00:00.000+00:00";
   domain.updated_at = "2026-03-31T00:00:00.000+00:00";
   domain.visible_users = {{"domain-create", auth_user_id}};
+  return domain;
+}
+
+Domain MakeStartDomain(const std::string& creator, const std::string& private_key = "") {
+  Domain domain;
+  domain.domain_code = "domain-smoke";
+  domain.name = "SmokeDomain";
+  domain.creator = creator;
+  domain.status = "运行中";
+  domain.payer = "创建者";
+  domain.description = "start fixture";
+  domain.public_key = "pub-smoke";
+  domain.private_key = private_key;
+  domain.created_at = "2026-03-31T00:00:00.000+00:00";
+  domain.updated_at = "2026-03-31T00:00:00.000+00:00";
+  if (!creator.empty()) {
+    domain.visible_users = {{"domain-smoke", creator}};
+  }
   return domain;
 }
 
@@ -379,6 +425,20 @@ bool SeedCreateFixture(const std::string& auth_user_id, const std::string& token
          db.UpsertDomainCache(MakeCreateDomain(auth_user_id));
 }
 
+bool SeedStartFixture(const std::string& auth_user_id, const std::string& token,
+                      const Domain& domain, const DomainInstance& instance) {
+  Database& db = Database::GetInstance();
+  db.Close();
+  if (!db.SaveSession(auth_user_id) || !db.Open()) {
+    return false;
+  }
+
+  Domain domain_copy = domain;
+  DomainInstance instance_copy = instance;
+  return db.UpsertUserByAuthUserId(MakeUser(auth_user_id, token)) &&
+         db.UpsertDomainCache(domain_copy) && db.SaveDomainInstance(instance_copy);
+}
+
 std::string CaptureCreateOutput(const CommandOptions& options, int* rc) {
   ScopedOutputCapture scoped_output;
   const int result = instance_commands::Create(options);
@@ -398,6 +458,16 @@ std::string CaptureDeleteOutput(const CommandOptions& options, const std::string
   return scoped_output.str();
 }
 
+std::string CaptureStartOutput(const CommandOptions& options, const std::string& input, int* rc) {
+  ScopedInputCapture scoped_input(input);
+  ScopedOutputCapture scoped_output;
+  const int result = instance_commands::Start(options);
+  if (rc) {
+    *rc = result;
+  }
+  return scoped_output.str();
+}
+
 std::string CaptureAuditListOutput(const CommandOptions& options, int* rc) {
   ScopedOutputCapture scoped_output;
   const int result = audit_commands::List(options);
@@ -407,9 +477,29 @@ std::string CaptureAuditListOutput(const CommandOptions& options, int* rc) {
   return scoped_output.str();
 }
 
+bool BuildEncryptedDomainPriKey(const std::string& domain_creator, const std::string& domain_code,
+                                const std::string& plaintext, std::string& encrypted_domain_pri_key,
+                                std::string& error) {
+  error.clear();
+  return encrypt_utils::EncryptTextForAuthUserId(plaintext, domain_creator + domain_code,
+                                                 encrypted_domain_pri_key, error);
+}
+
 }  // namespace
 
 int main() {
+  std::string start_success_key;
+  std::string start_creator_missing_key;
+  std::string encrypt_error;
+  CHECK_OR_FAIL(
+      BuildEncryptedDomainPriKey("domain-owner-start-success", "domain-smoke",
+                                 "runtime-start-success", start_success_key, encrypt_error),
+      "failed to build start success encrypted key: " + encrypt_error);
+  CHECK_OR_FAIL(BuildEncryptedDomainPriKey("domain-owner-start-creator-empty", "domain-smoke",
+                                           "runtime-start-creator-empty", start_creator_missing_key,
+                                           encrypt_error),
+                "failed to build creator-empty encrypted key: " + encrypt_error);
+
   MiniHttpServer server(
       {MakeInstanceDetailResponse("inst-force", "删除测试 force", 3, "user-delete-force"),
        MakeInstanceDetailResponse("inst-success", "删除测试 success", 3, "user-delete-success",
@@ -424,13 +514,23 @@ int main() {
                                   "{\"trammel_domain_id\":\"602\"}"),
        {200, "{\"resultCode\":200,\"resultDesc\":\"OK\"}"},
        MakeInstanceDetailResponse("inst-remote-running", "删除测试 remote running", 3,
-                                  "user-delete-remote-running",
-                                  "{\"trammel_domain_id\":\"701\"}"),
+                                  "user-delete-remote-running", "{\"trammel_domain_id\":\"701\"}"),
        {200, "{\"resultCode\":200,\"resultDesc\":\"OK\"}"},
        MakeBackendErrorResponse(500, 500, "detail failed"),
        {200, "{\"resultCode\":200,\"resultDesc\":\"OK\"}"},
        {200,
-        "{\"resultCode\":200,\"resultDesc\":\"OK\",\"data\":{\"instanceCode\":\"inst-create-valid\"}}"},
+        "{\"resultCode\":200,\"resultDesc\":\"OK\",\"data\":{\"instanceCode\":\"inst-create-"
+        "valid\"}}"},
+       MakeInstanceDetailResponse("inst-start-success", "启动测试 success", 1, "user-start-success",
+                                  "", start_success_key),
+       {200, "{\"resultCode\":200,\"resultDesc\":\"OK\"}"},
+       MakeBackendErrorResponse(500, 500, "detail failed"),
+       MakeInstanceDetailResponse("inst-start-missing-key", "启动测试 missing key", 1,
+                                  "user-start-missing-key"),
+       MakeInstanceDetailResponse("inst-start-creator-empty", "启动测试 creator empty", 1,
+                                  "user-start-creator-empty", "", start_creator_missing_key),
+       MakeDomainDetailResponse("domain-smoke", "domain-owner-start-creator-empty"),
+       {200, "{\"resultCode\":200,\"resultDesc\":\"OK\"}"},
        {200,
         "{\"resultCode\":200,\"resultDesc\":\"OK\",\"data\":[{\"domainCode\":\"domain-audit\","
         "\"domainName\":\"AuditDomain\",\"domainPubKey\":\"pub-audit\",\"domainPriKey\":"
@@ -508,11 +608,11 @@ int main() {
   {
     SmokeFixture fixture;
     CHECK_OR_FAIL(fixture.ready, "smoke fixture should prepare HOME");
-    CHECK_OR_FAIL(SeedDeleteFixture("user-delete-force", "token-delete-force",
-                                    MakeDeleteInstance("inst-force", "user-delete-force",
-                                                       "/mnt/delete-force", "删除测试 force",
-                                                       "运行中")),
-                  "force delete fixture should seed");
+    CHECK_OR_FAIL(
+        SeedDeleteFixture("user-delete-force", "token-delete-force",
+                          MakeDeleteInstance("inst-force", "user-delete-force", "/mnt/delete-force",
+                                             "删除测试 force", "运行中")),
+        "force delete fixture should seed");
 
     int resolve_calls = 0;
     int unmount_calls = 0;
@@ -569,11 +669,11 @@ int main() {
   {
     SmokeFixture fixture;
     CHECK_OR_FAIL(fixture.ready, "smoke fixture should prepare HOME");
-    CHECK_OR_FAIL(SeedDeleteFixture("user-delete-success", "token-delete-success",
-                                    MakeDeleteInstance("inst-success", "user-delete-success",
-                                                       "/mnt/delete-success", "删除测试 success",
-                                                       "运行中")),
-                  "success delete fixture should seed");
+    CHECK_OR_FAIL(
+        SeedDeleteFixture("user-delete-success", "token-delete-success",
+                          MakeDeleteInstance("inst-success", "user-delete-success",
+                                             "/mnt/delete-success", "删除测试 success", "运行中")),
+        "success delete fixture should seed");
 
     std::vector<std::string> calls;
     instance_commands::internal::DeleteFormatHooks hooks;
@@ -635,12 +735,11 @@ int main() {
   {
     SmokeFixture fixture;
     CHECK_OR_FAIL(fixture.ready, "smoke fixture should prepare HOME");
-    CHECK_OR_FAIL(SeedDeleteFixture("user-delete-nonrunning-force", "token-delete-nonrunning-force",
-                                    MakeDeleteInstance("inst-nonrunning-force",
-                                                       "user-delete-nonrunning-force",
-                                                       "/mnt/nonrunning-force",
-                                                       "删除测试 nonrunning force", "已授权",
-                                                       "{\"trammel_domain_id\":\"800\"}")),
+    CHECK_OR_FAIL(SeedDeleteFixture(
+                      "user-delete-nonrunning-force", "token-delete-nonrunning-force",
+                      MakeDeleteInstance("inst-nonrunning-force", "user-delete-nonrunning-force",
+                                         "/mnt/nonrunning-force", "删除测试 nonrunning force",
+                                         "已授权", "{\"trammel_domain_id\":\"800\"}")),
                   "non-running force delete fixture should seed");
 
     int resolve_calls = 0;
@@ -682,8 +781,7 @@ int main() {
     CHECK_OR_FAIL(resolve_calls == 0, "non-running force delete should skip format target");
     CHECK_OR_FAIL(unmount_calls == 0, "non-running force delete should not unmount");
     CHECK_OR_FAIL(format_calls == 0, "non-running force delete should not format");
-    CHECK_OR_FAIL(trammel_calls == 0,
-                  "non-running force delete should not remove trammel domain");
+    CHECK_OR_FAIL(trammel_calls == 0, "non-running force delete should not remove trammel domain");
     CHECK_OR_FAIL(output.find("确认删除实例") == std::string::npos,
                   "non-running force delete should skip normal confirmation");
     CHECK_OR_FAIL(output.find("请输入以下设备路径以确认格式化") == std::string::npos,
@@ -700,14 +798,13 @@ int main() {
   {
     SmokeFixture fixture;
     CHECK_OR_FAIL(fixture.ready, "smoke fixture should prepare HOME");
-    CHECK_OR_FAIL(SeedDeleteFixture("user-delete-nonrunning-confirm",
-                                    "token-delete-nonrunning-confirm",
-                                    MakeDeleteInstance("inst-nonrunning-confirm",
-                                                       "user-delete-nonrunning-confirm",
-                                                       "/mnt/nonrunning-confirm",
-                                                       "删除测试 nonrunning confirm", "待审核",
-                                                       "{\"trammel_domain_id\":\"801\"}")),
-                  "non-running confirm delete fixture should seed");
+    CHECK_OR_FAIL(
+        SeedDeleteFixture(
+            "user-delete-nonrunning-confirm", "token-delete-nonrunning-confirm",
+            MakeDeleteInstance("inst-nonrunning-confirm", "user-delete-nonrunning-confirm",
+                               "/mnt/nonrunning-confirm", "删除测试 nonrunning confirm", "待审核",
+                               "{\"trammel_domain_id\":\"801\"}")),
+        "non-running confirm delete fixture should seed");
 
     int resolve_calls = 0;
     int unmount_calls = 0;
@@ -748,8 +845,9 @@ int main() {
     CHECK_OR_FAIL(unmount_calls == 0, "non-running delete should not unmount");
     CHECK_OR_FAIL(format_calls == 0, "non-running delete should not format");
     CHECK_OR_FAIL(trammel_calls == 0, "non-running delete should not remove trammel domain");
-    CHECK_OR_FAIL(output.find("确认删除实例 \"删除测试 nonrunning confirm\"？") != std::string::npos,
-                  "non-running delete should prompt for normal confirmation");
+    CHECK_OR_FAIL(
+        output.find("确认删除实例 \"删除测试 nonrunning confirm\"？") != std::string::npos,
+        "non-running delete should prompt for normal confirmation");
     CHECK_OR_FAIL(output.find("请输入以下设备路径以确认格式化") == std::string::npos,
                   "non-running delete should not prompt for device path");
     CHECK_OR_FAIL(output.find("未格式化对应磁盘。") != std::string::npos,
@@ -759,12 +857,12 @@ int main() {
   {
     SmokeFixture fixture;
     CHECK_OR_FAIL(fixture.ready, "smoke fixture should prepare HOME");
-    CHECK_OR_FAIL(SeedDeleteFixture("user-delete-remote-running", "token-delete-remote-running",
-                                    MakeDeleteInstance("inst-remote-running",
-                                                       "user-delete-remote-running",
-                                                       "/mnt/remote-running",
-                                                       "删除测试 remote running", "已授权")),
-                  "remote running delete fixture should seed");
+    CHECK_OR_FAIL(
+        SeedDeleteFixture(
+            "user-delete-remote-running", "token-delete-remote-running",
+            MakeDeleteInstance("inst-remote-running", "user-delete-remote-running",
+                               "/mnt/remote-running", "删除测试 remote running", "已授权")),
+        "remote running delete fixture should seed");
 
     std::vector<std::string> calls;
     instance_commands::internal::DeleteFormatHooks hooks;
@@ -818,13 +916,12 @@ int main() {
   {
     SmokeFixture fixture;
     CHECK_OR_FAIL(fixture.ready, "smoke fixture should prepare HOME");
-    CHECK_OR_FAIL(SeedDeleteFixture("user-delete-detail-fallback", "token-delete-detail-fallback",
-                                    MakeDeleteInstance("inst-detail-fallback",
-                                                       "user-delete-detail-fallback",
-                                                       "/mnt/detail-fallback",
-                                                       "删除测试 detail fallback", "运行中",
-                                                       "{\"trammel_domain_id\":\"901\"}")),
-                  "detail fallback delete fixture should seed");
+    CHECK_OR_FAIL(
+        SeedDeleteFixture("user-delete-detail-fallback", "token-delete-detail-fallback",
+                          MakeDeleteInstance("inst-detail-fallback", "user-delete-detail-fallback",
+                                             "/mnt/detail-fallback", "删除测试 detail fallback",
+                                             "运行中", "{\"trammel_domain_id\":\"901\"}")),
+        "detail fallback delete fixture should seed");
 
     std::vector<std::string> calls;
     instance_commands::internal::DeleteFormatHooks hooks;
@@ -869,9 +966,10 @@ int main() {
                   "detail fallback delete should unmount expected mount point");
     CHECK_OR_FAIL(calls[2] == "mkfs:/dev/mock-detail-fallback",
                   "detail fallback delete should format expected device");
-    CHECK_OR_FAIL(output.find("调用 /api/instance/detail 失败，使用本地实例缓存: inst-detail-fallback: "
-                              "detail failed") != std::string::npos,
-                  "detail fallback delete should warn and use local status");
+    CHECK_OR_FAIL(
+        output.find("调用 /api/instance/detail 失败，使用本地实例缓存: inst-detail-fallback: "
+                    "detail failed") != std::string::npos,
+        "detail fallback delete should warn and use local status");
     CHECK_OR_FAIL(output.find("请输入以下设备路径以确认格式化") != std::string::npos,
                   "detail fallback delete should still prompt for device path");
   }
@@ -883,12 +981,12 @@ int main() {
                   "create subdir fixture should seed");
 
     instance_commands::internal::DeleteFormatHooks hooks;
-    hooks.resolve_format_target =
-        [&](const std::string&, instance_commands::internal::DeleteFormatTarget&,
-            std::string& error) {
-          error = "实例路径不是独立磁盘分区挂载点。实例路径: /mnt/shared/app，实际挂载点: /mnt/shared";
-          return false;
-        };
+    hooks.resolve_format_target = [&](const std::string&,
+                                      instance_commands::internal::DeleteFormatTarget&,
+                                      std::string& error) {
+      error = "实例路径不是独立磁盘分区挂载点。实例路径: /mnt/shared/app，实际挂载点: /mnt/shared";
+      return false;
+    };
     ScopedDeleteFormatHooks scoped_hooks(hooks);
 
     const size_t request_count_before = server.requests().size();
@@ -920,12 +1018,12 @@ int main() {
                   "create tmpfs fixture should seed");
 
     instance_commands::internal::DeleteFormatHooks hooks;
-    hooks.resolve_format_target =
-        [&](const std::string&, instance_commands::internal::DeleteFormatTarget&,
-            std::string& error) {
-          error = "挂载源不是块设备: tmpfs";
-          return false;
-        };
+    hooks.resolve_format_target = [&](const std::string&,
+                                      instance_commands::internal::DeleteFormatTarget&,
+                                      std::string& error) {
+      error = "挂载源不是块设备: tmpfs";
+      return false;
+    };
     ScopedDeleteFormatHooks scoped_hooks(hooks);
 
     const size_t request_count_before = server.requests().size();
@@ -956,16 +1054,16 @@ int main() {
                   "create valid fixture should seed");
 
     instance_commands::internal::DeleteFormatHooks hooks;
-    hooks.resolve_format_target =
-        [&](const std::string& instance_disk_path,
-            instance_commands::internal::DeleteFormatTarget& target, std::string& error) {
-          error.clear();
-          target.resolved_path = instance_disk_path;
-          target.mount_point = instance_disk_path;
-          target.mount_source = "/dev/mock-create-valid";
-          target.device_path = "/dev/mock-create-valid";
-          return true;
-        };
+    hooks.resolve_format_target = [&](const std::string& instance_disk_path,
+                                      instance_commands::internal::DeleteFormatTarget& target,
+                                      std::string& error) {
+      error.clear();
+      target.resolved_path = instance_disk_path;
+      target.mount_point = instance_disk_path;
+      target.mount_source = "/dev/mock-create-valid";
+      target.device_path = "/dev/mock-create-valid";
+      return true;
+    };
     ScopedDeleteFormatHooks scoped_hooks(hooks);
 
     const size_t request_count_before = server.requests().size();
@@ -1000,6 +1098,269 @@ int main() {
   }
 
   {
+    const size_t request_count_before = server.requests().size();
+    CommandOptions options;
+    options.positional_args.push_back("inst-start-unsupported");
+    options.options["domain-key"] = "BASE64_SKEY";
+    int rc = 0;
+    const std::string output = CaptureStartOutput(options, "", &rc);
+
+    CHECK_OR_FAIL(rc == 2, "start should reject deprecated --domain-key");
+    CHECK_OR_FAIL(server.requests().size() == request_count_before,
+                  "deprecated --domain-key should not call backend");
+    CHECK_OR_FAIL(output.find("参数 --domain-key 已不再支持") != std::string::npos,
+                  "start should explain that --domain-key is no longer supported");
+  }
+
+  {
+    SmokeFixture fixture;
+    CHECK_OR_FAIL(fixture.ready, "smoke fixture should prepare HOME");
+    CHECK_OR_FAIL(
+        SeedStartFixture("user-start-cancel", "token-start-cancel",
+                         MakeStartDomain("domain-owner-start-cancel"),
+                         MakeDeleteInstance("inst-start-cancel", "user-start-cancel",
+                                            "/mnt/start-cancel", "启动测试 cancel", "已授权")),
+        "start cancel fixture should seed");
+
+    const size_t request_count_before = server.requests().size();
+    CommandOptions options;
+    options.positional_args.push_back("inst-start-cancel");
+    int rc = 0;
+    const std::string output = CaptureStartOutput(options, "n\n", &rc);
+
+    CHECK_OR_FAIL(rc == 0, "start cancel should return 0");
+    CHECK_OR_FAIL(server.requests().size() == request_count_before,
+                  "start cancel should not call backend after confirmation is declined");
+    CHECK_OR_FAIL(output.find("操作已取消") != std::string::npos,
+                  "start cancel should print cancellation message");
+  }
+
+  {
+    SmokeFixture fixture;
+    CHECK_OR_FAIL(fixture.ready, "smoke fixture should prepare HOME");
+    CHECK_OR_FAIL(
+        SeedStartFixture("user-start-success", "token-start-success",
+                         MakeStartDomain("domain-owner-start-success"),
+                         MakeDeleteInstance("inst-start-success", "user-start-success",
+                                            "/mnt/start-success", "启动测试 success", "已授权")),
+        "start success fixture should seed");
+
+    std::vector<std::string> calls;
+    instance_commands::internal::StartHooks hooks;
+    hooks.add_trammel_domain = [&](const std::string& path, int& domain_id, std::string& error) {
+      error.clear();
+      domain_id = 1101;
+      calls.push_back("add:" + path);
+      return true;
+    };
+    hooks.remove_trammel_domain = [&](int domain_id, std::string& error) {
+      error.clear();
+      calls.push_back("remove:" + std::to_string(domain_id));
+      return true;
+    };
+    ScopedStartHooks scoped_hooks(hooks);
+
+    const size_t request_count_before = server.requests().size();
+    CommandOptions options;
+    options.force = true;
+    options.positional_args.push_back("inst-start-success");
+    int rc = 0;
+    const std::string output = CaptureStartOutput(options, "", &rc);
+
+    CHECK_OR_FAIL(rc == 0, "start success should return 0");
+    CHECK_OR_FAIL(calls.size() == 1 && calls[0] == "add:/mnt/start-success",
+                  "start success should add trammel domain and not roll back");
+    CHECK_OR_FAIL(server.requests().size() == request_count_before + 2,
+                  "start success should call instance detail and run");
+    const auto& requests = server.requests();
+    CHECK_OR_FAIL(requests[request_count_before].target == "/api/instance/detail" &&
+                      requests[request_count_before].body.find(
+                          "\"instanceCode\":\"inst-start-success\"") != std::string::npos,
+                  "start success should fetch instance detail first");
+    CHECK_OR_FAIL(requests[request_count_before + 1].target == "/api/instance/run" &&
+                      requests[request_count_before + 1].body.find(
+                          "\"instanceCode\":\"inst-start-success\"") != std::string::npos,
+                  "start success should then call instance run");
+    CHECK_OR_FAIL(output.find("安全域实例 \"启动测试 success\" 已启动") != std::string::npos,
+                  "start success should print success message");
+
+    Database& db = Database::GetInstance();
+    CHECK_OR_FAIL(db.Open(), "database should reopen after start success");
+    auto started = db.GetDomainInstance("inst-start-success");
+    CHECK_OR_FAIL(started != nullptr, "start success should persist local instance");
+    CHECK_OR_FAIL(started->status == "运行中", "start success should persist running status");
+    CHECK_OR_FAIL(started->extra.find(start_success_key) != std::string::npos,
+                  "start success should persist forwarded key ciphertext");
+    CHECK_OR_FAIL(started->extra.find("\"trammel_domain_id\":\"1101\"") != std::string::npos,
+                  "start success should persist trammel domain id");
+  }
+
+  {
+    SmokeFixture fixture;
+    CHECK_OR_FAIL(fixture.ready, "smoke fixture should prepare HOME");
+    CHECK_OR_FAIL(SeedStartFixture("user-start-detail-fail", "token-start-detail-fail",
+                                   MakeStartDomain("domain-owner-start-detail-fail"),
+                                   MakeDeleteInstance(
+                                       "inst-start-detail-fail", "user-start-detail-fail",
+                                       "/mnt/start-detail-fail", "启动测试 detail fail", "已授权")),
+                  "start detail failure fixture should seed");
+
+    std::vector<std::string> calls;
+    instance_commands::internal::StartHooks hooks;
+    hooks.add_trammel_domain = [&](const std::string& path, int& domain_id, std::string& error) {
+      error.clear();
+      domain_id = 0;
+      calls.push_back("add:" + path);
+      return true;
+    };
+    hooks.remove_trammel_domain = [&](int domain_id, std::string& error) {
+      error.clear();
+      calls.push_back("remove:" + std::to_string(domain_id));
+      return true;
+    };
+    ScopedStartHooks scoped_hooks(hooks);
+
+    const size_t request_count_before = server.requests().size();
+    CommandOptions options;
+    options.force = true;
+    options.positional_args.push_back("inst-start-detail-fail");
+    int rc = 0;
+    const std::string output = CaptureStartOutput(options, "", &rc);
+
+    CHECK_OR_FAIL(rc == 1, "start detail failure should return 1");
+    CHECK_OR_FAIL(calls.empty(), "start detail failure should not touch trammel hooks");
+    CHECK_OR_FAIL(server.requests().size() == request_count_before + 1,
+                  "start detail failure should only call instance detail");
+    CHECK_OR_FAIL(server.requests()[request_count_before].target == "/api/instance/detail" &&
+                      server.requests()[request_count_before].body.find(
+                          "\"instanceCode\":\"inst-start-detail-fail\"") != std::string::npos,
+                  "start detail failure should request instance detail");
+    CHECK_OR_FAIL(output.find("调用后端接口失败: 获取实例详情") != std::string::npos,
+                  "start detail failure should explain detail API failure");
+
+    Database& db = Database::GetInstance();
+    CHECK_OR_FAIL(db.Open(), "database should reopen after detail failure");
+    auto instance = db.GetDomainInstance("inst-start-detail-fail");
+    CHECK_OR_FAIL(instance != nullptr && instance->status == "已授权",
+                  "start detail failure should keep local instance unchanged");
+  }
+
+  {
+    SmokeFixture fixture;
+    CHECK_OR_FAIL(fixture.ready, "smoke fixture should prepare HOME");
+    CHECK_OR_FAIL(SeedStartFixture("user-start-missing-key", "token-start-missing-key",
+                                   MakeStartDomain("domain-owner-start-missing-key"),
+                                   MakeDeleteInstance(
+                                       "inst-start-missing-key", "user-start-missing-key",
+                                       "/mnt/start-missing-key", "启动测试 missing key", "已授权")),
+                  "start missing key fixture should seed");
+
+    std::vector<std::string> calls;
+    instance_commands::internal::StartHooks hooks;
+    hooks.add_trammel_domain = [&](const std::string& path, int& domain_id, std::string& error) {
+      error.clear();
+      domain_id = 0;
+      calls.push_back("add:" + path);
+      return true;
+    };
+    hooks.remove_trammel_domain = [&](int domain_id, std::string& error) {
+      error.clear();
+      calls.push_back("remove:" + std::to_string(domain_id));
+      return true;
+    };
+    ScopedStartHooks scoped_hooks(hooks);
+
+    const size_t request_count_before = server.requests().size();
+    CommandOptions options;
+    options.force = true;
+    options.positional_args.push_back("inst-start-missing-key");
+    int rc = 0;
+    const std::string output = CaptureStartOutput(options, "", &rc);
+
+    CHECK_OR_FAIL(rc == 1, "start missing key should return 1");
+    CHECK_OR_FAIL(calls.empty(), "start missing key should not touch trammel hooks");
+    CHECK_OR_FAIL(server.requests().size() == request_count_before + 1,
+                  "start missing key should only call instance detail");
+    CHECK_OR_FAIL(server.requests()[request_count_before].target == "/api/instance/detail" &&
+                      server.requests()[request_count_before].body.find(
+                          "\"instanceCode\":\"inst-start-missing-key\"") != std::string::npos,
+                  "start missing key should request instance detail");
+    CHECK_OR_FAIL(output.find("缺少 encryptedDomainPriKey") != std::string::npos,
+                  "start missing key should explain missing forwarded key");
+
+    Database& db = Database::GetInstance();
+    CHECK_OR_FAIL(db.Open(), "database should reopen after missing key failure");
+    auto instance = db.GetDomainInstance("inst-start-missing-key");
+    CHECK_OR_FAIL(instance != nullptr && instance->status == "已授权",
+                  "start missing key should keep local instance unchanged");
+  }
+
+  {
+    SmokeFixture fixture;
+    CHECK_OR_FAIL(fixture.ready, "smoke fixture should prepare HOME");
+    CHECK_OR_FAIL(
+        SeedStartFixture(
+            "user-start-creator-empty", "token-start-creator-empty", MakeStartDomain(""),
+            MakeDeleteInstance("inst-start-creator-empty", "user-start-creator-empty",
+                               "/mnt/start-creator-empty", "启动测试 creator empty", "已授权")),
+        "start creator-empty fixture should seed");
+
+    std::vector<std::string> calls;
+    instance_commands::internal::StartHooks hooks;
+    hooks.add_trammel_domain = [&](const std::string& path, int& domain_id, std::string& error) {
+      error.clear();
+      domain_id = 1201;
+      calls.push_back("add:" + path);
+      return true;
+    };
+    hooks.remove_trammel_domain = [&](int domain_id, std::string& error) {
+      error.clear();
+      calls.push_back("remove:" + std::to_string(domain_id));
+      return true;
+    };
+    ScopedStartHooks scoped_hooks(hooks);
+
+    const size_t request_count_before = server.requests().size();
+    CommandOptions options;
+    options.force = true;
+    options.positional_args.push_back("inst-start-creator-empty");
+    int rc = 0;
+    const std::string output = CaptureStartOutput(options, "", &rc);
+
+    CHECK_OR_FAIL(rc == 0, "start creator-empty success should return 0");
+    CHECK_OR_FAIL(calls.size() == 1 && calls[0] == "add:/mnt/start-creator-empty",
+                  "start creator-empty success should add trammel domain");
+    CHECK_OR_FAIL(server.requests().size() == request_count_before + 3,
+                  "start creator-empty success should call detail, domain detail and run");
+    const auto& requests = server.requests();
+    CHECK_OR_FAIL(requests[request_count_before].target == "/api/instance/detail" &&
+                      requests[request_count_before].body.find(
+                          "\"instanceCode\":\"inst-start-creator-empty\"") != std::string::npos,
+                  "start creator-empty success should request instance detail first");
+    CHECK_OR_FAIL(requests[request_count_before + 1].target == "/api/domain/detail" &&
+                      requests[request_count_before + 1].body.find(
+                          "\"domainCode\":\"domain-smoke\"") != std::string::npos,
+                  "start creator-empty success should hydrate domain creator");
+    CHECK_OR_FAIL(requests[request_count_before + 2].target == "/api/instance/run" &&
+                      requests[request_count_before + 2].body.find(
+                          "\"instanceCode\":\"inst-start-creator-empty\"") != std::string::npos,
+                  "start creator-empty success should call instance run");
+    CHECK_OR_FAIL(output.find("安全域实例 \"启动测试 creator empty\" 已启动") != std::string::npos,
+                  "start creator-empty success should print success message");
+
+    Database& db = Database::GetInstance();
+    CHECK_OR_FAIL(db.Open(), "database should reopen after creator-empty success");
+    auto started = db.GetDomainInstance("inst-start-creator-empty");
+    CHECK_OR_FAIL(started != nullptr && started->status == "运行中",
+                  "start creator-empty success should persist running status");
+    CHECK_OR_FAIL(started->extra.find(start_creator_missing_key) != std::string::npos,
+                  "start creator-empty success should persist forwarded key ciphertext");
+    auto domain = db.GetDomain("domain-smoke");
+    CHECK_OR_FAIL(domain != nullptr && domain->creator == "domain-owner-start-creator-empty",
+                  "start creator-empty success should refresh and persist domain creator");
+  }
+
+  {
     SmokeFixture fixture;
     CHECK_OR_FAIL(fixture.ready, "smoke fixture should prepare HOME");
     CHECK_OR_FAIL(SeedAuditListFixture("domain-owner", "token-audit-list"),
@@ -1028,16 +1389,19 @@ int main() {
                   "audit list happy path should not require instance detail hydration");
 
     const auto& requests = server.requests();
-    CHECK_OR_FAIL(requests.size() == 17, "cli contract smoke should issue expected remote requests");
+    CHECK_OR_FAIL(requests.size() == 24,
+                  "cli contract smoke should issue expected remote requests");
     CHECK_OR_FAIL(requests[0].target == "/api/instance/detail" &&
                       requests[0].body.find("\"instanceCode\":\"inst-force\"") != std::string::npos,
                   "force-cancel delete should refresh instance status first");
-    CHECK_OR_FAIL(requests[1].target == "/api/instance/detail" &&
-                      requests[1].body.find("\"instanceCode\":\"inst-success\"") != std::string::npos,
-                  "running delete should fetch backend detail first");
-    CHECK_OR_FAIL(requests[2].target == "/api/instance/delete" &&
-                      requests[2].body.find("\"instanceCode\":\"inst-success\"") != std::string::npos,
-                  "running delete should hit instance delete API");
+    CHECK_OR_FAIL(
+        requests[1].target == "/api/instance/detail" &&
+            requests[1].body.find("\"instanceCode\":\"inst-success\"") != std::string::npos,
+        "running delete should fetch backend detail first");
+    CHECK_OR_FAIL(
+        requests[2].target == "/api/instance/delete" &&
+            requests[2].body.find("\"instanceCode\":\"inst-success\"") != std::string::npos,
+        "running delete should hit instance delete API");
     CHECK_OR_FAIL(requests[3].target == "/api/instance/detail" &&
                       requests[3].body.find("\"instanceCode\":\"inst-nonrunning-force\"") !=
                           std::string::npos,
@@ -1054,37 +1418,67 @@ int main() {
                       requests[6].body.find("\"instanceCode\":\"inst-nonrunning-confirm\"") !=
                           std::string::npos,
                   "non-running confirmed delete should hit instance delete API");
-    CHECK_OR_FAIL(requests[7].target == "/api/instance/detail" &&
-                      requests[7].body.find("\"instanceCode\":\"inst-remote-running\"") !=
-                          std::string::npos,
-                  "remote-running delete should fetch backend detail first");
-    CHECK_OR_FAIL(requests[8].target == "/api/instance/delete" &&
-                      requests[8].body.find("\"instanceCode\":\"inst-remote-running\"") !=
-                          std::string::npos,
-                  "remote-running delete should hit instance delete API");
-    CHECK_OR_FAIL(requests[9].target == "/api/instance/detail" &&
-                      requests[9].body.find("\"instanceCode\":\"inst-detail-fallback\"") !=
-                          std::string::npos,
-                  "detail-fallback delete should still attempt backend detail");
+    CHECK_OR_FAIL(
+        requests[7].target == "/api/instance/detail" &&
+            requests[7].body.find("\"instanceCode\":\"inst-remote-running\"") != std::string::npos,
+        "remote-running delete should fetch backend detail first");
+    CHECK_OR_FAIL(
+        requests[8].target == "/api/instance/delete" &&
+            requests[8].body.find("\"instanceCode\":\"inst-remote-running\"") != std::string::npos,
+        "remote-running delete should hit instance delete API");
+    CHECK_OR_FAIL(
+        requests[9].target == "/api/instance/detail" &&
+            requests[9].body.find("\"instanceCode\":\"inst-detail-fallback\"") != std::string::npos,
+        "detail-fallback delete should still attempt backend detail");
     CHECK_OR_FAIL(requests[10].target == "/api/instance/delete" &&
                       requests[10].body.find("\"instanceCode\":\"inst-detail-fallback\"") !=
                           std::string::npos,
                   "detail-fallback delete should still hit instance delete API");
-    CHECK_OR_FAIL(requests[11].target == "/api/instance/create" &&
-                      requests[11].body.find("\"instanceName\":\"CreateValid\"") != std::string::npos,
-                  "valid create should hit instance create API before audit list");
-    CHECK_OR_FAIL(requests[12].target == "/api/domain/list",
+    CHECK_OR_FAIL(
+        requests[11].target == "/api/instance/create" &&
+            requests[11].body.find("\"instanceName\":\"CreateValid\"") != std::string::npos,
+        "valid create should hit instance create API before audit list");
+    CHECK_OR_FAIL(
+        requests[12].target == "/api/instance/detail" &&
+            requests[12].body.find("\"instanceCode\":\"inst-start-success\"") != std::string::npos,
+        "start success should fetch instance detail");
+    CHECK_OR_FAIL(
+        requests[13].target == "/api/instance/run" &&
+            requests[13].body.find("\"instanceCode\":\"inst-start-success\"") != std::string::npos,
+        "start success should call instance run");
+    CHECK_OR_FAIL(requests[14].target == "/api/instance/detail" &&
+                      requests[14].body.find("\"instanceCode\":\"inst-start-detail-fail\"") !=
+                          std::string::npos,
+                  "start detail failure should still attempt instance detail");
+    CHECK_OR_FAIL(requests[15].target == "/api/instance/detail" &&
+                      requests[15].body.find("\"instanceCode\":\"inst-start-missing-key\"") !=
+                          std::string::npos,
+                  "start missing key should still attempt instance detail");
+    CHECK_OR_FAIL(requests[16].target == "/api/instance/detail" &&
+                      requests[16].body.find("\"instanceCode\":\"inst-start-creator-empty\"") !=
+                          std::string::npos,
+                  "start creator-empty success should fetch instance detail");
+    CHECK_OR_FAIL(
+        requests[17].target == "/api/domain/detail" &&
+            requests[17].body.find("\"domainCode\":\"domain-smoke\"") != std::string::npos,
+        "start creator-empty success should fetch domain detail");
+    CHECK_OR_FAIL(requests[18].target == "/api/instance/run" &&
+                      requests[18].body.find("\"instanceCode\":\"inst-start-creator-empty\"") !=
+                          std::string::npos,
+                  "start creator-empty success should call instance run");
+    CHECK_OR_FAIL(requests[19].target == "/api/domain/list",
                   "audit list should preload creator domains first");
-    CHECK_OR_FAIL(requests[13].target == "/api/instance/list" &&
-                      requests[13].body.find("\"domainCode\":\"domain-audit\"") != std::string::npos,
-                  "audit list should preload instances for each creator domain");
-    CHECK_OR_FAIL(requests[14].target == "/api/instance/listAudit",
+    CHECK_OR_FAIL(
+        requests[20].target == "/api/instance/list" &&
+            requests[20].body.find("\"domainCode\":\"domain-audit\"") != std::string::npos,
+        "audit list should preload instances for each creator domain");
+    CHECK_OR_FAIL(requests[21].target == "/api/instance/listAudit",
                   "audit list should fetch pending instance audits");
-    CHECK_OR_FAIL(requests[15].target == "/api/instanceApply/listAudit" &&
-                      requests[15].body.find("\"applyType\":1") != std::string::npos,
+    CHECK_OR_FAIL(requests[22].target == "/api/instanceApply/listAudit" &&
+                      requests[22].body.find("\"applyType\":1") != std::string::npos,
                   "audit list should fetch whitelist audits");
-    CHECK_OR_FAIL(requests[16].target == "/api/instanceApply/listAudit" &&
-                      requests[16].body.find("\"applyType\":2") != std::string::npos,
+    CHECK_OR_FAIL(requests[23].target == "/api/instanceApply/listAudit" &&
+                      requests[23].body.find("\"applyType\":2") != std::string::npos,
                   "audit list should fetch export audits");
 
     Database& db = Database::GetInstance();

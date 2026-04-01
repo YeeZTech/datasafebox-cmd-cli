@@ -390,13 +390,12 @@ dv instance show "开发实例1" --section exports
 ### 6.4 启动安全域实例
 
 ```bash
-dv instance start <实例名称或编号> [--domain-key <base64>] [--force]
+dv instance start <实例名称或编号> [--force]
 ```
 
 参数说明：
 
 - `<实例名称或编号>`：实例标识，必填
-- `--domain-key <base64>`：保存到实例 `extra.forwarded_skey` 的 base64 字符串
 - `--force`：跳过确认提示
 
 必要说明：
@@ -404,13 +403,15 @@ dv instance start <实例名称或编号> [--domain-key <base64>] [--force]
 - 只有实例创建者才能启动实例。
 - 只有状态为“已授权”的实例才能启动。
 - 默认会显示启动确认信息；使用 `--force` 时跳过确认。
-- `--domain-key` 仅保存密文，启动时解密到内存中使用。
+- 启动时会调用后端 `/api/instance/detail` 获取 `encryptedDomainPriKey`。
+- `encryptedDomainPriKey` 会在内存中解密为安全域私钥，明文不会落盘保存。
+- 若实例详情缺少 `encryptedDomainPriKey`，启动会直接失败。
 - 启动会把实例注册到 `trammel` 内核模块，并调用后端 `/api/instance/run`。
 
 示例：
 
 ```bash
-dv instance start "开发实例1" --domain-key "BASE64_SKEY" --force
+dv instance start "开发实例1" --force
 ```
 
 ### 6.5 删除安全域实例

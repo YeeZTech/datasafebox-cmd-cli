@@ -39,8 +39,15 @@ struct DeleteFormatHooks {
   std::function<bool(int, std::string&)> remove_trammel_domain;
 };
 
+struct StartHooks {
+  std::function<bool(const std::string&, int&, std::string&)> add_trammel_domain;
+  std::function<bool(int, std::string&)> remove_trammel_domain;
+};
+
 void SetDeleteFormatHooksForTest(const DeleteFormatHooks& hooks);
 void ResetDeleteFormatHooksForTest();
+void SetStartHooksForTest(const StartHooks& hooks);
+void ResetStartHooksForTest();
 
 }  // namespace internal
 }  // namespace instance_commands
