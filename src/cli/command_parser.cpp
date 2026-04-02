@@ -204,12 +204,15 @@ bool CommandParser::ShouldBypassArrearsCheck() const {
   }
 
   if (command_group_ == "instance") {
-    if (action_ == "list" || action_ == "show") {
+    if (action_ == "list") {
       return true;
+    }
+    if (action_ == "show") {
+      return options_.GetOption("section", "all") == "info";
     }
     if (action_ == "create" || action_ == "start" || action_ == "delete" ||
         action_ == "add-whitelist" || action_ == "remove-whitelist" || action_ == "import" ||
-        action_ == "export" || action_ == "submit") {
+        action_ == "export") {
       return false;
     }
     return true;

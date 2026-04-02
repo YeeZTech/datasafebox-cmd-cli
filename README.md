@@ -380,6 +380,9 @@ dv instance show <实例名称或编号> [--section <info|whitelist|exports|all>
 - 当前实现会调用后端详情接口刷新实例状态。
 - `whitelist` 显示应用白名单申请记录。
 - `exports` 显示文件导出申请记录。
+- 当 `section` 为 `all`、`whitelist` 或 `exports` 时，命令会自动提交尚未提交过的已授权申请到内核白名单。
+- 应用白名单申请按申请编号自动提交；文件导出申请按 `申请编号 + 文件编号` 自动提交，已提交过的文件不会重复提交。
+- `section=info` 仅显示基本信息，不会触发自动提交。
 
 示例：
 
@@ -531,29 +534,6 @@ dv instance export <实例名称或编号> -f <文件路径列表> [--reason <�
 
 ```bash
 dv instance export "开发实例1" --files "/data/report.pdf,/data/result.csv" --reason "项目汇报"
-```
-
-### 6.10 提交授权申请到内核白名单
-
-```bash
-dv instance submit <实例编号> --apply-code <申请编号>
-```
-
-参数说明：
-
-- `<实例编号>`：实例编号，必填
-- `--apply-code <申请编号>`：授权申请编号，必填，支持应用白名单申请和文件导出申请
-
-必要说明：
-
-- 命令会校验申请文件项中的 `approve_sig`。
-- 文件导出申请只会提交状态为“已授权”的文件；待审核和已拒绝文件会跳过。
-- 应用白名单申请仍要求整单已授权，并只对首个文件项写入内核应用白名单。
-
-示例：
-
-```bash
-dv instance submit I17736332200549411 --apply-code A17736445887554824
 ```
 
 ## 7. 审核管理（`dv audit`）

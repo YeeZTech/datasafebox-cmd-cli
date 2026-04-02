@@ -29,6 +29,7 @@ struct FileItem {
   std::string approve_sig;
   std::string status;
   long long file_size = 0;
+  bool kernel_submitted = false;
 };
 
 struct Audit {

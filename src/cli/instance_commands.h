@@ -18,7 +18,6 @@ int AddWhitelist(const CommandOptions& options);
 int RemoveWhitelist(const CommandOptions& options);
 int ImportFile(const CommandOptions& options);
 int ExportFile(const CommandOptions& options);
-int Submit(const CommandOptions& options);
 
 void PrintHelp();
 void PrintActionHelp(const std::string& action);
@@ -44,10 +43,18 @@ struct StartHooks {
   std::function<bool(int, std::string&)> remove_trammel_domain;
 };
 
+struct SubmitHooks {
+  std::function<bool(const std::string&, const std::string&, std::string&)> add_file_whitelist;
+  std::function<bool(int, const std::string&, const std::string&, std::string&)>
+      add_proc_whitelist;
+};
+
 void SetDeleteFormatHooksForTest(const DeleteFormatHooks& hooks);
 void ResetDeleteFormatHooksForTest();
 void SetStartHooksForTest(const StartHooks& hooks);
 void ResetStartHooksForTest();
+void SetSubmitHooksForTest(const SubmitHooks& hooks);
+void ResetSubmitHooksForTest();
 
 }  // namespace internal
 }  // namespace instance_commands
