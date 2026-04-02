@@ -1,6 +1,7 @@
 #include "message_commands.h"
 
 #include <iostream>
+#include <set>
 
 #include "auth_commands.h"
 #include "command_support.h"
@@ -11,6 +12,11 @@
 #include "utils/utils.h"
 
 namespace {
+
+const char kCreateInstancePassEvent[] = "MSG_CREATE_INSTANCE_PASS";
+const char kApprovedInstanceMessagePrefix[] = "您的实例化安全域申请“";
+const char kApprovedInstanceMessageMiddle[] = "”已被“";
+const char kApprovedInstanceMessageSuffix[] = "”审核通过，可在安全域实例详情中进行查看。";
 
 void PrintListHelp() {
   std::cout << "查看消息列表 (dv message list)" << std::endl;
@@ -67,6 +73,127 @@ void PrintDeleteHelp() {
   std::cout << "示例:" << std::endl;
   std::cout << "  dv message delete M17726119432052285" << std::endl;
   std::cout << "  dv message delete M17726119432052285 --force" << std::endl;
+}
+
+std::string ParseMessageEvent(const std::string& extra_info) {
+  if (extra_info.empty()) {
+    return "";
+  }
+
+  auto extra_obj = json_helper::ParseJsonObject(extra_info);
+  auto event_it = extra_obj.find("event");
+  if (event_it == extra_obj.end()) {
+    return "";
+  }
+  return event_it->second;
+}
+
+std::string ParseMessageInstanceName(const std::string& extra_info) {
+  if (extra_info.empty()) {
+    return "";
+  }
+
+  auto extra_obj = json_helper::ParseJsonObject(extra_info);
+  auto instance_name_it = extra_obj.find("instanceName");
+  if (instance_name_it != extra_obj.end() && !instance_name_it->second.empty()) {
+    return instance_name_it->second;
+  }
+  instance_name_it = extra_obj.find("instance_name");
+  if (instance_name_it != extra_obj.end()) {
+    return instance_name_it->second;
+  }
+  return "";
+}
+
+std::string ExtractApprovedInstanceNameFromContent(const std::string& content) {
+  if (content.rfind(kApprovedInstanceMessagePrefix, 0) != 0) {
+    return "";
+  }
+
+  const size_t instance_name_start = std::string(kApprovedInstanceMessagePrefix).size();
+  const size_t middle_pos = content.find(kApprovedInstanceMessageMiddle, instance_name_start);
+  if (middle_pos == std::string::npos || middle_pos == instance_name_start) {
+    return "";
+  }
+
+  const size_t reviewer_name_start =
+      middle_pos + std::string(kApprovedInstanceMessageMiddle).size();
+  const size_t suffix_pos = content.find(kApprovedInstanceMessageSuffix, reviewer_name_start);
+  if (suffix_pos == std::string::npos || suffix_pos == reviewer_name_start) {
+    return "";
+  }
+  if (suffix_pos + std::string(kApprovedInstanceMessageSuffix).size() != content.size()) {
+    return "";
+  }
+
+  return content.substr(instance_name_start, middle_pos - instance_name_start);
+}
+
+bool ExtractPendingStartInstanceName(const api_client::Client::MessageListItem& message,
+                                     std::string& instance_name) {
+  instance_name.clear();
+  if (message.read) {
+    return false;
+  }
+
+  const std::string event = ParseMessageEvent(message.extra_info);
+  const std::string content_instance_name = ExtractApprovedInstanceNameFromContent(message.content);
+  if (event == kCreateInstancePassEvent) {
+    instance_name = ParseMessageInstanceName(message.extra_info);
+    if (instance_name.empty()) {
+      instance_name = content_instance_name;
+    }
+    return !instance_name.empty();
+  }
+
+  if (!content_instance_name.empty()) {
+    instance_name = content_instance_name;
+    return true;
+  }
+  return false;
+}
+
+bool ShouldPrintPendingStartHint(Database& db, const std::string& instance_name) {
+  if (instance_name.empty()) {
+    return false;
+  }
+
+  std::string error;
+  auto instance = db.GetDomainInstance(instance_name, &error);
+  return !(instance && instance->status == "运行中");
+}
+
+std::vector<std::string> CollectPendingStartHintInstances(
+    Database& db, const std::vector<api_client::Client::MessageListItem>& messages) {
+  std::vector<std::string> instance_names;
+  std::set<std::string> seen_instance_names;
+  for (const auto& message : messages) {
+    std::string instance_name;
+    if (!ExtractPendingStartInstanceName(message, instance_name)) {
+      continue;
+    }
+    if (!seen_instance_names.insert(instance_name).second) {
+      continue;
+    }
+    if (!ShouldPrintPendingStartHint(db, instance_name)) {
+      continue;
+    }
+    instance_names.push_back(instance_name);
+  }
+  return instance_names;
+}
+
+void PrintPendingStartHints(const std::vector<std::string>& instance_names) {
+  if (instance_names.empty()) {
+    return;
+  }
+
+  std::cout << std::endl;
+  for (const auto& instance_name : instance_names) {
+    output::PrintInfo("【消息列表中包含已授权但未启动的安全域实例。请执行 “dv instance start " +
+                      instance_name + "” 命令启动该实例，启动成功后方可继续后续业务流程。】");
+  }
+  std::cout << std::endl;
 }
 
 int PrepareMessageRuntime(cli_support::CommandRuntime* runtime, bool require_token = false,
@@ -207,6 +334,8 @@ int List(const CommandOptions& options) {
 
   std::cout << std::endl;
   std::cout << "页码: " << effective_page_no << "/" << total_pages << std::endl;
+
+  PrintPendingStartHints(CollectPendingStartHintInstances(runtime.db, list_result.items));
 
   return 0;
 }

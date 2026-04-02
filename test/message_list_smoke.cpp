@@ -247,12 +247,41 @@ Message MakeLocalMessage(const std::string& recipient, int index) {
   return message;
 }
 
-CommandOptions MakeListOptions(const std::string& filter) {
+DomainInstance MakeLocalInstance(const std::string& creator, const std::string& instance_code,
+                                 const std::string& instance_name, const std::string& status) {
+  DomainInstance instance;
+  instance.instance_code = instance_code;
+  instance.domain_code = "domain-message-smoke";
+  instance.status = status;
+  instance.name = instance_name;
+  instance.creator = creator;
+  instance.disk_partition = "/mnt/" + instance_code;
+  instance.created_at = "2026-03-26T17:59:59.000+08:00";
+  instance.volume_id = "vol-" + instance_code;
+  instance.volume_size = 1024;
+  return instance;
+}
+
+size_t CountOccurrences(const std::string& text, const std::string& needle) {
+  if (needle.empty()) {
+    return 0;
+  }
+
+  size_t count = 0;
+  size_t pos = 0;
+  while ((pos = text.find(needle, pos)) != std::string::npos) {
+    ++count;
+    pos += needle.size();
+  }
+  return count;
+}
+
+CommandOptions MakeListOptions(const std::string& filter, const std::string& format = "table") {
   CommandOptions options;
   options.options["page"] = "1";
   options.options["size"] = "10";
   options.options["filter"] = filter;
-  options.format = "table";
+  options.format = format;
   return options;
 }
 
@@ -277,39 +306,57 @@ int main() {
        "{\"messageCode\":\"backend-page1-1\",\"message\":\"backend page1 row 1\","
        "\"isRead\":1,\"createTime\":\"2026-03-26T18:24:49.000+08:00\","
        "\"extInfo\":\"{\\\"kind\\\":\\\"backend\\\"}\"},"
-       "{\"messageCode\":\"backend-page1-2\",\"message\":\"backend page1 row 2\","
+       "{\"messageCode\":\"backend-page1-2\","
+       "\"message\":"
+       "\"您的实例化安全域申请“开发实例1”已被“审核员甲”审核通过，可在安全域实例详情中进行查看。\","
        "\"isRead\":0,\"createTime\":\"2026-03-26T18:24:48.000+08:00\","
-       "\"extInfo\":\"{\\\"kind\\\":\\\"backend\\\"}\"},"
+       "\"extInfo\":\"{\\\"kind\\\":\\\"backend\\\",\\\"event\\\":\\\"MSG_CREATE_INSTANCE_PASS\\\"}"
+       "\"},"
        "{\"messageCode\":\"backend-page1-3\",\"message\":\"backend page1 row 3\","
        "\"isRead\":1,\"createTime\":\"2026-03-26T18:24:47.000+08:00\","
        "\"extInfo\":\"{\\\"kind\\\":\\\"backend\\\"}\"},"
-       "{\"messageCode\":\"backend-page1-4\",\"message\":\"backend page1 row 4\","
+       "{\"messageCode\":\"backend-page1-4\","
+       "\"message\":"
+       "\"您的实例化安全域申请“开发实例1”已被“审核员乙”审核通过，可在安全域实例详情中进行查看。\","
        "\"isRead\":0,\"createTime\":\"2026-03-26T18:24:46.000+08:00\","
-       "\"extInfo\":\"{\\\"kind\\\":\\\"backend\\\"}\"},"
+       "\"extInfo\":\"{\\\"kind\\\":\\\"backend\\\",\\\"event\\\":\\\"MSG_CREATE_INSTANCE_PASS\\\"}"
+       "\"},"
        "{\"messageCode\":\"backend-page1-5\",\"message\":\"backend page1 row 5\","
        "\"isRead\":1,\"createTime\":\"2026-03-26T18:24:45.000+08:00\","
        "\"extInfo\":\"{\\\"kind\\\":\\\"backend\\\"}\"},"
-       "{\"messageCode\":\"backend-page1-6\",\"message\":\"backend page1 row 6\","
+       "{\"messageCode\":\"backend-page1-6\","
+       "\"message\":"
+       "\"您的实例化安全域申请“开发实例2”已被“审核员丙”审核通过，可在安全域实例详情中进行查看。\","
        "\"isRead\":0,\"createTime\":\"2026-03-26T18:24:44.000+08:00\","
        "\"extInfo\":\"{\\\"kind\\\":\\\"backend\\\"}\"},"
-       "{\"messageCode\":\"backend-page1-7\",\"message\":\"backend page1 row 7\","
-       "\"isRead\":1,\"createTime\":\"2026-03-26T18:24:43.000+08:00\","
+       "{\"messageCode\":\"backend-page1-7\","
+       "\"message\":"
+       "\"您的实例化安全域申请“运行中实例”已被“审核员丁”审核通过，可在安全域实例详情中进行查看。\","
+       "\"isRead\":0,\"createTime\":\"2026-03-26T18:24:43.000+08:00\","
+       "\"extInfo\":\"{\\\"kind\\\":\\\"backend\\\",\\\"event\\\":\\\"MSG_CREATE_INSTANCE_PASS\\\"}"
+       "\"},"
+       "{\"messageCode\":\"backend-page1-8\","
+       "\"message\":"
+       "\"您的实例化安全域申请“已读实例”已被“审核员戊”审核通过，可在安全域实例详情中进行查看。\","
+       "\"isRead\":1,\"createTime\":\"2026-03-26T18:24:42.000+08:00\","
        "\"extInfo\":\"{\\\"kind\\\":\\\"backend\\\"}\"},"
-       "{\"messageCode\":\"backend-page1-8\",\"message\":\"backend page1 row 8\","
-       "\"isRead\":0,\"createTime\":\"2026-03-26T18:24:42.000+08:00\","
-       "\"extInfo\":\"{\\\"kind\\\":\\\"backend\\\"}\"},"
-       "{\"messageCode\":\"backend-page1-9\",\"message\":\"backend page1 row 9\","
-       "\"isRead\":1,\"createTime\":\"2026-03-26T18:24:41.000+08:00\","
-       "\"extInfo\":\"{\\\"kind\\\":\\\"backend\\\"}\"},"
+       "{\"messageCode\":\"backend-page1-9\","
+       "\"message\":\"审核通过但没有标准实例名称提取格式\","
+       "\"isRead\":0,\"createTime\":\"2026-03-26T18:24:41.000+08:00\","
+       "\"extInfo\":\"{\\\"kind\\\":\\\"backend\\\",\\\"event\\\":\\\"MSG_CREATE_INSTANCE_PASS\\\"}"
+       "\"},"
        "{\"messageCode\":\"backend-page1-10\",\"message\":\"backend page1 row 10\","
-       "\"isRead\":0,\"createTime\":\"2026-03-26T18:24:40.000+08:00\","
+       "\"isRead\":1,\"createTime\":\"2026-03-26T18:24:40.000+08:00\","
        "\"extInfo\":\"{\\\"kind\\\":\\\"backend\\\"}\"}"
        "],\"page\":{\"pageNo\":1,\"pageSize\":10,\"count\":23,\"totalPage\":3}}"},
       {200,
        "{\"resultCode\":200,\"data\":["
-       "{\"messageCode\":\"backend-unread-1\",\"message\":\"backend unread row 1\","
+       "{\"messageCode\":\"backend-unread-1\","
+       "\"message\":"
+       "\"您的实例化安全域申请“Json实例”已被“审核员己”审核通过，可在安全域实例详情中进行查看。\","
        "\"isRead\":0,\"createTime\":\"2026-03-26T19:00:00.000+08:00\","
-       "\"extInfo\":\"{\\\"kind\\\":\\\"backend\\\"}\"},"
+       "\"extInfo\":\"{\\\"kind\\\":\\\"backend\\\",\\\"event\\\":\\\"MSG_CREATE_INSTANCE_PASS\\\"}"
+       "\"},"
        "{\"messageCode\":\"backend-unread-2\",\"message\":\"backend unread row 2\","
        "\"isRead\":0,\"createTime\":\"2026-03-26T18:59:59.000+08:00\","
        "\"extInfo\":\"{\\\"kind\\\":\\\"backend\\\"}\"}"
@@ -328,6 +375,12 @@ int main() {
   User user = MakeUser();
   CHECK_OR_FAIL(db.UpsertUserByAuthUserId(user), "failed to seed current user");
   CHECK_OR_FAIL(db.SaveSession(user.auth_user_id), "failed to save session");
+  DomainInstance pending_instance =
+      MakeLocalInstance(user.auth_user_id, "inst-local-pending", "开发实例1", "已授权");
+  CHECK_OR_FAIL(db.SaveDomainInstance(pending_instance), "failed to seed pending instance");
+  DomainInstance running_instance =
+      MakeLocalInstance(user.auth_user_id, "inst-local-running", "运行中实例", "运行中");
+  CHECK_OR_FAIL(db.SaveDomainInstance(running_instance), "failed to seed running instance");
   for (int i = 1; i <= 20; ++i) {
     CHECK_OR_FAIL(db.AddMessage(MakeLocalMessage(user.auth_user_id, i)),
                   "failed to seed stale local messages");
@@ -347,8 +400,18 @@ int main() {
                 "table output should include last row from backend page");
   CHECK_OR_FAIL(output.find("local-stale-1") == std::string::npos,
                 "table output should not render stale local rows");
+  CHECK_OR_FAIL(output.find("dv instance start “开发实例1”") != std::string::npos,
+                "table output should print start hint for matching unread approval message");
+  CHECK_OR_FAIL(output.find("dv instance start “开发实例2”") != std::string::npos,
+                "table output should print start hint for content-matched approval message");
+  CHECK_OR_FAIL(output.find("dv instance start “运行中实例”") == std::string::npos,
+                "table output should not print start hint for running instances");
+  CHECK_OR_FAIL(output.find("dv instance start “已读实例”") == std::string::npos,
+                "table output should not print start hint for read messages");
+  CHECK_OR_FAIL(CountOccurrences(output, "dv instance start “开发实例1”") == 1,
+                "table output should deduplicate repeated messages for the same instance");
 
-  output = CaptureListOutput(MakeListOptions("unread"), &rc);
+  output = CaptureListOutput(MakeListOptions("unread", "json"), &rc);
   CHECK_OR_FAIL(rc == 0, "unread message list should succeed");
   CHECK_OR_FAIL(output.find("未读消息 (共 2 条)") != std::string::npos,
                 "unread output should use backend total count");
@@ -358,6 +421,10 @@ int main() {
                 "unread output should include backend unread rows");
   CHECK_OR_FAIL(output.find("local-stale-2") == std::string::npos,
                 "unread output should not render stale local rows");
+  CHECK_OR_FAIL(output.find("dv instance start “Json实例”") != std::string::npos,
+                "json output should append start hint after rendering list");
+  CHECK_OR_FAIL(output.find("页码: 1/1") < output.find("dv instance start “Json实例”"),
+                "json output should print start hint after the page footer");
 
   output = CaptureListOutput(MakeListOptions("unread"), &rc);
   CHECK_OR_FAIL(rc == 0, "empty unread message list should succeed");
@@ -365,6 +432,8 @@ int main() {
                 "empty response should print empty-state text");
   CHECK_OR_FAIL(output.find("页码:") == std::string::npos,
                 "empty response should not print page footer");
+  CHECK_OR_FAIL(output.find("dv instance start “") == std::string::npos,
+                "empty response should not print any start hint");
 
   CHECK_OR_FAIL(server.requests().size() == 3, "server should capture all list requests");
   CHECK_OR_FAIL(server.requests()[0].target == "/api/message/list",
