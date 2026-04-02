@@ -345,9 +345,12 @@ int main() {
        "\"isRead\":0,\"createTime\":\"2026-03-26T18:24:41.000+08:00\","
        "\"extInfo\":\"{\\\"kind\\\":\\\"backend\\\",\\\"event\\\":\\\"MSG_CREATE_INSTANCE_PASS\\\"}"
        "\"},"
-       "{\"messageCode\":\"backend-page1-10\",\"message\":\"backend page1 row 10\","
-       "\"isRead\":1,\"createTime\":\"2026-03-26T18:24:40.000+08:00\","
-       "\"extInfo\":\"{\\\"kind\\\":\\\"backend\\\"}\"}"
+       "{\"messageCode\":\"backend-page1-10\","
+       "\"message\":"
+       "\"您的实例化安全域申请“歧义实例”已被“审核员庚”审核通过，可在安全域实例详情中进行查看。\","
+       "\"isRead\":0,\"createTime\":\"2026-03-26T18:24:40.000+08:00\","
+       "\"extInfo\":\"{\\\"kind\\\":\\\"backend\\\",\\\"event\\\":\\\"MSG_CREATE_INSTANCE_PASS\\\"}"
+       "\"}"
        "],\"page\":{\"pageNo\":1,\"pageSize\":10,\"count\":23,\"totalPage\":3}}"},
       {200,
        "{\"resultCode\":200,\"data\":["
@@ -360,7 +363,13 @@ int main() {
        "{\"messageCode\":\"backend-unread-2\",\"message\":\"backend unread row 2\","
        "\"isRead\":0,\"createTime\":\"2026-03-26T18:59:59.000+08:00\","
        "\"extInfo\":\"{\\\"kind\\\":\\\"backend\\\"}\"}"
-       "],\"page\":{\"pageNo\":1,\"pageSize\":10,\"count\":2,\"totalPage\":1}}"},
+       ",{\"messageCode\":\"backend-unread-3\","
+       "\"message\":"
+       "\"您的实例化安全域申请“Json已授权实例”已被“审核员辛”审核通过，可在安全域实例详情中进行查看。\","
+       "\"isRead\":0,\"createTime\":\"2026-03-26T18:59:58.000+08:00\","
+       "\"extInfo\":\"{\\\"kind\\\":\\\"backend\\\",\\\"event\\\":\\\"MSG_CREATE_INSTANCE_PASS\\\"}"
+       "\"}"
+       "],\"page\":{\"pageNo\":1,\"pageSize\":10,\"count\":3,\"totalPage\":1}}"},
       {200,
        "{\"resultCode\":200,\"data\":[],\"page\":{\"pageNo\":1,\"pageSize\":10,\"count\":0,"
        "\"totalPage\":0}}"}};
@@ -381,6 +390,18 @@ int main() {
   DomainInstance running_instance =
       MakeLocalInstance(user.auth_user_id, "inst-local-running", "运行中实例", "运行中");
   CHECK_OR_FAIL(db.SaveDomainInstance(running_instance), "failed to seed running instance");
+  DomainInstance json_pending_instance =
+      MakeLocalInstance(user.auth_user_id, "inst-local-json-pending", "Json已授权实例", "已授权");
+  CHECK_OR_FAIL(db.SaveDomainInstance(json_pending_instance),
+                "failed to seed json pending instance");
+  DomainInstance ambiguous_instance_a =
+      MakeLocalInstance(user.auth_user_id, "inst-local-ambiguous-a", "歧义实例", "已授权");
+  DomainInstance ambiguous_instance_b =
+      MakeLocalInstance(user.auth_user_id, "inst-local-ambiguous-b", "歧义实例", "待审核");
+  CHECK_OR_FAIL(db.SaveDomainInstance(ambiguous_instance_a),
+                "failed to seed first ambiguous instance");
+  CHECK_OR_FAIL(db.SaveDomainInstance(ambiguous_instance_b),
+                "failed to seed second ambiguous instance");
   for (int i = 1; i <= 20; ++i) {
     CHECK_OR_FAIL(db.AddMessage(MakeLocalMessage(user.auth_user_id, i)),
                   "failed to seed stale local messages");
@@ -400,20 +421,22 @@ int main() {
                 "table output should include last row from backend page");
   CHECK_OR_FAIL(output.find("local-stale-1") == std::string::npos,
                 "table output should not render stale local rows");
-  CHECK_OR_FAIL(output.find("dv instance start “开发实例1”") != std::string::npos,
+  CHECK_OR_FAIL(output.find("“dv instance start 开发实例1”") != std::string::npos,
                 "table output should print start hint for matching unread approval message");
-  CHECK_OR_FAIL(output.find("dv instance start “开发实例2”") != std::string::npos,
-                "table output should print start hint for content-matched approval message");
-  CHECK_OR_FAIL(output.find("dv instance start “运行中实例”") == std::string::npos,
+  CHECK_OR_FAIL(output.find("“dv instance start 开发实例2”") == std::string::npos,
+                "table output should not print start hint for missing local instances");
+  CHECK_OR_FAIL(output.find("“dv instance start 歧义实例”") == std::string::npos,
+                "table output should not print start hint for ambiguous local instance names");
+  CHECK_OR_FAIL(output.find("“dv instance start 运行中实例”") == std::string::npos,
                 "table output should not print start hint for running instances");
-  CHECK_OR_FAIL(output.find("dv instance start “已读实例”") == std::string::npos,
+  CHECK_OR_FAIL(output.find("“dv instance start 已读实例”") == std::string::npos,
                 "table output should not print start hint for read messages");
-  CHECK_OR_FAIL(CountOccurrences(output, "dv instance start “开发实例1”") == 1,
+  CHECK_OR_FAIL(CountOccurrences(output, "“dv instance start 开发实例1”") == 1,
                 "table output should deduplicate repeated messages for the same instance");
 
   output = CaptureListOutput(MakeListOptions("unread", "json"), &rc);
   CHECK_OR_FAIL(rc == 0, "unread message list should succeed");
-  CHECK_OR_FAIL(output.find("未读消息 (共 2 条)") != std::string::npos,
+  CHECK_OR_FAIL(output.find("未读消息 (共 3 条)") != std::string::npos,
                 "unread output should use backend total count");
   CHECK_OR_FAIL(output.find("页码: 1/1") != std::string::npos,
                 "unread output should use backend total pages");
@@ -421,9 +444,11 @@ int main() {
                 "unread output should include backend unread rows");
   CHECK_OR_FAIL(output.find("local-stale-2") == std::string::npos,
                 "unread output should not render stale local rows");
-  CHECK_OR_FAIL(output.find("dv instance start “Json实例”") != std::string::npos,
-                "json output should append start hint after rendering list");
-  CHECK_OR_FAIL(output.find("页码: 1/1") < output.find("dv instance start “Json实例”"),
+  CHECK_OR_FAIL(output.find("“dv instance start Json实例”") == std::string::npos,
+                "json output should not print start hint for missing local instances");
+  CHECK_OR_FAIL(output.find("“dv instance start Json已授权实例”") != std::string::npos,
+                "json output should append start hint for locally cached pending instances");
+  CHECK_OR_FAIL(output.find("页码: 1/1") < output.find("“dv instance start Json已授权实例”"),
                 "json output should print start hint after the page footer");
 
   output = CaptureListOutput(MakeListOptions("unread"), &rc);
@@ -432,7 +457,7 @@ int main() {
                 "empty response should print empty-state text");
   CHECK_OR_FAIL(output.find("页码:") == std::string::npos,
                 "empty response should not print page footer");
-  CHECK_OR_FAIL(output.find("dv instance start “") == std::string::npos,
+  CHECK_OR_FAIL(output.find("消息列表中包含已授权但未启动的安全域实例") == std::string::npos,
                 "empty response should not print any start hint");
 
   CHECK_OR_FAIL(server.requests().size() == 3, "server should capture all list requests");

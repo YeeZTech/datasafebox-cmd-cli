@@ -160,7 +160,7 @@ bool ShouldPrintPendingStartHint(Database& db, const std::string& instance_name)
 
   std::string error;
   auto instance = db.GetDomainInstance(instance_name, &error);
-  return !(instance && instance->status == "运行中");
+  return instance && instance->status != "运行中";
 }
 
 std::vector<std::string> CollectPendingStartHintInstances(
