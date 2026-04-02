@@ -1,6 +1,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
+#include <fstream>
 #include <iostream>
 #include <map>
 #include <sstream>
@@ -119,6 +120,26 @@ PlannedResponse MakeBackendErrorResponse(int status_code, int result_code,
   body << "{\"resultCode\":" << result_code << ",\"resultDesc\":\"" << JsonEscape(result_desc)
        << "\"}";
   return {status_code, body.str(), "application/json"};
+}
+
+PlannedResponse MakeInstanceApplyCreateResponse(
+    const std::string& apply_code,
+    const std::vector<std::pair<std::string, std::string>>& file_codes_and_names) {
+  std::ostringstream body;
+  body << "{\"resultCode\":200,\"resultDesc\":\"OK\",\"data\":{"
+       << "\"applyCode\":\"" << JsonEscape(apply_code) << "\","
+       << "\"fileList\":[";
+  for (size_t i = 0; i < file_codes_and_names.size(); ++i) {
+    if (i > 0) {
+      body << ",";
+    }
+    body << "{"
+         << "\"fileCode\":\"" << JsonEscape(file_codes_and_names[i].first) << "\","
+         << "\"fileName\":\"" << JsonEscape(file_codes_and_names[i].second) << "\""
+         << "}";
+  }
+  body << "]}}";
+  return {200, body.str(), "application/json"};
 }
 
 class MiniHttpServer {
@@ -439,6 +460,19 @@ bool SeedStartFixture(const std::string& auth_user_id, const std::string& token,
          db.UpsertDomainCache(domain_copy) && db.SaveDomainInstance(instance_copy);
 }
 
+bool SeedExportFixture(const std::string& auth_user_id, const std::string& token,
+                       const DomainInstance& instance) {
+  Database& db = Database::GetInstance();
+  db.Close();
+  if (!db.SaveSession(auth_user_id) || !db.Open()) {
+    return false;
+  }
+
+  DomainInstance instance_copy = instance;
+  return db.UpsertUserByAuthUserId(MakeUser(auth_user_id, token)) &&
+         db.SaveDomainInstance(instance_copy);
+}
+
 std::string CaptureCreateOutput(const CommandOptions& options, int* rc) {
   ScopedOutputCapture scoped_output;
   const int result = instance_commands::Create(options);
@@ -477,12 +511,38 @@ std::string CaptureAuditListOutput(const CommandOptions& options, int* rc) {
   return scoped_output.str();
 }
 
+std::string CaptureExportOutput(const CommandOptions& options, int* rc) {
+  ScopedOutputCapture scoped_output;
+  const int result = instance_commands::ExportFile(options);
+  if (rc) {
+    *rc = result;
+  }
+  return scoped_output.str();
+}
+
 bool BuildEncryptedDomainPriKey(const std::string& domain_creator, const std::string& domain_code,
                                 const std::string& plaintext, std::string& encrypted_domain_pri_key,
                                 std::string& error) {
   error.clear();
   return encrypt_utils::EncryptTextForAuthUserId(plaintext, domain_creator + domain_code,
                                                  encrypted_domain_pri_key, error);
+}
+
+bool WriteTextFile(const std::filesystem::path& path, const std::string& contents) {
+  std::error_code error;
+  if (!path.parent_path().empty()) {
+    std::filesystem::create_directories(path.parent_path(), error);
+    if (error) {
+      return false;
+    }
+  }
+
+  std::ofstream stream(path, std::ios::binary);
+  if (!stream) {
+    return false;
+  }
+  stream << contents;
+  return static_cast<bool>(stream);
 }
 
 }  // namespace
@@ -531,6 +591,9 @@ int main() {
                                   "user-start-creator-empty", "", start_creator_missing_key),
        MakeDomainDetailResponse("domain-smoke", "domain-owner-start-creator-empty"),
        {200, "{\"resultCode\":200,\"resultDesc\":\"OK\"}"},
+       MakeInstanceApplyCreateResponse("apply-export-create",
+                                       {{"file-export-1", "report.txt"},
+                                        {"file-export-2", "result.csv"}}),
        {200,
         "{\"resultCode\":200,\"resultDesc\":\"OK\",\"data\":[{\"domainCode\":\"domain-audit\","
         "\"domainName\":\"AuditDomain\",\"domainPubKey\":\"pub-audit\",\"domainPriKey\":"
@@ -1363,6 +1426,186 @@ int main() {
   {
     SmokeFixture fixture;
     CHECK_OR_FAIL(fixture.ready, "smoke fixture should prepare HOME");
+    const std::filesystem::path instance_root =
+        std::filesystem::path(fixture.home) / "export-success";
+    const std::filesystem::path report_file = instance_root / "docs" / "report.txt";
+    const std::filesystem::path result_file = instance_root / "docs" / "result.csv";
+    CHECK_OR_FAIL(WriteTextFile(report_file, "export-report"),
+                  "export success fixture should create report file");
+    CHECK_OR_FAIL(WriteTextFile(result_file, "export-result"),
+                  "export success fixture should create result file");
+    CHECK_OR_FAIL(
+        SeedExportFixture(
+            "user-export-success", "token-export-success",
+            MakeDeleteInstance("inst-export-success", "user-export-success", instance_root.string(),
+                               "导出测试 success", "运行中")),
+        "export success fixture should seed");
+
+    const size_t request_count_before = server.requests().size();
+    CommandOptions options;
+    options.positional_args.push_back("inst-export-success");
+    options.options["files"] = report_file.string() + "," + result_file.string();
+    options.options["reason"] = "项目汇报";
+    int rc = 0;
+    const std::string output = CaptureExportOutput(options, &rc);
+
+    CHECK_OR_FAIL(rc == 0, "export success should return 0");
+    CHECK_OR_FAIL(server.requests().size() == request_count_before + 1,
+                  "export success should issue one backend request");
+    const auto& request = server.requests().back();
+    CHECK_OR_FAIL(request.target == "/api/instanceApply/create",
+                  "export success should call instance apply create API");
+    CHECK_OR_FAIL(request.body.find("\"applyType\":2") != std::string::npos,
+                  "export success should send export apply type");
+    CHECK_OR_FAIL(request.body.find("\"instanceCode\":\"inst-export-success\"") !=
+                          std::string::npos,
+                  "export success should send instance code");
+    CHECK_OR_FAIL(request.body.find("\"filePath\":\"" + report_file.string() + "\"") !=
+                          std::string::npos,
+                  "export success should send first file path");
+    CHECK_OR_FAIL(request.body.find("\"filePath\":\"" + result_file.string() + "\"") !=
+                          std::string::npos,
+                  "export success should send second file path");
+    CHECK_OR_FAIL(output.find("文件导出申请已提交") != std::string::npos,
+                  "export success should print success message");
+
+    Database& db = Database::GetInstance();
+    CHECK_OR_FAIL(db.Open(), "database should reopen after export success");
+    auto audit = db.GetAuditByApplyCode("apply-export-create");
+    CHECK_OR_FAIL(audit != nullptr, "export success should persist audit");
+    CHECK_OR_FAIL(audit->instance_code == "inst-export-success",
+                  "export success should persist instance code");
+    CHECK_OR_FAIL(audit->file_count == 2, "export success should persist file count");
+    CHECK_OR_FAIL(audit->reason == "项目汇报", "export success should persist export reason");
+  }
+
+  {
+    SmokeFixture fixture;
+    CHECK_OR_FAIL(fixture.ready, "smoke fixture should prepare HOME");
+    const std::filesystem::path instance_root =
+        std::filesystem::path(fixture.home) / "export-outside";
+    const std::filesystem::path valid_file = instance_root / "inside" / "a.txt";
+    const std::filesystem::path outside_file_b =
+        std::filesystem::path(fixture.home) / "outside" / "b.txt";
+    const std::filesystem::path outside_file_c =
+        std::filesystem::path(fixture.home) / "outside" / "c.txt";
+    CHECK_OR_FAIL(WriteTextFile(valid_file, "inside"),
+                  "export outside fixture should create valid file");
+    CHECK_OR_FAIL(WriteTextFile(outside_file_b, "outside-b"),
+                  "export outside fixture should create outside file b");
+    CHECK_OR_FAIL(WriteTextFile(outside_file_c, "outside-c"),
+                  "export outside fixture should create outside file c");
+    CHECK_OR_FAIL(
+        SeedExportFixture(
+            "user-export-outside", "token-export-outside",
+            MakeDeleteInstance("inst-export-outside", "user-export-outside", instance_root.string(),
+                               "导出测试 outside", "运行中")),
+        "export outside fixture should seed");
+
+    const size_t request_count_before = server.requests().size();
+    CommandOptions options;
+    options.positional_args.push_back("inst-export-outside");
+    options.options["files"] =
+        valid_file.string() + "," + outside_file_b.string() + "," + outside_file_c.string();
+    int rc = 0;
+    const std::string output = CaptureExportOutput(options, &rc);
+
+    CHECK_OR_FAIL(rc == 2, "export should reject files outside instance path");
+    CHECK_OR_FAIL(server.requests().size() == request_count_before,
+                  "export outside-path failure should not call backend");
+    CHECK_OR_FAIL(output.find("以下文件不在安全域实例") != std::string::npos,
+                  "export outside-path failure should explain instance-path restriction");
+    CHECK_OR_FAIL(output.find(outside_file_b.string()) != std::string::npos,
+                  "export outside-path failure should list outside file b");
+    CHECK_OR_FAIL(output.find(outside_file_c.string()) != std::string::npos,
+                  "export outside-path failure should list outside file c");
+
+    Database& db = Database::GetInstance();
+    CHECK_OR_FAIL(db.Open(), "database should reopen after export outside-path failure");
+    CHECK_OR_FAIL(db.GetAudits("inst-export-outside", 2).empty(),
+                  "export outside-path failure should not persist audit");
+  }
+
+  {
+    SmokeFixture fixture;
+    CHECK_OR_FAIL(fixture.ready, "smoke fixture should prepare HOME");
+    const std::filesystem::path instance_root =
+        std::filesystem::path(fixture.home) / "export-symlink";
+    const std::filesystem::path outside_file =
+        std::filesystem::path(fixture.home) / "outside-real" / "escape.txt";
+    const std::filesystem::path symlink_file = instance_root / "inside" / "escape-link.txt";
+    CHECK_OR_FAIL(WriteTextFile(outside_file, "escaped"),
+                  "export symlink fixture should create outside target");
+    std::error_code create_dir_error;
+    std::filesystem::create_directories(symlink_file.parent_path(), create_dir_error);
+    CHECK_OR_FAIL(!create_dir_error, "export symlink fixture should create instance directory");
+    std::error_code symlink_error;
+    std::filesystem::create_symlink(outside_file, symlink_file, symlink_error);
+    CHECK_OR_FAIL(!symlink_error, "export symlink fixture should create symlink");
+    CHECK_OR_FAIL(
+        SeedExportFixture(
+            "user-export-symlink", "token-export-symlink",
+            MakeDeleteInstance("inst-export-symlink", "user-export-symlink",
+                               instance_root.string(), "导出测试 symlink", "运行中")),
+        "export symlink fixture should seed");
+
+    const size_t request_count_before = server.requests().size();
+    CommandOptions options;
+    options.positional_args.push_back("inst-export-symlink");
+    options.options["files"] = symlink_file.string();
+    int rc = 0;
+    const std::string output = CaptureExportOutput(options, &rc);
+
+    CHECK_OR_FAIL(rc == 2, "export should reject symlink escapes");
+    CHECK_OR_FAIL(server.requests().size() == request_count_before,
+                  "export symlink escape should not call backend");
+    CHECK_OR_FAIL(output.find(symlink_file.string()) != std::string::npos,
+                  "export symlink escape should list symlink input path");
+
+    Database& db = Database::GetInstance();
+    CHECK_OR_FAIL(db.Open(), "database should reopen after export symlink failure");
+    CHECK_OR_FAIL(db.GetAudits("inst-export-symlink", 2).empty(),
+                  "export symlink escape should not persist audit");
+  }
+
+  {
+    SmokeFixture fixture;
+    CHECK_OR_FAIL(fixture.ready, "smoke fixture should prepare HOME");
+    const std::filesystem::path instance_root =
+        std::filesystem::path(fixture.home) / "export-missing";
+    const std::filesystem::path missing_file = instance_root / "inside" / "missing.txt";
+    std::error_code create_dir_error;
+    std::filesystem::create_directories(missing_file.parent_path(), create_dir_error);
+    CHECK_OR_FAIL(!create_dir_error, "export missing fixture should create instance directory");
+    CHECK_OR_FAIL(
+        SeedExportFixture(
+            "user-export-missing", "token-export-missing",
+            MakeDeleteInstance("inst-export-missing", "user-export-missing",
+                               instance_root.string(), "导出测试 missing", "运行中")),
+        "export missing fixture should seed");
+
+    const size_t request_count_before = server.requests().size();
+    CommandOptions options;
+    options.positional_args.push_back("inst-export-missing");
+    options.options["files"] = missing_file.string();
+    int rc = 0;
+    const std::string output = CaptureExportOutput(options, &rc);
+
+    CHECK_OR_FAIL(rc == 9, "export missing file should preserve existing not-found error");
+    CHECK_OR_FAIL(server.requests().size() == request_count_before,
+                  "export missing file should not call backend");
+    CHECK_OR_FAIL(output.find("文件不存在: " + missing_file.string()) != std::string::npos,
+                  "export missing file should report missing path");
+
+    Database& db = Database::GetInstance();
+    CHECK_OR_FAIL(db.Open(), "database should reopen after export missing-file failure");
+    CHECK_OR_FAIL(db.GetAudits("inst-export-missing", 2).empty(),
+                  "export missing file should not persist audit");
+  }
+
+  {
+    SmokeFixture fixture;
+    CHECK_OR_FAIL(fixture.ready, "smoke fixture should prepare HOME");
     CHECK_OR_FAIL(SeedAuditListFixture("domain-owner", "token-audit-list"),
                   "audit list fixture should seed");
 
@@ -1389,7 +1632,7 @@ int main() {
                   "audit list happy path should not require instance detail hydration");
 
     const auto& requests = server.requests();
-    CHECK_OR_FAIL(requests.size() == 24,
+    CHECK_OR_FAIL(requests.size() == 25,
                   "cli contract smoke should issue expected remote requests");
     CHECK_OR_FAIL(requests[0].target == "/api/instance/detail" &&
                       requests[0].body.find("\"instanceCode\":\"inst-force\"") != std::string::npos,
@@ -1466,19 +1709,24 @@ int main() {
                       requests[18].body.find("\"instanceCode\":\"inst-start-creator-empty\"") !=
                           std::string::npos,
                   "start creator-empty success should call instance run");
-    CHECK_OR_FAIL(requests[19].target == "/api/domain/list",
+    CHECK_OR_FAIL(requests[19].target == "/api/instanceApply/create" &&
+                      requests[19].body.find("\"applyType\":2") != std::string::npos &&
+                      requests[19].body.find("\"instanceCode\":\"inst-export-success\"") !=
+                          std::string::npos,
+                  "export success should call instance apply create before audit list");
+    CHECK_OR_FAIL(requests[20].target == "/api/domain/list",
                   "audit list should preload creator domains first");
     CHECK_OR_FAIL(
-        requests[20].target == "/api/instance/list" &&
-            requests[20].body.find("\"domainCode\":\"domain-audit\"") != std::string::npos,
+        requests[21].target == "/api/instance/list" &&
+            requests[21].body.find("\"domainCode\":\"domain-audit\"") != std::string::npos,
         "audit list should preload instances for each creator domain");
-    CHECK_OR_FAIL(requests[21].target == "/api/instance/listAudit",
+    CHECK_OR_FAIL(requests[22].target == "/api/instance/listAudit",
                   "audit list should fetch pending instance audits");
-    CHECK_OR_FAIL(requests[22].target == "/api/instanceApply/listAudit" &&
-                      requests[22].body.find("\"applyType\":1") != std::string::npos,
-                  "audit list should fetch whitelist audits");
     CHECK_OR_FAIL(requests[23].target == "/api/instanceApply/listAudit" &&
-                      requests[23].body.find("\"applyType\":2") != std::string::npos,
+                      requests[23].body.find("\"applyType\":1") != std::string::npos,
+                  "audit list should fetch whitelist audits");
+    CHECK_OR_FAIL(requests[24].target == "/api/instanceApply/listAudit" &&
+                      requests[24].body.find("\"applyType\":2") != std::string::npos,
                   "audit list should fetch export audits");
 
     Database& db = Database::GetInstance();

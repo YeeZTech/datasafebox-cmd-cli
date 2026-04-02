@@ -779,6 +779,53 @@ bool ResolveStandaloneDiskPartitionTarget(const std::string& instance_disk_path,
   return ResolveStandaloneDiskPartitionTargetDefault(instance_disk_path, target, error);
 }
 
+bool IsPathWithinInstanceRoot(const std::string& instance_root_real_path,
+                              const std::string& file_real_path) {
+  if (instance_root_real_path.empty() || file_real_path.empty()) {
+    return false;
+  }
+  if (instance_root_real_path == "/") {
+    return !file_real_path.empty() && file_real_path[0] == '/';
+  }
+  if (file_real_path == instance_root_real_path) {
+    return true;
+  }
+  return file_real_path.size() > instance_root_real_path.size() &&
+         file_real_path.compare(0, instance_root_real_path.size(), instance_root_real_path) == 0 &&
+         file_real_path[instance_root_real_path.size()] == '/';
+}
+
+struct ExportPathOwnershipCheckResult {
+  bool ok = false;
+  std::string instance_root_real_path;
+  std::vector<std::string> invalid_paths;
+  std::string error;
+};
+
+ExportPathOwnershipCheckResult CollectPathsOutsideInstanceRoot(
+    const std::string& instance_root_path, const std::vector<std::string>& file_paths) {
+  ExportPathOwnershipCheckResult result;
+  if (!utils::ResolveRealPath(instance_root_path, result.instance_root_real_path)) {
+    result.error = "解析安全域实例路径失败: " + instance_root_path;
+    return result;
+  }
+
+  // Paths that cannot be resolved yet continue through the existing existence/hash checks so the
+  // command keeps its current error semantics for missing files.
+  for (const auto& path : file_paths) {
+    std::string file_real_path;
+    if (!utils::ResolveRealPath(path, file_real_path)) {
+      continue;
+    }
+    if (!IsPathWithinInstanceRoot(result.instance_root_real_path, file_real_path)) {
+      result.invalid_paths.push_back(path);
+    }
+  }
+
+  result.ok = true;
+  return result;
+}
+
 struct CommandCaptureResult {
   bool ok = false;
   int exit_code = -1;
@@ -2719,6 +2766,20 @@ int ExportFile(const CommandOptions& options) {
     return 2;
   }
 
+  auto ownership_check = CollectPathsOutsideInstanceRoot(instance->disk_partition, file_paths);
+  if (!ownership_check.ok) {
+    output::PrintError(ownership_check.error);
+    return 1;
+  }
+  if (!ownership_check.invalid_paths.empty()) {
+    output::PrintError("以下文件不在安全域实例 \"" + instance->name + "\" 的路径 \"" +
+                       instance->disk_partition + "\" 下，无法提交导出申请：");
+    for (const auto& invalid_path : ownership_check.invalid_paths) {
+      std::cerr << "  " << invalid_path << std::endl;
+    }
+    return 2;
+  }
+
   std::vector<FileItem> file_items;
   file_items.reserve(file_paths.size());
   long long total_size = 0;
@@ -3211,13 +3272,16 @@ void PrintExportHelp() {
   std::cout << "用法: dv instance export <实例名称或编号> [选项]" << std::endl;
   std::cout << std::endl;
   std::cout << "选项:" << std::endl;
-  std::cout << "  -f, --file <文件路径>  要导出的文件路径 (必填，可多次指定)" << std::endl;
+  std::cout << "  -f, --files <文件路径列表>  要导出的文件路径列表 (必填，逗号分隔)"
+            << std::endl;
   std::cout << "  --reason <原因>        导出原因 (可选，最多500字符)" << std::endl;
   std::cout << std::endl;
-  std::cout << "注意: 文件导出需要安全域创建者审核。" << std::endl;
+  std::cout << "注意: 导出文件必须位于该安全域实例路径下，且文件导出需要安全域创建者审核。"
+            << std::endl;
   std::cout << std::endl;
   std::cout << "示例:" << std::endl;
-  std::cout << "  dv instance export \"开发实例1\" -f /data/report.pdf --reason \"项目汇报\""
+  std::cout << "  dv instance export \"开发实例1\" --files \"/data/report.pdf,/data/result.csv\""
+               " --reason \"项目汇报\""
             << std::endl;
 }
 
