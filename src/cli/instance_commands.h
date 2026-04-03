@@ -45,8 +45,7 @@ struct StartHooks {
 
 struct SubmitHooks {
   std::function<bool(const std::string&, const std::string&, std::string&)> add_file_whitelist;
-  std::function<bool(int, const std::string&, const std::string&, std::string&)>
-      add_proc_whitelist;
+  std::function<bool(int, const std::string&, const std::string&, std::string&)> add_proc_whitelist;
 };
 
 void SetDeleteFormatHooksForTest(const DeleteFormatHooks& hooks);

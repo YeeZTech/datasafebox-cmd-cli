@@ -294,6 +294,15 @@ std::string CaptureListOutput(const CommandOptions& options, int* rc_out) {
   return capture.str();
 }
 
+std::string CaptureShowOutput(const CommandOptions& options, int* rc_out) {
+  ScopedOutputCapture capture;
+  int rc = message_commands::Show(options);
+  if (rc_out) {
+    *rc_out = rc;
+  }
+  return capture.str();
+}
+
 }  // namespace
 
 int main() {
@@ -365,7 +374,8 @@ int main() {
        "\"extInfo\":\"{\\\"kind\\\":\\\"backend\\\"}\"}"
        ",{\"messageCode\":\"backend-unread-3\","
        "\"message\":"
-       "\"您的实例化安全域申请“Json已授权实例”已被“审核员辛”审核通过，可在安全域实例详情中进行查看。\","
+       "\"您的实例化安全域申请“Json已授权实例”已被“审核员辛”审核通过，可在安全域实例详情中进行查看"
+       "。\","
        "\"isRead\":0,\"createTime\":\"2026-03-26T18:59:58.000+08:00\","
        "\"extInfo\":\"{\\\"kind\\\":\\\"backend\\\",\\\"event\\\":\\\"MSG_CREATE_INSTANCE_PASS\\\"}"
        "\"}"
@@ -471,6 +481,33 @@ int main() {
                 "backend page rows should still be cached locally");
   CHECK_OR_FAIL(db.GetMessageByCode(user.auth_user_id, "backend-unread-1") != nullptr,
                 "backend unread rows should still be cached locally");
+
+  Message detail_message;
+  detail_message.recipient = user.auth_user_id;
+  detail_message.message_code = "msg-show-forwarded-key";
+  detail_message.content =
+      "您的实例化安全域申请“开发实例1”已被“审核员甲”审核通过，可在安全域实例详情中进行查看。";
+  detail_message.read = true;
+  detail_message.created_at = "2026-03-26T20:00:00.000+08:00";
+  detail_message.extra_info =
+      "{\"event\":\"MSG_CREATE_INSTANCE_PASS\",\"encryptedDomainPriKey\":\"ciphertext-demo\"}";
+  CHECK_OR_FAIL(db.AddMessage(detail_message), "failed to seed show-detail message");
+
+  CommandOptions show_options;
+  show_options.positional_args.push_back("msg-show-forwarded-key");
+  output = CaptureShowOutput(show_options, &rc);
+  CHECK_OR_FAIL(rc == 0, "message show should succeed");
+  CHECK_OR_FAIL(output.find("消息详情") != std::string::npos,
+                "message show should render detail header");
+  CHECK_OR_FAIL(output.find("MSG_CREATE_INSTANCE_PASS") != std::string::npos,
+                "message show should still render event");
+  CHECK_OR_FAIL(output.find("转发私钥") == std::string::npos,
+                "message show should no longer render forwarded key label");
+  CHECK_OR_FAIL(output.find("ciphertext-demo") == std::string::npos,
+                "message show should no longer render forwarded key value");
+
+  CHECK_OR_FAIL(server.requests().size() == 3,
+                "read-only message show should not add backend requests");
 
   return 0;
 }

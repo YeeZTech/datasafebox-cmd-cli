@@ -364,25 +364,16 @@ int Show(const CommandOptions& options) {
   std::cout << "消息详情" << std::endl;
 
   std::string event = "-";
-  std::string encrypted_domain_pri_key;
   if (!message->extra_info.empty()) {
     auto extra_obj = json_helper::ParseJsonObject(message->extra_info);
     auto event_it = extra_obj.find("event");
     if (event_it != extra_obj.end() && !event_it->second.empty()) {
       event = event_it->second;
     }
-    auto key_it = extra_obj.find("encryptedDomainPriKey");
-    if (key_it != extra_obj.end()) {
-      encrypted_domain_pri_key = key_it->second;
-    }
   }
 
   std::vector<std::pair<std::string, std::string>> items = {
       {"消息编号", message->message_code}, {"事件", event}, {"内容", message->content}};
-  if (event == "MSG_CREATE_INSTANCE_PASS") {
-    items.push_back(
-        {"转发私钥", encrypted_domain_pri_key.empty() ? "-" : encrypted_domain_pri_key});
-  }
   items.push_back({"时间", message->created_at});
   output::PrintDetailBox("消息详情", items);
 

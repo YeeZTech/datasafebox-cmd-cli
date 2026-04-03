@@ -392,6 +392,23 @@ struct InstanceApplyGroup {
   std::vector<api_client::Client::InstanceApplyListItem> items;
 };
 
+struct AutoSubmitResultEntry {
+  std::string apply_type_label;
+  std::string apply_code;
+  std::string file_code;
+  std::string name;
+  std::string path;
+  std::string apply_time;
+  std::string failure_reason;
+};
+
+struct AutoSubmitSummary {
+  std::vector<AutoSubmitResultEntry> success_entries;
+  std::vector<AutoSubmitResultEntry> failure_entries;
+
+  bool HasAttempts() const { return !success_entries.empty() || !failure_entries.empty(); }
+};
+
 bool SyncInstanceApplyAuditsForShow(Database& db, api_client::Client& api, const std::string& token,
                                     const DomainInstance& instance, int apply_type,
                                     const std::string& apply_label) {
@@ -494,6 +511,133 @@ bool PersistAuditFileItemsForAutoSubmit(Database& db, const Audit& audit,
   return true;
 }
 
+std::string DisplayAutoSubmitFileName(const FileItem& item) {
+  if (!item.file_name.empty()) {
+    return item.file_name;
+  }
+  if (!item.file_path.empty()) {
+    return utils::GetFileName(item.file_path);
+  }
+  return "-";
+}
+
+std::string DisplayAutoSubmitPath(const FileItem& item) {
+  return item.file_path.empty() ? "-" : item.file_path;
+}
+
+std::string DisplayAutoSubmitApplyTime(const Audit& audit) {
+  return audit.apply_time.empty() ? "-" : audit.apply_time;
+}
+
+bool IsWhitelistAuditEligibleForAutoSubmit(const Audit& audit) {
+  return audit.status == "已授权" && !audit.file_items.empty() &&
+         !audit.file_items.front().kernel_submitted;
+}
+
+bool IsExportItemEligibleForAutoSubmit(const FileItem& item) {
+  return export_audit_utils::NormalizeFileStatus(item.status) == "已授权" && !item.kernel_submitted;
+}
+
+AutoSubmitResultEntry BuildWhitelistAutoSubmitEntry(const Audit& audit) {
+  AutoSubmitResultEntry entry;
+  entry.apply_type_label = "应用白名单";
+  entry.apply_code = audit.apply_code.empty() ? "-" : audit.apply_code;
+  entry.apply_time = DisplayAutoSubmitApplyTime(audit);
+
+  if (!audit.file_items.empty()) {
+    const auto& main_item = audit.file_items.front();
+    entry.file_code = main_item.file_code.empty() ? "-" : main_item.file_code;
+    entry.name = DisplayAutoSubmitFileName(main_item);
+    entry.path = DisplayAutoSubmitPath(main_item);
+  } else {
+    entry.file_code = "-";
+    entry.name = "-";
+    entry.path = "-";
+  }
+
+  return entry;
+}
+
+AutoSubmitResultEntry BuildExportAutoSubmitEntry(const Audit& audit, const FileItem& item) {
+  AutoSubmitResultEntry entry;
+  entry.apply_type_label = "文件导出";
+  entry.apply_code = audit.apply_code.empty() ? "-" : audit.apply_code;
+  entry.file_code = item.file_code.empty() ? "-" : item.file_code;
+  entry.name = DisplayAutoSubmitFileName(item);
+  entry.path = DisplayAutoSubmitPath(item);
+  entry.apply_time = DisplayAutoSubmitApplyTime(audit);
+  return entry;
+}
+
+void AppendWhitelistFailuresForEligibleAudits(const std::vector<Audit>& audits,
+                                              const std::string& reason,
+                                              AutoSubmitSummary& summary) {
+  for (const auto& audit : audits) {
+    if (!IsWhitelistAuditEligibleForAutoSubmit(audit)) {
+      continue;
+    }
+    AutoSubmitResultEntry entry = BuildWhitelistAutoSubmitEntry(audit);
+    entry.failure_reason = reason;
+    summary.failure_entries.push_back(entry);
+  }
+}
+
+void AppendExportFailuresForEligibleItems(const std::vector<Audit>& audits,
+                                          const std::string& reason, AutoSubmitSummary& summary) {
+  for (const auto& audit : audits) {
+    for (const auto& item : audit.file_items) {
+      if (!IsExportItemEligibleForAutoSubmit(item)) {
+        continue;
+      }
+      AutoSubmitResultEntry entry = BuildExportAutoSubmitEntry(audit, item);
+      entry.failure_reason = reason;
+      summary.failure_entries.push_back(entry);
+    }
+  }
+}
+
+void PrintAutoSubmitResultsTable(const std::string& title,
+                                 const std::vector<AutoSubmitResultEntry>& entries,
+                                 bool include_failure_reason) {
+  output::PrintSectionHeader(title);
+  if (entries.empty()) {
+    output::PrintInfo(include_failure_reason ? "暂无验证失败的授权项。" : "暂无验证成功的授权项。");
+    return;
+  }
+
+  TablePrinter table;
+  if (include_failure_reason) {
+    table.SetHeaders({"#", "类型", "申请编号", "文件编号", "名称", "路径", "申请时间", "失败原因"});
+  } else {
+    table.SetHeaders({"#", "类型", "申请编号", "文件编号", "名称", "路径", "申请时间"});
+  }
+
+  for (size_t i = 0; i < entries.size(); ++i) {
+    const auto& entry = entries[i];
+    std::vector<std::string> row = {std::to_string(i + 1),
+                                    entry.apply_type_label,
+                                    entry.apply_code,
+                                    entry.file_code.empty() ? "-" : entry.file_code,
+                                    entry.name.empty() ? "-" : entry.name,
+                                    entry.path.empty() ? "-" : entry.path,
+                                    entry.apply_time.empty() ? "-" : entry.apply_time};
+    if (include_failure_reason) {
+      row.push_back(entry.failure_reason.empty() ? "-" : entry.failure_reason);
+    }
+    table.AddRow(row);
+  }
+
+  table.Print();
+}
+
+void PrintAutoSubmitSummary(const AutoSubmitSummary& summary) {
+  PrintAutoSubmitResultsTable("验证成功的授权列表", summary.success_entries, false);
+  if (!summary.success_entries.empty()) {
+    std::cout << "【验证成功的授权项可继续后续业务流程。】" << std::endl;
+  }
+  PrintAutoSubmitResultsTable("验证失败的授权列表", summary.failure_entries, true);
+}
+
 bool VerifyWhitelistAuditForKernelSubmit(const Audit& audit, const std::string& public_key,
                                          std::string& error) {
   error.clear();
@@ -567,54 +711,56 @@ bool VerifyExportItemForKernelSubmit(const FileItem& item, const std::string& pu
 }
 
 void AutoSubmitWhitelistAuditsForShow(Database& db, const DomainInstance& instance,
-                                      const Domain* domain, std::vector<Audit>& audits) {
+                                      const Domain* domain, std::vector<Audit>& audits,
+                                      AutoSubmitSummary& summary) {
   if (!domain) {
-    output::PrintWarning("自动提交应用白名单申请失败: 未找到实例所属安全域");
+    AppendWhitelistFailuresForEligibleAudits(audits, "未找到实例所属安全域", summary);
     return;
   }
 
   const int trammel_domain_id = ParseTrammelDomainId(instance.extra);
   if (trammel_domain_id <= 0) {
-    output::PrintWarning("自动提交应用白名单申请失败: 实例缺少有效的 trammel_domain_id");
+    AppendWhitelistFailuresForEligibleAudits(audits, "实例缺少有效的 trammel_domain_id", summary);
     return;
   }
 
   for (auto& audit : audits) {
-    if (audit.status != "已授权" || audit.file_items.empty()) {
+    if (!IsWhitelistAuditEligibleForAutoSubmit(audit)) {
       continue;
     }
 
     FileItem& main_item = audit.file_items.front();
-    if (main_item.kernel_submitted) {
-      continue;
-    }
+    AutoSubmitResultEntry entry = BuildWhitelistAutoSubmitEntry(audit);
 
     std::string verify_error;
     if (!VerifyWhitelistAuditForKernelSubmit(audit, domain->public_key, verify_error)) {
-      output::PrintWarning("自动提交应用白名单申请失败(" + audit.apply_code + "): " + verify_error);
+      entry.failure_reason = verify_error;
+      summary.failure_entries.push_back(entry);
       continue;
     }
 
     std::string ioctl_error;
     if (!AddProcWhitelistByIoctl(trammel_domain_id, main_item.file_path, main_item.file_hash,
                                  ioctl_error)) {
-      output::PrintWarning("自动提交应用白名单申请失败(" + audit.apply_code + "): " + ioctl_error);
+      entry.failure_reason = ioctl_error;
+      summary.failure_entries.push_back(entry);
       continue;
     }
 
     main_item.kernel_submitted = true;
     PersistAuditFileItemsForAutoSubmit(db, audit, "自动提交应用白名单申请失败");
-    output::PrintInfo("已自动提交应用白名单申请到内核应用白名单: " + audit.apply_code);
+    summary.success_entries.push_back(entry);
   }
 }
 
-void AutoSubmitExportAuditsForShow(Database& db, const Domain* domain, std::vector<Audit>& audits) {
+void AutoSubmitExportAuditsForShow(Database& db, const Domain* domain, std::vector<Audit>& audits,
+                                   AutoSubmitSummary& summary) {
   if (!domain) {
-    output::PrintWarning("自动提交文件导出申请失败: 未找到实例所属安全域");
+    AppendExportFailuresForEligibleItems(audits, "未找到实例所属安全域", summary);
     return;
   }
   if (domain->public_key.empty()) {
-    output::PrintWarning("自动提交文件导出申请失败: 安全域公钥为空");
+    AppendExportFailuresForEligibleItems(audits, "安全域公钥为空", summary);
     return;
   }
 
@@ -624,29 +770,28 @@ void AutoSubmitExportAuditsForShow(Database& db, const Domain* domain, std::vect
     }
 
     for (auto& item : audit.file_items) {
-      if (export_audit_utils::NormalizeFileStatus(item.status) != "已授权" || item.kernel_submitted) {
+      if (!IsExportItemEligibleForAutoSubmit(item)) {
         continue;
       }
 
+      AutoSubmitResultEntry entry = BuildExportAutoSubmitEntry(audit, item);
       std::string verify_error;
       if (!VerifyExportItemForKernelSubmit(item, domain->public_key, verify_error)) {
-        output::PrintWarning("自动提交文件导出申请失败(" + audit.apply_code + "/" +
-                             (item.file_code.empty() ? "-" : item.file_code) +
-                             "): " + verify_error);
+        entry.failure_reason = verify_error;
+        summary.failure_entries.push_back(entry);
         continue;
       }
 
       std::string ioctl_error;
       if (!AddFileWhitelistByIoctl(item.file_path, item.file_hash, ioctl_error)) {
-        output::PrintWarning("自动提交文件导出申请失败(" + audit.apply_code + "/" + item.file_code +
-                             "): " + ioctl_error);
+        entry.failure_reason = ioctl_error;
+        summary.failure_entries.push_back(entry);
         continue;
       }
 
       item.kernel_submitted = true;
       PersistAuditFileItemsForAutoSubmit(db, audit, "自动提交文件导出申请失败");
-      output::PrintInfo("已自动提交文件导出申请到内核文件白名单: " + audit.apply_code + "/" +
-                        item.file_code);
+      summary.success_entries.push_back(entry);
     }
   }
 }
@@ -1986,6 +2131,7 @@ int List(const CommandOptions& options) {
 int Show(const CommandOptions& options) {
   std::string identifier = options.GetPositionalArg(0);
   std::string section = options.GetOption("section", "all");
+  AutoSubmitSummary auto_submit_summary;
 
   if (identifier.empty()) {
     output::PrintError("请提供实例名称或编号");
@@ -2069,7 +2215,8 @@ int Show(const CommandOptions& options) {
       RefreshApplyAuditFromBackend(db, api, token, audit, "应用白名单申请");
     }
 
-    AutoSubmitWhitelistAuditsForShow(db, *instance, domain.get(), whitelist_audits);
+    AutoSubmitWhitelistAuditsForShow(db, *instance, domain.get(), whitelist_audits,
+                                     auto_submit_summary);
 
     struct WhitelistRow {
       std::string apply_code;
@@ -2120,7 +2267,7 @@ int Show(const CommandOptions& options) {
       RefreshApplyAuditFromBackend(db, api, token, exp, "导出申请");
     }
 
-    AutoSubmitExportAuditsForShow(db, domain.get(), exports);
+    AutoSubmitExportAuditsForShow(db, domain.get(), exports, auto_submit_summary);
 
     output::PrintSectionHeader("文件导出申请");
     std::cout << "(共 " << exports.size() << " 个)" << std::endl;
@@ -2139,6 +2286,12 @@ int Show(const CommandOptions& options) {
       }
       table.Print();
     }
+  }
+
+  if ((section == "all" || section == "whitelist" || section == "exports") &&
+      auto_submit_summary.HasAttempts()) {
+    std::cout << std::endl;
+    PrintAutoSubmitSummary(auto_submit_summary);
   }
 
   return 0;
@@ -3174,13 +3327,15 @@ void PrintShowHelp() {
   std::cout << "用法: dv instance show <实例名称或编号> [选项]" << std::endl;
   std::cout << std::endl;
   std::cout << "选项:" << std::endl;
-  std::cout << "  --section <info|whitelist|exports|all>  仅显示指定部分，默认为 all"
-            << std::endl;
+  std::cout << "  --section <info|whitelist|exports|all>  仅显示指定部分，默认为 all" << std::endl;
   std::cout << std::endl;
   std::cout << "说明:" << std::endl;
   std::cout << "  show 会调用 /api/instance/detail 刷新实例状态。" << std::endl;
   std::cout << "  当 section 为 all/whitelist/exports 时，会自动提交尚未提交过的已授权申请。"
             << std::endl;
+  std::cout << "  自动提交后会展示本次验证成功和失败的授权列表。" << std::endl;
+  std::cout << "  应用白名单按申请编号展示，文件导出申请按申请编号 + 文件编号展示。" << std::endl;
+  std::cout << "  结果列表只包含本次实际尝试项，不包含已提交过而被跳过的历史项。" << std::endl;
   std::cout << "  section=info 仅显示基本信息，不会触发自动提交。" << std::endl;
   std::cout << std::endl;
   std::cout << "示例:" << std::endl;
@@ -3272,8 +3427,7 @@ void PrintExportHelp() {
   std::cout << "用法: dv instance export <实例名称或编号> [选项]" << std::endl;
   std::cout << std::endl;
   std::cout << "选项:" << std::endl;
-  std::cout << "  -f, --files <文件路径列表>  要导出的文件路径列表 (必填，逗号分隔)"
-            << std::endl;
+  std::cout << "  -f, --files <文件路径列表>  要导出的文件路径列表 (必填，逗号分隔)" << std::endl;
   std::cout << "  --reason <原因>        导出原因 (可选，最多500字符)" << std::endl;
   std::cout << std::endl;
   std::cout << "注意: 导出文件必须位于该安全域实例路径下，且文件导出需要安全域创建者审核。"

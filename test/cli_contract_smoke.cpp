@@ -610,8 +610,9 @@ Audit MakeAudit(const std::string& apply_code, int apply_type, const std::string
   return audit;
 }
 
-bool SeedShowFixture(const std::string& auth_user_id, const std::string& token, const Domain& domain,
-                     const DomainInstance& instance, const std::vector<Audit>& audits) {
+bool SeedShowFixture(const std::string& auth_user_id, const std::string& token,
+                     const Domain& domain, const DomainInstance& instance,
+                     const std::vector<Audit>& audits) {
   Database& db = Database::GetInstance();
   db.Close();
   if (!db.SaveSession(auth_user_id) || !db.Open()) {
@@ -813,9 +814,8 @@ int main() {
                                   "user-start-creator-empty", "", start_creator_missing_key),
        MakeDomainDetailResponse("domain-smoke", "domain-owner-start-creator-empty"),
        {200, "{\"resultCode\":200,\"resultDesc\":\"OK\"}"},
-       MakeInstanceApplyCreateResponse("apply-export-create",
-                                       {{"file-export-1", "report.txt"},
-                                        {"file-export-2", "result.csv"}}),
+       MakeInstanceApplyCreateResponse("apply-export-create", {{"file-export-1", "report.txt"},
+                                                               {"file-export-2", "result.csv"}}),
        {200,
         "{\"resultCode\":200,\"resultDesc\":\"OK\",\"data\":[{\"domainCode\":\"domain-audit\","
         "\"domainName\":\"AuditDomain\",\"domainPubKey\":\"pub-audit\",\"domainPriKey\":"
@@ -847,42 +847,35 @@ int main() {
         "\"applyTime\":\"2026-04-01T12:13:01.000+08:00\"}]}"},
        MakeInstanceDetailResponse("inst-show-whitelist", "展示测试 whitelist", 3,
                                   "user-show-whitelist", "{\"trammel_domain_id\":\"2101\"}"),
-       MakeInstanceApplyListResponse("apply-white-auto", "inst-show-whitelist", "展示测试 whitelist",
-                                     "user-show-whitelist",
-                                     {{"white-file-1", "white-app", 4096, 1}},
-                                     "2026-04-02T10:00:00.000+08:00"),
-       MakeInstanceApplyFilesResponse(
-           "apply-white-auto",
-           {{"white-file-1", "white-app", whitelist_hash, 4096, 1, whitelist_sign,
-             "2026-04-02T10:01:00.000+08:00", ""}}),
-       MakeInstanceApplyFilesResponse(
-           "apply-white-auto",
-           {{"white-file-1", "white-app", whitelist_hash, 4096, 1, whitelist_sign,
-             "2026-04-02T10:01:00.000+08:00", ""}}),
+       MakeInstanceApplyListResponse(
+           "apply-white-auto", "inst-show-whitelist", "展示测试 whitelist", "user-show-whitelist",
+           {{"white-file-1", "white-app", 4096, 1}}, "2026-04-02T10:00:00.000+08:00"),
+       MakeInstanceApplyFilesResponse("apply-white-auto",
+                                      {{"white-file-1", "white-app", whitelist_hash, 4096, 1,
+                                        whitelist_sign, "2026-04-02T10:01:00.000+08:00", ""}}),
+       MakeInstanceApplyFilesResponse("apply-white-auto",
+                                      {{"white-file-1", "white-app", whitelist_hash, 4096, 1,
+                                        whitelist_sign, "2026-04-02T10:01:00.000+08:00", ""}}),
        MakeInstanceDetailResponse("inst-show-whitelist", "展示测试 whitelist", 3,
                                   "user-show-whitelist", "{\"trammel_domain_id\":\"2101\"}"),
-       MakeInstanceApplyListResponse("apply-white-auto", "inst-show-whitelist", "展示测试 whitelist",
-                                     "user-show-whitelist",
-                                     {{"white-file-1", "white-app", 4096, 1}},
-                                     "2026-04-02T10:00:00.000+08:00"),
-       MakeInstanceApplyFilesResponse(
-           "apply-white-auto",
-           {{"white-file-1", "white-app", whitelist_hash, 4096, 1, whitelist_sign,
-             "2026-04-02T10:01:00.000+08:00", ""}}),
-       MakeInstanceApplyFilesResponse(
-           "apply-white-auto",
-           {{"white-file-1", "white-app", whitelist_hash, 4096, 1, whitelist_sign,
-             "2026-04-02T10:01:00.000+08:00", ""}}),
+       MakeInstanceApplyListResponse(
+           "apply-white-auto", "inst-show-whitelist", "展示测试 whitelist", "user-show-whitelist",
+           {{"white-file-1", "white-app", 4096, 1}}, "2026-04-02T10:00:00.000+08:00"),
+       MakeInstanceApplyFilesResponse("apply-white-auto",
+                                      {{"white-file-1", "white-app", whitelist_hash, 4096, 1,
+                                        whitelist_sign, "2026-04-02T10:01:00.000+08:00", ""}}),
+       MakeInstanceApplyFilesResponse("apply-white-auto",
+                                      {{"white-file-1", "white-app", whitelist_hash, 4096, 1,
+                                        whitelist_sign, "2026-04-02T10:01:00.000+08:00", ""}}),
        MakeInstanceDetailResponse("inst-show-export-mixed", "展示测试 export mixed", 3,
                                   "user-show-export-mixed"),
-       MakeInstanceApplyListResponse(
-           "apply-export-auto", "inst-show-export-mixed", "展示测试 export mixed",
-           "user-show-export-mixed",
-           {{"export-file-1", "export-1.txt", 100, 1},
-            {"export-file-2", "export-2.txt", 200, 1},
-            {"export-file-3", "export-3.txt", 300, 0},
-            {"export-file-4", "export-4.txt", 400, 2}},
-           "2026-04-02T11:00:00.000+08:00"),
+       MakeInstanceApplyListResponse("apply-export-auto", "inst-show-export-mixed",
+                                     "展示测试 export mixed", "user-show-export-mixed",
+                                     {{"export-file-1", "export-1.txt", 100, 1},
+                                      {"export-file-2", "export-2.txt", 200, 1},
+                                      {"export-file-3", "export-3.txt", 300, 0},
+                                      {"export-file-4", "export-4.txt", 400, 2}},
+                                     "2026-04-02T11:00:00.000+08:00"),
        MakeInstanceApplyFilesResponse(
            "apply-export-auto",
            {{"export-file-1", "export-1.txt", export_hash_1, 100, 1, export_sign_1,
@@ -901,14 +894,13 @@ int main() {
             {"export-file-4", "export-4.txt", export_hash_4, 400, 2, "", "", "rejected"}}),
        MakeInstanceDetailResponse("inst-show-export-mixed", "展示测试 export mixed", 3,
                                   "user-show-export-mixed"),
-       MakeInstanceApplyListResponse(
-           "apply-export-auto", "inst-show-export-mixed", "展示测试 export mixed",
-           "user-show-export-mixed",
-           {{"export-file-1", "export-1.txt", 100, 1},
-            {"export-file-2", "export-2.txt", 200, 1},
-            {"export-file-3", "export-3.txt", 300, 0},
-            {"export-file-4", "export-4.txt", 400, 2}},
-           "2026-04-02T11:00:00.000+08:00"),
+       MakeInstanceApplyListResponse("apply-export-auto", "inst-show-export-mixed",
+                                     "展示测试 export mixed", "user-show-export-mixed",
+                                     {{"export-file-1", "export-1.txt", 100, 1},
+                                      {"export-file-2", "export-2.txt", 200, 1},
+                                      {"export-file-3", "export-3.txt", 300, 0},
+                                      {"export-file-4", "export-4.txt", 400, 2}},
+                                     "2026-04-02T11:00:00.000+08:00"),
        MakeInstanceApplyFilesResponse(
            "apply-export-auto",
            {{"export-file-1", "export-1.txt", export_hash_1, 100, 1, export_sign_1,
@@ -927,73 +919,73 @@ int main() {
             {"export-file-4", "export-4.txt", export_hash_4, 400, 2, "", "", "rejected"}}),
        MakeInstanceDetailResponse("inst-show-export-partial", "展示测试 export partial", 3,
                                   "user-show-export-partial"),
-       MakeInstanceApplyListResponse(
-           "apply-export-partial", "inst-show-export-partial", "展示测试 export partial",
-           "user-show-export-partial",
-           {{"partial-file-1", "partial-1.txt", 111, 1},
-            {"partial-file-2", "partial-2.txt", 222, 1}},
-           "2026-04-02T12:00:00.000+08:00"),
-       MakeInstanceApplyFilesResponse(
-           "apply-export-partial",
-           {{"partial-file-1", "partial-1.txt", partial_hash_1, 111, 1, partial_sign_1,
-             "2026-04-02T12:01:00.000+08:00", ""},
-            {"partial-file-2", "partial-2.txt", partial_hash_2, 222, 1, partial_sign_2,
-             "2026-04-02T12:01:01.000+08:00", ""}}),
-       MakeInstanceApplyFilesResponse(
-           "apply-export-partial",
-           {{"partial-file-1", "partial-1.txt", partial_hash_1, 111, 1, partial_sign_1,
-             "2026-04-02T12:01:00.000+08:00", ""},
-            {"partial-file-2", "partial-2.txt", partial_hash_2, 222, 1, partial_sign_2,
-             "2026-04-02T12:01:01.000+08:00", ""}}),
+       MakeInstanceApplyListResponse("apply-export-partial", "inst-show-export-partial",
+                                     "展示测试 export partial", "user-show-export-partial",
+                                     {{"partial-file-1", "partial-1.txt", 111, 1},
+                                      {"partial-file-2", "partial-2.txt", 222, 1}},
+                                     "2026-04-02T12:00:00.000+08:00"),
+       MakeInstanceApplyFilesResponse("apply-export-partial",
+                                      {{"partial-file-1", "partial-1.txt", partial_hash_1, 111, 1,
+                                        partial_sign_1, "2026-04-02T12:01:00.000+08:00", ""},
+                                       {"partial-file-2", "partial-2.txt", partial_hash_2, 222, 1,
+                                        partial_sign_2, "2026-04-02T12:01:01.000+08:00", ""}}),
+       MakeInstanceApplyFilesResponse("apply-export-partial",
+                                      {{"partial-file-1", "partial-1.txt", partial_hash_1, 111, 1,
+                                        partial_sign_1, "2026-04-02T12:01:00.000+08:00", ""},
+                                       {"partial-file-2", "partial-2.txt", partial_hash_2, 222, 1,
+                                        partial_sign_2, "2026-04-02T12:01:01.000+08:00", ""}}),
        MakeInstanceDetailResponse("inst-show-export-partial", "展示测试 export partial", 3,
                                   "user-show-export-partial"),
-       MakeInstanceApplyListResponse(
-           "apply-export-partial", "inst-show-export-partial", "展示测试 export partial",
-           "user-show-export-partial",
-           {{"partial-file-1", "partial-1.txt", 111, 1},
-            {"partial-file-2", "partial-2.txt", 222, 1}},
-           "2026-04-02T12:00:00.000+08:00"),
-       MakeInstanceApplyFilesResponse(
-           "apply-export-partial",
-           {{"partial-file-1", "partial-1.txt", partial_hash_1, 111, 1, partial_sign_1,
-             "2026-04-02T12:01:00.000+08:00", ""},
-            {"partial-file-2", "partial-2.txt", partial_hash_2, 222, 1, partial_sign_2,
-             "2026-04-02T12:01:01.000+08:00", ""}}),
-       MakeInstanceApplyFilesResponse(
-           "apply-export-partial",
-           {{"partial-file-1", "partial-1.txt", partial_hash_1, 111, 1, partial_sign_1,
-             "2026-04-02T12:01:00.000+08:00", ""},
-            {"partial-file-2", "partial-2.txt", partial_hash_2, 222, 1, partial_sign_2,
-             "2026-04-02T12:01:01.000+08:00", ""}}),
+       MakeInstanceApplyListResponse("apply-export-partial", "inst-show-export-partial",
+                                     "展示测试 export partial", "user-show-export-partial",
+                                     {{"partial-file-1", "partial-1.txt", 111, 1},
+                                      {"partial-file-2", "partial-2.txt", 222, 1}},
+                                     "2026-04-02T12:00:00.000+08:00"),
+       MakeInstanceApplyFilesResponse("apply-export-partial",
+                                      {{"partial-file-1", "partial-1.txt", partial_hash_1, 111, 1,
+                                        partial_sign_1, "2026-04-02T12:01:00.000+08:00", ""},
+                                       {"partial-file-2", "partial-2.txt", partial_hash_2, 222, 1,
+                                        partial_sign_2, "2026-04-02T12:01:01.000+08:00", ""}}),
+       MakeInstanceApplyFilesResponse("apply-export-partial",
+                                      {{"partial-file-1", "partial-1.txt", partial_hash_1, 111, 1,
+                                        partial_sign_1, "2026-04-02T12:01:00.000+08:00", ""},
+                                       {"partial-file-2", "partial-2.txt", partial_hash_2, 222, 1,
+                                        partial_sign_2, "2026-04-02T12:01:01.000+08:00", ""}}),
        MakeInstanceDetailResponse("inst-show-info", "展示测试 info", 3, "user-show-info"),
        MakeInstanceDetailResponse("inst-show-all", "展示测试 all", 3, "user-show-all",
                                   "{\"trammel_domain_id\":\"2201\"}"),
-       MakeInstanceApplyListResponse("apply-white-all", "inst-show-all", "展示测试 all",
-                                     "user-show-all",
-                                     {{"white-all-file", "white-all-app", 5120, 1}},
-                                     "2026-04-02T13:00:00.000+08:00"),
+       MakeInstanceApplyListResponse(
+           "apply-white-all", "inst-show-all", "展示测试 all", "user-show-all",
+           {{"white-all-file", "white-all-app", 5120, 1}}, "2026-04-02T13:00:00.000+08:00"),
        MakeInstanceApplyFilesResponse(
-           "apply-white-all",
-           {{"white-all-file", "white-all-app", all_whitelist_hash, 5120, 1,
-             all_whitelist_sign, "2026-04-02T13:01:00.000+08:00", ""}}),
+           "apply-white-all", {{"white-all-file", "white-all-app", all_whitelist_hash, 5120, 1,
+                                all_whitelist_sign, "2026-04-02T13:01:00.000+08:00", ""}}),
        MakeInstanceApplyFilesResponse(
-           "apply-white-all",
-           {{"white-all-file", "white-all-app", all_whitelist_hash, 5120, 1,
-             all_whitelist_sign, "2026-04-02T13:01:00.000+08:00", ""}}),
-       MakeInstanceApplyListResponse("apply-export-all", "inst-show-all", "展示测试 all",
-                                     "user-show-all",
-                                     {{"export-all-file", "export-all.txt", 4096, 1}},
-                                     "2026-04-02T13:02:00.000+08:00"),
+           "apply-white-all", {{"white-all-file", "white-all-app", all_whitelist_hash, 5120, 1,
+                                all_whitelist_sign, "2026-04-02T13:01:00.000+08:00", ""}}),
+       MakeInstanceApplyListResponse(
+           "apply-export-all", "inst-show-all", "展示测试 all", "user-show-all",
+           {{"export-all-file", "export-all.txt", 4096, 1}}, "2026-04-02T13:02:00.000+08:00"),
        MakeInstanceApplyFilesResponse(
-           "apply-export-all",
-           {{"export-all-file", "export-all.txt", all_export_hash, 4096, 1, all_export_sign,
-             "2026-04-02T13:03:00.000+08:00", ""}}),
+           "apply-export-all", {{"export-all-file", "export-all.txt", all_export_hash, 4096, 1,
+                                 all_export_sign, "2026-04-02T13:03:00.000+08:00", ""}}),
        MakeInstanceApplyFilesResponse(
-           "apply-export-all",
-           {{"export-all-file", "export-all.txt", all_export_hash, 4096, 1, all_export_sign,
-             "2026-04-02T13:03:00.000+08:00", ""}}),
+           "apply-export-all", {{"export-all-file", "export-all.txt", all_export_hash, 4096, 1,
+                                 all_export_sign, "2026-04-02T13:03:00.000+08:00", ""}}),
        MakeInstanceDetailResponse("inst-show-arrears-info", "展示测试 arrears info", 3,
-                                  "user-show-arrears-info")});
+                                  "user-show-arrears-info"),
+       MakeInstanceDetailResponse("inst-show-whitelist-fail", "展示测试 whitelist fail", 3,
+                                  "user-show-whitelist-fail"),
+       MakeInstanceApplyListResponse("apply-white-fail", "inst-show-whitelist-fail",
+                                     "展示测试 whitelist fail", "user-show-whitelist-fail",
+                                     {{"white-fail-file", "white-fail-app", 2048, 1}},
+                                     "2026-04-02T14:00:00.000+08:00"),
+       MakeInstanceApplyFilesResponse(
+           "apply-white-fail", {{"white-fail-file", "white-fail-app", whitelist_hash, 2048, 1,
+                                 whitelist_sign, "2026-04-02T14:01:00.000+08:00", ""}}),
+       MakeInstanceApplyFilesResponse(
+           "apply-white-fail", {{"white-fail-file", "white-fail-app", whitelist_hash, 2048, 1,
+                                 whitelist_sign, "2026-04-02T14:01:00.000+08:00", ""}})});
   CHECK_OR_FAIL(server.ok(), "mini http server should start");
   CHECK_OR_FAIL(setenv("DV_TEST_DOMAIN_MGR_SERVICE_URL", server.BaseUrl().c_str(), 1) == 0,
                 "should set DV_TEST_DOMAIN_MGR_SERVICE_URL");
@@ -1806,10 +1798,9 @@ int main() {
     CHECK_OR_FAIL(WriteTextFile(result_file, "export-result"),
                   "export success fixture should create result file");
     CHECK_OR_FAIL(
-        SeedExportFixture(
-            "user-export-success", "token-export-success",
-            MakeDeleteInstance("inst-export-success", "user-export-success", instance_root.string(),
-                               "导出测试 success", "运行中")),
+        SeedExportFixture("user-export-success", "token-export-success",
+                          MakeDeleteInstance("inst-export-success", "user-export-success",
+                                             instance_root.string(), "导出测试 success", "运行中")),
         "export success fixture should seed");
 
     const size_t request_count_before = server.requests().size();
@@ -1828,15 +1819,15 @@ int main() {
                   "export success should call instance apply create API");
     CHECK_OR_FAIL(request.body.find("\"applyType\":2") != std::string::npos,
                   "export success should send export apply type");
-    CHECK_OR_FAIL(request.body.find("\"instanceCode\":\"inst-export-success\"") !=
-                          std::string::npos,
-                  "export success should send instance code");
-    CHECK_OR_FAIL(request.body.find("\"filePath\":\"" + report_file.string() + "\"") !=
-                          std::string::npos,
-                  "export success should send first file path");
-    CHECK_OR_FAIL(request.body.find("\"filePath\":\"" + result_file.string() + "\"") !=
-                          std::string::npos,
-                  "export success should send second file path");
+    CHECK_OR_FAIL(
+        request.body.find("\"instanceCode\":\"inst-export-success\"") != std::string::npos,
+        "export success should send instance code");
+    CHECK_OR_FAIL(
+        request.body.find("\"filePath\":\"" + report_file.string() + "\"") != std::string::npos,
+        "export success should send first file path");
+    CHECK_OR_FAIL(
+        request.body.find("\"filePath\":\"" + result_file.string() + "\"") != std::string::npos,
+        "export success should send second file path");
     CHECK_OR_FAIL(output.find("文件导出申请已提交") != std::string::npos,
                   "export success should print success message");
 
@@ -1867,10 +1858,9 @@ int main() {
     CHECK_OR_FAIL(WriteTextFile(outside_file_c, "outside-c"),
                   "export outside fixture should create outside file c");
     CHECK_OR_FAIL(
-        SeedExportFixture(
-            "user-export-outside", "token-export-outside",
-            MakeDeleteInstance("inst-export-outside", "user-export-outside", instance_root.string(),
-                               "导出测试 outside", "运行中")),
+        SeedExportFixture("user-export-outside", "token-export-outside",
+                          MakeDeleteInstance("inst-export-outside", "user-export-outside",
+                                             instance_root.string(), "导出测试 outside", "运行中")),
         "export outside fixture should seed");
 
     const size_t request_count_before = server.requests().size();
@@ -1914,10 +1904,9 @@ int main() {
     std::filesystem::create_symlink(outside_file, symlink_file, symlink_error);
     CHECK_OR_FAIL(!symlink_error, "export symlink fixture should create symlink");
     CHECK_OR_FAIL(
-        SeedExportFixture(
-            "user-export-symlink", "token-export-symlink",
-            MakeDeleteInstance("inst-export-symlink", "user-export-symlink",
-                               instance_root.string(), "导出测试 symlink", "运行中")),
+        SeedExportFixture("user-export-symlink", "token-export-symlink",
+                          MakeDeleteInstance("inst-export-symlink", "user-export-symlink",
+                                             instance_root.string(), "导出测试 symlink", "运行中")),
         "export symlink fixture should seed");
 
     const size_t request_count_before = server.requests().size();
@@ -1949,10 +1938,9 @@ int main() {
     std::filesystem::create_directories(missing_file.parent_path(), create_dir_error);
     CHECK_OR_FAIL(!create_dir_error, "export missing fixture should create instance directory");
     CHECK_OR_FAIL(
-        SeedExportFixture(
-            "user-export-missing", "token-export-missing",
-            MakeDeleteInstance("inst-export-missing", "user-export-missing",
-                               instance_root.string(), "导出测试 missing", "运行中")),
+        SeedExportFixture("user-export-missing", "token-export-missing",
+                          MakeDeleteInstance("inst-export-missing", "user-export-missing",
+                                             instance_root.string(), "导出测试 missing", "运行中")),
         "export missing fixture should seed");
 
     const size_t request_count_before = server.requests().size();
@@ -2080,11 +2068,11 @@ int main() {
                       requests[18].body.find("\"instanceCode\":\"inst-start-creator-empty\"") !=
                           std::string::npos,
                   "start creator-empty success should call instance run");
-    CHECK_OR_FAIL(requests[19].target == "/api/instanceApply/create" &&
-                      requests[19].body.find("\"applyType\":2") != std::string::npos &&
-                      requests[19].body.find("\"instanceCode\":\"inst-export-success\"") !=
-                          std::string::npos,
-                  "export success should call instance apply create before audit list");
+    CHECK_OR_FAIL(
+        requests[19].target == "/api/instanceApply/create" &&
+            requests[19].body.find("\"applyType\":2") != std::string::npos &&
+            requests[19].body.find("\"instanceCode\":\"inst-export-success\"") != std::string::npos,
+        "export success should call instance apply create before audit list");
     CHECK_OR_FAIL(requests[20].target == "/api/domain/list",
                   "audit list should preload creator domains first");
     CHECK_OR_FAIL(
@@ -2150,9 +2138,9 @@ int main() {
     Audit audit = MakeAudit("apply-white-auto", 1, instance.instance_code, instance.domain_code,
                             "user-show-whitelist", "已授权", {whitelist_item},
                             "2026-04-02T10:00:00.000+08:00");
-    CHECK_OR_FAIL(SeedShowFixture("user-show-whitelist", "token-show-whitelist", domain, instance,
-                                  {audit}),
-                  "whitelist show fixture should seed");
+    CHECK_OR_FAIL(
+        SeedShowFixture("user-show-whitelist", "token-show-whitelist", domain, instance, {audit}),
+        "whitelist show fixture should seed");
 
     std::vector<std::string> calls;
     instance_commands::internal::SubmitHooks hooks;
@@ -2174,11 +2162,16 @@ int main() {
     CHECK_OR_FAIL(rc == 0, "whitelist show should succeed");
     CHECK_OR_FAIL(server.requests().size() == request_count_before + 4,
                   "whitelist show should use detail/list/files/files");
-    CHECK_OR_FAIL(calls.size() == 1,
-                  "whitelist show should auto-submit authorized whitelist once");
-    CHECK_OR_FAIL(first_output.find("已自动提交应用白名单申请到内核应用白名单: apply-white-auto") !=
-                      std::string::npos,
-                  "whitelist show should print auto-submit info");
+    CHECK_OR_FAIL(calls.size() == 1, "whitelist show should auto-submit authorized whitelist once");
+    CHECK_OR_FAIL(first_output.find("【验证成功的授权列表】") != std::string::npos,
+                  "whitelist show should print success summary section");
+    CHECK_OR_FAIL(first_output.find("apply-white-auto") != std::string::npos,
+                  "whitelist show should include apply code in success summary");
+    CHECK_OR_FAIL(
+        first_output.find("【验证成功的授权项可继续后续业务流程。】") != std::string::npos,
+        "whitelist show should print success follow-up hint");
+    CHECK_OR_FAIL(first_output.find("暂无验证失败的授权项。") != std::string::npos,
+                  "whitelist show should print empty failure summary");
 
     Database& db = Database::GetInstance();
     CHECK_OR_FAIL(db.Open(), "database should reopen after whitelist auto-submit");
@@ -2192,10 +2185,11 @@ int main() {
     CHECK_OR_FAIL(rc == 0, "whitelist show repeat should succeed");
     CHECK_OR_FAIL(server.requests().size() == request_count_before + 8,
                   "whitelist show repeat should still refresh remote state");
-    CHECK_OR_FAIL(calls.size() == 1,
-                  "whitelist show repeat should not resubmit kernel whitelist");
-    CHECK_OR_FAIL(second_output.find("已自动提交应用白名单申请到内核应用白名单") == std::string::npos,
-                  "whitelist show repeat should not print duplicate auto-submit info");
+    CHECK_OR_FAIL(calls.size() == 1, "whitelist show repeat should not resubmit kernel whitelist");
+    CHECK_OR_FAIL(second_output.find("【验证成功的授权列表】") == std::string::npos,
+                  "whitelist show repeat should not print duplicate success summary");
+    CHECK_OR_FAIL(second_output.find("【验证失败的授权列表】") == std::string::npos,
+                  "whitelist show repeat should not print summary when no attempts happen");
   }
 
   {
@@ -2203,10 +2197,9 @@ int main() {
     CHECK_OR_FAIL(fixture.ready, "smoke fixture should prepare HOME");
     Domain domain = MakeStartDomain("user-show-export-mixed");
     domain.public_key = show_key_pair.public_key;
-    DomainInstance instance = MakeDeleteInstance("inst-show-export-mixed",
-                                                 "user-show-export-mixed",
-                                                 "/mnt/show-export-mixed",
-                                                 "展示测试 export mixed", "运行中");
+    DomainInstance instance =
+        MakeDeleteInstance("inst-show-export-mixed", "user-show-export-mixed",
+                           "/mnt/show-export-mixed", "展示测试 export mixed", "运行中");
     FileItem file1;
     file1.file_code = "export-file-1";
     file1.file_name = "export-1.txt";
@@ -2260,9 +2253,17 @@ int main() {
                   "export mixed show should use detail/list/files/files");
     CHECK_OR_FAIL(calls.size() == 2,
                   "export mixed show should submit each authorized file exactly once");
-    CHECK_OR_FAIL(first_output.find("apply-export-auto/export-file-1") != std::string::npos &&
-                      first_output.find("apply-export-auto/export-file-2") != std::string::npos,
-                  "export mixed show should print auto-submit info for authorized files");
+    CHECK_OR_FAIL(first_output.find("【验证成功的授权列表】") != std::string::npos,
+                  "export mixed show should print success summary section");
+    CHECK_OR_FAIL(first_output.find("apply-export-auto") != std::string::npos &&
+                      first_output.find("export-file-1") != std::string::npos &&
+                      first_output.find("export-file-2") != std::string::npos,
+                  "export mixed show should include authorized export files in success summary");
+    CHECK_OR_FAIL(first_output.find("暂无验证失败的授权项。") != std::string::npos,
+                  "export mixed show should print empty failure summary");
+    CHECK_OR_FAIL(
+        first_output.find("【验证成功的授权项可继续后续业务流程。】") != std::string::npos,
+        "export mixed show should print success follow-up hint");
 
     Database& db = Database::GetInstance();
     CHECK_OR_FAIL(db.Open(), "database should reopen after export mixed auto-submit");
@@ -2282,8 +2283,10 @@ int main() {
                   "export mixed show repeat should still refresh remote state");
     CHECK_OR_FAIL(calls.size() == 2,
                   "export mixed show repeat should not resubmit already submitted files");
-    CHECK_OR_FAIL(second_output.find("已自动提交文件导出申请到内核文件白名单") == std::string::npos,
-                  "export mixed show repeat should not print duplicate auto-submit info");
+    CHECK_OR_FAIL(second_output.find("【验证成功的授权列表】") == std::string::npos,
+                  "export mixed show repeat should not print duplicate success summary");
+    CHECK_OR_FAIL(second_output.find("【验证失败的授权列表】") == std::string::npos,
+                  "export mixed show repeat should not print summary when no attempts happen");
   }
 
   {
@@ -2291,10 +2294,9 @@ int main() {
     CHECK_OR_FAIL(fixture.ready, "smoke fixture should prepare HOME");
     Domain domain = MakeStartDomain("user-show-export-partial");
     domain.public_key = show_key_pair.public_key;
-    DomainInstance instance = MakeDeleteInstance("inst-show-export-partial",
-                                                 "user-show-export-partial",
-                                                 "/mnt/show-export-partial",
-                                                 "展示测试 export partial", "运行中");
+    DomainInstance instance =
+        MakeDeleteInstance("inst-show-export-partial", "user-show-export-partial",
+                           "/mnt/show-export-partial", "展示测试 export partial", "运行中");
     FileItem file1;
     file1.file_code = "partial-file-1";
     file1.file_name = "partial-1.txt";
@@ -2340,11 +2342,17 @@ int main() {
     CHECK_OR_FAIL(rc == 0, "export partial show should succeed despite partial failure");
     CHECK_OR_FAIL(server.requests().size() == request_count_before + 4,
                   "export partial show should use detail/list/files/files");
-    CHECK_OR_FAIL(calls.size() == 2,
-                  "export partial show should attempt both authorized files");
-    CHECK_OR_FAIL(first_output.find("自动提交文件导出申请失败(apply-export-partial/partial-file-2)") !=
-                      std::string::npos,
-                  "export partial show should warn for failed file submit");
+    CHECK_OR_FAIL(calls.size() == 2, "export partial show should attempt both authorized files");
+    CHECK_OR_FAIL(first_output.find("【验证成功的授权列表】") != std::string::npos &&
+                      first_output.find("partial-file-1") != std::string::npos,
+                  "export partial show should summarize successful file submit");
+    CHECK_OR_FAIL(first_output.find("【验证失败的授权列表】") != std::string::npos &&
+                      first_output.find("partial-file-2") != std::string::npos &&
+                      first_output.find("mock add whitelist failure") != std::string::npos,
+                  "export partial show should summarize failed file submit");
+    CHECK_OR_FAIL(
+        first_output.find("【验证成功的授权项可继续后续业务流程。】") != std::string::npos,
+        "export partial show should print success follow-up hint");
 
     Database& db = Database::GetInstance();
     CHECK_OR_FAIL(db.Open(), "database should reopen after export partial show");
@@ -2360,10 +2368,12 @@ int main() {
     CHECK_OR_FAIL(rc == 0, "export partial show retry should succeed");
     CHECK_OR_FAIL(server.requests().size() == request_count_before + 8,
                   "export partial show retry should still refresh remote state");
-    CHECK_OR_FAIL(calls.size() == 3,
-                  "export partial show retry should only retry the failed file");
-    CHECK_OR_FAIL(second_output.find("apply-export-partial/partial-file-2") != std::string::npos,
-                  "export partial show retry should eventually auto-submit failed file");
+    CHECK_OR_FAIL(calls.size() == 3, "export partial show retry should only retry the failed file");
+    CHECK_OR_FAIL(second_output.find("【验证成功的授权列表】") != std::string::npos &&
+                      second_output.find("partial-file-2") != std::string::npos,
+                  "export partial show retry should summarize retried success");
+    CHECK_OR_FAIL(second_output.find("暂无验证失败的授权项。") != std::string::npos,
+                  "export partial show retry should print empty failure summary");
 
     persisted_audit = db.GetAuditByApplyCode("apply-export-partial");
     CHECK_OR_FAIL(persisted_audit != nullptr && persisted_audit->file_items[1].kernel_submitted,
@@ -2384,8 +2394,7 @@ int main() {
     item.file_hash = whitelist_hash;
     item.file_size = 512;
     Audit audit = MakeAudit("apply-info-white", 1, instance.instance_code, instance.domain_code,
-                            "user-show-info", "已授权", {item},
-                            "2026-04-02T12:30:00.000+08:00");
+                            "user-show-info", "已授权", {item}, "2026-04-02T12:30:00.000+08:00");
     CHECK_OR_FAIL(SeedShowFixture("user-show-info", "token-show-info", domain, instance, {audit}),
                   "show info fixture should seed");
 
@@ -2397,7 +2406,8 @@ int main() {
       error.clear();
       return true;
     };
-    hooks.add_proc_whitelist = [&](int, const std::string&, const std::string&, std::string& error) {
+    hooks.add_proc_whitelist = [&](int, const std::string&, const std::string&,
+                                   std::string& error) {
       ++proc_calls;
       error.clear();
       return true;
@@ -2418,6 +2428,9 @@ int main() {
                   "show info should not trigger auto-submit hooks");
     CHECK_OR_FAIL(output.find("基本信息") != std::string::npos,
                   "show info should still render basic information");
+    CHECK_OR_FAIL(output.find("【验证成功的授权列表】") == std::string::npos &&
+                      output.find("【验证失败的授权列表】") == std::string::npos,
+                  "show info should not render auto-submit summary");
   }
 
   {
@@ -2458,7 +2471,8 @@ int main() {
       error.clear();
       return true;
     };
-    hooks.add_proc_whitelist = [&](int, const std::string&, const std::string&, std::string& error) {
+    hooks.add_proc_whitelist = [&](int, const std::string&, const std::string&,
+                                   std::string& error) {
       ++proc_calls;
       error.clear();
       return true;
@@ -2479,6 +2493,14 @@ int main() {
     CHECK_OR_FAIL(output.find("应用白名单") != std::string::npos &&
                       output.find("文件导出申请") != std::string::npos,
                   "show all should render both sections");
+    CHECK_OR_FAIL(output.find("【验证成功的授权列表】") != std::string::npos &&
+                      output.find("apply-white-all") != std::string::npos &&
+                      output.find("apply-export-all") != std::string::npos,
+                  "show all should summarize both whitelist and export successes");
+    CHECK_OR_FAIL(output.find("暂无验证失败的授权项。") != std::string::npos,
+                  "show all should print empty failure summary when all submits succeed");
+    CHECK_OR_FAIL(output.find("【验证成功的授权项可继续后续业务流程。】") != std::string::npos,
+                  "show all should print success follow-up hint");
 
     Database& db = Database::GetInstance();
     CHECK_OR_FAIL(db.Open(), "database should reopen after show all");
@@ -2497,13 +2519,12 @@ int main() {
     CHECK_OR_FAIL(fixture.ready, "smoke fixture should prepare HOME");
     Domain domain = MakeStartDomain("user-show-arrears-info");
     domain.public_key = show_key_pair.public_key;
-    DomainInstance instance = MakeDeleteInstance("inst-show-arrears-info",
-                                                 "user-show-arrears-info",
-                                                 "/mnt/show-arrears-info",
-                                                 "展示测试 arrears info", "运行中");
-    CHECK_OR_FAIL(SeedShowFixture("user-show-arrears-info", "token-show-arrears-info", domain,
-                                  instance, {}),
-                  "arrears show fixture should seed");
+    DomainInstance instance =
+        MakeDeleteInstance("inst-show-arrears-info", "user-show-arrears-info",
+                           "/mnt/show-arrears-info", "展示测试 arrears info", "运行中");
+    CHECK_OR_FAIL(
+        SeedShowFixture("user-show-arrears-info", "token-show-arrears-info", domain, instance, {}),
+        "arrears show fixture should seed");
 
     ScopedEnvVar arrears_code("DV_TEST_ARREARS_RESULT_CODE", "602");
     ScopedEnvVar arrears_desc("DV_TEST_ARREARS_RESULT_DESC", "账号欠费停服，操作受限");
@@ -2525,6 +2546,66 @@ int main() {
                   "show whitelist under arrears should not call instance detail");
     CHECK_OR_FAIL(whitelist_output.find("账号欠费停服，操作受限") != std::string::npos,
                   "show whitelist under arrears should explain the block");
+  }
+
+  {
+    SmokeFixture fixture;
+    CHECK_OR_FAIL(fixture.ready, "smoke fixture should prepare HOME");
+    Domain domain = MakeStartDomain("user-show-whitelist-fail");
+    domain.public_key = show_key_pair.public_key;
+    DomainInstance instance =
+        MakeDeleteInstance("inst-show-whitelist-fail", "user-show-whitelist-fail",
+                           "/mnt/show-whitelist-fail", "展示测试 whitelist fail", "运行中");
+    FileItem whitelist_item;
+    whitelist_item.file_code = "white-fail-file";
+    whitelist_item.file_name = "white-fail-app";
+    whitelist_item.file_path = "/opt/app/white-fail-app";
+    whitelist_item.file_hash = whitelist_hash;
+    whitelist_item.file_size = 2048;
+    Audit audit = MakeAudit("apply-white-fail", 1, instance.instance_code, instance.domain_code,
+                            "user-show-whitelist-fail", "已授权", {whitelist_item},
+                            "2026-04-02T14:00:00.000+08:00");
+    CHECK_OR_FAIL(SeedShowFixture("user-show-whitelist-fail", "token-show-whitelist-fail", domain,
+                                  instance, {audit}),
+                  "whitelist fail show fixture should seed");
+
+    int proc_calls = 0;
+    instance_commands::internal::SubmitHooks hooks;
+    hooks.add_proc_whitelist = [&](int, const std::string&, const std::string&,
+                                   std::string& error) {
+      ++proc_calls;
+      error.clear();
+      return true;
+    };
+    ScopedSubmitHooks scoped_hooks(hooks);
+
+    CommandOptions options;
+    options.positional_args.push_back("inst-show-whitelist-fail");
+    options.options["section"] = "whitelist";
+
+    const size_t request_count_before = server.requests().size();
+    int rc = 0;
+    const std::string output = CaptureShowOutput(options, &rc);
+    CHECK_OR_FAIL(rc == 0, "whitelist fail show should still succeed");
+    CHECK_OR_FAIL(server.requests().size() == request_count_before + 4,
+                  "whitelist fail show should still refresh remote state");
+    CHECK_OR_FAIL(proc_calls == 0,
+                  "whitelist fail show should not call kernel submit when trammel id is missing");
+    CHECK_OR_FAIL(output.find("暂无验证成功的授权项。") != std::string::npos,
+                  "whitelist fail show should print empty success summary");
+    CHECK_OR_FAIL(output.find("【验证失败的授权列表】") != std::string::npos &&
+                      output.find("apply-white-fail") != std::string::npos &&
+                      output.find("实例缺少有效的 trammel_domain_id") != std::string::npos,
+                  "whitelist fail show should summarize the missing trammel id failure");
+    CHECK_OR_FAIL(output.find("【验证成功的授权项可继续后续业务流程。】") == std::string::npos,
+                  "whitelist fail show should not print success hint without successes");
+
+    Database& db = Database::GetInstance();
+    CHECK_OR_FAIL(db.Open(), "database should reopen after whitelist fail show");
+    auto persisted_audit = db.GetAuditByApplyCode("apply-white-fail");
+    CHECK_OR_FAIL(persisted_audit != nullptr && !persisted_audit->file_items.empty() &&
+                      !persisted_audit->file_items.front().kernel_submitted,
+                  "whitelist fail show should keep audit retryable");
   }
 
   return 0;
