@@ -39,6 +39,7 @@ ENV_FILE=""
 ENV_EXAMPLE_FILE=""
 
 MODULE_INSTALL_DIR="/lib/modules/${KERNEL_RELEASE}/extra"
+PACKAGED_MODULE_DIR="${APP_DIR}/share/trammel/${KERNEL_RELEASE}"
 
 fail() {
   echo "ERROR: $*" >&2
@@ -165,10 +166,31 @@ DIST_DIR="${ROOT_DIR}/dist"
 STAGE_DIR="${DIST_DIR}/${PKG_NAME}_${VERSION}_${BUILD_ENV}_${ARCH}"
 DEB_WITH_VER="${DIST_DIR}/${PKG_NAME}_${VERSION}_${BUILD_ENV}_${ARCH}.deb"
 DEB_FINAL="${DIST_DIR}/${PKG_NAME}_${BUILD_ENV}.deb"
-MODULE_STAGE_PATH="${STAGE_DIR}${MODULE_INSTALL_DIR}/trammel.ko"
-MODULE_AUTOLOAD_CONF="${STAGE_DIR}/etc/modules-load.d/${PKG_NAME}-trammel.conf"
+PACKAGED_MODULE_STAGE_PATH="${STAGE_DIR}${PACKAGED_MODULE_DIR}/trammel.ko"
 STAGED_DV_PATH="${STAGE_DIR}${APP_DIR}/bin/dv"
 STAGED_WRAPPER_PATH="${STAGE_DIR}/usr/bin/dv"
+
+write_templates() {
+  cat > "${STAGE_DIR}/DEBIAN/templates" <<'EOF'
+Template: datasafebox-cmd-cli/kernel_mismatch
+Type: note
+Description: datasafebox-cmd-cli kernel version mismatch
+ datasafebox-cmd-cli was built for kernel ${expected_kernel_release}, but the current kernel is ${current_kernel_release}.
+ .
+ Select "Yes" in the next step to install only the CLI and skip the trammel kernel module. The CLI-only installation will not provide /dev/trammel.
+
+Template: datasafebox-cmd-cli/install_cli_only
+Type: boolean
+Default: false
+Description: Install datasafebox-cmd-cli without the trammel kernel module?
+ The current kernel (${current_kernel_release}) does not match the package kernel (${expected_kernel_release}).
+ .
+ Choosing "Yes" installs only the CLI under /opt/datasafebox-cmd-cli and skips installing trammel.ko and the autoload configuration.
+ .
+ Choosing "No" aborts the installation.
+EOF
+  chmod 0644 "${STAGE_DIR}/DEBIAN/templates"
+}
 
 resolve_dv_binary() {
   if [[ -f "${ROOT_DIR}/bin/dv" ]]; then
@@ -193,14 +215,84 @@ write_preinst() {
   cat > "${STAGE_DIR}/DEBIAN/preinst" <<EOF
 #!/bin/sh
 set -eu
+. /usr/share/debconf/confmodule
 
+PKG_NAME='${PKG_NAME}'
 EXPECTED_KERNEL_RELEASE='${KERNEL_RELEASE}'
+QUESTION='datasafebox-cmd-cli/install_cli_only'
+NOTE='datasafebox-cmd-cli/kernel_mismatch'
 CURRENT_KERNEL_RELEASE="\$(uname -r)"
 
-if [ "\${CURRENT_KERNEL_RELEASE}" != "\${EXPECTED_KERNEL_RELEASE}" ]; then
-  echo "ERROR: ${PKG_NAME} only supports kernel \${EXPECTED_KERNEL_RELEASE}, current kernel is \${CURRENT_KERNEL_RELEASE}." >&2
+warn() {
+  echo "WARNING: \$*" >&2
+}
+
+fail() {
+  echo "ERROR: \$*" >&2
+  db_stop || true
+  exit 1
+}
+
+show_cli_only_retry_hint() {
+  echo "Re-run with: DATASAFEBOX_CMD_CLI_ONLY_INSTALL=1 dpkg -i <package.deb>" >&2
+}
+
+case "\${1:-}" in
+  install|upgrade)
+    ;;
+  *)
+    db_stop || true
+    exit 0
+    ;;
+esac
+
+db_set "\${QUESTION}" false || true
+
+if [ "\${CURRENT_KERNEL_RELEASE}" = "\${EXPECTED_KERNEL_RELEASE}" ]; then
+  db_stop || true
+  exit 0
+fi
+
+db_subst "\${NOTE}" expected_kernel_release "\${EXPECTED_KERNEL_RELEASE}" || true
+db_subst "\${NOTE}" current_kernel_release "\${CURRENT_KERNEL_RELEASE}" || true
+db_subst "\${QUESTION}" expected_kernel_release "\${EXPECTED_KERNEL_RELEASE}" || true
+db_subst "\${QUESTION}" current_kernel_release "\${CURRENT_KERNEL_RELEASE}" || true
+
+if [ "\${DATASAFEBOX_CMD_CLI_ONLY_INSTALL:-0}" = "1" ]; then
+  db_set "\${QUESTION}" true || true
+  warn "\${PKG_NAME} was built for kernel \${EXPECTED_KERNEL_RELEASE}, current kernel is \${CURRENT_KERNEL_RELEASE}."
+  warn "Continuing with CLI-only installation because DATASAFEBOX_CMD_CLI_ONLY_INSTALL=1."
+  db_stop || true
+  exit 0
+fi
+
+if [ "\${DEBIAN_FRONTEND:-}" = "noninteractive" ] || { [ ! -t 0 ] && [ ! -t 1 ] && [ ! -t 2 ]; }; then
+  echo "ERROR: \${PKG_NAME} was built for kernel \${EXPECTED_KERNEL_RELEASE}, current kernel is \${CURRENT_KERNEL_RELEASE}." >&2
+  echo "ERROR: No interactive confirmation is available, so the installation cannot continue." >&2
+  show_cli_only_retry_hint
+  db_stop || true
   exit 1
 fi
+
+db_fset "\${NOTE}" seen false || true
+db_input critical "\${NOTE}" || true
+db_go || true
+
+db_fset "\${QUESTION}" seen false || true
+db_input critical "\${QUESTION}" || true
+db_go || true
+db_get "\${QUESTION}" || true
+
+if [ "\${RET:-false}" = "true" ]; then
+  warn "\${PKG_NAME} will be installed without the trammel kernel module."
+  db_stop || true
+  exit 0
+fi
+
+echo "ERROR: \${PKG_NAME} only supports kernel \${EXPECTED_KERNEL_RELEASE}, current kernel is \${CURRENT_KERNEL_RELEASE}." >&2
+show_cli_only_retry_hint
+db_stop || true
+exit 1
 EOF
   chmod 0755 "${STAGE_DIR}/DEBIAN/preinst"
 }
@@ -209,12 +301,32 @@ write_postinst() {
   cat > "${STAGE_DIR}/DEBIAN/postinst" <<EOF
 #!/bin/sh
 set -eu
+. /usr/share/debconf/confmodule
 
+PKG_NAME='${PKG_NAME}'
 KERNEL_RELEASE='${KERNEL_RELEASE}'
-MODULE_PATH='${MODULE_INSTALL_DIR}/trammel.ko'
+QUESTION='datasafebox-cmd-cli/install_cli_only'
+MODULE_INSTALL_DIR='${MODULE_INSTALL_DIR}'
+SYSTEM_MODULE_PATH='${MODULE_INSTALL_DIR}/trammel.ko'
+PACKAGED_MODULE_PATH='${PACKAGED_MODULE_DIR}/trammel.ko'
+AUTOLOAD_CONF="/etc/modules-load.d/\${PKG_NAME}-trammel.conf"
+
+warn() {
+  echo "WARNING: \$*" >&2
+}
+
+fail() {
+  echo "ERROR: \$*" >&2
+  db_stop || true
+  exit 1
+}
+
+module_is_loaded() {
+  lsmod | grep -q '^trammel '
+}
 
 unload_module() {
-  if lsmod | grep -q '^trammel '; then
+  if module_is_loaded; then
     modprobe -r trammel >/dev/null 2>&1 || rmmod trammel >/dev/null 2>&1
   fi
 }
@@ -231,62 +343,112 @@ wait_for_device() {
   return 1
 }
 
-case "\${1:-}" in
-  configure)
-    depmod "\${KERNEL_RELEASE}"
+run_depmod_required() {
+  if ! depmod "\${KERNEL_RELEASE}"; then
+    fail "depmod failed for \${KERNEL_RELEASE}."
+  fi
+}
 
-    if lsmod | grep -q '^trammel '; then
+run_depmod_if_possible() {
+  if [ -d "/lib/modules/\${KERNEL_RELEASE}" ] && ! depmod "\${KERNEL_RELEASE}"; then
+    warn "depmod failed for \${KERNEL_RELEASE}."
+  fi
+}
+
+cleanup_module_artifacts() {
+  if module_is_loaded; then
+    if ! unload_module; then
+      fail "failed to unload existing trammel module."
+    fi
+  fi
+
+  if module_is_loaded; then
+    fail "existing trammel module is still loaded after unload attempt."
+  fi
+
+  rm -f "\${AUTOLOAD_CONF}"
+  rm -f "\${SYSTEM_MODULE_PATH}"
+  run_depmod_if_possible
+}
+
+case "\${1:-}" in
+  configure|reconfigure)
+    db_get "\${QUESTION}" || true
+
+    if [ "\${RET:-false}" = "true" ]; then
+      cleanup_module_artifacts
+      warn "\${PKG_NAME} installed in CLI-only mode. /dev/trammel will not be available."
+      db_stop || true
+      exit 0
+    fi
+
+    if module_is_loaded; then
       if ! unload_module; then
-        echo "ERROR: failed to unload existing trammel module." >&2
-        exit 1
+        fail "failed to unload existing trammel module."
       fi
     fi
 
-    if lsmod | grep -q '^trammel '; then
-      echo "ERROR: existing trammel module is still loaded after unload attempt." >&2
-      exit 1
+    if module_is_loaded; then
+      fail "existing trammel module is still loaded after unload attempt."
     fi
 
+    if [ ! -f "\${PACKAGED_MODULE_PATH}" ]; then
+      fail "packaged trammel kernel module is missing: \${PACKAGED_MODULE_PATH}."
+    fi
+
+    mkdir -p "\${MODULE_INSTALL_DIR}" /etc/modules-load.d
+    install -m 0644 "\${PACKAGED_MODULE_PATH}" "\${SYSTEM_MODULE_PATH}"
+    printf 'trammel\n' > "\${AUTOLOAD_CONF}"
+    run_depmod_required
+
     if ! modprobe trammel; then
-      if ! insmod "\${MODULE_PATH}"; then
-        echo "ERROR: failed to load trammel kernel module." >&2
-        exit 1
+      if ! insmod "\${SYSTEM_MODULE_PATH}"; then
+        fail "failed to load trammel kernel module."
       fi
     fi
 
     if ! wait_for_device; then
-      echo "ERROR: /dev/trammel was not created after loading trammel." >&2
-      exit 1
+      fail "/dev/trammel was not created after loading trammel."
     fi
     ;;
 esac
+db_stop || true
 EOF
   chmod 0755 "${STAGE_DIR}/DEBIAN/postinst"
 }
 
 write_prerm() {
-  cat > "${STAGE_DIR}/DEBIAN/prerm" <<'EOF'
+  cat > "${STAGE_DIR}/DEBIAN/prerm" <<EOF
 #!/bin/sh
 set -eu
 
+PKG_NAME='${PKG_NAME}'
+
+fail() {
+  echo "ERROR: \$*" >&2
+  exit 1
+}
+
+module_is_loaded() {
+  lsmod | grep -q '^trammel '
+}
+
 unload_module() {
-  if lsmod | grep -q '^trammel '; then
+  if module_is_loaded; then
     modprobe -r trammel >/dev/null 2>&1 || rmmod trammel >/dev/null 2>&1
   fi
 }
 
 case "${1:-}" in
   remove|upgrade)
-    if lsmod | grep -q '^trammel '; then
+    if module_is_loaded; then
       if ! unload_module; then
-        echo "ERROR: failed to unload trammel module." >&2
-        exit 1
+        fail "failed to unload trammel module."
       fi
     fi
 
-    if lsmod | grep -q '^trammel '; then
-      echo "ERROR: trammel module is still loaded after unload attempt." >&2
-      exit 1
+    if module_is_loaded; then
+      fail "trammel module is still loaded after unload attempt."
     fi
     ;;
 esac
@@ -299,15 +461,34 @@ write_postrm() {
 #!/bin/sh
 set -eu
 
+PKG_NAME='${PKG_NAME}'
 KERNEL_RELEASE='${KERNEL_RELEASE}'
+SYSTEM_MODULE_PATH='${MODULE_INSTALL_DIR}/trammel.ko'
+AUTOLOAD_CONF="/etc/modules-load.d/\${PKG_NAME}-trammel.conf"
+
+warn() {
+  echo "WARNING: \$*" >&2
+}
+
+run_depmod_if_possible() {
+  if [ -d "/lib/modules/\${KERNEL_RELEASE}" ] && ! depmod "\${KERNEL_RELEASE}"; then
+    warn "depmod failed for \${KERNEL_RELEASE}."
+  fi
+}
 
 case "\${1:-}" in
-  remove|purge|upgrade|failed-upgrade|disappear)
-    if ! depmod "\${KERNEL_RELEASE}"; then
-      echo "WARNING: depmod failed for \${KERNEL_RELEASE}." >&2
-    fi
+  remove|purge|upgrade|failed-upgrade|abort-install|abort-upgrade|disappear)
+    rm -f "\${AUTOLOAD_CONF}"
+    rm -f "\${SYSTEM_MODULE_PATH}"
+    run_depmod_if_possible
     ;;
 esac
+
+if [ "\${1:-}" = "purge" ] && [ -e /usr/share/debconf/confmodule ]; then
+  . /usr/share/debconf/confmodule
+  db_purge || true
+  db_stop || true
+fi
 EOF
   chmod 0755 "${STAGE_DIR}/DEBIAN/postrm"
 }
@@ -342,9 +523,8 @@ mkdir -p "${STAGE_DIR}/DEBIAN"
 mkdir -p "${STAGE_DIR}${APP_DIR}/bin"
 mkdir -p "${STAGE_DIR}${APP_DIR}/lib"
 mkdir -p "${STAGE_DIR}${APP_DIR}/include"
+mkdir -p "${STAGE_DIR}${PACKAGED_MODULE_DIR}"
 mkdir -p "${STAGE_DIR}/usr/bin"
-mkdir -p "${STAGE_DIR}${MODULE_INSTALL_DIR}"
-mkdir -p "${STAGE_DIR}/etc/modules-load.d"
 
 install -m 0755 "${DV_BIN_SOURCE}" "${STAGED_DV_PATH}"
 
@@ -355,7 +535,7 @@ echo "[3/7] Build trammel kernel module"
 echo "Target kernel release: ${KERNEL_RELEASE}"
 echo "Packaged dv SHA-256: ${DV_SHA256}"
 make -C "${TRAMMEL_DIR}" clean module \
-  KERNEL_RELEASE="${KERNEL_RELEASE}" \
+  KDIR="${KERNEL_BUILD_DIR}" \
   DVAGENT_HASH_OVERRIDE="${DV_SHA256}"
 
 TRAMMEL_KO_SOURCE="${TRAMMEL_DIR}/trammel.ko"
@@ -366,8 +546,7 @@ if ! strings -a "${TRAMMEL_KO_SOURCE}" | grep -Fx -- "${DV_SHA256}" >/dev/null; 
   fail "trammel.ko does not embed the expected dv SHA-256"
 fi
 
-install -m 0644 "${TRAMMEL_KO_SOURCE}" "${MODULE_STAGE_PATH}"
-printf 'trammel\n' > "${MODULE_AUTOLOAD_CONF}"
+install -m 0644 "${TRAMMEL_KO_SOURCE}" "${PACKAGED_MODULE_STAGE_PATH}"
 
 if [[ -d "${ROOT_DIR}/lib" ]]; then
   cp -a "${ROOT_DIR}/lib/." "${STAGE_DIR}${APP_DIR}/lib/" || true
@@ -452,15 +631,18 @@ Section: utils
 Priority: optional
 Architecture: ${ARCH}
 Maintainer: DataSafeBox Team <support@datasafebox.local>
+Pre-Depends: debconf (>= 0.5) | debconf-2.0
 Depends: libc6, kmod
 Description: DataSafeBox command line tool
  This package installs dv, bundles required third-party libraries
- under /opt/${PKG_NAME}, and installs the trammel kernel module for
- Linux ${KERNEL_RELEASE}.
+ under /opt/${PKG_NAME}, and carries a trammel kernel module built for
+ Linux ${KERNEL_RELEASE}. The module is deployed during installation
+ only when the target system chooses a full install.
 EOF
 chmod 0644 "${STAGE_DIR}/DEBIAN/control"
 
 echo "[6/7] Write maintainer scripts"
+write_templates
 write_preinst
 write_postinst
 write_prerm

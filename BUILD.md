@@ -246,9 +246,8 @@ cmake --build build --target lint_cpp
 - 使用该 SHA-256 通过 `DVAGENT_HASH_OVERRIDE` 构建 `trammel_lkm/trammel.ko`
 - 校验 `trammel.ko` 中已写入目标哈希
 - 打包 `bin/`、`lib/`、`include/` 和运行时依赖
-- 将模块安装到 `/lib/modules/<KERNEL_RELEASE>/extra/trammel.ko`
-- 写入 `/etc/modules-load.d/datasafebox-cmd-cli-trammel.conf`
-- 生成 `preinst/postinst/prerm/postrm`
+- 将模块私有打包到 `/opt/datasafebox-cmd-cli/share/trammel/<KERNEL_RELEASE>/trammel.ko`
+- 生成 `templates/preinst/postinst/prerm/postrm`
 - 输出安装包到 `dist/datasafebox-cmd-cli_<env>.deb`
 
 ### 10.1 打包前准备
@@ -324,15 +323,27 @@ sudo dpkg -i dist/datasafebox-cmd-cli_test.deb
 当前包的安装语义：
 
 - 包内 `trammel.ko` 绑定构建时的 `KERNEL_RELEASE`
-- 安装时会在 `preinst` 中校验目标机 `uname -r` 必须与包内内核版本完全一致
-- `postinst` 会执行 `depmod` 并加载 `trammel`
-- 重启后会通过 `modules-load.d` 自动重新加载模块
+- 安装时会先比较目标机 `uname -r` 和包内 `KERNEL_RELEASE`
+- 若内核匹配：`postinst` 会把模块部署到 `/lib/modules/<KERNEL_RELEASE>/extra/trammel.ko`，写入 `/etc/modules-load.d/datasafebox-cmd-cli-trammel.conf`，执行 `depmod` 并加载 `trammel`
+- 若内核不匹配且当前安装可交互：`preinst` 会通过 debconf 明确提示当前内核和目标内核，并询问是否改为只安装 CLI
+- 若选择 CLI-only：安装继续完成，但不会向 `/lib/modules` 和 `/etc/modules-load.d` 写入 `trammel` 相关文件；依赖 `/dev/trammel` 的命令仍会沿用现有报错
+- 若内核不匹配且当前安装不可交互：默认失败；可显式设置 `DATASAFEBOX_CMD_CLI_ONLY_INSTALL=1` 直接执行 CLI-only 安装
+
+无交互 CLI-only 安装示例：
+
+```bash
+DATASAFEBOX_CMD_CLI_ONLY_INSTALL=1 sudo dpkg -i dist/datasafebox-cmd-cli_test.deb
+```
 
 安装后可验证：
 
 ```bash
+# 完整安装（内核匹配）
 lsmod | grep '^trammel'
 test -e /dev/trammel && echo ok
+
+# CLI-only 安装
+test ! -f /etc/modules-load.d/datasafebox-cmd-cli-trammel.conf && echo no-autoload
 dv --version
 ```
 
