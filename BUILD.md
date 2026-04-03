@@ -328,6 +328,11 @@ sudo dpkg -i dist/datasafebox-cmd-cli_test.deb
 - 若内核不匹配且当前安装可交互：`preinst` 会通过 debconf 明确提示当前内核和目标内核，并询问是否改为只安装 CLI
 - 若选择 CLI-only：安装继续完成，但不会向 `/lib/modules` 和 `/etc/modules-load.d` 写入 `trammel` 相关文件；依赖 `/dev/trammel` 的命令仍会沿用现有报错
 - 若内核不匹配且当前安装不可交互：默认失败；可显式设置 `DATASAFEBOX_CMD_CLI_ONLY_INSTALL=1` 直接执行 CLI-only 安装
+- 执行 `apt remove datasafebox-cmd-cli` 或 `dpkg -r datasafebox-cmd-cli` 时：
+  - 若系统已部署并加载 `trammel`：`prerm` 会先卸载模块，`postrm` 会删除 `/lib/modules/<KERNEL_RELEASE>/extra/trammel.ko` 和 `/etc/modules-load.d/datasafebox-cmd-cli-trammel.conf`，然后执行 `depmod`
+  - 若当前是 CLI-only 安装，或系统上没有模块产物：只移除 CLI 文件，不会因模块不存在报错
+  - 若模块已加载但无法卸载：卸载会直接失败，避免出现“CLI 已删但内核残留”的假成功
+- 执行 `apt purge` 时，会在上述 remove 清理基础上额外清理 debconf 状态
 
 无交互 CLI-only 安装示例：
 
@@ -345,6 +350,15 @@ test -e /dev/trammel && echo ok
 # CLI-only 安装
 test ! -f /etc/modules-load.d/datasafebox-cmd-cli-trammel.conf && echo no-autoload
 dv --version
+```
+
+卸载后可验证：
+
+```bash
+test ! -x /opt/datasafebox-cmd-cli/bin/dv && echo cli-removed
+lsmod | grep '^trammel' || echo module-removed
+test ! -f /etc/modules-load.d/datasafebox-cmd-cli-trammel.conf && echo no-autoload
+test ! -f /lib/modules/"$(uname -r)"/extra/trammel.ko && echo no-module-file
 ```
 
 ## 11. 常见问题

@@ -211,10 +211,49 @@ validate_sha256() {
   fi
 }
 
+assert_file_contains_literal() {
+  local file="$1"
+  local expected="$2"
+  if ! grep -F -- "${expected}" "${file}" >/dev/null; then
+    fail "generated file ${file} is missing expected content: ${expected}"
+  fi
+}
+
+assert_file_not_contains_literal() {
+  local file="$1"
+  local unexpected="$2"
+  if grep -F -- "${unexpected}" "${file}" >/dev/null; then
+    fail "generated file ${file} contains unexpected content: ${unexpected}"
+  fi
+}
+
+validate_maintainer_scripts() {
+  local preinst_path="${STAGE_DIR}/DEBIAN/preinst"
+  local postinst_path="${STAGE_DIR}/DEBIAN/postinst"
+  local prerm_path="${STAGE_DIR}/DEBIAN/prerm"
+  local postrm_path="${STAGE_DIR}/DEBIAN/postrm"
+
+  assert_file_contains_literal "${preinst_path}" 'case "${1:-}" in'
+  assert_file_contains_literal "${preinst_path}" 'CURRENT_KERNEL_RELEASE="$(uname -r)"'
+  assert_file_contains_literal "${preinst_path}" 'if [ "${DATASAFEBOX_CMD_CLI_ONLY_INSTALL:-0}" = "1" ]; then'
+  assert_file_contains_literal "${preinst_path}" 'if [ "${DEBIAN_FRONTEND:-}" = "noninteractive" ]'
+
+  assert_file_contains_literal "${postinst_path}" 'case "${1:-}" in'
+  assert_file_contains_literal "${postinst_path}" 'db_get "${QUESTION}" || true'
+  assert_file_contains_literal "${postinst_path}" 'AUTOLOAD_CONF="/etc/modules-load.d/${PKG_NAME}-trammel.conf"'
+
+  assert_file_contains_literal "${prerm_path}" 'case "${1:-}" in'
+  assert_file_not_contains_literal "${prerm_path}" 'case "" in'
+
+  assert_file_contains_literal "${postrm_path}" 'case "${1:-}" in'
+  assert_file_contains_literal "${postrm_path}" 'if [ "${1:-}" = "purge" ]'
+  assert_file_contains_literal "${postrm_path}" 'AUTOLOAD_CONF="/etc/modules-load.d/${PKG_NAME}-trammel.conf"'
+}
+
 write_preinst() {
   cat > "${STAGE_DIR}/DEBIAN/preinst" <<EOF
 #!/bin/sh
-set -eu
+set -e
 . /usr/share/debconf/confmodule
 
 PKG_NAME='${PKG_NAME}'
@@ -300,7 +339,7 @@ EOF
 write_postinst() {
   cat > "${STAGE_DIR}/DEBIAN/postinst" <<EOF
 #!/bin/sh
-set -eu
+set -e
 . /usr/share/debconf/confmodule
 
 PKG_NAME='${PKG_NAME}'
@@ -439,7 +478,7 @@ unload_module() {
   fi
 }
 
-case "${1:-}" in
+case "\${1:-}" in
   remove|upgrade)
     if module_is_loaded; then
       if ! unload_module; then
@@ -459,7 +498,7 @@ EOF
 write_postrm() {
   cat > "${STAGE_DIR}/DEBIAN/postrm" <<EOF
 #!/bin/sh
-set -eu
+set -e
 
 PKG_NAME='${PKG_NAME}'
 KERNEL_RELEASE='${KERNEL_RELEASE}'
@@ -647,6 +686,7 @@ write_preinst
 write_postinst
 write_prerm
 write_postrm
+validate_maintainer_scripts
 
 echo "[7/7] Build deb"
 mkdir -p "${DIST_DIR}"
