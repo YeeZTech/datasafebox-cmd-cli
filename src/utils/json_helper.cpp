@@ -368,6 +368,7 @@ std::string FileItemsToJsonArray(const std::vector<FileItem>& items) {
        << "\"file_path\":\"" << EscapeJsonString(f.file_path) << "\","
        << "\"file_hash\":\"" << EscapeJsonString(f.file_hash) << "\","
        << "\"approve_sig\":\"" << EscapeJsonString(f.approve_sig) << "\","
+       << "\"is_master\":" << f.is_master << ","
        << "\"kernel_submitted\":" << (f.kernel_submitted ? 1 : 0) << ",";
     if (!f.status.empty()) {
       ss << "\"status\":\"" << EscapeJsonString(f.status) << "\",";
@@ -398,6 +399,13 @@ std::vector<FileItem> JsonArrayToFileItems(const std::string& json) {
     item.approve_sig = pick("approve_sig", "approveSig");
     item.file_code = pick("file_code", "fileCode");
     item.status = pick("status", "");
+    std::string is_master = pick("is_master", "isMaster");
+    if (!is_master.empty()) {
+      int parsed_is_master = -1;
+      if (utils::TryParseInt(is_master, &parsed_is_master)) {
+        item.is_master = parsed_is_master;
+      }
+    }
     std::string kernel_submitted = pick("kernel_submitted", "kernelSubmitted");
     item.kernel_submitted =
         (kernel_submitted == "1" || kernel_submitted == "true" || kernel_submitted == "TRUE");

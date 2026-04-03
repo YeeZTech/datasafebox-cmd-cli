@@ -267,6 +267,28 @@ target_link_libraries(message_list_smoke PRIVATE
 )
 add_test(NAME message_list_smoke COMMAND message_list_smoke)
 
+add_executable(message_auto_submit_smoke
+    test/message_auto_submit_smoke.cpp
+    ${CLI_CORE_SOURCES}
+)
+target_compile_definitions(message_auto_submit_smoke PRIVATE ${BACKEND_COMPILE_DEFINITIONS})
+target_include_directories(message_auto_submit_smoke PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/src
+)
+target_link_libraries(message_auto_submit_smoke PRIVATE
+    WCDB::WCDB
+    CURL::libcurl
+    OpenSSL::Crypto
+    OpenSSL::SSL
+    YCrypto::toolkit
+    YCrypto::core
+    YCrypto::stdeth
+    secp256k1::secp256k1
+    pthread
+    dl
+)
+add_test(NAME message_auto_submit_smoke COMMAND message_auto_submit_smoke)
+
 # Install target
 install(TARGETS ${PROJECT_NAME}
     RUNTIME DESTINATION bin

@@ -6,6 +6,7 @@
 #include "auth_commands.h"
 #include "command_support.h"
 #include "db/database.h"
+#include "instance_commands.h"
 #include "net/api_client.h"
 #include "utils/json_helper.h"
 #include "utils/table_printer.h"
@@ -14,6 +15,8 @@
 namespace {
 
 const char kCreateInstancePassEvent[] = "MSG_CREATE_INSTANCE_PASS";
+const char kWhitelistPassEvent[] = "MSG_ADD_PROCESS_WHITELIST_PASS";
+const char kExportPassEvent[] = "MSG_EXPORT_FILE_PASS";
 const char kApprovedInstanceMessagePrefix[] = "您的实例化安全域申请“";
 const char kApprovedInstanceMessageMiddle[] = "”已被“";
 const char kApprovedInstanceMessageSuffix[] = "”审核通过，可在安全域实例详情中进行查看。";
@@ -28,6 +31,8 @@ void PrintListHelp() {
   std::cout << "  --page <页码>    页码，默认为 1" << std::endl;
   std::cout << "  --size <数量>    每页数量，默认为 10" << std::endl;
   std::cout << "  --format <格式>  输出格式: table/json" << std::endl;
+  std::cout << "  说明: 当前页中符合条件的已授权应用白名单/文件导出消息会自动提交内核。"
+            << std::endl;
   std::cout << std::endl;
   std::cout << "示例:" << std::endl;
   std::cout << "  dv message list" << std::endl;
@@ -39,6 +44,9 @@ void PrintShowHelp() {
   std::cout << "查看消息详情 (dv message show)" << std::endl;
   std::cout << std::endl;
   std::cout << "用法: dv message show <消息编号>" << std::endl;
+  std::cout << std::endl;
+  std::cout << "说明: 查看消息详情时，符合条件的已授权应用白名单/文件导出消息会自动提交内核。"
+            << std::endl;
   std::cout << std::endl;
   std::cout << "示例:" << std::endl;
   std::cout << "  dv message show M17726119432052285" << std::endl;
@@ -86,6 +94,50 @@ std::string ParseMessageEvent(const std::string& extra_info) {
     return "";
   }
   return event_it->second;
+}
+
+std::string PickExtraInfoValue(const std::map<std::string, std::string>& extra_obj,
+                               const std::string& key, const std::string& alt = "") {
+  auto it = extra_obj.find(key);
+  if (it != extra_obj.end() && !it->second.empty()) {
+    return it->second;
+  }
+  if (!alt.empty()) {
+    it = extra_obj.find(alt);
+    if (it != extra_obj.end()) {
+      return it->second;
+    }
+  }
+  return "";
+}
+
+bool ParseApprovedFlag(const std::string& value) {
+  return value == "1" || value == "true" || value == "TRUE";
+}
+
+bool BuildMessageAutoSubmitTarget(const std::string& extra_info, const std::string& created_at,
+                                  instance_commands::internal::ApplyAutoSubmitTarget& target) {
+  target = {};
+  if (extra_info.empty()) {
+    return false;
+  }
+
+  auto extra_obj = json_helper::ParseJsonObject(extra_info);
+  const std::string event = PickExtraInfoValue(extra_obj, "event");
+  if (event != kWhitelistPassEvent && event != kExportPassEvent) {
+    return false;
+  }
+  if (!ParseApprovedFlag(PickExtraInfoValue(extra_obj, "isApproved", "is_approved"))) {
+    return false;
+  }
+
+  target.apply_type = event == kWhitelistPassEvent ? 1 : 2;
+  target.domain_code = PickExtraInfoValue(extra_obj, "domainCode", "domain_code");
+  target.instance_code = PickExtraInfoValue(extra_obj, "instanceCode", "instance_code");
+  target.apply_code = PickExtraInfoValue(extra_obj, "applyCode", "apply_code");
+  target.file_code = PickExtraInfoValue(extra_obj, "fileCode", "file_code");
+  target.apply_time = created_at;
+  return true;
 }
 
 std::string ParseMessageInstanceName(const std::string& extra_info) {
@@ -337,6 +389,27 @@ int List(const CommandOptions& options) {
 
   PrintPendingStartHints(CollectPendingStartHintInstances(runtime.db, list_result.items));
 
+  instance_commands::internal::AutoSubmitSummary auto_submit_summary;
+  std::set<std::string> processed_whitelist_apply_codes;
+  for (const auto& msg : list_result.items) {
+    instance_commands::internal::ApplyAutoSubmitTarget target;
+    if (!BuildMessageAutoSubmitTarget(msg.extra_info, msg.created_at, target)) {
+      continue;
+    }
+    if (target.apply_type == 1 && !target.apply_code.empty()) {
+      auto insert_result = processed_whitelist_apply_codes.insert(target.apply_code);
+      if (!insert_result.second) {
+        continue;
+      }
+    }
+    instance_commands::internal::AutoSubmitApplyTarget(
+        runtime.db, runtime.api, runtime.token, runtime.current_user, target, auto_submit_summary);
+  }
+  if (auto_submit_summary.HasAttempts()) {
+    std::cout << std::endl;
+    instance_commands::internal::PrintAutoSubmitSummary(auto_submit_summary);
+  }
+
   return 0;
 }
 
@@ -376,6 +449,17 @@ int Show(const CommandOptions& options) {
       {"消息编号", message->message_code}, {"事件", event}, {"内容", message->content}};
   items.push_back({"时间", message->created_at});
   output::PrintDetailBox("消息详情", items);
+
+  instance_commands::internal::ApplyAutoSubmitTarget target;
+  instance_commands::internal::AutoSubmitSummary auto_submit_summary;
+  if (BuildMessageAutoSubmitTarget(message->extra_info, message->created_at, target)) {
+    instance_commands::internal::AutoSubmitApplyTarget(
+        runtime.db, runtime.api, runtime.token, runtime.current_user, target, auto_submit_summary);
+  }
+  if (auto_submit_summary.HasAttempts()) {
+    std::cout << std::endl;
+    instance_commands::internal::PrintAutoSubmitSummary(auto_submit_summary);
+  }
 
   // Mark as read after viewing
   if (!message->read) {

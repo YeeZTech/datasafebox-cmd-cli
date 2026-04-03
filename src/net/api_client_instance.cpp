@@ -453,9 +453,12 @@ Client::InstanceApplyFileListResult Client::ListInstanceApplyFiles(const std::st
       if (it != item.end()) row.file_code = it->second;
       it = item.find("fileName");
       if (it != item.end()) row.file_name = it->second;
+      it = item.find("filePath");
+      if (it != item.end()) row.file_path = it->second;
       it = item.find("fileHash");
       if (it != item.end()) row.file_hash = it->second;
       row.file_size = ReadLongLongField(item, "fileSize", 0);
+      row.is_master = ReadIntField(item, "isMaster", -1);
       row.is_approved = ReadIntField(item, "isApproved", 0);
       it = item.find("approveSign");
       if (it != item.end()) row.approve_sign = it->second;

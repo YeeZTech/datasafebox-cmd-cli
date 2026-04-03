@@ -75,8 +75,10 @@ struct InstanceApplyFileListItem {
   std::string apply_code;
   std::string file_code;
   std::string file_name;
+  std::string file_path;
   std::string file_hash;
   long long file_size = 0;
+  int is_master = -1;
   int is_approved = 0;
   std::string approve_sign;
   std::string approve_time;
