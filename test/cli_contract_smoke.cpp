@@ -801,6 +801,25 @@ int main() {
        {200, "{\"resultCode\":200,\"resultDesc\":\"OK\"}"},
        MakeBackendErrorResponse(500, 500, "detail failed"),
        {200, "{\"resultCode\":200,\"resultDesc\":\"OK\"}"},
+       MakeInstanceDetailResponse("inst-force-resolve-fail", "删除测试 force resolve fail", 3,
+                                  "user-delete-force-resolve-fail",
+                                  "{\"trammel_domain_id\":\"1001\"}"),
+       {200, "{\"resultCode\":200,\"resultDesc\":\"OK\"}"},
+       MakeInstanceDetailResponse("inst-force-trammel-fail", "删除测试 force trammel fail", 3,
+                                  "user-delete-force-trammel-fail",
+                                  "{\"trammel_domain_id\":\"1002\"}"),
+       {200, "{\"resultCode\":200,\"resultDesc\":\"OK\"}"},
+       MakeInstanceDetailResponse("inst-force-unmount-fail", "删除测试 force unmount fail", 3,
+                                  "user-delete-force-unmount-fail",
+                                  "{\"trammel_domain_id\":\"1003\"}"),
+       {200, "{\"resultCode\":200,\"resultDesc\":\"OK\"}"},
+       MakeInstanceDetailResponse("inst-force-format-fail", "删除测试 force format fail", 3,
+                                  "user-delete-force-format-fail",
+                                  "{\"trammel_domain_id\":\"1004\"}"),
+       {200, "{\"resultCode\":200,\"resultDesc\":\"OK\"}"},
+       MakeInstanceDetailResponse("inst-strict-resolve-fail", "删除测试 strict resolve fail", 3,
+                                  "user-delete-strict-resolve-fail",
+                                  "{\"trammel_domain_id\":\"1005\"}"),
        {200,
         "{\"resultCode\":200,\"resultDesc\":\"OK\",\"data\":{\"instanceCode\":\"inst-create-"
         "valid\"}}"},
@@ -1029,6 +1048,20 @@ int main() {
     options.options["size"] = "0";
     const int rc = message_commands::List(options);
     CHECK_OR_FAIL(rc == 2, "non-positive size should return argument error");
+  }
+
+  {
+    const size_t request_count_before = server.requests().size();
+    int rc = 0;
+    const std::string output = CaptureParserOutput({"dv", "instance", "delete", "--help"}, &rc);
+
+    CHECK_OR_FAIL(rc == 0, "instance delete help should return 0");
+    CHECK_OR_FAIL(output.find("本地清理失败时仍删除实例并告警") != std::string::npos,
+                  "instance delete help should describe best-effort --force behavior");
+    CHECK_OR_FAIL(output.find("实例记录仍会删除，并输出残留警告") != std::string::npos,
+                  "instance delete help should describe residual warning behavior");
+    CHECK_OR_FAIL(server.requests().size() == request_count_before,
+                  "instance delete help should not call backend");
   }
 
   {
@@ -1398,6 +1431,365 @@ int main() {
         "detail fallback delete should warn and use local status");
     CHECK_OR_FAIL(output.find("请输入以下设备路径以确认格式化") != std::string::npos,
                   "detail fallback delete should still prompt for device path");
+  }
+
+  {
+    SmokeFixture fixture;
+    CHECK_OR_FAIL(fixture.ready, "smoke fixture should prepare HOME");
+    CHECK_OR_FAIL(
+        SeedDeleteFixture(
+            "user-delete-force-resolve-fail", "token-delete-force-resolve-fail",
+            MakeDeleteInstance("inst-force-resolve-fail", "user-delete-force-resolve-fail",
+                               "/mnt/delete-force-resolve-fail", "删除测试 force resolve fail",
+                               "运行中", "{\"trammel_domain_id\":\"1001\"}")),
+        "force resolve-fail delete fixture should seed");
+
+    int resolve_calls = 0;
+    int unmount_calls = 0;
+    int format_calls = 0;
+    int trammel_calls = 0;
+    instance_commands::internal::DeleteFormatHooks hooks;
+    hooks.resolve_format_target = [&](const std::string&,
+                                      instance_commands::internal::DeleteFormatTarget&,
+                                      std::string& error) {
+      ++resolve_calls;
+      error = "实例磁盘路径为空";
+      return false;
+    };
+    hooks.unmount_mount_point = [&](const std::string&, std::string& error) {
+      ++unmount_calls;
+      error.clear();
+      return true;
+    };
+    hooks.format_device_ext4 = [&](const std::string&, std::string& error) {
+      ++format_calls;
+      error.clear();
+      return true;
+    };
+    hooks.remove_trammel_domain = [&](int, std::string& error) {
+      ++trammel_calls;
+      error.clear();
+      return true;
+    };
+    ScopedDeleteFormatHooks scoped_hooks(hooks);
+
+    const size_t request_count_before = server.requests().size();
+    CommandOptions options;
+    options.force = true;
+    options.positional_args.push_back("inst-force-resolve-fail");
+    int rc = 0;
+    const std::string output = CaptureDeleteOutput(options, "", &rc);
+
+    CHECK_OR_FAIL(rc == 0, "force resolve-fail delete should return 0");
+    CHECK_OR_FAIL(resolve_calls == 1,
+                  "force resolve-fail delete should attempt format target resolution");
+    CHECK_OR_FAIL(trammel_calls == 1,
+                  "force resolve-fail delete should still try to remove trammel domain");
+    CHECK_OR_FAIL(unmount_calls == 0, "force resolve-fail delete should skip unmount");
+    CHECK_OR_FAIL(format_calls == 0, "force resolve-fail delete should skip format");
+    CHECK_OR_FAIL(server.requests().size() == request_count_before + 2,
+                  "force resolve-fail delete should still call detail and delete APIs");
+    CHECK_OR_FAIL(server.requests()[request_count_before].target == "/api/instance/detail",
+                  "force resolve-fail delete should fetch instance detail first");
+    CHECK_OR_FAIL(server.requests()[request_count_before + 1].target == "/api/instance/delete",
+                  "force resolve-fail delete should still call delete API");
+    CHECK_OR_FAIL(
+        output.find("安全域实例 \"删除测试 force resolve fail\" 已删除。") != std::string::npos,
+        "force resolve-fail delete should report success");
+    CHECK_OR_FAIL(output.find("实例已删除，但本地清理未完成。") != std::string::npos,
+                  "force resolve-fail delete should warn about incomplete cleanup");
+    CHECK_OR_FAIL(output.find("无法确认待格式化设备，本地磁盘未清理。原因: 实例磁盘路径为空") !=
+                      std::string::npos,
+                  "force resolve-fail delete should explain skipped disk cleanup");
+    CHECK_OR_FAIL(output.find("请输入以下设备路径以确认格式化") == std::string::npos,
+                  "force resolve-fail delete should skip device confirmation");
+
+    Database& db = Database::GetInstance();
+    CHECK_OR_FAIL(db.Open(), "database should reopen after force resolve-fail delete");
+    CHECK_OR_FAIL(!db.GetDomainInstance("inst-force-resolve-fail"),
+                  "force resolve-fail delete should remove instance from local database");
+  }
+
+  {
+    SmokeFixture fixture;
+    CHECK_OR_FAIL(fixture.ready, "smoke fixture should prepare HOME");
+    CHECK_OR_FAIL(
+        SeedDeleteFixture(
+            "user-delete-force-trammel-fail", "token-delete-force-trammel-fail",
+            MakeDeleteInstance("inst-force-trammel-fail", "user-delete-force-trammel-fail",
+                               "/mnt/delete-force-trammel-fail", "删除测试 force trammel fail",
+                               "运行中", "{\"trammel_domain_id\":\"1002\"}")),
+        "force trammel-fail delete fixture should seed");
+
+    std::vector<std::string> calls;
+    instance_commands::internal::DeleteFormatHooks hooks;
+    hooks.resolve_format_target = [&](const std::string& instance_disk_path,
+                                      instance_commands::internal::DeleteFormatTarget& target,
+                                      std::string& error) {
+      error.clear();
+      target.resolved_path = instance_disk_path;
+      target.mount_point = "/mnt/delete-force-trammel-fail";
+      target.mount_source = "/dev/mock-trammel-fail";
+      target.device_path = "/dev/mock-trammel-fail";
+      return true;
+    };
+    hooks.unmount_mount_point = [&](const std::string& mount_point, std::string& error) {
+      error.clear();
+      calls.push_back("umount:" + mount_point);
+      return true;
+    };
+    hooks.format_device_ext4 = [&](const std::string& device_path, std::string& error) {
+      error.clear();
+      calls.push_back("mkfs:" + device_path);
+      return true;
+    };
+    hooks.remove_trammel_domain = [&](int domain_id, std::string& error) {
+      calls.push_back("trammel:" + std::to_string(domain_id));
+      error = "mock trammel fail";
+      return false;
+    };
+    ScopedDeleteFormatHooks scoped_hooks(hooks);
+
+    const size_t request_count_before = server.requests().size();
+    CommandOptions options;
+    options.force = true;
+    options.positional_args.push_back("inst-force-trammel-fail");
+    int rc = 0;
+    const std::string output = CaptureDeleteOutput(options, "/dev/mock-trammel-fail\n", &rc);
+
+    CHECK_OR_FAIL(rc == 0, "force trammel-fail delete should return 0");
+    CHECK_OR_FAIL(calls.size() == 3,
+                  "force trammel-fail delete should continue unmount/format after trammel failure");
+    CHECK_OR_FAIL(calls[0] == "trammel:1002",
+                  "force trammel-fail delete should try the expected trammel domain");
+    CHECK_OR_FAIL(calls[1] == "umount:/mnt/delete-force-trammel-fail",
+                  "force trammel-fail delete should still unmount");
+    CHECK_OR_FAIL(calls[2] == "mkfs:/dev/mock-trammel-fail",
+                  "force trammel-fail delete should still format");
+    CHECK_OR_FAIL(server.requests().size() == request_count_before + 2,
+                  "force trammel-fail delete should still call detail and delete APIs");
+    CHECK_OR_FAIL(output.find("已格式化为 ext4。") != std::string::npos,
+                  "force trammel-fail delete should still report formatted device");
+    CHECK_OR_FAIL(output.find("实例已删除，但本地清理未完成。") != std::string::npos,
+                  "force trammel-fail delete should warn about incomplete cleanup");
+    CHECK_OR_FAIL(output.find("内核安全域未完全清理。原因: mock trammel fail") != std::string::npos,
+                  "force trammel-fail delete should explain kernel cleanup failure");
+
+    Database& db = Database::GetInstance();
+    CHECK_OR_FAIL(db.Open(), "database should reopen after force trammel-fail delete");
+    CHECK_OR_FAIL(!db.GetDomainInstance("inst-force-trammel-fail"),
+                  "force trammel-fail delete should remove instance from local database");
+  }
+
+  {
+    SmokeFixture fixture;
+    CHECK_OR_FAIL(fixture.ready, "smoke fixture should prepare HOME");
+    CHECK_OR_FAIL(
+        SeedDeleteFixture(
+            "user-delete-force-unmount-fail", "token-delete-force-unmount-fail",
+            MakeDeleteInstance("inst-force-unmount-fail", "user-delete-force-unmount-fail",
+                               "/mnt/delete-force-unmount-fail", "删除测试 force unmount fail",
+                               "运行中", "{\"trammel_domain_id\":\"1003\"}")),
+        "force unmount-fail delete fixture should seed");
+
+    std::vector<std::string> calls;
+    instance_commands::internal::DeleteFormatHooks hooks;
+    hooks.resolve_format_target = [&](const std::string& instance_disk_path,
+                                      instance_commands::internal::DeleteFormatTarget& target,
+                                      std::string& error) {
+      error.clear();
+      target.resolved_path = instance_disk_path;
+      target.mount_point = "/mnt/delete-force-unmount-fail";
+      target.mount_source = "/dev/mock-unmount-fail";
+      target.device_path = "/dev/mock-unmount-fail";
+      return true;
+    };
+    hooks.unmount_mount_point = [&](const std::string& mount_point, std::string& error) {
+      calls.push_back("umount:" + mount_point);
+      error = "mock umount fail";
+      return false;
+    };
+    hooks.format_device_ext4 = [&](const std::string& device_path, std::string& error) {
+      error.clear();
+      calls.push_back("mkfs:" + device_path);
+      return true;
+    };
+    hooks.remove_trammel_domain = [&](int domain_id, std::string& error) {
+      error.clear();
+      calls.push_back("trammel:" + std::to_string(domain_id));
+      return true;
+    };
+    ScopedDeleteFormatHooks scoped_hooks(hooks);
+
+    const size_t request_count_before = server.requests().size();
+    CommandOptions options;
+    options.force = true;
+    options.positional_args.push_back("inst-force-unmount-fail");
+    int rc = 0;
+    const std::string output = CaptureDeleteOutput(options, "/dev/mock-unmount-fail\n", &rc);
+
+    CHECK_OR_FAIL(rc == 0, "force unmount-fail delete should return 0");
+    CHECK_OR_FAIL(calls.size() == 2,
+                  "force unmount-fail delete should skip format after unmount failure");
+    CHECK_OR_FAIL(calls[0] == "trammel:1003",
+                  "force unmount-fail delete should remove expected trammel domain");
+    CHECK_OR_FAIL(calls[1] == "umount:/mnt/delete-force-unmount-fail",
+                  "force unmount-fail delete should try expected unmount");
+    CHECK_OR_FAIL(server.requests().size() == request_count_before + 2,
+                  "force unmount-fail delete should still call detail and delete APIs");
+    CHECK_OR_FAIL(
+        output.find("安全域实例 \"删除测试 force unmount fail\" 已删除。") != std::string::npos,
+        "force unmount-fail delete should report success");
+    CHECK_OR_FAIL(output.find("实例已删除，但本地清理未完成。") != std::string::npos,
+                  "force unmount-fail delete should warn about incomplete cleanup");
+    CHECK_OR_FAIL(
+        output.find("挂载点未卸载，已跳过格式化。原因: mock umount fail") != std::string::npos,
+        "force unmount-fail delete should explain skipped format");
+
+    Database& db = Database::GetInstance();
+    CHECK_OR_FAIL(db.Open(), "database should reopen after force unmount-fail delete");
+    CHECK_OR_FAIL(!db.GetDomainInstance("inst-force-unmount-fail"),
+                  "force unmount-fail delete should remove instance from local database");
+  }
+
+  {
+    SmokeFixture fixture;
+    CHECK_OR_FAIL(fixture.ready, "smoke fixture should prepare HOME");
+    CHECK_OR_FAIL(
+        SeedDeleteFixture(
+            "user-delete-force-format-fail", "token-delete-force-format-fail",
+            MakeDeleteInstance("inst-force-format-fail", "user-delete-force-format-fail",
+                               "/mnt/delete-force-format-fail", "删除测试 force format fail",
+                               "运行中", "{\"trammel_domain_id\":\"1004\"}")),
+        "force format-fail delete fixture should seed");
+
+    std::vector<std::string> calls;
+    instance_commands::internal::DeleteFormatHooks hooks;
+    hooks.resolve_format_target = [&](const std::string& instance_disk_path,
+                                      instance_commands::internal::DeleteFormatTarget& target,
+                                      std::string& error) {
+      error.clear();
+      target.resolved_path = instance_disk_path;
+      target.mount_point = "/mnt/delete-force-format-fail";
+      target.mount_source = "/dev/mock-format-fail";
+      target.device_path = "/dev/mock-format-fail";
+      return true;
+    };
+    hooks.unmount_mount_point = [&](const std::string& mount_point, std::string& error) {
+      error.clear();
+      calls.push_back("umount:" + mount_point);
+      return true;
+    };
+    hooks.format_device_ext4 = [&](const std::string& device_path, std::string& error) {
+      calls.push_back("mkfs:" + device_path);
+      error = "mock mkfs fail";
+      return false;
+    };
+    hooks.remove_trammel_domain = [&](int domain_id, std::string& error) {
+      error.clear();
+      calls.push_back("trammel:" + std::to_string(domain_id));
+      return true;
+    };
+    ScopedDeleteFormatHooks scoped_hooks(hooks);
+
+    const size_t request_count_before = server.requests().size();
+    CommandOptions options;
+    options.force = true;
+    options.positional_args.push_back("inst-force-format-fail");
+    int rc = 0;
+    const std::string output = CaptureDeleteOutput(options, "/dev/mock-format-fail\n", &rc);
+
+    CHECK_OR_FAIL(rc == 0, "force format-fail delete should return 0");
+    CHECK_OR_FAIL(calls.size() == 3,
+                  "force format-fail delete should try format after successful unmount");
+    CHECK_OR_FAIL(calls[0] == "trammel:1004",
+                  "force format-fail delete should remove expected trammel domain");
+    CHECK_OR_FAIL(calls[1] == "umount:/mnt/delete-force-format-fail",
+                  "force format-fail delete should unmount expected mount point");
+    CHECK_OR_FAIL(calls[2] == "mkfs:/dev/mock-format-fail",
+                  "force format-fail delete should try expected format");
+    CHECK_OR_FAIL(server.requests().size() == request_count_before + 2,
+                  "force format-fail delete should still call detail and delete APIs");
+    CHECK_OR_FAIL(
+        output.find("安全域实例 \"删除测试 force format fail\" 已删除。") != std::string::npos,
+        "force format-fail delete should report success");
+    CHECK_OR_FAIL(output.find("实例已删除，但本地清理未完成。") != std::string::npos,
+                  "force format-fail delete should warn about incomplete cleanup");
+    CHECK_OR_FAIL(output.find("格式化实例磁盘分区失败，磁盘未格式化。原因: mock mkfs fail") !=
+                      std::string::npos,
+                  "force format-fail delete should explain formatting failure");
+
+    Database& db = Database::GetInstance();
+    CHECK_OR_FAIL(db.Open(), "database should reopen after force format-fail delete");
+    CHECK_OR_FAIL(!db.GetDomainInstance("inst-force-format-fail"),
+                  "force format-fail delete should remove instance from local database");
+  }
+
+  {
+    SmokeFixture fixture;
+    CHECK_OR_FAIL(fixture.ready, "smoke fixture should prepare HOME");
+    CHECK_OR_FAIL(
+        SeedDeleteFixture(
+            "user-delete-strict-resolve-fail", "token-delete-strict-resolve-fail",
+            MakeDeleteInstance("inst-strict-resolve-fail", "user-delete-strict-resolve-fail",
+                               "/mnt/delete-strict-resolve-fail", "删除测试 strict resolve fail",
+                               "运行中", "{\"trammel_domain_id\":\"1005\"}")),
+        "strict resolve-fail delete fixture should seed");
+
+    int resolve_calls = 0;
+    int trammel_calls = 0;
+    int unmount_calls = 0;
+    int format_calls = 0;
+    instance_commands::internal::DeleteFormatHooks hooks;
+    hooks.resolve_format_target = [&](const std::string&,
+                                      instance_commands::internal::DeleteFormatTarget&,
+                                      std::string& error) {
+      ++resolve_calls;
+      error = "实例磁盘路径为空";
+      return false;
+    };
+    hooks.remove_trammel_domain = [&](int, std::string& error) {
+      ++trammel_calls;
+      error.clear();
+      return true;
+    };
+    hooks.unmount_mount_point = [&](const std::string&, std::string& error) {
+      ++unmount_calls;
+      error.clear();
+      return true;
+    };
+    hooks.format_device_ext4 = [&](const std::string&, std::string& error) {
+      ++format_calls;
+      error.clear();
+      return true;
+    };
+    ScopedDeleteFormatHooks scoped_hooks(hooks);
+
+    const size_t request_count_before = server.requests().size();
+    CommandOptions options;
+    options.positional_args.push_back("inst-strict-resolve-fail");
+    int rc = 0;
+    const std::string output = CaptureDeleteOutput(options, "", &rc);
+
+    CHECK_OR_FAIL(rc == 1, "strict resolve-fail delete should return 1");
+    CHECK_OR_FAIL(resolve_calls == 1, "strict resolve-fail delete should attempt format target");
+    CHECK_OR_FAIL(trammel_calls == 0, "strict resolve-fail delete should not touch trammel");
+    CHECK_OR_FAIL(unmount_calls == 0, "strict resolve-fail delete should not unmount");
+    CHECK_OR_FAIL(format_calls == 0, "strict resolve-fail delete should not format");
+    CHECK_OR_FAIL(server.requests().size() == request_count_before + 1,
+                  "strict resolve-fail delete should only call instance detail");
+    CHECK_OR_FAIL(server.requests()[request_count_before].target == "/api/instance/detail",
+                  "strict resolve-fail delete should fetch instance detail first");
+    CHECK_OR_FAIL(output.find("删除实例失败：无法确认待格式化设备。原因: 实例磁盘路径为空") !=
+                      std::string::npos,
+                  "strict resolve-fail delete should keep strict failure message");
+    CHECK_OR_FAIL(output.find("实例已删除，但本地清理未完成。") == std::string::npos,
+                  "strict resolve-fail delete should not downgrade to warning");
+
+    Database& db = Database::GetInstance();
+    CHECK_OR_FAIL(db.Open(), "database should reopen after strict resolve-fail delete");
+    CHECK_OR_FAIL(db.GetDomainInstance("inst-strict-resolve-fail") != nullptr,
+                  "strict resolve-fail delete should keep local instance");
   }
 
   {
@@ -1991,7 +2383,7 @@ int main() {
                   "audit list happy path should not require instance detail hydration");
 
     const auto& requests = server.requests();
-    CHECK_OR_FAIL(requests.size() == 25,
+    CHECK_OR_FAIL(requests.size() == 34,
                   "cli contract smoke should issue expected remote requests");
     CHECK_OR_FAIL(requests[0].target == "/api/instance/detail" &&
                       requests[0].body.find("\"instanceCode\":\"inst-force\"") != std::string::npos,
@@ -2036,56 +2428,92 @@ int main() {
                       requests[10].body.find("\"instanceCode\":\"inst-detail-fallback\"") !=
                           std::string::npos,
                   "detail-fallback delete should still hit instance delete API");
+    CHECK_OR_FAIL(requests[11].target == "/api/instance/detail" &&
+                      requests[11].body.find("\"instanceCode\":\"inst-force-resolve-fail\"") !=
+                          std::string::npos,
+                  "force resolve-fail delete should fetch instance detail first");
+    CHECK_OR_FAIL(requests[12].target == "/api/instance/delete" &&
+                      requests[12].body.find("\"instanceCode\":\"inst-force-resolve-fail\"") !=
+                          std::string::npos,
+                  "force resolve-fail delete should still hit instance delete API");
+    CHECK_OR_FAIL(requests[13].target == "/api/instance/detail" &&
+                      requests[13].body.find("\"instanceCode\":\"inst-force-trammel-fail\"") !=
+                          std::string::npos,
+                  "force trammel-fail delete should fetch instance detail first");
+    CHECK_OR_FAIL(requests[14].target == "/api/instance/delete" &&
+                      requests[14].body.find("\"instanceCode\":\"inst-force-trammel-fail\"") !=
+                          std::string::npos,
+                  "force trammel-fail delete should still hit instance delete API");
+    CHECK_OR_FAIL(requests[15].target == "/api/instance/detail" &&
+                      requests[15].body.find("\"instanceCode\":\"inst-force-unmount-fail\"") !=
+                          std::string::npos,
+                  "force unmount-fail delete should fetch instance detail first");
+    CHECK_OR_FAIL(requests[16].target == "/api/instance/delete" &&
+                      requests[16].body.find("\"instanceCode\":\"inst-force-unmount-fail\"") !=
+                          std::string::npos,
+                  "force unmount-fail delete should still hit instance delete API");
+    CHECK_OR_FAIL(requests[17].target == "/api/instance/detail" &&
+                      requests[17].body.find("\"instanceCode\":\"inst-force-format-fail\"") !=
+                          std::string::npos,
+                  "force format-fail delete should fetch instance detail first");
+    CHECK_OR_FAIL(requests[18].target == "/api/instance/delete" &&
+                      requests[18].body.find("\"instanceCode\":\"inst-force-format-fail\"") !=
+                          std::string::npos,
+                  "force format-fail delete should still hit instance delete API");
+    CHECK_OR_FAIL(requests[19].target == "/api/instance/detail" &&
+                      requests[19].body.find("\"instanceCode\":\"inst-strict-resolve-fail\"") !=
+                          std::string::npos,
+                  "strict resolve-fail delete should still fetch instance detail first");
     CHECK_OR_FAIL(
-        requests[11].target == "/api/instance/create" &&
-            requests[11].body.find("\"instanceName\":\"CreateValid\"") != std::string::npos,
+        requests[20].target == "/api/instance/create" &&
+            requests[20].body.find("\"instanceName\":\"CreateValid\"") != std::string::npos,
         "valid create should hit instance create API before audit list");
     CHECK_OR_FAIL(
-        requests[12].target == "/api/instance/detail" &&
-            requests[12].body.find("\"instanceCode\":\"inst-start-success\"") != std::string::npos,
+        requests[21].target == "/api/instance/detail" &&
+            requests[21].body.find("\"instanceCode\":\"inst-start-success\"") != std::string::npos,
         "start success should fetch instance detail");
     CHECK_OR_FAIL(
-        requests[13].target == "/api/instance/run" &&
-            requests[13].body.find("\"instanceCode\":\"inst-start-success\"") != std::string::npos,
+        requests[22].target == "/api/instance/run" &&
+            requests[22].body.find("\"instanceCode\":\"inst-start-success\"") != std::string::npos,
         "start success should call instance run");
-    CHECK_OR_FAIL(requests[14].target == "/api/instance/detail" &&
-                      requests[14].body.find("\"instanceCode\":\"inst-start-detail-fail\"") !=
+    CHECK_OR_FAIL(requests[23].target == "/api/instance/detail" &&
+                      requests[23].body.find("\"instanceCode\":\"inst-start-detail-fail\"") !=
                           std::string::npos,
                   "start detail failure should still attempt instance detail");
-    CHECK_OR_FAIL(requests[15].target == "/api/instance/detail" &&
-                      requests[15].body.find("\"instanceCode\":\"inst-start-missing-key\"") !=
+    CHECK_OR_FAIL(requests[24].target == "/api/instance/detail" &&
+                      requests[24].body.find("\"instanceCode\":\"inst-start-missing-key\"") !=
                           std::string::npos,
                   "start missing key should still attempt instance detail");
-    CHECK_OR_FAIL(requests[16].target == "/api/instance/detail" &&
-                      requests[16].body.find("\"instanceCode\":\"inst-start-creator-empty\"") !=
+    CHECK_OR_FAIL(requests[25].target == "/api/instance/detail" &&
+                      requests[25].body.find("\"instanceCode\":\"inst-start-creator-empty\"") !=
                           std::string::npos,
                   "start creator-empty success should fetch instance detail");
     CHECK_OR_FAIL(
-        requests[17].target == "/api/domain/detail" &&
-            requests[17].body.find("\"domainCode\":\"domain-smoke\"") != std::string::npos,
+        requests[26].target == "/api/domain/detail" &&
+            requests[26].body.find("\"domainCode\":\"domain-smoke\"") != std::string::npos,
         "start creator-empty success should fetch domain detail");
-    CHECK_OR_FAIL(requests[18].target == "/api/instance/run" &&
-                      requests[18].body.find("\"instanceCode\":\"inst-start-creator-empty\"") !=
+    CHECK_OR_FAIL(requests[27].target == "/api/instance/run" &&
+                      requests[27].body.find("\"instanceCode\":\"inst-start-creator-empty\"") !=
                           std::string::npos,
                   "start creator-empty success should call instance run");
     CHECK_OR_FAIL(
-        requests[19].target == "/api/instanceApply/create" &&
-            requests[19].body.find("\"applyType\":2") != std::string::npos &&
-            requests[19].body.find("\"instanceCode\":\"inst-export-success\"") != std::string::npos,
+        requests[28].target == "/api/instanceApply/create" &&
+            requests[28].body.find("\"applyType\":2") != std::string::npos &&
+            requests[28].body.find("\"instanceCode\":\"inst-export-success\"") != std::string::npos,
         "export success should call instance apply create before audit list");
-    CHECK_OR_FAIL(requests[20].target == "/api/domain/list",
+    CHECK_OR_FAIL(requests[29].target == "/api/domain/list",
                   "audit list should preload creator domains first");
     CHECK_OR_FAIL(
-        requests[21].target == "/api/instance/list" &&
-            requests[21].body.find("\"domainCode\":\"domain-audit\"") != std::string::npos,
+        requests[30].target == "/api/instance/list" &&
+            requests[30].body.find("\"domainCode\":\"domain-audit\"") != std::string::npos,
         "audit list should preload instances for each creator domain");
-    CHECK_OR_FAIL(requests[22].target == "/api/instance/listAudit",
+    CHECK_OR_FAIL(requests[31].target == "/api/instance/listAudit",
                   "audit list should fetch pending instance audits");
-    CHECK_OR_FAIL(requests[23].target == "/api/instanceApply/listAudit" &&
-                      requests[23].body.find("\"applyType\":1") != std::string::npos,
+    CHECK_OR_FAIL(requests[32].target == "/api/instanceApply/listAudit" &&
+                      requests[32].body.find("\"applyType\":1") != std::string::npos,
                   "audit list should fetch whitelist audits");
-    CHECK_OR_FAIL(requests[24].target == "/api/instanceApply/listAudit" &&
-                      requests[24].body.find("\"applyType\":2") != std::string::npos,
+    CHECK_OR_FAIL(requests[33].target == "/api/instanceApply/listAudit" &&
+                      requests[33].body.find("\"applyType\":2") != std::string::npos,
                   "audit list should fetch export audits");
 
     Database& db = Database::GetInstance();
