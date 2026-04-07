@@ -25,10 +25,12 @@
 - `WCDB`
 - `YCrypto`
 - `secp256k1`
+- `sentry-native`
 
 说明：
 
 - 本地存储访问层已经切换到 `WCDB`，不再直接依赖 `SQLite3` 的 CMake 包。
+- 当前通过 `find_package(sentry CONFIG REQUIRED)` 查找 `sentry-native`；构建机上需要能被 CMake 发现 `sentry.h` 与 `sentryConfig.cmake`
 - `OPENBAO_SERVICE_URL` 是必填的编译期变量；未提供时，配置阶段会直接失败。
 
 ## 3. 常见系统包
@@ -43,6 +45,7 @@ sudo apt-get install -y cmake build-essential pkg-config libcurl4-openssl-dev li
 其余依赖说明：
 
 - `WCDB`、`YCrypto`、`secp256k1` 可以来自系统目录、`/usr/local`，或你自己的自定义安装目录
+- `sentry-native` 也可以来自系统目录或 `/usr/local`；若不在默认前缀，可通过 `CMAKE_PREFIX_PATH` 或 `sentry_DIR` 指定
 - 如果 CMake 自动搜索不到这些依赖，请使用下一节的显式覆盖变量
 
 ## 4. CMake 配置输入
@@ -61,6 +64,7 @@ sudo apt-get install -y cmake build-essential pkg-config libcurl4-openssl-dev li
 | `DIANSHU_SSO_SERVICE_URL` | Casdoor SSO 地址 |
 | `CASDOOR_REDIRECT_URI` | CLI 登录回调地址 |
 | `CASDOOR_STATE_URL` | CLI 登录 state 地址 |
+| `SENTRY_DSN` | Sentry DSN；`tools/build_deb.sh` 要求非空，直接执行 `cmake` 时默认可留空 |
 | `ENABLE_BACKEND_API` | 是否启用后端接口，`1/0` |
 | `ENABLE_SYNC_API` | 是否启用同步接口，`1/0` |
 | `DEBUG_LOG` | 是否启用网络调试日志，`ON/OFF` 或 `1/0` |
@@ -186,6 +190,8 @@ ctest --test-dir build --output-on-failure
 - `http_internal_smoke`
 - `api_client_header_smoke`
 - `instance_whitelist_utils_smoke`
+- `message_list_smoke`
+- `message_auto_submit_smoke`
 
 ### 7.2 代码格式化
 
@@ -194,12 +200,16 @@ tools/format_cpp.sh
 cmake --build build --target format_cpp
 ```
 
+当前格式化脚本会处理 `src/` 和 `test/` 下的 `*.cpp`、`*.h`、`*.hpp` 文件。
+
 ### 7.3 静态检查
 
 ```bash
 tools/lint_cpp.sh
 cmake --build build --target lint_cpp
 ```
+
+当前 lint 脚本会逐个对 `src/` 下的 `*.cpp` 运行 `clang-tidy`，并使用 `build/compile_commands.json` 解析编译参数。
 
 ## 8. 运行与验证
 

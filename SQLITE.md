@@ -45,7 +45,6 @@
 - 不做 schema 版本判断
 - 不做旧表探测
 - 不做旧库迁移
-- 若本地数据库文件结构与当前实现不兼容，处理方式是手动删除对应作用域目录下的 `.sqlite` 文件后重新启动
 
 补充说明：
 
@@ -178,6 +177,12 @@
 | `reason` | TEXT |  | 申请原因 |
 | `file_paths` | TEXT | `NOT NULL` | `FileItem[]` 的 JSON 数组 |
 
+说明：
+
+- `Database::CreateAudit(Audit&)` 要求 `apply_code`、`instance_code`、`status`、`apply_time` 非空
+- 当 `domain_code` 或 `applicant` 为空时，当前实现会先按 `instance_code` 读取实例；若实例存在，则自动补齐 `domain_code=instance.domain_code`、`applicant=instance.creator`
+- 若实例不存在，或补齐后仍不满足必填条件，创建会失败
+
 ### 4.6 `message`
 
 用途：保存本地消息中心数据。
@@ -210,21 +215,3 @@
   - `file_items` 由 `file_paths` JSON 反序列化
 - `Message`
   - 对应 `message` 表的本地消息记录
-
-## 6. 调试命令
-
-本地调试仍可使用：
-
-- `dv db list-tables`
-- `dv db show domain`
-- `dv db show user`
-- `dv db show instance`
-- `dv db show audit`
-- `dv db show message`
-
-这些命令的含义：
-
-- 只读取当前作用域数据库中的实际表和实际数据
-- 不做迁移
-- 不做 schema 修复
-- 不做历史兼容处理
