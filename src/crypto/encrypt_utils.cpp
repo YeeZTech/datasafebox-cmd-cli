@@ -12,11 +12,18 @@
 #include <toolkit/sealer.h>
 #include <toolkit/terminus.h>
 
+#include "net/sentry_client.h"
+
 namespace fs = std::filesystem;
 
 namespace encrypt_utils {
 
 namespace {
+void ReportDirectError(const std::string& message) {
+  std::cerr << message << std::endl;
+  sentry_client::CaptureError(message);
+}
+
 std::string Base64EncodeBytes(const ycrypto::bytes& input) {
   if (input.empty()) {
     return "";
@@ -208,7 +215,7 @@ KeyPair GenerateKeyPair() {
       result.public_key = result.public_key.substr(2);
     }
   } catch (const std::exception& e) {
-    std::cerr << "Error generating key pair: " << e.what() << std::endl;
+    ReportDirectError("Error generating key pair: " + std::string(e.what()));
   }
 
   return result;
@@ -232,7 +239,7 @@ int EncryptFile(const std::string& input_path, const std::string& output_path,
 
     return static_cast<int>(ret);
   } catch (const std::exception& e) {
-    std::cerr << "Encryption error: " << e.what() << std::endl;
+    ReportDirectError("Encryption error: " + std::string(e.what()));
     return 1;
   }
 }
@@ -255,7 +262,7 @@ int DecryptFile(const std::string& sealed_file_path, const std::string& output_p
 
     return static_cast<int>(ret);
   } catch (const std::exception& e) {
-    std::cerr << "Decryption error: " << e.what() << std::endl;
+    ReportDirectError("Decryption error: " + std::string(e.what()));
     return 1;
   }
 }
@@ -364,7 +371,7 @@ int CopyFile(const std::string& source_path, const std::string& dest_path) {
     fs::copy_file(source_path, dest_path, fs::copy_options::overwrite_existing);
     return 0;
   } catch (const std::exception& e) {
-    std::cerr << "File copy error: " << e.what() << std::endl;
+    ReportDirectError("File copy error: " + std::string(e.what()));
     return 1;
   }
 }

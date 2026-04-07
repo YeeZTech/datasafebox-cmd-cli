@@ -24,6 +24,7 @@ set(CASDOOR_REDIRECT_URI "" CACHE STRING "Casdoor OAuth redirect URI for CLI log
 set(CASDOOR_STATE_URL "" CACHE STRING "Casdoor OAuth state URL for CLI login")
 set(ENABLE_BACKEND_API "1" CACHE STRING "Enable backend API calls (1/0)")
 set(ENABLE_SYNC_API "0" CACHE STRING "Enable sync API calls (1/0)")
+set(SENTRY_DSN "" CACHE STRING "Sentry DSN for error reporting")
 option(DEBUG_LOG "Enable network debug logging" OFF)
 
 function(validate_binary_flag flag_name)
@@ -55,6 +56,7 @@ endif()
 # Required dependencies
 find_package(CURL REQUIRED)
 find_package(OpenSSL REQUIRED)
+find_package(sentry CONFIG REQUIRED)
 find_package(WCDB REQUIRED)
 find_package(YCrypto REQUIRED)
 find_package(secp256k1 REQUIRED)
@@ -78,6 +80,7 @@ set(SOURCES
     src/net/api_client_instance.cpp
     src/net/api_client_user.cpp
     src/net/http_client_internal.cpp
+    src/net/sentry_client.cpp
     src/utils/table_printer.cpp
     src/utils/utils.cpp
     src/utils/json_helper.cpp
@@ -102,6 +105,7 @@ set(HEADERS
     src/net/api_client_user.h
     src/net/api_client_internal.h
     src/net/http_client_internal.h
+    src/net/sentry_client.h
     src/utils/table_printer.h
     src/utils/utils.h
     src/utils/json_helper.h
@@ -121,6 +125,7 @@ set(BACKEND_COMPILE_DEFINITIONS
     CASDOOR_REDIRECT_URI="${CASDOOR_REDIRECT_URI}"
     CASDOOR_STATE_URL="${CASDOOR_STATE_URL}"
     OPENBAO_SERVICE_URL="${OPENBAO_SERVICE_URL}"
+    SENTRY_DSN="${SENTRY_DSN}"
     ENABLE_BACKEND_API=${ENABLE_BACKEND_API}
     ENABLE_SYNC_API=${ENABLE_SYNC_API}
     DEBUG_LOG=${DEBUG_LOG_VALUE}
@@ -143,6 +148,7 @@ target_link_libraries(${PROJECT_NAME} PRIVATE
     CURL::libcurl
     OpenSSL::Crypto
     OpenSSL::SSL
+    sentry::sentry
     YCrypto::toolkit
     YCrypto::core
     YCrypto::stdeth
@@ -185,6 +191,7 @@ target_link_libraries(cli_contract_smoke PRIVATE
     CURL::libcurl
     OpenSSL::Crypto
     OpenSSL::SSL
+    sentry::sentry
     YCrypto::toolkit
     YCrypto::core
     YCrypto::stdeth
@@ -258,6 +265,7 @@ target_link_libraries(message_list_smoke PRIVATE
     CURL::libcurl
     OpenSSL::Crypto
     OpenSSL::SSL
+    sentry::sentry
     YCrypto::toolkit
     YCrypto::core
     YCrypto::stdeth
@@ -280,6 +288,7 @@ target_link_libraries(message_auto_submit_smoke PRIVATE
     CURL::libcurl
     OpenSSL::Crypto
     OpenSSL::SSL
+    sentry::sentry
     YCrypto::toolkit
     YCrypto::core
     YCrypto::stdeth

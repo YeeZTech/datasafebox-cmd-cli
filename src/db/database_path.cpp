@@ -260,4 +260,6 @@ std::string GetConfigPath() { return GetDvConfigDir() + kConfigFileName; }
 
 std::string GetSessionPath() { return GetSessionFilePath(); }
 
+std::string GetSentryCacheDir() { return GetAppDataPath() + "/sentry"; }
+
 }  // namespace database_path

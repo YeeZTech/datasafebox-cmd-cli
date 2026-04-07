@@ -306,6 +306,9 @@ std::string CaptureShowOutput(const CommandOptions& options, int* rc_out) {
 }  // namespace
 
 int main() {
+  CHECK_OR_FAIL(setenv("DV_TEST_SENTRY_DSN", "", 1) == 0,
+                "failed to disable sentry by default for message list smoke");
+
   SmokeFixture fixture;
   CHECK_OR_FAIL(fixture.ready, "failed to prepare HOME");
 

@@ -276,6 +276,13 @@ cp tools/build_env/test.env.example tools/build_env/test.env
 cp tools/build_env/prod.env.example tools/build_env/prod.env
 ```
 
+构建前还需要在构建机/打包机上预装 `sentry-native` 共享库开发包，并确保以下文件可被 CMake 发现：
+
+- `sentry.h`
+- `sentryConfig.cmake` 或等效 `sentry` package config
+
+若安装在非标准前缀，可通过 `CMAKE_PREFIX_PATH` 或 `sentry_DIR` 指定安装位置。
+
 profile 文件和可选覆盖环境变量都使用以下键：
 
 - `CASDOOR_CLIENT_ID`
@@ -286,6 +293,7 @@ profile 文件和可选覆盖环境变量都使用以下键：
 - `DIANSHU_SSO_SERVICE_URL`
 - `CASDOOR_REDIRECT_URI`
 - `CASDOOR_STATE_URL`
+- `SENTRY_DSN`
 - `ENABLE_BACKEND_API`
 - `ENABLE_SYNC_API`
 - `DEBUG_LOG`
@@ -294,6 +302,7 @@ profile 文件和可选覆盖环境变量都使用以下键：
 
 - `tools/build_env/*.env` 为本地真实配置文件，已加入 `.gitignore`
 - `CASDOOR_CLIENT_ID`、`CASDOOR_CLIENT_SECRET`、`CASDOOR_ORGANIZATION_NAME` 在 profile 或当前 shell 环境中必须提供
+- `SENTRY_DSN` 在 profile 或当前 shell 环境中必须提供，不能为空
 - `ENABLE_BACKEND_API`、`ENABLE_SYNC_API`、`DEBUG_LOG` 只接受 `0/1`
 - 当前 shell 中已导出的同名环境变量优先级高于 profile 文件，可用于临时覆盖单个值
 - `KERNEL_RELEASE` 不在 profile 文件中维护；若不显式传入，默认取当前机器 `uname -r`

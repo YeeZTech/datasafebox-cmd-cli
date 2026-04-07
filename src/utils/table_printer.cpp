@@ -4,6 +4,8 @@
 #include <iomanip>
 #include <sstream>
 
+#include "net/sentry_client.h"
+
 TablePrinter::TablePrinter() : color_enabled_(true) {}
 
 void TablePrinter::SetHeaders(const std::vector<std::string>& headers) { headers_ = headers; }
@@ -206,9 +208,15 @@ namespace output {
 
 void PrintSuccess(const std::string& message) { std::cout << message << std::endl; }
 
-void PrintError(const std::string& message) { std::cerr << "错误: " << message << std::endl; }
+void PrintError(const std::string& message) {
+  std::cerr << "错误: " << message << std::endl;
+  sentry_client::CaptureError(message);
+}
 
-void PrintWarning(const std::string& message) { std::cout << "警告: " << message << std::endl; }
+void PrintWarning(const std::string& message) {
+  std::cout << "警告: " << message << std::endl;
+  sentry_client::CaptureWarning(message);
+}
 
 void PrintInfo(const std::string& message) { std::cout << message << std::endl; }
 

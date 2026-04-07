@@ -493,6 +493,9 @@ std::string MakeExportMessageExtra(const std::string& domain_code, const std::st
 }  // namespace
 
 int main() {
+  CHECK_OR_FAIL(setenv("DV_TEST_SENTRY_DSN", "", 1) == 0,
+                "failed to disable sentry by default for message auto-submit smoke");
+
   const std::string list_user_id = "user-message-auto-list";
   const std::string mixed_user_id = "user-message-auto-mixed";
   const std::string dep_only_success_user_id = "user-message-auto-dep-only-success";

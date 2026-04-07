@@ -20,6 +20,7 @@ FAILED=0
 LOG_FILE="${LOG_FILE:-/tmp/dv_all_commands_linux_$(date +%s).log}"
 STRICT="${STRICT:-0}"
 KEEP_TEST_ARTIFACTS="${KEEP_TEST_ARTIFACTS:-0}"
+export DV_TEST_SENTRY_DSN="${DV_TEST_SENTRY_DSN-}"
 
 if [[ -n "${DV_BIN:-}" ]]; then
   DV="$DV_BIN"

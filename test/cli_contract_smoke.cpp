@@ -20,6 +20,8 @@
 #include "cli/message_commands.h"
 #include "crypto/encrypt_utils.h"
 #include "db/database.h"
+#include "net/sentry_client.h"
+#include "utils/table_printer.h"
 
 namespace {
 
@@ -724,9 +726,25 @@ bool WriteTextFile(const std::filesystem::path& path, const std::string& content
   return static_cast<bool>(stream);
 }
 
+bool HasSentryEnvelope(const std::vector<CapturedRequest>& requests, const std::string& message) {
+  for (const auto& request : requests) {
+    if (request.method != "POST" || request.target.find("/api/20/envelope/") != 0) {
+      continue;
+    }
+    if (request.body.find(message) == std::string::npos) {
+      continue;
+    }
+    return true;
+  }
+  return false;
+}
+
 }  // namespace
 
 int main() {
+  CHECK_OR_FAIL(setenv("DV_TEST_SENTRY_DSN", "", 1) == 0,
+                "failed to disable sentry by default for cli smoke");
+
   std::string start_success_key;
   std::string start_creator_missing_key;
   std::string encrypt_error;
@@ -1062,6 +1080,117 @@ int main() {
                   "instance delete help should describe residual warning behavior");
     CHECK_OR_FAIL(server.requests().size() == request_count_before,
                   "instance delete help should not call backend");
+  }
+
+  {
+    SmokeFixture fixture;
+    CHECK_OR_FAIL(fixture.ready, "sentry error smoke fixture should prepare HOME");
+
+    std::vector<PlannedResponse> sentry_responses(8);
+    MiniHttpServer sentry_server(std::move(sentry_responses));
+    CHECK_OR_FAIL(sentry_server.ok(), "sentry mini http server should start");
+
+    const std::string base_url = sentry_server.BaseUrl();
+    const std::string sentry_dsn =
+        "http://test-key@" + base_url.substr(std::string("http://").size()) + "/20";
+    ScopedEnvVar sentry_dsn_var("DV_TEST_SENTRY_DSN", sentry_dsn);
+
+    ScopedOutputCapture capture;
+    output::PrintError("显式错误 smoke");
+    CHECK_OR_FAIL(capture.str().find("错误: 显式错误 smoke") != std::string::npos,
+                  "PrintError should keep console output");
+
+    sentry_client::Shutdown();
+
+    CHECK_OR_FAIL(HasSentryEnvelope(sentry_server.requests(), "[ERROR] 显式错误 smoke"),
+                  "PrintError should send an error envelope");
+  }
+
+  {
+    SmokeFixture fixture;
+    CHECK_OR_FAIL(fixture.ready, "sentry warning smoke fixture should prepare HOME");
+
+    std::vector<PlannedResponse> sentry_responses(8);
+    MiniHttpServer sentry_server(std::move(sentry_responses));
+    CHECK_OR_FAIL(sentry_server.ok(), "sentry mini http server should start");
+
+    const std::string base_url = sentry_server.BaseUrl();
+    const std::string sentry_dsn =
+        "http://test-key@" + base_url.substr(std::string("http://").size()) + "/20";
+    ScopedEnvVar sentry_dsn_var("DV_TEST_SENTRY_DSN", sentry_dsn);
+
+    ScopedOutputCapture capture;
+    output::PrintWarning("显式警告 smoke");
+    CHECK_OR_FAIL(capture.str().find("警告: 显式警告 smoke") != std::string::npos,
+                  "PrintWarning should keep console output");
+
+    sentry_client::Shutdown();
+
+    CHECK_OR_FAIL(HasSentryEnvelope(sentry_server.requests(), "[WARNING] 显式警告 smoke"),
+                  "PrintWarning should send a warning envelope");
+  }
+
+  {
+    SmokeFixture fixture;
+    CHECK_OR_FAIL(fixture.ready, "direct stderr sentry smoke fixture should prepare HOME");
+
+    std::vector<PlannedResponse> sentry_responses(8);
+    MiniHttpServer sentry_server(std::move(sentry_responses));
+    CHECK_OR_FAIL(sentry_server.ok(), "sentry mini http server should start");
+
+    const std::string base_url = sentry_server.BaseUrl();
+    const std::string sentry_dsn =
+        "http://test-key@" + base_url.substr(std::string("http://").size()) + "/20";
+    ScopedEnvVar sentry_dsn_var("DV_TEST_SENTRY_DSN", sentry_dsn);
+
+    const std::filesystem::path missing_source =
+        std::filesystem::path(fixture.home) / "missing-source.txt";
+    const std::filesystem::path copied_target =
+        std::filesystem::path(fixture.home) / "copied" / "target.txt";
+
+    ScopedOutputCapture capture;
+    const int copy_rc = encrypt_utils::CopyFile(missing_source.string(), copied_target.string());
+    CHECK_OR_FAIL(copy_rc == 1, "CopyFile should fail for a missing source");
+    CHECK_OR_FAIL(capture.str().find("File copy error:") != std::string::npos,
+                  "CopyFile failure should keep direct stderr output");
+
+    sentry_client::Shutdown();
+
+    CHECK_OR_FAIL(HasSentryEnvelope(sentry_server.requests(), "[ERROR] File copy error:"),
+                  "direct stderr error should send an error envelope");
+  }
+
+  {
+    SmokeFixture fixture;
+    CHECK_OR_FAIL(fixture.ready, "disabled sentry smoke fixture should prepare HOME");
+
+    std::vector<PlannedResponse> sentry_responses(1);
+    MiniHttpServer sentry_server(std::move(sentry_responses));
+    CHECK_OR_FAIL(sentry_server.ok(), "sentry mini http server should start");
+    ScopedEnvVar sentry_dsn_var("DV_TEST_SENTRY_DSN", "");
+
+    ScopedOutputCapture capture;
+    output::PrintError("未配置 dsn 的错误");
+    CHECK_OR_FAIL(capture.str().find("错误: 未配置 dsn 的错误") != std::string::npos,
+                  "PrintError without DSN should still print to console");
+
+    sentry_client::Shutdown();
+
+    CHECK_OR_FAIL(sentry_server.requests().empty(),
+                  "PrintError without DSN should not send Sentry requests");
+  }
+
+  {
+    int rc = 0;
+    const std::string db_help = CaptureParserOutput({"dv", "db", "--help"}, &rc);
+    CHECK_OR_FAIL(rc == 0, "db help should return 0");
+    CHECK_OR_FAIL(db_help.find("sentry-test") == std::string::npos,
+                  "db help should not mention sentry-test");
+
+    const std::string output = CaptureParserOutput({"dv", "db", "sentry-test"}, &rc);
+    CHECK_OR_FAIL(rc == 2, "db sentry-test should now be treated as an invalid action");
+    CHECK_OR_FAIL(output.find("未知操作: sentry-test") != std::string::npos,
+                  "db sentry-test should be removed from command dispatch");
   }
 
   {

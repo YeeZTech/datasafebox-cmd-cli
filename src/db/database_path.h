@@ -37,6 +37,9 @@ std::string GetConfigPath();
 
 // Get session file path for storing current login
 std::string GetSessionPath();
+
+// Get Sentry SDK cache directory path.
+std::string GetSentryCacheDir();
 }  // namespace database_path
 
 #endif  // DATASAFEBOX_CMD_CLI_SRC_DB_DATABASE_PATH_H_

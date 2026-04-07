@@ -28,6 +28,7 @@
 #include "db/database.h"
 #include "instance_whitelist_utils.h"
 #include "net/api_client.h"
+#include "net/sentry_client.h"
 #include "trammel_dev.h"
 #include "utils/export_audit_utils.h"
 #include "utils/json_helper.h"
@@ -2322,8 +2323,10 @@ bool IsInstanceMissingOnBackend(const api_client::Client::InstanceDetailResult& 
 
 void DeleteStaleLocalInstance(Database& db, const DomainInstance& instance) {
   if (!db.DeleteInstanceByCode(instance.instance_code)) {
-    std::cerr << "删除本地不存在的实例缓存失败: "
-              << (instance.instance_code.empty() ? "未知" : instance.instance_code) << std::endl;
+    const std::string message = "删除本地不存在的实例缓存失败: " +
+                                (instance.instance_code.empty() ? "未知" : instance.instance_code);
+    std::cerr << message << std::endl;
+    sentry_client::CaptureWarning(message);
   }
 }
 
