@@ -8,7 +8,7 @@ VERSION="$(sed -n 's/^project(dv VERSION \([0-9][0-9.]*\).*/\1/p' "${ROOT_DIR}/C
 BUILD_ENV=""
 
 if [[ -z "${VERSION}" ]]; then
-  VERSION="1.0.0"
+  VERSION="1.0.1"
 fi
 
 fail() {
@@ -56,6 +56,11 @@ parse_args() {
   esac
 }
 
+package_is_installed() {
+  local pkg="$1"
+  dpkg-query -W -f='${Status}' "${pkg}" 2>/dev/null | grep -q '^install ok installed$'
+}
+
 parse_args "$@"
 
 DEB_PATH="${ROOT_DIR}/dist/${PKG_NAME}_${VERSION}_${BUILD_ENV}_${ARCH}.deb"
@@ -63,14 +68,18 @@ DEB_PATH="${ROOT_DIR}/dist/${PKG_NAME}_${VERSION}_${BUILD_ENV}_${ARCH}.deb"
 echo "[1/3] Build deb package"
 "${ROOT_DIR}/tools/build_deb.sh" --env "${BUILD_ENV}"
 
-echo "[2/3] Remove existing package"
-apt remove -y "${PKG_NAME}"
+echo "[2/3] Remove existing packages"
+if package_is_installed "${PKG_NAME}"; then
+  apt-get remove -y "${PKG_NAME}"
+fi
 
 echo "[3/3] Install deb package"
 if [[ ! -f "${DEB_PATH}" ]]; then
-  echo "ERROR: deb package not found: ${DEB_PATH}" >&2
-  exit 1
+  fail "deb package not found: ${DEB_PATH}"
 fi
-dpkg -i "${DEB_PATH}"
+
+if ! dpkg -i "${DEB_PATH}"; then
+  apt-get install -f -y
+fi
 
 echo "Done."

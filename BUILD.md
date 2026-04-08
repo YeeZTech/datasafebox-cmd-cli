@@ -245,20 +245,23 @@ cmake --build build --target lint_cpp
 
 更详细的 schema 和多用户隔离说明见 [`SQLITE.md`](SQLITE.md)。
 
-## 10. 打包 DEB（含 `dv` 与 `trammel.ko`）
+## 10. 打包 DEB（单包 + DKMS）
 
 当前仓库提供一键打包脚本：`tools/build_deb.sh`。
 
 脚本当前行为：
 
 - 用当前 CMake 配置构建 `dv`
-- 将打包入 deb 的真实 `dv` ELF 复制到 staging 目录后计算 SHA-256
-- 使用该 SHA-256 通过 `DVAGENT_HASH_OVERRIDE` 构建 `trammel_lkm/trammel.ko`
-- 校验 `trammel.ko` 中已写入目标哈希
-- 打包 `bin/`、`lib/`、`include/` 和运行时依赖
-- 将模块私有打包到 `/opt/datasafebox-cmd-cli/share/trammel/<KERNEL_RELEASE>/trammel.ko`
-- 生成 `templates/preinst/postinst/prerm/postrm`
-- 输出安装包到 `dist/datasafebox-cmd-cli_<env>.deb`
+- 生成一个 `datasafebox-cmd-cli` deb
+- 不再在打包机上构建 `trammel.ko`
+- 不再依赖 `KERNEL_RELEASE` 或打包机上的内核头文件
+- 在同一个 deb 内打包：
+  - `/opt/datasafebox-cmd-cli/bin|lib|include`
+  - `/usr/bin/dv`
+  - `/usr/src/trammel-<VERSION>/`
+  - `/usr/lib/datasafebox-cmd-cli/manage.sh`
+- 为单包生成 `postinst/prerm/postrm` 和共用安装脚本
+- 构建完成后仅输出一个正式安装文件：`dist/datasafebox-cmd-cli_<VERSION>_<ENV>_<ARCH>.deb`
 
 ### 10.1 打包前准备
 
@@ -315,7 +318,7 @@ profile 文件和可选覆盖环境变量都使用以下键：
 - `SENTRY_DSN` 在 profile 或当前 shell 环境中必须提供，不能为空
 - `ENABLE_BACKEND_API`、`ENABLE_SYNC_API`、`DEBUG_LOG` 只接受 `0/1`
 - 当前 shell 中已导出的同名环境变量优先级高于 profile 文件，可用于临时覆盖单个值
-- `KERNEL_RELEASE` 不在 profile 文件中维护；若不显式传入，默认取当前机器 `uname -r`
+- 打包脚本不再依赖目标内核版本；无需传 `KERNEL_RELEASE`
 
 ### 10.2 打包示例
 
@@ -323,7 +326,6 @@ profile 文件和可选覆盖环境变量都使用以下键：
 cp tools/build_env/test.env.example tools/build_env/test.env
 # 编辑 tools/build_env/test.env，填入真实 test 环境配置
 
-KERNEL_RELEASE="$(uname -r)" \
 ./tools/build_deb.sh --env test
 ```
 
@@ -335,40 +337,50 @@ DEBUG_LOG=1 ENABLE_SYNC_API=0 ./tools/build_deb.sh --env test
 
 ### 10.3 安装与语义
 
+官方安装入口是单个本地 deb。为避免旧版 Ubuntu `apt` 在“直接安装本地 deb 文件”时打印
+`has no Size information` 和 `_apt ... Permission denied` 之类的噪音，默认安装方式改为：
+
 ```bash
-sudo dpkg -i dist/datasafebox-cmd-cli_test.deb
+sudo dpkg -i ./dist/datasafebox-cmd-cli_1.0.1_test_amd64.deb || sudo apt-get install -f -y
 ```
 
-当前包的安装语义：
+说明：
 
-- 包内 `trammel.ko` 绑定构建时的 `KERNEL_RELEASE`
-- 安装时会先比较目标机 `uname -r` 和包内 `KERNEL_RELEASE`
-- 若内核匹配：`postinst` 会把模块部署到 `/lib/modules/<KERNEL_RELEASE>/extra/trammel.ko`，写入 `/etc/modules-load.d/datasafebox-cmd-cli-trammel.conf`，执行 `depmod` 并加载 `trammel`
-- 若内核不匹配且当前安装可交互：`preinst` 会通过 debconf 明确提示当前内核和目标内核，并询问是否改为只安装 CLI
-- 若选择 CLI-only：安装继续完成，但不会向 `/lib/modules` 和 `/etc/modules-load.d` 写入 `trammel` 相关文件；依赖 `/dev/trammel` 的命令仍会沿用现有报错
-- 若内核不匹配且当前安装不可交互：默认失败；可显式设置 `DATASAFEBOX_CMD_CLI_ONLY_INSTALL=1` 直接执行 CLI-only 安装
-- 执行 `apt remove datasafebox-cmd-cli` 或 `dpkg -r datasafebox-cmd-cli` 时：
-  - 若系统已部署并加载 `trammel`：`prerm` 会先卸载模块，`postrm` 会删除 `/lib/modules/<KERNEL_RELEASE>/extra/trammel.ko` 和 `/etc/modules-load.d/datasafebox-cmd-cli-trammel.conf`，然后执行 `depmod`
-  - 若当前是 CLI-only 安装，或系统上没有模块产物：只移除 CLI 文件，不会因模块不存在报错
-  - 若模块已加载但无法卸载：卸载会直接失败，避免出现“CLI 已删但内核残留”的假成功
-- 执行 `apt purge` 时，会在上述 remove 清理基础上额外清理 debconf 状态
+- `dpkg -i ./xxx.deb` 会直接安装本地文件，不会触发 `apt install ./xxx.deb` 在旧版 APT 上的本地文件 warning
+- 若系统缺少 `dkms`、`kmod` 或其他依赖，`dpkg -i` 会先把包解开，再由 `sudo apt-get install -f -y` 自动补齐依赖并完成配置
+- 若依赖已经齐全，通常只执行 `dpkg -i` 就会直接安装成功
+- 包内会把 `trammel` 源码安装到 `/usr/src/trammel-<VERSION>/`
+- `postinst` 会按目标机当前 `uname -r` 触发 DKMS 构建、安装并尝试加载 `trammel`
+- 若 DKMS 构建成功并完成加载：
+  - 会写入 `/etc/modules-load.d/datasafebox-trammel.conf`
+  - `/dev/trammel` 应可用
+- 若当前内核缺少匹配 headers，或 DKMS 编译 / `modprobe` 失败：
+  - 安装整体不会回滚
+  - `dv` 仍可正常使用
+  - 安装脚本会输出修复提示和 `make.log` 路径
+- Secure Boot 不在当前包内自动处理范围；若因签名问题导致 `modprobe` 失败，会给出提示，但不会自动执行 MOK 流程
 
-无交互 CLI-only 安装示例：
+若仍坚持使用 `apt install ./xxx.deb`：
+
+- 包本身仍可安装，但在 Ubuntu 20.04 一类较旧的 APT 版本上，可能出现 `has no Size information`
+  和 `_apt ... Permission denied` 提示
+- 尤其当 deb 位于 `/root/...` 目录下时，`_apt` 用户无法穿过 `/root`，APT 会退回 root 继续安装并打印告警
+- 这类提示不代表 deb 已损坏；若想完全避开，优先使用上面的 `dpkg -i ... || apt-get install -f -y`
+
+补装 headers 后重试 DKMS 安装：
 
 ```bash
-DATASAFEBOX_CMD_CLI_ONLY_INSTALL=1 sudo dpkg -i dist/datasafebox-cmd-cli_test.deb
+sudo apt install linux-headers-$(uname -r)
+sudo dpkg-reconfigure datasafebox-cmd-cli
 ```
 
 安装后可验证：
 
 ```bash
-# 完整安装（内核匹配）
-lsmod | grep '^trammel'
-test -e /dev/trammel && echo ok
-
-# CLI-only 安装
-test ! -f /etc/modules-load.d/datasafebox-cmd-cli-trammel.conf && echo no-autoload
 dv --version
+dkms status | grep '^trammel, '
+lsmod | grep '^trammel' || true
+test -e /dev/trammel && echo ok
 ```
 
 卸载后可验证：
@@ -376,8 +388,8 @@ dv --version
 ```bash
 test ! -x /opt/datasafebox-cmd-cli/bin/dv && echo cli-removed
 lsmod | grep '^trammel' || echo module-removed
-test ! -f /etc/modules-load.d/datasafebox-cmd-cli-trammel.conf && echo no-autoload
-test ! -f /lib/modules/"$(uname -r)"/extra/trammel.ko && echo no-module-file
+test ! -f /etc/modules-load.d/datasafebox-trammel.conf && echo no-autoload
+dkms status | grep '^trammel, ' || echo dkms-removed
 ```
 
 ## 11. 常见问题
@@ -402,6 +414,18 @@ cmake -S . -B build -DOPENBAO_SERVICE_URL="https://kms.example.com:8200"
 export LD_LIBRARY_PATH=/opt/wcdb/lib:/opt/ycrypto/lib:/opt/secp256k1/lib:$LD_LIBRARY_PATH
 ```
 
-### 11.4 打包时找不到内核头文件
+### 11.4 目标机安装时缺少内核头文件
 
-`tools/build_deb.sh` 会检查 `/lib/modules/<KERNEL_RELEASE>/build`。请先安装与目标内核匹配的头文件后再打包。
+当前打包流程不再要求打包机预装内核头文件。若目标机安装 `datasafebox-cmd-cli` 时缺少与当前运行内核匹配的 headers，DKMS 构建会失败，但 CLI 仍会安装成功。
+
+修复方式：
+
+```bash
+sudo apt install linux-headers-$(uname -r)
+sudo dpkg-reconfigure datasafebox-cmd-cli
+```
+
+若仍失败，请检查：
+
+- `/var/lib/dkms/trammel/<VERSION>/build/make.log`
+- 当前运行内核是否在支持范围 `4.15.x` 到 `6.x`
