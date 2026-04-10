@@ -40,6 +40,7 @@
 /tools/build_env/*.env
 /build-prod-profile/
 /build-test-profile/
+/tools/__pycache__/
 
 # IDE/editor
 .vscode/

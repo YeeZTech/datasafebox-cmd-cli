@@ -126,6 +126,7 @@ SYSTEM_TYPE_NAMES = {
     "sector_t",
     "short",
     "size_t",
+    "spinlock_t",
     "ssize_t",
     "u16",
     "u32",
@@ -200,12 +201,101 @@ IDENT_ONLY_RE = re.compile(r"^\s*([A-Za-z_][A-Za-z0-9_]*)\s*$")
 SIMPLE_NUMERIC_RE = re.compile(r"^\s*[0-9]+\s*$")
 EXTERNAL_MACRO_NAMES = {"FT_DVAGENT_HASH_OVERRIDE"}
 
+API_ALIAS_ALLOWLIST = {
+    "atomic_add",
+    "atomic_set",
+    "atomic_sub_return",
+    "copy_from_user",
+    "crypto_alloc_shash",
+    "crypto_free_shash",
+    "crypto_shash_descsize",
+    "crypto_shash_final",
+    "crypto_shash_init",
+    "crypto_shash_update",
+    "d_path",
+    "filp_close",
+    "filp_open",
+    "hlist_add_tail_rcu",
+    "hlist_del_rcu",
+    "idr_alloc",
+    "idr_find",
+    "idr_remove",
+    "kernel_read",
+    "kfree",
+    "kmalloc",
+    "kzalloc",
+    "list_add",
+    "list_add_tail",
+    "list_del",
+    "list_for_each_entry",
+    "list_for_each_entry_safe",
+    "lookup_address",
+    "memcmp",
+    "memcpy",
+    "misc_deregister",
+    "misc_register",
+    "mutex_lock",
+    "mutex_unlock",
+    "register_kprobe",
+    "spin_lock",
+    "spin_lock_init",
+    "spin_unlock",
+    "strcmp",
+    "strlen",
+    "strncmp",
+    "unregister_kprobe",
+}
+
+CONST_ALIAS_ALLOWLIST = {
+    "AF_INET",
+    "AF_INET6",
+    "AF_UNIX",
+    "CAP_SYS_ADMIN",
+    "FMODE_READ",
+    "FMODE_WRITE",
+    "GFP_KERNEL",
+    "MISC_DYNAMIC_MINOR",
+    "PATH_MAX",
+    "PTR_ERR",
+    "SHA256_DIGEST_SIZE",
+    "_PAGE_RW",
+}
+
+FIELD_MACRO_SIGNATURES = {
+    "list_for_each_entry": (0, 2),
+    "list_for_each_entry_safe": (0, 3),
+}
+
+
+@dataclass(frozen=True)
+class TypeRef:
+    base_kind: str = ""
+    base_name: str = ""
+    pointer_depth: int = 0
+
+
+
 
 @dataclass
 class Token:
     kind: str
     text: str
     code_index: int = -1
+
+
+@dataclass
+class DeclaredEntry:
+    name: str
+    type_ref: TypeRef
+    token: Token
+
+
+@dataclass
+class ScopedTypeInfo:
+    name: str
+    type_ref: TypeRef
+    start: int
+    end: int
 
 
 @dataclass
@@ -221,6 +311,10 @@ class FunctionInfo:
     scope_ranges: List[Tuple[int, int]] = field(default_factory=list)
     params: Set[str] = field(default_factory=set)
     locals: Set[str] = field(default_factory=set)
+    return_type: TypeRef = field(default_factory=TypeRef)
+    param_types: Dict[str, TypeRef] = field(default_factory=dict)
+    local_types: Dict[str, TypeRef] = field(default_factory=dict)
+    scoped_local_types: List[ScopedTypeInfo] = field(default_factory=list)
 
 
 @dataclass
@@ -235,6 +329,7 @@ class FileState:
     typedefs: Set[str] = field(default_factory=set)
     function_names: Set[str] = field(default_factory=set)
     global_vars: Set[str] = field(default_factory=set)
+    global_types: Dict[str, TypeRef] = field(default_factory=dict)
 
 
 def fail(message: str) -> None:
@@ -255,10 +350,50 @@ def find_matching(tokens: Sequence[Token], start: int, left: str, right: str) ->
     raise ValueError(f"unmatched {left} at token index {start}")
 
 
+def find_matching_reverse(tokens: Sequence[Token], start: int, left: str, right: str) -> int:
+    depth = 1
+    for idx in range(start - 1, -1, -1):
+        text = tokens[idx].text
+        if text == right:
+            depth += 1
+        elif text == left:
+            depth -= 1
+            if depth == 0:
+                return idx
+    raise ValueError(f"unmatched {right} at token index {start}")
+
+
 def prev_significant(tokens: Sequence[Token], idx: int) -> Optional[Token]:
     while idx >= 0:
         return tokens[idx]
     return None
+
+
+def translate_type_ref(type_ref: TypeRef, global_mapping: Dict[str, str]) -> TypeRef:
+    if type_ref.base_kind not in {"struct", "union", "enum", "typedef"}:
+        return type_ref
+    mapped = global_mapping.get(type_ref.base_name)
+    if mapped is None:
+        return type_ref
+    return TypeRef(type_ref.base_kind, mapped, type_ref.pointer_depth)
+
+
+def make_owner_key(kind: str, name: str) -> str:
+    return f"{kind} {name}"
+
+
+def owner_from_type(type_ref: TypeRef, operator: str) -> Optional[str]:
+    if type_ref.base_kind not in {"struct", "union"}:
+        return None
+    if operator == "->":
+        if type_ref.pointer_depth <= 0:
+            return None
+    elif operator == ".":
+        if type_ref.pointer_depth != 0:
+            return None
+    else:
+        return None
+    return make_owner_key(type_ref.base_kind, type_ref.base_name)
 
 
 def tokenize_source(path: Path) -> FileState:
@@ -517,6 +652,18 @@ def find_declarator_name(
     allow_known_name: bool = False,
 ) -> Optional[str]:
     base = strip_trailing_suffixes(trim_initializer(tokens))
+    index = find_declarator_name_index(base, known_types, allow_known_name=allow_known_name)
+    if index is None:
+        return None
+    return base[index].text
+
+
+def find_declarator_name_index(
+    tokens: Sequence[Token],
+    known_types: Set[str],
+    allow_known_name: bool = False,
+) -> Optional[int]:
+    base = strip_trailing_suffixes(trim_initializer(tokens))
     for idx in range(2, len(base) - 1):
         if base[idx].kind != "ident":
             continue
@@ -526,7 +673,7 @@ def find_declarator_name(
             continue
         if is_type_like(base[idx].text, known_types) and not allow_known_name:
             continue
-        return base[idx].text
+        return idx
     for idx in range(len(base) - 1, -1, -1):
         token = base[idx]
         if token.kind != "ident":
@@ -535,8 +682,94 @@ def find_declarator_name(
             continue
         if is_type_like(token.text, known_types) and not allow_known_name:
             continue
-        return token.text
+        return idx
     return None
+
+
+def parse_type_prefix(tokens: Sequence[Token], known_types: Set[str]) -> TypeRef:
+    base_kind = ""
+    base_name = ""
+    idx = 0
+    while idx < len(tokens):
+        text = tokens[idx].text
+        if text in DECL_QUALIFIERS or text in ATTRIBUTE_IDENTIFIERS or text == "*":
+            idx += 1
+            continue
+        if text in {"struct", "union", "enum"} and idx + 1 < len(tokens) and tokens[idx + 1].kind == "ident":
+            base_kind = text
+            base_name = tokens[idx + 1].text
+            idx += 2
+            continue
+        if tokens[idx].kind == "ident" and (text in known_types or text in SYSTEM_TYPE_NAMES):
+            base_kind = "typedef" if text in known_types and text not in SYSTEM_TYPE_NAMES else "builtin"
+            base_name = text
+            idx += 1
+            continue
+        if text in KEYWORDS:
+            if text not in CONTROL_KEYWORDS:
+                base_kind = "builtin"
+                base_name = text
+            idx += 1
+            continue
+        break
+    return TypeRef(base_kind, base_name, 0)
+
+
+def count_pointer_depth(base: Sequence[Token], name_idx: int) -> int:
+    depth = 0
+    idx = name_idx - 1
+    while idx >= 0:
+        text = base[idx].text
+        if text == "*":
+            depth += 1
+            idx -= 1
+            continue
+        if text in DECL_QUALIFIERS or text in ATTRIBUTE_IDENTIFIERS or text == "(":
+            idx -= 1
+            continue
+        break
+    return depth
+
+
+def extract_declared_entries(
+    tokens: Sequence[Token],
+    known_types: Set[str],
+) -> List[DeclaredEntry]:
+    declaration = list(tokens)
+    if declaration and declaration[-1].text == ";":
+        declaration = declaration[:-1]
+    if not declaration:
+        return []
+
+    allow_known_name = False
+    if declaration[0].text == "typedef":
+        declaration = declaration[1:]
+        allow_known_name = True
+
+    entries: List[DeclaredEntry] = []
+    shared_base = TypeRef()
+    for chunk in split_top_level(declaration, ","):
+        base = strip_trailing_suffixes(trim_initializer(chunk))
+        if not base:
+            continue
+        name_idx = find_declarator_name_index(base, known_types, allow_known_name=allow_known_name)
+        if name_idx is None:
+            continue
+        type_ref = parse_type_prefix(base[:name_idx], known_types)
+        if type_ref.base_name:
+            shared_base = TypeRef(type_ref.base_kind, type_ref.base_name, 0)
+        elif shared_base.base_name:
+            type_ref = shared_base
+        type_ref = TypeRef(type_ref.base_kind, type_ref.base_name, count_pointer_depth(base, name_idx))
+        entries.append(DeclaredEntry(base[name_idx].text, type_ref, base[name_idx]))
+    return entries
+
+
+def extract_declared_type_map(
+    tokens: Sequence[Token],
+    known_types: Set[str],
+) -> Dict[str, TypeRef]:
+    return {entry.name: entry.type_ref for entry in extract_declared_entries(tokens, known_types)}
 
 
 def find_direct_function_declarator(tokens: Sequence[Token]) -> Optional[Tuple[str, int, int]]:
@@ -553,6 +786,20 @@ def find_direct_function_declarator(tokens: Sequence[Token]) -> Optional[Tuple[s
         elif text == ")":
             paren -= 1
     return None
+
+
+def infer_function_return_type(
+    tokens: Sequence[Token],
+    declarator: Tuple[str, int, int],
+    known_types: Set[str],
+) -> TypeRef:
+    _, open_idx, _ = declarator
+    name_idx = open_idx - 1
+    if name_idx < 0:
+        return TypeRef()
+    base = list(tokens[:open_idx])
+    type_ref = parse_type_prefix(base[:name_idx], known_types)
+    return TypeRef(type_ref.base_kind, type_ref.base_name, count_pointer_depth(base, name_idx))
 
 
 def looks_like_function_declaration(
@@ -639,34 +886,19 @@ def starts_like_declaration(tokens: Sequence[Token], known_types: Set[str]) -> b
 
 
 def extract_declared_names(tokens: Sequence[Token], known_types: Set[str]) -> Set[str]:
-    declaration = list(tokens)
-    if declaration and declaration[-1].text == ";":
-        declaration = declaration[:-1]
-    if not declaration:
-        return set()
-    allow_known_name = False
-    if declaration[0].text == "typedef":
-        declaration = declaration[1:]
-        allow_known_name = True
-    result: Set[str] = set()
-    for chunk in split_top_level(declaration, ","):
-        name = find_declarator_name(chunk, known_types, allow_known_name=allow_known_name)
-        if name:
-            result.add(name)
-    return result
+    return {entry.name for entry in extract_declared_entries(tokens, known_types)}
 
 
 def collect_params(tokens: Sequence[Token], known_types: Set[str]) -> Set[str]:
-    params: Set[str] = set()
-    for chunk in split_top_level(tokens, ","):
-        name = find_declarator_name(chunk, known_types)
-        if name:
-            params.add(name)
-    return params
+    return {entry.name for entry in extract_declared_entries(tokens, known_types)}
 
 
 def collect_local_names(tokens: Sequence[Token], known_types: Set[str]) -> Set[str]:
-    names: Set[str] = set()
+    return set(collect_local_type_map(tokens, known_types))
+
+
+def collect_local_type_map(tokens: Sequence[Token], known_types: Set[str]) -> Dict[str, TypeRef]:
+    types: Dict[str, TypeRef] = {}
     statement: List[Token] = []
     paren = bracket = 0
     for token in tokens:
@@ -688,9 +920,64 @@ def collect_local_names(tokens: Sequence[Token], known_types: Set[str]) -> Set[s
         if text == ";" and paren == 0 and bracket == 0:
             body = statement[:-1]
             if starts_like_declaration(body, known_types):
-                names.update(extract_declared_names(statement, known_types))
+                types.update(extract_declared_type_map(statement, known_types))
             statement = []
-    return names
+    return types
+
+
+def collect_scoped_local_types(
+    tokens: Sequence[Token],
+    start_idx: int,
+    end_idx: int,
+    known_types: Set[str],
+) -> List[ScopedTypeInfo]:
+    scoped: List[ScopedTypeInfo] = []
+    statement: List[Token] = []
+    paren = bracket = 0
+    scope_stack: List[int] = [end_idx]
+    idx = start_idx
+
+    while idx < end_idx:
+        token = tokens[idx]
+        text = token.text
+        if text == "(":
+            paren += 1
+        elif text == ")":
+            paren -= 1
+        elif text == "[":
+            bracket += 1
+        elif text == "]":
+            bracket -= 1
+
+        if text == "{" and paren == 0 and bracket == 0:
+            scope_stack.append(find_matching(tokens, idx, "{", "}"))
+            statement = []
+            idx += 1
+            continue
+        if text == "}" and paren == 0 and bracket == 0:
+            if scope_stack and scope_stack[-1] == idx:
+                scope_stack.pop()
+            statement = []
+            idx += 1
+            continue
+
+        statement.append(token)
+        if text == ";" and paren == 0 and bracket == 0:
+            body = statement[:-1]
+            if starts_like_declaration(body, known_types):
+                scope_end = scope_stack[-1] if scope_stack else end_idx
+                for entry in extract_declared_entries(statement, known_types):
+                    scoped.append(
+                        ScopedTypeInfo(
+                            name=entry.name,
+                            type_ref=entry.type_ref,
+                            start=entry.token.code_index,
+                            end=scope_end,
+                        )
+                    )
+            statement = []
+        idx += 1
+    return scoped
 
 
 def analyze_file(state: FileState, known_types: Set[str]) -> None:
@@ -699,6 +986,7 @@ def analyze_file(state: FileState, known_types: Set[str]) -> None:
     state.typedefs = set()
     state.function_names = set()
     state.global_vars = set()
+    state.global_types = {}
 
     tokens = state.code_tokens
     seg_start = 0
@@ -720,6 +1008,10 @@ def analyze_file(state: FileState, known_types: Set[str]) -> None:
                         body_start = idx
                         scope_ranges: List[Tuple[int, int]] = []
                         params = collect_params(header[open_idx + 1 : close_idx], known_types)
+                        param_types = extract_declared_type_map(
+                            header[open_idx + 1 : close_idx],
+                            known_types,
+                        )
                         if open_idx + 1 <= close_idx - 1:
                             scope_ranges.append((seg_start + open_idx + 1, seg_start + close_idx - 1))
                         alt = find_conditional_alt_function(tokens, idx, func_name)
@@ -734,6 +1026,12 @@ def analyze_file(state: FileState, known_types: Set[str]) -> None:
                                         alt_header[alt_open_idx + 1 : alt_close_idx], known_types
                                     )
                                 )
+                                param_types.update(
+                                    extract_declared_type_map(
+                                        alt_header[alt_open_idx + 1 : alt_close_idx],
+                                        known_types,
+                                    )
+                                )
                                 if alt_open_idx + 1 <= alt_close_idx - 1:
                                     scope_ranges.append(
                                         (
@@ -746,7 +1044,14 @@ def analyze_file(state: FileState, known_types: Set[str]) -> None:
                         if body_start + 1 <= body_end - 1:
                             scope_ranges.append((body_start + 1, body_end - 1))
                         body_tokens = tokens[body_start + 1 : body_end]
-                        locals_found = collect_local_names(body_tokens, known_types)
+                        scoped_local_types = collect_scoped_local_types(
+                            tokens,
+                            body_start + 1,
+                            body_end,
+                            known_types,
+                        )
+                        local_types = collect_local_type_map(body_tokens, known_types)
+                        locals_found = set(local_types)
                         state.functions.append(
                             FunctionInfo(
                                 name=func_name,
@@ -755,6 +1060,10 @@ def analyze_file(state: FileState, known_types: Set[str]) -> None:
                                 scope_ranges=scope_ranges,
                                 params=params,
                                 locals=locals_found,
+                                return_type=infer_function_return_type(header, declarator, known_types),
+                                param_types=param_types,
+                                local_types=local_types,
+                                scoped_local_types=scoped_local_types,
                             )
                         )
                         state.function_names.add(func_name)
@@ -778,6 +1087,10 @@ def analyze_file(state: FileState, known_types: Set[str]) -> None:
                 ):
                     func_name, open_idx, close_idx = declarator
                     params = collect_params(segment[open_idx + 1 : close_idx], known_types)
+                    param_types = extract_declared_type_map(
+                        segment[open_idx + 1 : close_idx],
+                        known_types,
+                    )
                     scope_ranges: List[Tuple[int, int]] = []
                     if open_idx + 1 <= close_idx - 1:
                         scope_ranges.append((seg_start + open_idx + 1, seg_start + close_idx - 1))
@@ -789,6 +1102,8 @@ def analyze_file(state: FileState, known_types: Set[str]) -> None:
                             scope_ranges=scope_ranges,
                             params=params,
                             locals=set(),
+                            return_type=infer_function_return_type(segment, declarator, known_types),
+                            param_types=param_types,
                         )
                     )
                     state.function_names.add(func_name)
@@ -796,8 +1111,94 @@ def analyze_file(state: FileState, known_types: Set[str]) -> None:
                     segment, known_types
                 ):
                     state.global_vars.update(extract_declared_names(segment, known_types))
+                    state.global_types.update(extract_declared_type_map(segment, known_types))
             seg_start = idx + 1
         idx += 1
+
+
+def collect_struct_field_map(
+    state: FileState,
+    known_types: Set[str],
+) -> Tuple[Dict[str, Dict[str, TypeRef]], Dict[int, Tuple[str, str]]]:
+    fields: Dict[str, Dict[str, TypeRef]] = {}
+    positions: Dict[int, Tuple[str, str]] = {}
+    tokens = state.code_tokens
+    idx = 0
+    while idx + 2 < len(tokens):
+        token = tokens[idx]
+        if token.text not in {"struct", "union"}:
+            idx += 1
+            continue
+        name_token = tokens[idx + 1]
+        if name_token.kind != "ident":
+            idx += 1
+            continue
+        brace_idx = idx + 2
+        while brace_idx < len(tokens) and tokens[brace_idx].text in ATTRIBUTE_IDENTIFIERS:
+            brace_idx += 1
+        if brace_idx >= len(tokens) or tokens[brace_idx].text != "{":
+            idx += 1
+            continue
+
+        owner = make_owner_key(token.text, name_token.text)
+        body_end = find_matching(tokens, brace_idx, "{", "}")
+        for chunk in split_top_level(tokens[brace_idx + 1 : body_end], ";"):
+            if not chunk or not starts_like_declaration(chunk, known_types):
+                continue
+            for entry in extract_declared_entries(chunk, known_types):
+                fields.setdefault(owner, {})[entry.name] = entry.type_ref
+                positions[entry.token.code_index] = (owner, entry.name)
+        idx = body_end + 1
+    return fields, positions
+
+
+def build_function_return_map(states: Sequence[FileState]) -> Dict[str, TypeRef]:
+    returns: Dict[str, TypeRef] = {}
+    for state in states:
+        for function in state.functions:
+            if function.return_type.base_name:
+                returns[function.name] = function.return_type
+    return returns
+
+
+def lookup_symbol_type(
+    state: FileState,
+    current_function: Optional[FunctionInfo],
+    name: str,
+    code_index: int,
+) -> TypeRef:
+    if current_function is not None:
+        best_start = -1
+        best_type = TypeRef()
+        for scoped in current_function.scoped_local_types:
+            if scoped.name != name:
+                continue
+            if scoped.start <= code_index <= scoped.end and scoped.start >= best_start:
+                best_start = scoped.start
+                best_type = scoped.type_ref
+        if best_start >= 0:
+            return best_type
+        if name in current_function.local_types:
+            return current_function.local_types[name]
+        if name in current_function.param_types:
+            return current_function.param_types[name]
+    return state.global_types.get(name, TypeRef())
+
+
+def find_function_for_code_index(
+    functions: Sequence[FunctionInfo],
+    code_index: int,
+) -> Optional[FunctionInfo]:
+    for function in functions:
+        if function.body_start <= code_index <= function.body_end:
+            return function
+    return None
+
+
+def owner_from_iterator_type(type_ref: TypeRef) -> Optional[str]:
+    if type_ref.base_kind not in {"struct", "union"}:
+        return None
+    return make_owner_key(type_ref.base_kind, type_ref.base_name)
 
 
 def collect_states(src_dir: Path) -> List[FileState]:
@@ -1462,15 +1863,36 @@ def postprocess_flattened_output(
     output_path: Path,
     global_mapping: Dict[str, str],
     local_mapping: Dict[Tuple[str, str, str], str],
-) -> Tuple[Dict[str, str], List[str]]:
+    struct_fields: Dict[str, Dict[str, TypeRef]],
+) -> Tuple[Dict[str, str], List[str], Dict[str, str], Dict[str, str], Dict[str, str]]:
     text = output_path.read_text(encoding="utf-8")
     combined, macro_mapping, top_includes = transform_flattened_output(
         text,
         global_mapping,
         local_mapping,
     )
+    field_mapping = make_field_mapping(struct_fields, global_mapping, local_mapping, macro_mapping)
+    used: Set[str] = set(global_mapping.values())
+    used.update(local_mapping.values())
+    used.update(macro_mapping.values())
+    used.update(field_mapping.values())
+
     output_path.write_text(combined, encoding="utf-8")
-    return macro_mapping, top_includes
+    final_state = tokenize_source(output_path)
+    api_targets, const_targets = collect_alias_targets(final_state)
+    api_aliases = make_alias_mapping(api_targets, "api", used)
+    const_aliases = make_alias_mapping(const_targets, "const", used)
+    rewritten = rewrite_final_state(
+        final_state,
+        translate_field_mapping(field_mapping, global_mapping),
+        api_aliases,
+        const_aliases,
+    )
+    rewritten = normalize_error_directives(rewritten)
+    rewritten = inject_alias_definitions(rewritten, api_aliases, const_aliases)
+    rewritten = compact_final_output(rewritten)
+    output_path.write_text(rewritten, encoding="utf-8")
+    return macro_mapping, top_includes, field_mapping, api_aliases, const_aliases
 
 
 def build_symbol_sets(states: Sequence[FileState]) -> Tuple[Set[str], Set[str], Set[str], Set[str], Set[str]]:
@@ -1547,6 +1969,46 @@ def make_local_mappings(states: Sequence[FileState], protected: Set[str]) -> Dic
                 if key not in mapping:
                     scope = f"{state.relpath}:{function.name}"
                     mapping[key] = stable_name("local", scope, name, used)
+    return mapping
+
+
+def collect_all_struct_fields(
+    states: Sequence[FileState],
+    known_types: Set[str],
+) -> Dict[str, Dict[str, TypeRef]]:
+    fields: Dict[str, Dict[str, TypeRef]] = {}
+    for state in states:
+        state_fields, _ = collect_struct_field_map(state, known_types)
+        for owner, owner_fields in state_fields.items():
+            fields.setdefault(owner, {}).update(owner_fields)
+    return fields
+
+
+def make_field_mapping(
+    struct_fields: Dict[str, Dict[str, TypeRef]],
+    global_mapping: Dict[str, str],
+    local_mapping: Dict[Tuple[str, str, str], str],
+    macro_mapping: Dict[str, str],
+) -> Dict[str, str]:
+    used: Set[str] = set(global_mapping.values())
+    used.update(local_mapping.values())
+    used.update(macro_mapping.values())
+    mapping: Dict[str, str] = {}
+    for owner in sorted(struct_fields):
+        for field_name in sorted(struct_fields[owner]):
+            key = f"{owner}::{field_name}"
+            mapping[key] = stable_name("field", owner, field_name, used)
+    return mapping
+
+
+def make_alias_mapping(
+    names: Sequence[str],
+    kind: str,
+    used: Set[str],
+) -> Dict[str, str]:
+    mapping: Dict[str, str] = {}
+    for name in names:
+        mapping[name] = stable_name(kind, "global", name, used)
     return mapping
 
 
@@ -1653,12 +2115,383 @@ def rewrite_file(
     return rendered
 
 
+def normalize_error_directives(text: str) -> str:
+    lines: List[str] = []
+    for line in text.splitlines(keepends=True):
+        kind, _ = parse_pp_directive(line)
+        if kind == "error":
+            lines.append('#error "unsupported kernel"\n')
+            continue
+        lines.append(line)
+    return "".join(lines)
+
+
+def collect_alias_targets(state: FileState) -> Tuple[List[str], List[str]]:
+    api_names: Set[str] = set()
+    const_names: Set[str] = set()
+    prev_token_text = ""
+    for item in state.items:
+        if isinstance(item, PPBlock):
+            prev_token_text = ""
+            continue
+        token = item
+        if token.kind == "ident" and prev_token_text not in {".", "->", "struct", "union", "enum"}:
+            if token.text in API_ALIAS_ALLOWLIST:
+                api_names.add(token.text)
+            if token.text in CONST_ALIAS_ALLOWLIST:
+                const_names.add(token.text)
+        prev_token_text = token.text
+    return sorted(api_names), sorted(const_names)
+
+
+def iter_string_atoms(literal: str) -> List[str]:
+    atoms: List[str] = []
+    idx = 1
+    while idx < len(literal) - 1:
+        if literal[idx] == "\\":
+            end = idx + 2
+            if end <= len(literal) - 1 and literal[idx + 1] == "x":
+                while end < len(literal) - 1 and literal[end] in "0123456789abcdefABCDEF":
+                    end += 1
+            elif end <= len(literal) - 1 and literal[idx + 1].isdigit():
+                while (
+                    end < len(literal) - 1
+                    and end - idx < 4
+                    and literal[end].isdigit()
+                ):
+                    end += 1
+            atoms.append(literal[idx:end])
+            idx = end
+            continue
+        atoms.append(literal[idx])
+        idx += 1
+    return atoms
+
+
+def split_string_literal(literal: str) -> str:
+    content = literal[1:-1]
+    if len(content) < 4 or not re.search(r"[A-Za-z0-9_]", content):
+        return literal
+
+    atoms = iter_string_atoms(literal)
+    if len(atoms) < 4:
+        return literal
+
+    parts: List[str] = []
+    chunk: List[str] = []
+    for atom in atoms:
+        chunk.append(atom)
+        if len(chunk) >= 3:
+            parts.append('"' + "".join(chunk) + '"')
+            chunk = []
+    if chunk:
+        parts.append('"' + "".join(chunk) + '"')
+    return " ".join(parts)
+
+
+def translate_field_mapping(
+    field_mapping: Dict[str, str],
+    global_mapping: Dict[str, str],
+) -> Dict[str, str]:
+    translated: Dict[str, str] = {}
+    for key, value in field_mapping.items():
+        owner, field_name = key.rsplit("::", 1)
+        kind, name = owner.split(" ", 1)
+        translated_owner = make_owner_key(kind, global_mapping.get(name, name))
+        translated[f"{translated_owner}::{field_name}"] = value
+    return translated
+
+
+def inject_alias_definitions(
+    text: str,
+    api_aliases: Dict[str, str],
+    const_aliases: Dict[str, str],
+) -> str:
+    if not api_aliases and not const_aliases:
+        return text
+
+    alias_lines = [f"#define {alias} {name}\n" for name, alias in sorted(api_aliases.items())]
+    alias_lines.extend(f"#define {alias} {name}\n" for name, alias in sorted(const_aliases.items()))
+    alias_block = "".join(alias_lines)
+
+    lines = text.splitlines(keepends=True)
+    insert_idx = 0
+    while insert_idx < len(lines):
+        kind, _ = parse_pp_directive(lines[insert_idx])
+        if kind == "include":
+            insert_idx += 1
+            continue
+        if kind in {"if", "ifdef", "ifndef"}:
+            block, next_idx = collect_conditional_block(lines, insert_idx)
+            if is_include_only_block(block):
+                insert_idx = next_idx
+                continue
+        break
+
+    prefix = "".join(lines[:insert_idx])
+    suffix = "".join(lines[insert_idx:])
+    out = prefix
+    if out and not out.endswith("\n\n"):
+        out += "\n"
+    out += alias_block
+    if suffix and not out.endswith("\n\n"):
+        out += "\n"
+    out += suffix
+    return out
+
+
+def infer_expression_type_ending_at(
+    state: FileState,
+    current_function: Optional[FunctionInfo],
+    function_returns: Dict[str, TypeRef],
+    field_types: Dict[str, Dict[str, TypeRef]],
+    end_idx: int,
+    cache: Dict[Tuple[str, int], TypeRef],
+) -> TypeRef:
+    scope_name = current_function.name if current_function is not None else ""
+    key = (scope_name, end_idx)
+    if key in cache:
+        return cache[key]
+    if end_idx < 0:
+        return TypeRef()
+
+    tokens = state.code_tokens
+    index_ops = 0
+    while end_idx >= 0 and tokens[end_idx].text == "]":
+        try:
+            open_idx = find_matching_reverse(tokens, end_idx, "[", "]")
+        except ValueError:
+            cache[key] = TypeRef()
+            return cache[key]
+        end_idx = open_idx - 1
+        index_ops += 1
+    if end_idx < 0:
+        cache[key] = TypeRef()
+        return cache[key]
+
+    token = tokens[end_idx]
+    result = TypeRef()
+    if token.kind == "ident":
+        if end_idx > 0 and tokens[end_idx - 1].text in {".", "->"}:
+            operator = tokens[end_idx - 1].text
+            base_type = infer_expression_type_ending_at(
+                state,
+                current_function,
+                function_returns,
+                field_types,
+                end_idx - 2,
+                cache,
+            )
+            owner = owner_from_type(base_type, operator)
+            if owner is not None:
+                result = field_types.get(owner, {}).get(token.text, TypeRef())
+        else:
+            result = lookup_symbol_type(state, current_function, token.text, end_idx)
+    elif token.text == ")":
+        try:
+            open_idx = find_matching_reverse(tokens, end_idx, "(", ")")
+        except ValueError:
+            cache[key] = TypeRef()
+            return cache[key]
+        if open_idx > 0 and tokens[open_idx - 1].kind == "ident":
+            result = function_returns.get(tokens[open_idx - 1].text, TypeRef())
+        elif open_idx + 1 <= end_idx - 1:
+            result = infer_expression_type_ending_at(
+                state,
+                current_function,
+                function_returns,
+                field_types,
+                end_idx - 1,
+                cache,
+            )
+
+    if index_ops > 0 and result.pointer_depth > 0:
+        depth = max(result.pointer_depth - index_ops, 0)
+        result = TypeRef(result.base_kind, result.base_name, depth)
+
+    cache[key] = result
+    return result
+
+
+def collect_macro_field_argument_positions(
+    state: FileState,
+    function_returns: Dict[str, TypeRef],
+    field_types: Dict[str, Dict[str, TypeRef]],
+) -> Dict[int, str]:
+    positions: Dict[int, str] = {}
+    cache: Dict[Tuple[str, int], TypeRef] = {}
+    tokens = state.code_tokens
+    idx = 0
+    while idx + 1 < len(tokens):
+        token = tokens[idx]
+        spec = FIELD_MACRO_SIGNATURES.get(token.text)
+        if token.kind != "ident" or spec is None or tokens[idx + 1].text != "(":
+            idx += 1
+            continue
+        close_idx = find_matching(tokens, idx + 1, "(", ")")
+        args = split_top_level(tokens[idx + 2 : close_idx], ",")
+        owner_arg_idx, member_arg_idx = spec
+        if len(args) <= max(owner_arg_idx, member_arg_idx):
+            idx = close_idx + 1
+            continue
+
+        member_tokens = args[member_arg_idx]
+        owner_tokens = args[owner_arg_idx]
+        if len(member_tokens) != 1 or member_tokens[0].kind != "ident" or not owner_tokens:
+            idx = close_idx + 1
+            continue
+
+        current_function = find_function_for_code_index(state.functions, token.code_index)
+        owner_type = infer_expression_type_ending_at(
+            state,
+            current_function,
+            function_returns,
+            field_types,
+            owner_tokens[-1].code_index,
+            cache,
+        )
+        owner = owner_from_iterator_type(owner_type)
+        if owner is not None:
+            positions[member_tokens[0].code_index] = owner
+        idx = close_idx + 1
+    return positions
+
+
+def rewrite_final_state(
+    state: FileState,
+    field_mapping: Dict[str, str],
+    api_aliases: Dict[str, str],
+    const_aliases: Dict[str, str],
+) -> str:
+    known_types = set(SYSTEM_TYPE_NAMES)
+    while True:
+        before = set(known_types)
+        analyze_file(state, known_types)
+        known_types.update(state.tags)
+        known_types.update(state.typedefs)
+        if known_types == before:
+            break
+
+    field_types, field_decl_positions = collect_struct_field_map(state, known_types)
+    function_returns = build_function_return_map([state])
+    macro_field_positions = collect_macro_field_argument_positions(
+        state,
+        function_returns,
+        field_types,
+    )
+    alias_mapping = dict(api_aliases)
+    alias_mapping.update(const_aliases)
+    translated_field_mapping = field_mapping
+
+    function_ranges = sorted(state.functions, key=lambda item: item.body_start)
+    current_function: Optional[FunctionInfo] = None
+    next_idx = 0
+    out_parts: List[str] = []
+    prev_code = ""
+    prev_token_text = ""
+    paren_depth = 0
+    bracket_depth = 0
+    type_cache: Dict[Tuple[str, int], TypeRef] = {}
+
+    def token_in_scope(function: FunctionInfo, code_index: int) -> bool:
+        for start, end in function.scope_ranges:
+            if start <= code_index <= end:
+                return True
+        return False
+
+    def append_code(text: str) -> None:
+        nonlocal prev_code
+        if needs_space(prev_code, text):
+            out_parts.append(" ")
+        out_parts.append(text)
+        prev_code = text
+
+    for item in state.items:
+        if isinstance(item, PPBlock):
+            if out_parts and not out_parts[-1].endswith("\n"):
+                out_parts.append("\n")
+            out_parts.append(item.text.rstrip("\n"))
+            out_parts.append("\n")
+            prev_code = ""
+            prev_token_text = ""
+            continue
+
+        token = item
+        while next_idx < len(function_ranges) and token.code_index > function_ranges[next_idx].body_end:
+            if current_function is function_ranges[next_idx]:
+                current_function = None
+            next_idx += 1
+
+        if current_function is not None and not token_in_scope(current_function, token.code_index):
+            current_function = None
+
+        if next_idx < len(function_ranges):
+            candidate = function_ranges[next_idx]
+            if token_in_scope(candidate, token.code_index):
+                current_function = candidate
+            elif token.code_index < candidate.body_start:
+                current_function = None
+
+        text = token.text
+        if token.kind == "ident":
+            owner_field = field_decl_positions.get(token.code_index)
+            if owner_field is not None:
+                owner, field_name = owner_field
+                text = translated_field_mapping.get(f"{owner}::{field_name}", text)
+            elif token.code_index in macro_field_positions:
+                owner = macro_field_positions[token.code_index]
+                text = translated_field_mapping.get(f"{owner}::{token.text}", text)
+            elif prev_token_text in {".", "->"}:
+                owner_type = infer_expression_type_ending_at(
+                    state,
+                    current_function,
+                    function_returns,
+                    field_types,
+                    token.code_index - 2,
+                    type_cache,
+                )
+                owner = owner_from_type(owner_type, prev_token_text)
+                if owner is not None:
+                    text = translated_field_mapping.get(f"{owner}::{token.text}", text)
+            elif prev_token_text not in {"struct", "union", "enum"} and token.text in alias_mapping:
+                text = alias_mapping[token.text]
+        elif token.kind == "string":
+            text = split_string_literal(text)
+
+        append_code(text)
+        prev_token_text = token.text
+        if token.text == "(":
+            paren_depth += 1
+        elif token.text == ")":
+            paren_depth -= 1
+        elif token.text == "[":
+            bracket_depth += 1
+        elif token.text == "]":
+            bracket_depth -= 1
+
+        if token.text == "{" or token.text == "}":
+            out_parts.append("\n")
+            prev_code = ""
+        elif token.text == ";" and paren_depth == 0 and bracket_depth == 0:
+            out_parts.append("\n")
+            prev_code = ""
+
+    rendered = "".join(out_parts)
+    rendered = rendered.replace("}\n;", "};\n")
+    if not rendered.endswith("\n"):
+        rendered += "\n"
+    return rendered
+
+
 def write_mapping(
     map_path: Path,
     states: Sequence[FileState],
     global_mapping: Dict[str, str],
     local_mapping: Dict[Tuple[str, str, str], str],
     macro_mapping: Dict[str, str],
+    field_mapping: Dict[str, str],
+    api_aliases: Dict[str, str],
+    const_aliases: Dict[str, str],
     top_includes: Sequence[str],
     bundle_sources: Sequence[str],
     flattened_headers: Sequence[str],
@@ -1671,6 +2504,9 @@ def write_mapping(
             for key in sorted(local_mapping)
         },
         "macro_mapping": {key: macro_mapping[key] for key in sorted(macro_mapping)},
+        "field_mapping": {key: field_mapping[key] for key in sorted(field_mapping)},
+        "api_aliases": {key: api_aliases[key] for key in sorted(api_aliases)},
+        "const_aliases": {key: const_aliases[key] for key in sorted(const_aliases)},
         "files": [state.relpath for state in states],
     }
     if top_includes:
@@ -1703,10 +2539,11 @@ def run_rewrite_pipeline(
     states: Sequence[FileState],
     global_mapping: Dict[str, str],
     local_mapping: Dict[Tuple[str, str, str], str],
+    struct_fields: Dict[str, Dict[str, TypeRef]],
     bundle_sources: Sequence[str],
     flattened_headers: Sequence[str],
     output_file: str,
-) -> Tuple[Dict[str, str], List[str]]:
+) -> Tuple[Dict[str, str], List[str], Dict[str, str], Dict[str, str], Dict[str, str]]:
     for state in states:
         rewritten = rewrite_file(state, global_mapping, local_mapping)
         state.path.write_text(rewritten, encoding="utf-8")
@@ -1716,6 +2553,7 @@ def run_rewrite_pipeline(
         src_dir / output_file,
         global_mapping,
         local_mapping,
+        struct_fields,
     )
 
 
@@ -1739,11 +2577,16 @@ def process(
             tags, typedefs, functions, globals_, protected = build_symbol_sets(temp_states)
             global_mapping = make_global_mapping(tags, typedefs, functions, globals_, protected)
             local_mapping = make_local_mappings(temp_states, protected)
-            macro_mapping, top_includes = run_rewrite_pipeline(
+            known_types = set(SYSTEM_TYPE_NAMES)
+            known_types.update(tags)
+            known_types.update(typedefs)
+            struct_fields = collect_all_struct_fields(temp_states, known_types)
+            macro_mapping, top_includes, field_mapping, api_aliases, const_aliases = run_rewrite_pipeline(
                 temp_src_dir,
                 temp_states,
                 global_mapping,
                 local_mapping,
+                struct_fields,
                 resolved_bundle_sources,
                 resolved_flattened_headers,
                 output_file,
@@ -1755,6 +2598,9 @@ def process(
                     "global_symbols": len(global_mapping),
                     "local_symbols": len(local_mapping),
                     "macro_symbols": len(macro_mapping),
+                    "field_symbols": len(field_mapping),
+                    "api_aliases": len(api_aliases),
+                    "const_aliases": len(const_aliases),
                     "bundle_sources": resolved_bundle_sources,
                     "flattened_headers": resolved_flattened_headers,
                     "top_includes": top_includes,
@@ -1772,11 +2618,16 @@ def process(
     tags, typedefs, functions, globals_, protected = build_symbol_sets(states)
     global_mapping = make_global_mapping(tags, typedefs, functions, globals_, protected)
     local_mapping = make_local_mappings(states, protected)
-    macro_mapping, top_includes = run_rewrite_pipeline(
+    known_types = set(SYSTEM_TYPE_NAMES)
+    known_types.update(tags)
+    known_types.update(typedefs)
+    struct_fields = collect_all_struct_fields(states, known_types)
+    macro_mapping, top_includes, field_mapping, api_aliases, const_aliases = run_rewrite_pipeline(
         src_dir,
         states,
         global_mapping,
         local_mapping,
+        struct_fields,
         resolved_bundle_sources,
         resolved_flattened_headers,
         output_file,
@@ -1787,6 +2638,9 @@ def process(
         global_mapping,
         local_mapping,
         macro_mapping,
+        field_mapping,
+        api_aliases,
+        const_aliases,
         top_includes,
         resolved_bundle_sources,
         resolved_flattened_headers,
