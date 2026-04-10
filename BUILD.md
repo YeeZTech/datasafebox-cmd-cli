@@ -260,8 +260,11 @@ cmake --build build --target lint_cpp
   - `/usr/bin/dv`
   - `/usr/src/trammel-<VERSION>/`
   - `/usr/lib/datasafebox-cmd-cli/manage.sh`
+- 默认会对包内 `/usr/src/trammel-<VERSION>/` 的 DKMS 源码副本做轻量混淆，并把本地头文件展开后收敛为唯一的 `trammel.c`；仓库里的 `trammel_lkm/` 明文源码保持不变
+- 默认混淆还会把项目自定义宏、项目类型名和函数/局部形参名重命名为稳定哈希样式名称，把所有系统 `#include <...>` 收拢到 `trammel.c` 顶部，并尽量压缩普通代码换行
 - 为单包生成 `postinst/prerm/postrm` 和共用安装脚本
 - 构建完成后仅输出一个正式安装文件：`dist/datasafebox-cmd-cli_<VERSION>_<ENV>_<ARCH>.deb`
+- 若启用默认混淆，还会额外生成一个不打进 deb 的映射文件：`dist/trammel-obfuscation_<VERSION>_<ENV>_<ARCH>.json`
 
 ### 10.1 打包前准备
 
@@ -335,6 +338,18 @@ cp tools/build_env/test.env.example tools/build_env/test.env
 DEBUG_LOG=1 ENABLE_SYNC_API=0 ./tools/build_deb.sh --env test
 ```
 
+仅供内部排障的明文打包开关：
+
+```bash
+TRAMMEL_OBFUSCATE=0 ./tools/build_deb.sh --env test
+```
+
+说明：
+
+- 默认 `TRAMMEL_OBFUSCATE=1` 时，deb 中的 `trammel` DKMS 源码形态为唯一的 `trammel.c`，不再保留任何项目本地 `.h`
+- 默认 `TRAMMEL_OBFUSCATE=1` 时，`trammel.c` 开头会集中放置所有系统 `#include <...>`，项目宏、项目类型名和函数/局部形参会被改名，普通代码会进一步压缩换行；预处理指令仍保持一行一个
+- `TRAMMEL_OBFUSCATE=0` 时，包内恢复当前明文多文件源码布局，且不会生成映射文件
+
 ### 10.3 安装与语义
 
 官方安装入口是单个本地 deb。为避免旧版 Ubuntu `apt` 在“直接安装本地 deb 文件”时打印
@@ -350,6 +365,8 @@ sudo dpkg -i ./dist/datasafebox-cmd-cli_1.0.1_test_amd64.deb || sudo apt-get ins
 - 若系统缺少 `dkms`、`kmod` 或其他依赖，`dpkg -i` 会先把包解开，再由 `sudo apt-get install -f -y` 自动补齐依赖并完成配置
 - 若依赖已经齐全，通常只执行 `dpkg -i` 就会直接安装成功
 - 包内会把 `trammel` 源码安装到 `/usr/src/trammel-<VERSION>/`
+- 默认安装包里的 `trammel` DKMS 源码会收敛为 `/usr/src/trammel-<VERSION>/trammel.c`，目录下不再保留任何项目本地 `.h`
+- 默认收敛后的 `trammel.c` 会把所有系统 `#include <...>` 放在文件顶部，项目自定义宏名、项目类型名和函数/局部形参名改成难读的稳定映射名，普通代码按“稳定优先”策略尽量减少换行
 - `postinst` 会按目标机当前 `uname -r` 触发 DKMS 构建、安装并尝试加载 `trammel`
 - 若 DKMS 构建成功并完成加载：
   - 会写入 `/etc/modules-load.d/datasafebox-trammel.conf`

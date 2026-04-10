@@ -1,0 +1,1837 @@
+#!/usr/bin/env python3
+import argparse
+import hashlib
+import json
+import re
+import shutil
+import sys
+import tempfile
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Dict, Iterable, List, Optional, Sequence, Set, Tuple, Union
+
+
+KEYWORDS = {
+    "auto",
+    "break",
+    "case",
+    "char",
+    "const",
+    "continue",
+    "default",
+    "do",
+    "double",
+    "else",
+    "enum",
+    "extern",
+    "float",
+    "for",
+    "goto",
+    "if",
+    "inline",
+    "int",
+    "long",
+    "register",
+    "restrict",
+    "return",
+    "short",
+    "signed",
+    "sizeof",
+    "static",
+    "struct",
+    "switch",
+    "typedef",
+    "union",
+    "unsigned",
+    "void",
+    "volatile",
+    "while",
+    "_Bool",
+    "_Complex",
+    "_Imaginary",
+}
+
+CONTROL_KEYWORDS = {
+    "break",
+    "case",
+    "continue",
+    "default",
+    "do",
+    "else",
+    "for",
+    "goto",
+    "if",
+    "return",
+    "switch",
+    "while",
+}
+
+DECL_PREFIX_KEYWORDS = {
+    "auto",
+    "char",
+    "const",
+    "double",
+    "enum",
+    "extern",
+    "float",
+    "inline",
+    "int",
+    "long",
+    "register",
+    "restrict",
+    "short",
+    "signed",
+    "static",
+    "struct",
+    "typedef",
+    "union",
+    "unsigned",
+    "void",
+    "volatile",
+    "__extension__",
+}
+
+DECL_QUALIFIERS = {
+    "const",
+    "extern",
+    "inline",
+    "register",
+    "restrict",
+    "signed",
+    "static",
+    "unsigned",
+    "volatile",
+    "__extension__",
+}
+
+SYSTEM_TYPE_NAMES = {
+    "FILE",
+    "atomic_t",
+    "bool",
+    "char",
+    "dev_t",
+    "fmode_t",
+    "gfp_t",
+    "int",
+    "kernel_cap_t",
+    "loff_t",
+    "long",
+    "mode_t",
+    "pid_t",
+    "pte_t",
+    "s16",
+    "s32",
+    "s64",
+    "s8",
+    "sector_t",
+    "short",
+    "size_t",
+    "ssize_t",
+    "u16",
+    "u32",
+    "u64",
+    "u8",
+    "umode_t",
+    "unsigned",
+    "__s16",
+    "__s32",
+    "__s64",
+    "__s8",
+    "__u16",
+    "__u32",
+    "__u64",
+    "__u8",
+}
+
+ATTRIBUTE_IDENTIFIERS = {
+    "__always_inline",
+    "__exit",
+    "__force",
+    "__init",
+    "__iomem",
+    "__maybe_unused",
+    "__packed",
+    "__printf",
+    "__rcu",
+    "__read_mostly",
+    "__user",
+    "__visible",
+}
+
+MULTI_CHAR_PUNCT = sorted(
+    (
+        "...",
+        ">>=",
+        "<<=",
+        "->",
+        "++",
+        "--",
+        "<=",
+        ">=",
+        "==",
+        "!=",
+        "&&",
+        "||",
+        "<<",
+        ">>",
+        "+=",
+        "-=",
+        "*=",
+        "/=",
+        "%=",
+        "&=",
+        "|=",
+        "^=",
+        "##",
+        "::",
+    ),
+    key=len,
+    reverse=True,
+)
+
+LOCAL_INCLUDE_RE = re.compile(r'^\s*#include\s+"([^"]+)"\s*$', re.M)
+SYSTEM_INCLUDE_RE = re.compile(r'^\s*#include\s+(<[^>]+>)\s*$', re.M)
+GUARD_IFNDEF_RE = re.compile(r"^\s*#ifndef\s+([A-Za-z_][A-Za-z0-9_]*)\s*$")
+GUARD_DEFINE_RE = re.compile(r"^\s*#define\s+([A-Za-z_][A-Za-z0-9_]*)\s*$")
+GUARD_ENDIF_RE = re.compile(r"^\s*#endif(?:\s*(?://.*|/\*.*\*/))?\s*$")
+PP_DIRECTIVE_RE = re.compile(r"^\s*#\s*([A-Za-z_][A-Za-z0-9_]*)\b(.*)$")
+DEFINE_NAME_RE = re.compile(r"^\s*#\s*define\s+([A-Za-z_][A-Za-z0-9_]*)\b(.*)$")
+IDENT_ONLY_RE = re.compile(r"^\s*([A-Za-z_][A-Za-z0-9_]*)\s*$")
+SIMPLE_NUMERIC_RE = re.compile(r"^\s*[0-9]+\s*$")
+EXTERNAL_MACRO_NAMES = {"FT_DVAGENT_HASH_OVERRIDE"}
+
+
+@dataclass
+class Token:
+    kind: str
+    text: str
+    code_index: int = -1
+
+
+@dataclass
+class PPBlock:
+    text: str
+
+
+@dataclass
+class FunctionInfo:
+    name: str
+    body_start: int
+    body_end: int
+    scope_ranges: List[Tuple[int, int]] = field(default_factory=list)
+    params: Set[str] = field(default_factory=set)
+    locals: Set[str] = field(default_factory=set)
+
+
+@dataclass
+class FileState:
+    path: Path
+    relpath: str
+    items: List[Union[Token, PPBlock]]
+    code_tokens: List[Token]
+    protected_names: Set[str]
+    functions: List[FunctionInfo] = field(default_factory=list)
+    tags: Set[str] = field(default_factory=set)
+    typedefs: Set[str] = field(default_factory=set)
+    function_names: Set[str] = field(default_factory=set)
+    global_vars: Set[str] = field(default_factory=set)
+
+
+def fail(message: str) -> None:
+    print(f"ERROR: {message}", file=sys.stderr)
+    raise SystemExit(1)
+
+
+def find_matching(tokens: Sequence[Token], start: int, left: str, right: str) -> int:
+    depth = 1
+    for idx in range(start + 1, len(tokens)):
+        text = tokens[idx].text
+        if text == left:
+            depth += 1
+        elif text == right:
+            depth -= 1
+            if depth == 0:
+                return idx
+    raise ValueError(f"unmatched {left} at token index {start}")
+
+
+def prev_significant(tokens: Sequence[Token], idx: int) -> Optional[Token]:
+    while idx >= 0:
+        return tokens[idx]
+    return None
+
+
+def tokenize_source(path: Path) -> FileState:
+    text = path.read_text(encoding="utf-8")
+    items: List[Union[Token, PPBlock]] = []
+    code_tokens: List[Token] = []
+    protected_names: Set[str] = set(EXTERNAL_MACRO_NAMES)
+    i = 0
+    line_start = True
+
+    def push_token(kind: str, token_text: str) -> None:
+        token = Token(kind=kind, text=token_text, code_index=len(code_tokens))
+        items.append(token)
+        code_tokens.append(token)
+
+    while i < len(text):
+        if line_start:
+            j = i
+            while j < len(text) and text[j] in " \t":
+                j += 1
+            if j < len(text) and text[j] == "#":
+                start = i
+                end = j
+                while True:
+                    newline = text.find("\n", end)
+                    if newline == -1:
+                        end = len(text)
+                        break
+                    end = newline + 1
+                    line = text[start:end]
+                    if line.rstrip().endswith("\\"):
+                        continue
+                    break
+                raw = text[start:end]
+                items.append(PPBlock(raw))
+                i = end
+                line_start = True
+                continue
+
+        ch = text[i]
+        if ch in " \t\r\f\v":
+            i += 1
+            continue
+        if ch == "\n":
+            i += 1
+            line_start = True
+            continue
+        line_start = False
+
+        if text.startswith("//", i):
+            newline = text.find("\n", i)
+            if newline == -1:
+                break
+            i = newline
+            line_start = True
+            continue
+
+        if text.startswith("/*", i):
+            end = text.find("*/", i + 2)
+            if end == -1:
+                fail(f"unterminated block comment in {path}")
+            comment = text[i : end + 2]
+            i = end + 2
+            line_start = comment.endswith("\n")
+            continue
+
+        if ch == '"' or ch == "'":
+            quote = ch
+            start = i
+            i += 1
+            while i < len(text):
+                curr = text[i]
+                if curr == "\\":
+                    i += 2
+                    continue
+                if curr == quote:
+                    i += 1
+                    break
+                i += 1
+            else:
+                fail(f"unterminated literal in {path}")
+            push_token("string" if quote == '"' else "char", text[start:i])
+            continue
+
+        if ch == "." and text[i : i + 3] == "...":
+            push_token("punct", "...")
+            i += 3
+            continue
+
+        if ch.isalpha() or ch == "_":
+            start = i
+            i += 1
+            while i < len(text) and (text[i].isalnum() or text[i] == "_"):
+                i += 1
+            push_token("ident", text[start:i])
+            continue
+
+        if ch.isdigit():
+            start = i
+            i += 1
+            while i < len(text) and re.match(r"[A-Za-z0-9_.]", text[i]):
+                i += 1
+            push_token("number", text[start:i])
+            continue
+
+        matched = None
+        for punct in MULTI_CHAR_PUNCT:
+            if text.startswith(punct, i):
+                matched = punct
+                break
+        if matched is not None:
+            push_token("punct", matched)
+            i += len(matched)
+            continue
+
+        push_token("punct", ch)
+        i += 1
+
+    return FileState(
+        path=path,
+        relpath=path.name,
+        items=items,
+        code_tokens=code_tokens,
+        protected_names=protected_names,
+    )
+
+
+def collect_defined_tags(tokens: Sequence[Token]) -> Set[str]:
+    found: Set[str] = set()
+    for idx, token in enumerate(tokens[:-2]):
+        if token.text not in {"struct", "union", "enum"}:
+            continue
+        next_token = tokens[idx + 1]
+        if next_token.kind != "ident":
+            continue
+        j = idx + 2
+        while j < len(tokens) and tokens[j].text in ATTRIBUTE_IDENTIFIERS:
+            j += 1
+        if j < len(tokens) and tokens[j].text == "{":
+            found.add(next_token.text)
+    return found
+
+
+def split_top_level(tokens: Sequence[Token], delimiter: str) -> List[List[Token]]:
+    parts: List[List[Token]] = []
+    current: List[Token] = []
+    paren = bracket = brace = 0
+    for token in tokens:
+        text = token.text
+        if text == "(":
+            paren += 1
+        elif text == ")":
+            paren -= 1
+        elif text == "[":
+            bracket += 1
+        elif text == "]":
+            bracket -= 1
+        elif text == "{":
+            brace += 1
+        elif text == "}":
+            brace -= 1
+
+        if (
+            text == delimiter
+            and paren == 0
+            and bracket == 0
+            and brace == 0
+        ):
+            parts.append(current)
+            current = []
+            continue
+        current.append(token)
+    parts.append(current)
+    return parts
+
+
+def trim_initializer(tokens: Sequence[Token]) -> List[Token]:
+    paren = bracket = brace = 0
+    for idx, token in enumerate(tokens):
+        text = token.text
+        if text == "(":
+            paren += 1
+        elif text == ")":
+            paren -= 1
+        elif text == "[":
+            bracket += 1
+        elif text == "]":
+            bracket -= 1
+        elif text == "{":
+            brace += 1
+        elif text == "}":
+            brace -= 1
+        elif text == "=" and paren == 0 and bracket == 0 and brace == 0:
+            return list(tokens[:idx])
+    return list(tokens)
+
+
+def strip_trailing_suffixes(tokens: List[Token]) -> List[Token]:
+    current = list(tokens)
+    while current:
+        last = current[-1].text
+        if last == "]":
+            depth = 1
+            idx = len(current) - 2
+            while idx >= 0:
+                if current[idx].text == "]":
+                    depth += 1
+                elif current[idx].text == "[":
+                    depth -= 1
+                    if depth == 0:
+                        current = current[:idx]
+                        break
+                idx -= 1
+            else:
+                break
+            continue
+        if last == ")":
+            depth = 1
+            idx = len(current) - 2
+            while idx >= 0:
+                if current[idx].text == ")":
+                    depth += 1
+                elif current[idx].text == "(":
+                    depth -= 1
+                    if depth == 0:
+                        if idx + 1 < len(current) and current[idx + 1].text == "*":
+                            idx = -1
+                            break
+                        prev = current[idx - 1].text if idx - 1 >= 0 else ""
+                        if prev and (prev == ")" or prev == "]" or re.match(r"[A-Za-z_]", prev)):
+                            current = current[:idx]
+                            break
+                        idx = -1
+                        break
+                idx -= 1
+            if idx == -1:
+                break
+            continue
+        break
+    return current
+
+
+def is_type_like(name: str, known_types: Set[str]) -> bool:
+    return (
+        name in KEYWORDS
+        or name in DECL_QUALIFIERS
+        or name in SYSTEM_TYPE_NAMES
+        or name in ATTRIBUTE_IDENTIFIERS
+        or name in known_types
+    )
+
+
+def find_declarator_name(
+    tokens: Sequence[Token],
+    known_types: Set[str],
+    allow_known_name: bool = False,
+) -> Optional[str]:
+    base = strip_trailing_suffixes(trim_initializer(tokens))
+    for idx in range(2, len(base) - 1):
+        if base[idx].kind != "ident":
+            continue
+        if base[idx - 1].text != "*" or base[idx - 2].text != "(":
+            continue
+        if base[idx + 1].text != ")":
+            continue
+        if is_type_like(base[idx].text, known_types) and not allow_known_name:
+            continue
+        return base[idx].text
+    for idx in range(len(base) - 1, -1, -1):
+        token = base[idx]
+        if token.kind != "ident":
+            continue
+        if idx > 0 and base[idx - 1].text in {"struct", "union", "enum"}:
+            continue
+        if is_type_like(token.text, known_types) and not allow_known_name:
+            continue
+        return token.text
+    return None
+
+
+def find_direct_function_declarator(tokens: Sequence[Token]) -> Optional[Tuple[str, int, int]]:
+    paren = 0
+    for idx, token in enumerate(tokens):
+        text = token.text
+        if text == "(":
+            if paren == 0:
+                prev = tokens[idx - 1] if idx - 1 >= 0 else None
+                if prev is not None and prev.kind == "ident" and prev.text not in KEYWORDS:
+                    close = find_matching(tokens, idx, "(", ")")
+                    return prev.text, idx, close
+            paren += 1
+        elif text == ")":
+            paren -= 1
+    return None
+
+
+def looks_like_function_declaration(
+    tokens: Sequence[Token],
+    declarator: Tuple[str, int, int],
+    known_types: Set[str],
+) -> bool:
+    _, open_idx, _ = declarator
+    name_idx = open_idx - 1
+    if name_idx < 0:
+        return False
+    prefix = list(tokens[:name_idx])
+    if not prefix:
+        return False
+    paren = bracket = brace = 0
+    for token in prefix:
+        text = token.text
+        if text == "(":
+            paren += 1
+        elif text == ")":
+            paren -= 1
+        elif text == "[":
+            bracket += 1
+        elif text == "]":
+            bracket -= 1
+        elif text == "{":
+            brace += 1
+        elif text == "}":
+            brace -= 1
+        elif text == "=" and paren == 0 and bracket == 0 and brace == 0:
+            return False
+    return starts_like_declaration(prefix, known_types)
+
+
+def find_conditional_alt_function(
+    tokens: Sequence[Token], brace_idx: int, func_name: str
+) -> Optional[Tuple[int, int, int]]:
+    segment_start = brace_idx + 1
+    for idx in range(segment_start, len(tokens)):
+        if tokens[idx].text == "}":
+            return None
+        if tokens[idx].text != "{":
+            continue
+        header = tokens[segment_start:idx]
+        declarator = find_direct_function_declarator(header)
+        if declarator is None:
+            return None
+        alt_name, _, _ = declarator
+        if alt_name != func_name:
+            return None
+        return segment_start, idx, find_matching(tokens, idx, "{", "}")
+    return None
+
+
+def starts_like_declaration(tokens: Sequence[Token], known_types: Set[str]) -> bool:
+    if not tokens:
+        return False
+
+    first = tokens[0].text
+    if first in CONTROL_KEYWORDS:
+        return False
+
+    idx = 0
+    saw_type = False
+    while idx < len(tokens):
+        text = tokens[idx].text
+        if text in DECL_QUALIFIERS or text in ATTRIBUTE_IDENTIFIERS:
+            idx += 1
+            continue
+        if text in DECL_PREFIX_KEYWORDS or text in SYSTEM_TYPE_NAMES or text in known_types:
+            saw_type = True
+            idx += 1
+            continue
+        if text in {"struct", "union", "enum"}:
+            saw_type = True
+            idx += 1
+            if idx < len(tokens) and tokens[idx].kind == "ident":
+                idx += 1
+            continue
+        if saw_type:
+            return text in {"*", "(", "["} or tokens[idx].kind == "ident"
+        return False
+    return saw_type
+
+
+def extract_declared_names(tokens: Sequence[Token], known_types: Set[str]) -> Set[str]:
+    declaration = list(tokens)
+    if declaration and declaration[-1].text == ";":
+        declaration = declaration[:-1]
+    if not declaration:
+        return set()
+    allow_known_name = False
+    if declaration[0].text == "typedef":
+        declaration = declaration[1:]
+        allow_known_name = True
+    result: Set[str] = set()
+    for chunk in split_top_level(declaration, ","):
+        name = find_declarator_name(chunk, known_types, allow_known_name=allow_known_name)
+        if name:
+            result.add(name)
+    return result
+
+
+def collect_params(tokens: Sequence[Token], known_types: Set[str]) -> Set[str]:
+    params: Set[str] = set()
+    for chunk in split_top_level(tokens, ","):
+        name = find_declarator_name(chunk, known_types)
+        if name:
+            params.add(name)
+    return params
+
+
+def collect_local_names(tokens: Sequence[Token], known_types: Set[str]) -> Set[str]:
+    names: Set[str] = set()
+    statement: List[Token] = []
+    paren = bracket = 0
+    for token in tokens:
+        text = token.text
+        if text == "(":
+            paren += 1
+        elif text == ")":
+            paren -= 1
+        elif text == "[":
+            bracket += 1
+        elif text == "]":
+            bracket -= 1
+
+        if text in {"{", "}"} and paren == 0 and bracket == 0:
+            statement = []
+            continue
+
+        statement.append(token)
+        if text == ";" and paren == 0 and bracket == 0:
+            body = statement[:-1]
+            if starts_like_declaration(body, known_types):
+                names.update(extract_declared_names(statement, known_types))
+            statement = []
+    return names
+
+
+def analyze_file(state: FileState, known_types: Set[str]) -> None:
+    state.functions = []
+    state.tags = set()
+    state.typedefs = set()
+    state.function_names = set()
+    state.global_vars = set()
+
+    tokens = state.code_tokens
+    seg_start = 0
+    brace_depth = 0
+    idx = 0
+
+    while idx < len(tokens):
+        text = tokens[idx].text
+        if text == "{":
+            if brace_depth == 0:
+                prev = tokens[idx - 1] if idx > 0 else None
+                if prev is not None and prev.text == ")":
+                    header = tokens[seg_start:idx]
+                    declarator = find_direct_function_declarator(header)
+                    if declarator is not None and looks_like_function_declaration(
+                        header, declarator, known_types
+                    ):
+                        func_name, open_idx, close_idx = declarator
+                        body_start = idx
+                        scope_ranges: List[Tuple[int, int]] = []
+                        params = collect_params(header[open_idx + 1 : close_idx], known_types)
+                        if open_idx + 1 <= close_idx - 1:
+                            scope_ranges.append((seg_start + open_idx + 1, seg_start + close_idx - 1))
+                        alt = find_conditional_alt_function(tokens, idx, func_name)
+                        if alt is not None:
+                            alt_start, body_start, body_end = alt
+                            alt_header = tokens[alt_start:body_start]
+                            alt_decl = find_direct_function_declarator(alt_header)
+                            if alt_decl is not None:
+                                _, alt_open_idx, alt_close_idx = alt_decl
+                                params.update(
+                                    collect_params(
+                                        alt_header[alt_open_idx + 1 : alt_close_idx], known_types
+                                    )
+                                )
+                                if alt_open_idx + 1 <= alt_close_idx - 1:
+                                    scope_ranges.append(
+                                        (
+                                            alt_start + alt_open_idx + 1,
+                                            alt_start + alt_close_idx - 1,
+                                        )
+                                    )
+                        else:
+                            body_end = find_matching(tokens, idx, "{", "}")
+                        if body_start + 1 <= body_end - 1:
+                            scope_ranges.append((body_start + 1, body_end - 1))
+                        body_tokens = tokens[body_start + 1 : body_end]
+                        locals_found = collect_local_names(body_tokens, known_types)
+                        state.functions.append(
+                            FunctionInfo(
+                                name=func_name,
+                                body_start=body_start,
+                                body_end=body_end,
+                                scope_ranges=scope_ranges,
+                                params=params,
+                                locals=locals_found,
+                            )
+                        )
+                        state.function_names.add(func_name)
+                        seg_start = body_end + 1
+                        idx = body_end + 1
+                        continue
+            brace_depth += 1
+        elif text == "}":
+            brace_depth -= 1
+        elif text == ";" and brace_depth == 0:
+            segment = tokens[seg_start:idx]
+            tags = collect_defined_tags(segment)
+            state.tags.update(tags)
+
+            if segment and segment[0].text == "typedef":
+                state.typedefs.update(extract_declared_names(segment, known_types))
+            else:
+                declarator = find_direct_function_declarator(segment)
+                if declarator is not None and looks_like_function_declaration(
+                    segment, declarator, known_types
+                ):
+                    func_name, open_idx, close_idx = declarator
+                    params = collect_params(segment[open_idx + 1 : close_idx], known_types)
+                    scope_ranges: List[Tuple[int, int]] = []
+                    if open_idx + 1 <= close_idx - 1:
+                        scope_ranges.append((seg_start + open_idx + 1, seg_start + close_idx - 1))
+                    state.functions.append(
+                        FunctionInfo(
+                            name=func_name,
+                            body_start=seg_start + open_idx,
+                            body_end=seg_start + close_idx,
+                            scope_ranges=scope_ranges,
+                            params=params,
+                            locals=set(),
+                        )
+                    )
+                    state.function_names.add(func_name)
+                elif not (tags and segment and segment[-1].text == "}") and starts_like_declaration(
+                    segment, known_types
+                ):
+                    state.global_vars.update(extract_declared_names(segment, known_types))
+            seg_start = idx + 1
+        idx += 1
+
+
+def collect_states(src_dir: Path) -> List[FileState]:
+    states: List[FileState] = []
+    for path in sorted(src_dir.rglob("*")):
+        if not path.is_file():
+            continue
+        if path.suffix not in {".c", ".h"}:
+            continue
+        states.append(tokenize_source(path))
+    if not states:
+        fail(f"no .c/.h files found under {src_dir}")
+    return states
+
+
+def list_files(src_dir: Path, suffix: str) -> List[str]:
+    return sorted(path.name for path in src_dir.glob(f"*{suffix}") if path.is_file())
+
+
+def find_local_includes(text: str) -> List[str]:
+    return [match.group(1) for match in LOCAL_INCLUDE_RE.finditer(text)]
+
+
+def resolve_bundle_sources(src_dir: Path, requested: Sequence[str]) -> List[str]:
+    discovered = list_files(src_dir, ".c")
+    if not requested:
+        return discovered
+
+    missing = [name for name in requested if name not in discovered]
+    extras = [name for name in discovered if name not in set(requested)]
+    if missing:
+        fail(f"missing bundle source files: {', '.join(missing)}")
+    if extras:
+        fail(f"unexpected .c files not listed for bundling: {', '.join(extras)}")
+    return list(requested)
+
+
+def build_header_dependency_graph(src_dir: Path, headers: Sequence[str]) -> Dict[str, List[str]]:
+    header_set = set(headers)
+    graph: Dict[str, List[str]] = {}
+    for name in headers:
+        path = src_dir / name
+        if not path.is_file():
+            fail(f"missing header file for flattening: {path}")
+        includes = find_local_includes(path.read_text(encoding="utf-8"))
+        missing = [include for include in includes if include not in header_set]
+        if missing:
+            fail(f"header {name} references local headers not listed for flattening: {', '.join(missing)}")
+        graph[name] = includes
+    return graph
+
+
+def topo_sort_headers(headers: Sequence[str], graph: Dict[str, List[str]]) -> List[str]:
+    visiting: Set[str] = set()
+    visited: Set[str] = set()
+    order: List[str] = []
+
+    def walk(name: str, stack: List[str]) -> None:
+        if name in visiting:
+            cycle = " -> ".join(stack + [name])
+            fail(f"header include cycle detected: {cycle}")
+        if name in visited:
+            return
+        visiting.add(name)
+        for dep in graph.get(name, []):
+            walk(dep, stack + [name])
+        visiting.remove(name)
+        visited.add(name)
+        order.append(name)
+
+    for name in headers:
+        walk(name, [])
+    return order
+
+
+def resolve_flatten_headers(src_dir: Path, requested: Sequence[str]) -> List[str]:
+    discovered = list_files(src_dir, ".h")
+    if not discovered:
+        return []
+
+    if requested:
+        missing = [name for name in requested if name not in discovered]
+        extras = [name for name in discovered if name not in set(requested)]
+        if missing:
+            fail(f"missing header files for flattening: {', '.join(missing)}")
+        if extras:
+            fail(f"unexpected .h files not listed for flattening: {', '.join(extras)}")
+        graph = build_header_dependency_graph(src_dir, requested)
+        order = list(requested)
+        positions = {name: idx for idx, name in enumerate(order)}
+        for name, deps in graph.items():
+            for dep in deps:
+                if positions[dep] >= positions[name]:
+                    fail(
+                        f"header flatten order is invalid: {dep} must appear before {name}"
+                    )
+        topo_sort_headers(order, graph)
+        return order
+
+    graph = build_header_dependency_graph(src_dir, discovered)
+    return topo_sort_headers(discovered, graph)
+
+
+def strip_local_include_lines(text: str) -> str:
+    lines: List[str] = []
+    for line in text.splitlines(keepends=True):
+        if LOCAL_INCLUDE_RE.match(line):
+            continue
+        lines.append(line)
+    stripped = "".join(lines).lstrip("\n")
+    if stripped and not stripped.endswith("\n"):
+        stripped += "\n"
+    return stripped
+
+
+def strip_header_guard(text: str, header_name: str) -> str:
+    lines = text.splitlines(keepends=True)
+    non_empty = [idx for idx, line in enumerate(lines) if line.strip()]
+    if len(non_empty) < 3:
+        fail(f"header {header_name} is too short to contain a recognizable include guard")
+
+    first_idx = non_empty[0]
+    second_idx = non_empty[1]
+    last_idx = non_empty[-1]
+
+    ifndef_match = GUARD_IFNDEF_RE.match(lines[first_idx])
+    define_match = GUARD_DEFINE_RE.match(lines[second_idx])
+    endif_match = GUARD_ENDIF_RE.match(lines[last_idx])
+
+    if ifndef_match is None or define_match is None or endif_match is None:
+        fail(f"header {header_name} does not use a recognizable include guard shape")
+    if ifndef_match.group(1) != define_match.group(1):
+        fail(f"header {header_name} include guard identifiers do not match")
+
+    core = "".join(lines[second_idx + 1 : last_idx]).strip("\n")
+    if not core:
+        return ""
+    return core + "\n"
+
+
+def ensure_no_local_includes(text: str, context: str) -> None:
+    match = LOCAL_INCLUDE_RE.search(text)
+    if match is not None:
+        fail(f"{context} still contains a local include: {match.group(0)}")
+
+
+def render_flattened_header(src_dir: Path, header_name: str) -> str:
+    text = (src_dir / header_name).read_text(encoding="utf-8")
+    text = strip_header_guard(text, header_name)
+    text = strip_local_include_lines(text)
+    ensure_no_local_includes(text, f"flattened header {header_name}")
+    return text
+
+
+def render_flattened_source(src_dir: Path, source_name: str) -> str:
+    text = (src_dir / source_name).read_text(encoding="utf-8")
+    text = strip_local_include_lines(text)
+    ensure_no_local_includes(text, f"flattened source {source_name}")
+    return text
+
+
+def flatten_to_single_c(
+    src_dir: Path,
+    headers: Sequence[str],
+    bundle_sources: Sequence[str],
+    output_file: str,
+) -> None:
+    if not headers or not bundle_sources:
+        return
+
+    output_path = src_dir / output_file
+    if output_path.exists() and output_path.name not in set(bundle_sources):
+        output_path.unlink()
+
+    parts: List[str] = []
+    for header_name in headers:
+        rendered = render_flattened_header(src_dir, header_name)
+        if rendered:
+            parts.append(rendered)
+    for source_name in bundle_sources:
+        rendered = render_flattened_source(src_dir, source_name)
+        if rendered:
+            parts.append(rendered)
+
+    rendered_output = "".join(parts)
+    ensure_no_local_includes(rendered_output, output_file)
+    if rendered_output and not rendered_output.endswith("\n"):
+        rendered_output += "\n"
+    output_path.write_text(rendered_output, encoding="utf-8")
+
+    for header_name in headers:
+        (src_dir / header_name).unlink()
+    for source_name in bundle_sources:
+        source_path = src_dir / source_name
+        if source_path.name != output_file:
+            source_path.unlink()
+
+
+def parse_pp_directive(line: str) -> Tuple[Optional[str], str]:
+    match = PP_DIRECTIVE_RE.match(line)
+    if match is None:
+        return None, ""
+    return match.group(1), match.group(2).strip()
+
+
+def split_text_units(text: str) -> List[Tuple[str, str]]:
+    lines = text.splitlines(keepends=True)
+    units: List[Tuple[str, str]] = []
+    i = 0
+    while i < len(lines):
+        if lines[i].lstrip().startswith("#"):
+            start = i
+            i += 1
+            while i < len(lines) and lines[i - 1].rstrip("\n").endswith("\\"):
+                i += 1
+            units.append(("pp", "".join(lines[start:i])))
+            continue
+
+        start = i
+        i += 1
+        while i < len(lines) and not lines[i].lstrip().startswith("#"):
+            i += 1
+        units.append(("code", "".join(lines[start:i])))
+    return units
+
+
+def collect_macro_names(text: str) -> List[str]:
+    seen: Set[str] = set()
+    ordered: List[str] = []
+    for line in text.splitlines():
+        match = DEFINE_NAME_RE.match(line)
+        if match is None:
+            continue
+        name = match.group(1)
+        if name in EXTERNAL_MACRO_NAMES or name in KEYWORDS:
+            continue
+        if name not in seen:
+            seen.add(name)
+            ordered.append(name)
+    return ordered
+
+
+def collect_simple_macro_values(lines: Sequence[str]) -> Dict[str, str]:
+    values: Dict[str, str] = {}
+    for line in lines:
+        match = DEFINE_NAME_RE.match(line)
+        if match is None:
+            continue
+        name = match.group(1)
+        body = match.group(2).strip()
+        if not body:
+            continue
+        values[name] = body
+    return values
+
+
+def collect_boolean_macro_conditions(lines: Sequence[str]) -> Dict[str, str]:
+    conditions: Dict[str, str] = {}
+    for idx in range(len(lines) - 4):
+        kind, rest = parse_pp_directive(lines[idx])
+        if kind != "if":
+            continue
+
+        define_true = DEFINE_NAME_RE.match(lines[idx + 1])
+        else_kind, _ = parse_pp_directive(lines[idx + 2])
+        define_false = DEFINE_NAME_RE.match(lines[idx + 3])
+        endif_kind, _ = parse_pp_directive(lines[idx + 4])
+
+        if define_true is None or define_false is None:
+            continue
+        if else_kind != "else" or endif_kind != "endif":
+            continue
+
+        name_true = define_true.group(1)
+        value_true = define_true.group(2).strip()
+        name_false = define_false.group(1)
+        value_false = define_false.group(2).strip()
+
+        if name_true != name_false:
+            continue
+
+        if value_true == "1" and value_false == "0":
+            conditions[name_true] = rest
+        elif value_true == "0" and value_false == "1":
+            conditions[name_true] = f"!({rest})"
+    return conditions
+
+
+def make_macro_mapping(
+    macro_names: Sequence[str],
+    global_mapping: Dict[str, str],
+    local_mapping: Dict[Tuple[str, str, str], str],
+) -> Dict[str, str]:
+    used: Set[str] = set(global_mapping.values())
+    used.update(local_mapping.values())
+    mapping: Dict[str, str] = {}
+    for name in macro_names:
+        if name in EXTERNAL_MACRO_NAMES or name in KEYWORDS:
+            continue
+        mapping[name] = stable_name("macro", "global", name, used)
+    return mapping
+
+
+def rewrite_identifiers_in_text(text: str, mapping: Dict[str, str]) -> str:
+    if not mapping:
+        return text
+
+    out: List[str] = []
+    i = 0
+    while i < len(text):
+        if text.startswith("//", i):
+            newline = text.find("\n", i)
+            if newline == -1:
+                out.append(text[i:])
+                break
+            out.append(text[i:newline + 1])
+            i = newline + 1
+            continue
+
+        if text.startswith("/*", i):
+            end = text.find("*/", i + 2)
+            if end == -1:
+                fail("unterminated block comment while rewriting identifiers")
+            out.append(text[i:end + 2])
+            i = end + 2
+            continue
+
+        ch = text[i]
+        if ch in {'"', "'"}:
+            quote = ch
+            start = i
+            i += 1
+            while i < len(text):
+                curr = text[i]
+                if curr == "\\":
+                    i += 2
+                    continue
+                if curr == quote:
+                    i += 1
+                    break
+                i += 1
+            out.append(text[start:i])
+            continue
+
+        if ch.isalpha() or ch == "_":
+            start = i
+            i += 1
+            while i < len(text) and (text[i].isalnum() or text[i] == "_"):
+                i += 1
+            name = text[start:i]
+            out.append(mapping.get(name, name))
+            continue
+
+        out.append(ch)
+        i += 1
+
+    return "".join(out)
+
+
+def normalize_system_include_line(line: str) -> Optional[str]:
+    match = SYSTEM_INCLUDE_RE.match(line)
+    if match is None:
+        return None
+    return f"#include {match.group(1)}\n"
+
+
+def substitute_condition_expression(
+    expr: str,
+    simple_values: Dict[str, str],
+    boolean_conditions: Dict[str, str],
+) -> str:
+    ident_match = IDENT_ONLY_RE.match(expr)
+    if ident_match is None:
+        return expr.strip()
+
+    name = ident_match.group(1)
+    if name in boolean_conditions:
+        return boolean_conditions[name]
+    if name in simple_values:
+        return simple_values[name].strip()
+    return expr.strip()
+
+
+def rewrite_condition_line(
+    line: str,
+    simple_values: Dict[str, str],
+    boolean_conditions: Dict[str, str],
+) -> str:
+    kind, rest = parse_pp_directive(line)
+    if kind not in {"if", "elif"}:
+        return line if line.endswith("\n") else line + "\n"
+    return f"#{kind} {substitute_condition_expression(rest, simple_values, boolean_conditions)}\n"
+
+
+def collect_conditional_block(lines: Sequence[str], start: int) -> Tuple[List[str], int]:
+    depth = 0
+    block: List[str] = []
+    idx = start
+    while idx < len(lines):
+        line = lines[idx]
+        kind, _ = parse_pp_directive(line)
+        if kind in {"if", "ifdef", "ifndef"}:
+            depth += 1
+        elif kind == "endif":
+            depth -= 1
+        block.append(line)
+        idx += 1
+        if depth == 0:
+            return block, idx
+    fail("unterminated preprocessor conditional block in flattened trammel.c")
+
+
+def is_include_only_block(lines: Sequence[str]) -> bool:
+    include_found = False
+    for line in lines:
+        if not line.strip():
+            continue
+        kind, _ = parse_pp_directive(line)
+        if kind is None:
+            return False
+        if kind not in {"if", "ifdef", "ifndef", "elif", "else", "endif", "include"}:
+            return False
+        if kind == "include":
+            include_found = True
+    return include_found
+
+
+def extract_top_includes(
+    text: str,
+    simple_values: Dict[str, str],
+    boolean_conditions: Dict[str, str],
+) -> Tuple[List[str], str]:
+    lines = text.splitlines(keepends=True)
+    top_includes: List[str] = []
+    seen_includes: Set[str] = set()
+    seen_blocks: Set[str] = set()
+    body: List[str] = []
+    idx = 0
+
+    while idx < len(lines):
+        line = lines[idx]
+        kind, _ = parse_pp_directive(line)
+
+        if kind == "include":
+            normalized = normalize_system_include_line(line)
+            if normalized is not None and normalized not in seen_includes:
+                seen_includes.add(normalized)
+                top_includes.append(normalized)
+            idx += 1
+            continue
+
+        if kind in {"if", "ifdef", "ifndef"}:
+            block, next_idx = collect_conditional_block(lines, idx)
+            if is_include_only_block(block):
+                rewritten: List[str] = []
+                include_count = 0
+                for block_line in block:
+                    block_kind, _ = parse_pp_directive(block_line)
+                    if block_kind == "include":
+                        normalized = normalize_system_include_line(block_line)
+                        if normalized is not None and normalized not in seen_includes:
+                            seen_includes.add(normalized)
+                            rewritten.append(normalized)
+                            include_count += 1
+                        continue
+                    if block_kind in {"if", "elif"}:
+                        rewritten.append(
+                            rewrite_condition_line(
+                                block_line,
+                                simple_values,
+                                boolean_conditions,
+                            )
+                        )
+                    else:
+                        rewritten.append(block_line if block_line.endswith("\n") else block_line + "\n")
+
+                block_text = "".join(rewritten)
+                if include_count > 0 and block_text not in seen_blocks:
+                    seen_blocks.add(block_text)
+                    top_includes.append(block_text)
+            else:
+                body.extend(block)
+            idx = next_idx
+            continue
+
+        body.append(line)
+        idx += 1
+
+    body_text = "".join(body).lstrip("\n")
+    return top_includes, body_text
+
+
+def update_brace_depths(
+    text: str,
+    brace_depth: int,
+    paren_depth: int,
+    bracket_depth: int,
+) -> Tuple[int, int, int]:
+    i = 0
+    while i < len(text):
+        ch = text[i]
+        if ch in {'"', "'"}:
+            quote = ch
+            i += 1
+            while i < len(text):
+                curr = text[i]
+                if curr == "\\":
+                    i += 2
+                    continue
+                if curr == quote:
+                    i += 1
+                    break
+                i += 1
+            continue
+
+        if text.startswith("//", i):
+            break
+        if text.startswith("/*", i):
+            end = text.find("*/", i + 2)
+            if end == -1:
+                break
+            i = end + 2
+            continue
+
+        if ch == "{":
+            brace_depth += 1
+        elif ch == "}":
+            brace_depth -= 1
+        elif ch == "(":
+            paren_depth += 1
+        elif ch == ")":
+            paren_depth -= 1
+        elif ch == "[":
+            bracket_depth += 1
+        elif ch == "]":
+            bracket_depth -= 1
+        i += 1
+
+    return brace_depth, paren_depth, bracket_depth
+
+
+def is_label_line(text: str) -> bool:
+    stripped = text.strip()
+    return bool(
+        re.match(r"^(case\b.*|default)\s*:\s*$", stripped)
+        or re.match(r"^[A-Za-z_][A-Za-z0-9_]*\s*:\s*$", stripped)
+    )
+
+
+def starts_control_header(text: str) -> bool:
+    stripped = text.strip()
+    return bool(
+        re.match(r"^(if|for|while|switch)\s*\(", stripped)
+        or stripped.startswith("else")
+        or stripped == "do"
+        or stripped.startswith("do{")
+    )
+
+
+def is_packable_statement(text: str) -> bool:
+    stripped = text.strip()
+    if not stripped or not stripped.endswith(";"):
+        return False
+    if stripped.startswith("#"):
+        return False
+    if "{" in stripped or "}" in stripped:
+        return False
+    if is_label_line(stripped):
+        return False
+    if starts_control_header(stripped):
+        return False
+    return True
+
+
+def compact_code_chunk(text: str) -> str:
+    lines = [line.strip() for line in text.splitlines() if line.strip()]
+    if not lines:
+        return ""
+
+    out: List[str] = []
+    packed_line = ""
+    brace_depth = 0
+    paren_depth = 0
+    bracket_depth = 0
+    max_line_len = 4096
+
+    for line in lines:
+        in_code_block = brace_depth > 0 and paren_depth == 0 and bracket_depth == 0
+        if in_code_block and is_packable_statement(line):
+            candidate = line if not packed_line else f"{packed_line} {line}"
+            if packed_line and len(candidate) > max_line_len:
+                out.append(packed_line)
+                packed_line = line
+            else:
+                packed_line = candidate
+        else:
+            if packed_line:
+                out.append(packed_line)
+                packed_line = ""
+            out.append(line)
+
+        brace_depth, paren_depth, bracket_depth = update_brace_depths(
+            line,
+            brace_depth,
+            paren_depth,
+            bracket_depth,
+        )
+        if brace_depth == 0 and packed_line:
+            out.append(packed_line)
+            packed_line = ""
+
+    if packed_line:
+        out.append(packed_line)
+
+    return "".join(item + "\n" for item in out)
+
+
+def compact_final_output(text: str) -> str:
+    parts: List[str] = []
+    for kind, chunk in split_text_units(text):
+        if kind == "pp":
+            pp_text = chunk.rstrip("\n")
+            if pp_text:
+                parts.append(pp_text + "\n")
+            continue
+        parts.append(compact_code_chunk(chunk))
+    rendered = "".join(parts).lstrip("\n")
+    if rendered and not rendered.endswith("\n"):
+        rendered += "\n"
+    return rendered
+
+
+def transform_flattened_output(
+    text: str,
+    global_mapping: Dict[str, str],
+    local_mapping: Dict[Tuple[str, str, str], str],
+) -> Tuple[str, Dict[str, str], List[str]]:
+    lines = text.splitlines(keepends=True)
+    macro_names = collect_macro_names(text)
+    simple_values = collect_simple_macro_values(lines)
+    boolean_conditions = collect_boolean_macro_conditions(lines)
+    top_includes, body_text = extract_top_includes(text, simple_values, boolean_conditions)
+    ensure_no_local_includes(body_text, "flattened body")
+    include_match = SYSTEM_INCLUDE_RE.search(body_text)
+    if include_match is not None:
+        fail(f"system include escaped top include block: {include_match.group(0)}")
+    macro_mapping = make_macro_mapping(macro_names, global_mapping, local_mapping)
+    pp_mapping = dict(global_mapping)
+    pp_mapping.update(macro_mapping)
+
+    include_text = "".join(top_includes)
+    combined = include_text
+    if include_text and body_text:
+        combined += "\n"
+    combined += rewrite_identifiers_in_text(body_text, pp_mapping)
+    combined = compact_final_output(combined)
+    ensure_no_local_includes(combined, "final flattened output")
+    return combined, macro_mapping, top_includes
+
+
+def postprocess_flattened_output(
+    output_path: Path,
+    global_mapping: Dict[str, str],
+    local_mapping: Dict[Tuple[str, str, str], str],
+) -> Tuple[Dict[str, str], List[str]]:
+    text = output_path.read_text(encoding="utf-8")
+    combined, macro_mapping, top_includes = transform_flattened_output(
+        text,
+        global_mapping,
+        local_mapping,
+    )
+    output_path.write_text(combined, encoding="utf-8")
+    return macro_mapping, top_includes
+
+
+def build_symbol_sets(states: Sequence[FileState]) -> Tuple[Set[str], Set[str], Set[str], Set[str], Set[str]]:
+    protected: Set[str] = set()
+    for state in states:
+        protected.update(state.protected_names)
+
+    known_types = set(SYSTEM_TYPE_NAMES)
+    while True:
+        before = set(known_types)
+        for state in states:
+            analyze_file(state, known_types)
+            known_types.update(state.tags)
+            known_types.update(state.typedefs)
+        if known_types == before:
+            break
+
+    tags: Set[str] = set()
+    typedefs: Set[str] = set()
+    functions: Set[str] = set()
+    globals_: Set[str] = set()
+    for state in states:
+        tags.update(state.tags)
+        typedefs.update(state.typedefs)
+        functions.update(state.function_names)
+        globals_.update(state.global_vars)
+    return tags, typedefs, functions, globals_, protected
+
+
+def stable_name(kind: str, scope: str, name: str, used: Set[str]) -> str:
+    digest = hashlib.sha256(f"{kind}|{scope}|{name}".encode("utf-8")).hexdigest()
+    size = 10
+    while True:
+        candidate = f"o_{digest[:size]}"
+        if candidate not in used:
+            used.add(candidate)
+            return candidate
+        size += 2
+
+
+def make_global_mapping(
+    tags: Set[str],
+    typedefs: Set[str],
+    functions: Set[str],
+    globals_: Set[str],
+    protected: Set[str],
+) -> Dict[str, str]:
+    mapping: Dict[str, str] = {}
+    used: Set[str] = set()
+    ordered: List[Tuple[str, str]] = []
+    ordered.extend(("tag", name) for name in sorted(tags))
+    ordered.extend(("typedef", name) for name in sorted(typedefs))
+    ordered.extend(("function", name) for name in sorted(functions))
+    ordered.extend(("global", name) for name in sorted(globals_))
+
+    for kind, name in ordered:
+        if name in protected or name in KEYWORDS:
+            continue
+        if name not in mapping:
+            mapping[name] = stable_name(kind, "global", name, used)
+    return mapping
+
+
+def make_local_mappings(states: Sequence[FileState], protected: Set[str]) -> Dict[Tuple[str, str, str], str]:
+    mapping: Dict[Tuple[str, str, str], str] = {}
+    used: Set[str] = set()
+    for state in states:
+        for function in state.functions:
+            scoped_names = sorted(function.params | function.locals)
+            for name in scoped_names:
+                if name in protected or name in KEYWORDS:
+                    continue
+                key = (state.relpath, function.name, name)
+                if key not in mapping:
+                    scope = f"{state.relpath}:{function.name}"
+                    mapping[key] = stable_name("local", scope, name, used)
+    return mapping
+
+
+def is_ident_char(ch: str) -> bool:
+    return ch.isalnum() or ch == "_"
+
+
+def needs_space(prev_text: str, curr_text: str) -> bool:
+    if not prev_text:
+        return False
+    if is_ident_char(prev_text[-1]) and is_ident_char(curr_text[0]):
+        return True
+    if prev_text[-1] == curr_text[0] and prev_text[-1] in {"+", "-", "&", "|"}:
+        return True
+    return False
+
+
+def rewrite_file(
+    state: FileState,
+    global_mapping: Dict[str, str],
+    local_mapping: Dict[Tuple[str, str, str], str],
+) -> str:
+    function_ranges = sorted(state.functions, key=lambda item: item.body_start)
+    current_function: Optional[FunctionInfo] = None
+    next_idx = 0
+    out_parts: List[str] = []
+    prev_code = ""
+    prev_token_text = ""
+    paren_depth = 0
+    bracket_depth = 0
+
+    def token_in_scope(function: FunctionInfo, code_index: int) -> bool:
+        for start, end in function.scope_ranges:
+            if start <= code_index <= end:
+                return True
+        return False
+
+    def append_code(text: str) -> None:
+        nonlocal prev_code
+        if needs_space(prev_code, text):
+            out_parts.append(" ")
+        out_parts.append(text)
+        prev_code = text
+
+    for item in state.items:
+        if isinstance(item, PPBlock):
+            if out_parts and not out_parts[-1].endswith("\n"):
+                out_parts.append("\n")
+            out_parts.append(item.text.rstrip("\n"))
+            out_parts.append("\n")
+            prev_code = ""
+            continue
+
+        token = item
+        while next_idx < len(function_ranges) and token.code_index > function_ranges[next_idx].body_end:
+            if current_function is function_ranges[next_idx]:
+                current_function = None
+            next_idx += 1
+
+        if current_function is not None and not token_in_scope(current_function, token.code_index):
+            current_function = None
+
+        if next_idx < len(function_ranges):
+            candidate = function_ranges[next_idx]
+            if token_in_scope(candidate, token.code_index):
+                current_function = candidate
+            elif token.code_index < candidate.body_start:
+                current_function = None
+
+        text = token.text
+        if token.kind == "ident":
+            is_member_context = prev_token_text in {".", "->"}
+            is_tag_context = prev_token_text in {"struct", "union", "enum"}
+            if not is_member_context and current_function is not None and not is_tag_context:
+                local_key = (state.relpath, current_function.name, text)
+                if local_key in local_mapping:
+                    text = local_mapping[local_key]
+                elif text in global_mapping:
+                    text = global_mapping[text]
+            elif not is_member_context and text in global_mapping:
+                text = global_mapping[text]
+
+        append_code(text)
+        prev_token_text = token.text
+        if token.text == "(":
+            paren_depth += 1
+        elif token.text == ")":
+            paren_depth -= 1
+        elif token.text == "[":
+            bracket_depth += 1
+        elif token.text == "]":
+            bracket_depth -= 1
+
+        if token.text == "{" or token.text == "}":
+            out_parts.append("\n")
+            prev_code = ""
+        elif token.text == ";" and paren_depth == 0 and bracket_depth == 0:
+            out_parts.append("\n")
+            prev_code = ""
+
+    rendered = "".join(out_parts)
+    if not rendered.endswith("\n"):
+        rendered += "\n"
+    return rendered
+
+
+def write_mapping(
+    map_path: Path,
+    states: Sequence[FileState],
+    global_mapping: Dict[str, str],
+    local_mapping: Dict[Tuple[str, str, str], str],
+    macro_mapping: Dict[str, str],
+    top_includes: Sequence[str],
+    bundle_sources: Sequence[str],
+    flattened_headers: Sequence[str],
+    output_file: str,
+) -> None:
+    payload = {
+        "global": {key: global_mapping[key] for key in sorted(global_mapping)},
+        "local": {
+            "::".join(key): local_mapping[key]
+            for key in sorted(local_mapping)
+        },
+        "macro_mapping": {key: macro_mapping[key] for key in sorted(macro_mapping)},
+        "files": [state.relpath for state in states],
+    }
+    if top_includes:
+        payload["top_includes"] = list(top_includes)
+    if bundle_sources:
+        payload["bundle_sources"] = list(bundle_sources)
+    if flattened_headers:
+        payload["flattened_headers"] = list(flattened_headers)
+    if output_file:
+        payload["output_file"] = output_file
+    map_path.parent.mkdir(parents=True, exist_ok=True)
+    map_path.write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+
+
+def copy_check_sources(src_dir: Path, temp_src_dir: Path) -> None:
+    for path in sorted(src_dir.rglob("*")):
+        rel = path.relative_to(src_dir)
+        target = temp_src_dir / rel
+        if path.is_dir():
+            target.mkdir(parents=True, exist_ok=True)
+            continue
+        if not path.is_file() or path.suffix not in {".c", ".h"}:
+            continue
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(path, target)
+
+
+def run_rewrite_pipeline(
+    src_dir: Path,
+    states: Sequence[FileState],
+    global_mapping: Dict[str, str],
+    local_mapping: Dict[Tuple[str, str, str], str],
+    bundle_sources: Sequence[str],
+    flattened_headers: Sequence[str],
+    output_file: str,
+) -> Tuple[Dict[str, str], List[str]]:
+    for state in states:
+        rewritten = rewrite_file(state, global_mapping, local_mapping)
+        state.path.write_text(rewritten, encoding="utf-8")
+
+    flatten_to_single_c(src_dir, flattened_headers, bundle_sources, output_file)
+    return postprocess_flattened_output(
+        src_dir / output_file,
+        global_mapping,
+        local_mapping,
+    )
+
+
+def process(
+    src_dir: Path,
+    map_path: Optional[Path],
+    check_only: bool,
+    bundle_sources: Sequence[str],
+    flattened_headers: Sequence[str],
+    output_file: str,
+) -> None:
+    resolved_bundle_sources = resolve_bundle_sources(src_dir, bundle_sources)
+    resolved_flattened_headers = resolve_flatten_headers(src_dir, flattened_headers)
+
+    if check_only:
+        with tempfile.TemporaryDirectory(prefix="trammel-obfuscate-check.") as tmp_dir:
+            temp_src_dir = Path(tmp_dir) / "src"
+            temp_src_dir.mkdir(parents=True, exist_ok=True)
+            copy_check_sources(src_dir, temp_src_dir)
+            temp_states = collect_states(temp_src_dir)
+            tags, typedefs, functions, globals_, protected = build_symbol_sets(temp_states)
+            global_mapping = make_global_mapping(tags, typedefs, functions, globals_, protected)
+            local_mapping = make_local_mappings(temp_states, protected)
+            macro_mapping, top_includes = run_rewrite_pipeline(
+                temp_src_dir,
+                temp_states,
+                global_mapping,
+                local_mapping,
+                resolved_bundle_sources,
+                resolved_flattened_headers,
+                output_file,
+            )
+        print(
+            json.dumps(
+                {
+                    "files": len(temp_states),
+                    "global_symbols": len(global_mapping),
+                    "local_symbols": len(local_mapping),
+                    "macro_symbols": len(macro_mapping),
+                    "bundle_sources": resolved_bundle_sources,
+                    "flattened_headers": resolved_flattened_headers,
+                    "top_includes": top_includes,
+                    "output_file": output_file,
+                },
+                sort_keys=True,
+            )
+        )
+        return
+
+    if map_path is None:
+        fail("--map-path is required unless --check is used")
+
+    states = collect_states(src_dir)
+    tags, typedefs, functions, globals_, protected = build_symbol_sets(states)
+    global_mapping = make_global_mapping(tags, typedefs, functions, globals_, protected)
+    local_mapping = make_local_mappings(states, protected)
+    macro_mapping, top_includes = run_rewrite_pipeline(
+        src_dir,
+        states,
+        global_mapping,
+        local_mapping,
+        resolved_bundle_sources,
+        resolved_flattened_headers,
+        output_file,
+    )
+    write_mapping(
+        map_path,
+        states,
+        global_mapping,
+        local_mapping,
+        macro_mapping,
+        top_includes,
+        resolved_bundle_sources,
+        resolved_flattened_headers,
+        output_file,
+    )
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="Obfuscate staged trammel DKMS sources.")
+    parser.add_argument("--src-dir", required=True, help="Directory containing staged trammel sources.")
+    parser.add_argument("--map-path", help="Path to write the obfuscation mapping JSON.")
+    parser.add_argument("--check", action="store_true", help="Validate tokenization and mapping without rewriting files.")
+    parser.add_argument(
+        "--bundle-source",
+        action="append",
+        default=[],
+        help="Relative staged source file name that will later be bundled into trammel.c.",
+    )
+    parser.add_argument(
+        "--flatten-header",
+        action="append",
+        default=[],
+        help="Relative staged header file name that will be flattened into the final trammel.c.",
+    )
+    parser.add_argument(
+        "--output-file",
+        default="trammel.c",
+        help="Final bundled source file name written under --src-dir.",
+    )
+    args = parser.parse_args()
+
+    src_dir = Path(args.src_dir).resolve()
+    if not src_dir.is_dir():
+        fail(f"source directory not found: {src_dir}")
+
+    map_path = Path(args.map_path).resolve() if args.map_path else None
+    process(
+        src_dir,
+        map_path,
+        args.check,
+        args.bundle_source,
+        args.flatten_header,
+        args.output_file,
+    )
+
+
+if __name__ == "__main__":
+    main()

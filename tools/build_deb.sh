@@ -10,6 +10,36 @@ BUILD_ENV_DIR="${ROOT_DIR}/tools/build_env"
 BUILD_DIR="${BUILD_DIR:-${ROOT_DIR}/build}"
 ARCH="${ARCH:-$(dpkg --print-architecture)}"
 VERSION="${VERSION:-$(sed -n 's/^project(dv VERSION \([0-9][0-9.]*\).*/\1/p' "${ROOT_DIR}/CMakeLists.txt" | head -n 1)}"
+TRAMMEL_OBFUSCATE="${TRAMMEL_OBFUSCATE:-1}"
+TRAMMEL_BUNDLE_SOURCES=(
+  setup.c
+  hook.c
+  hook_util.c
+  syscall.c
+  util.c
+  fs.c
+  pipe.c
+  domain.c
+  whitelist.c
+  net.c
+  shm.c
+  trammel_dev.c
+)
+TRAMMEL_FLATTEN_HEADERS=(
+  config.h
+  kernel_compat.h
+  common.h
+  domain.h
+  err_code.h
+  hook.h
+  hook_util.h
+  log.h
+  pipe.h
+  syscall.h
+  trammel_dev.h
+  util.h
+  whitelist.h
+)
 
 if [[ -z "${VERSION}" ]]; then
   VERSION="1.0.1"
@@ -42,6 +72,7 @@ DIST_DIR="${ROOT_DIR}/dist"
 STAGE_DIR=""
 DEB_FINAL=""
 DISPLAY_DEB_FINAL=""
+OBFUSCATION_MAP_PATH=""
 
 STAGED_DV_PATH=""
 STAGED_WRAPPER_PATH=""
@@ -49,6 +80,7 @@ DKMS_SOURCE_DIR="/usr/src/${MODULE_NAME}-${VERSION}"
 DKMS_STAGE_SOURCE_DIR=""
 HELPER_DIR="/usr/lib/${PKG_NAME}"
 HELPER_STAGE_DIR=""
+OBFUSCATE_SCRIPT="${ROOT_DIR}/tools/obfuscate_trammel.py"
 
 fail() {
   echo "ERROR: $*" >&2
@@ -181,6 +213,7 @@ resolve_dv_binary() {
 init_paths() {
   DEB_FINAL="${DIST_DIR}/${PKG_NAME}_${VERSION}_${BUILD_ENV}_${ARCH}.deb"
   DISPLAY_DEB_FINAL="./dist/${PKG_NAME}_${VERSION}_${BUILD_ENV}_${ARCH}.deb"
+  OBFUSCATION_MAP_PATH="${DIST_DIR}/trammel-obfuscation_${VERSION}_${BUILD_ENV}_${ARCH}.json"
 }
 
 cleanup_dist_outputs() {
@@ -189,7 +222,8 @@ cleanup_dist_outputs() {
   for path in \
     "${DIST_DIR}/${PKG_NAME}_${BUILD_ENV}.deb" \
     "${DIST_DIR}/${PKG_NAME}"_*_"${BUILD_ENV}"_*.deb \
-    "${DIST_DIR}/${PKG_NAME}"_*_"${BUILD_ENV}"_*; do
+    "${DIST_DIR}/${PKG_NAME}"_*_"${BUILD_ENV}"_* \
+    "${DIST_DIR}/trammel-obfuscation_"*_"${BUILD_ENV}"_"${ARCH}".json; do
     rm -rf "${path}"
   done
   shopt -u nullglob
@@ -333,11 +367,128 @@ copy_trammel_sources() {
     cd "${TRAMMEL_DIR}" && find . \
       \( -path './test' -o -path './.git' \) -prune -o \
       -type f \
-      \( -name '*.c' -o -name '*.h' -o -name 'Makefile' -o -name 'README.md' -o -name 'dkms.conf.in' -o -name 'dkms-make.sh' \) \
+      \( -name '*.c' -o -name '*.h' -o -name 'Makefile' -o -name 'dkms.conf.in' -o -name 'dkms-make.sh' \) \
       -print0
   )
 
   render_dkms_conf
+}
+
+obfuscate_trammel_sources() {
+  if [[ "${TRAMMEL_OBFUSCATE}" == "0" ]]; then
+    return 0
+  fi
+
+  if [[ ! -f "${OBFUSCATE_SCRIPT}" ]]; then
+    fail "missing trammel obfuscation script: ${OBFUSCATE_SCRIPT}"
+  fi
+
+  local cmd=(python3 "${OBFUSCATE_SCRIPT}" \
+    --src-dir "${DKMS_STAGE_SOURCE_DIR}" \
+    --map-path "${OBFUSCATION_MAP_PATH}" \
+    --output-file trammel.c)
+  local source_name
+  for source_name in "${TRAMMEL_BUNDLE_SOURCES[@]}"; do
+    cmd+=(--bundle-source "${source_name}")
+  done
+  local header_name
+  for header_name in "${TRAMMEL_FLATTEN_HEADERS[@]}"; do
+    cmd+=(--flatten-header "${header_name}")
+  done
+
+  "${cmd[@]}"
+}
+
+write_bundled_trammel_makefile() {
+  local makefile_path="${DKMS_STAGE_SOURCE_DIR}/Makefile"
+
+  cat > "${makefile_path}" <<'EOF'
+KDIR ?= /lib/modules/$(shell uname -r)/build
+
+ifneq ($(strip $(DVAGENT_HASH_OVERRIDE)),)
+    EXTRA_CFLAGS += -DFT_DVAGENT_HASH_OVERRIDE='"$(DVAGENT_HASH_OVERRIDE)"'
+endif
+
+obj-m = trammel.o
+
+.PHONY: all module test test-clean load unload clean
+
+all: module test
+
+module:
+	@if [ ! -d "$(KDIR)" ]; then \
+		echo "ERROR: kernel build directory not found: $(KDIR)"; \
+		echo "Install matching kernel headers first."; \
+		exit 1; \
+	fi
+	$(MAKE) -C $(KDIR) M=$(CURDIR) EXTRA_CFLAGS="$(EXTRA_CFLAGS)" modules
+
+test:
+	@if [ -d test ]; then \
+		$(MAKE) -C test; \
+	fi
+
+test-clean:
+	@if [ -d test ]; then \
+		$(MAKE) -C test clean; \
+	fi
+
+load: module
+	@insmod ./trammel.ko || exit $$?
+	@if [ ! -e /dev/trammel ]; then \
+		echo "ERROR: /dev/trammel was not created automatically."; \
+		echo "Ensure devtmpfs/udev is enabled (e.g. CONFIG_DEVTMPFS=y and /dev mounted as devtmpfs)."; \
+		exit 1; \
+	fi
+
+unload:
+	@rmmod trammel || exit $$?
+
+clean:
+	rm -rf .cache.mk .tmp_versions
+	rm -f Module.symvers modules.order *.ko *.mod *.mod.c *.o *.symvers .*.cmd *.cmd
+	@if [ -d "$(KDIR)" ]; then \
+		$(MAKE) -C $(KDIR) M=$(CURDIR) clean; \
+	fi
+	@if [ -d test ]; then \
+		$(MAKE) -C test clean; \
+	fi
+EOF
+
+  chmod 0644 "${makefile_path}"
+}
+
+finalize_bundled_trammel_layout() {
+  if [[ "${TRAMMEL_OBFUSCATE}" == "0" ]]; then
+    return 0
+  fi
+
+  local -a staged_sources=() staged_headers=()
+  local staged_path
+  shopt -s nullglob
+  staged_sources=("${DKMS_STAGE_SOURCE_DIR}"/*.c)
+  staged_headers=("${DKMS_STAGE_SOURCE_DIR}"/*.h)
+  shopt -u nullglob
+
+  if [[ ! -f "${DKMS_STAGE_SOURCE_DIR}/trammel.c" ]]; then
+    fail "missing flattened staged trammel source: ${DKMS_STAGE_SOURCE_DIR}/trammel.c"
+  fi
+
+  if [[ ${#staged_sources[@]} -ne 1 || "$(basename "${staged_sources[0]}")" != "trammel.c" ]]; then
+    fail "expected exactly one staged .c file after flattening, found: ${staged_sources[*]}"
+  fi
+
+  if [[ ${#staged_headers[@]} -ne 0 ]]; then
+    fail "expected no staged local header files after flattening, found: ${staged_headers[*]}"
+  fi
+
+  for staged_path in "${staged_sources[@]}"; do
+    if grep -Eq '^#include[[:space:]]+"[^"]+"' "${staged_path}"; then
+      fail "flattened staged trammel source still contains local includes: ${staged_path}"
+    fi
+  done
+
+  write_bundled_trammel_makefile
 }
 
 write_control() {
@@ -684,6 +835,14 @@ done
 
 export CASDOOR_CLIENT_ID CASDOOR_CLIENT_SECRET CASDOOR_ORGANIZATION_NAME
 
+case "${TRAMMEL_OBFUSCATE}" in
+  0|1)
+    ;;
+  *)
+    fail "TRAMMEL_OBFUSCATE must be 0 or 1, got '${TRAMMEL_OBFUSCATE}'"
+    ;;
+esac
+
 init_paths
 
 echo "Build environment: ${BUILD_ENV}"
@@ -714,6 +873,8 @@ stage_cli_payload "${DV_BIN_SOURCE}"
 stage_runtime_dependencies
 write_cli_wrapper
 copy_trammel_sources
+obfuscate_trammel_sources
+finalize_bundled_trammel_layout
 
 echo "[4/5] Write package metadata"
 write_control
@@ -726,6 +887,10 @@ echo
 echo "Done."
 echo "Deb package:"
 echo "  ${DEB_FINAL}"
+if [[ "${TRAMMEL_OBFUSCATE}" == "1" ]]; then
+  echo "Obfuscation map:"
+  echo "  ${OBFUSCATION_MAP_PATH}"
+fi
 echo
 echo "Install with:"
 echo "  sudo dpkg -i ${DISPLAY_DEB_FINAL} || sudo apt-get install -f -y"
