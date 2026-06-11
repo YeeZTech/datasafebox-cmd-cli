@@ -22,7 +22,6 @@
 #include <openssl/sha.h>
 #include <sys/ioctl.h>
 #include <sys/stat.h>
-#include <sys/statvfs.h>
 #include <termios.h>
 #include <unistd.h>
 
@@ -489,49 +488,76 @@ std::string Sha256File(const std::string& path) {
   return oss.str();
 }
 
-bool GetVolumeInfo(const std::string& path, std::string& volume_id, long long& size_bytes) {
-  volume_id.clear();
-  size_bytes = 0;
+bool IsBlockDevice(const std::string& path) {
   if (path.empty()) return false;
+  struct stat st {};
+  if (stat(path.c_str(), &st) != 0) return false;
+  return S_ISBLK(st.st_mode);
+}
 
-  std::string normalized = NormalizePath(path);
-  std::string resolved_path = normalized;
-  (void)ResolvePath(normalized, resolved_path);
+bool FindMountPointForDevice(const std::string& device_path, std::string& mount_point) {
+  mount_point.clear();
+  if (device_path.empty()) return false;
 
-  struct statvfs fs = {};
-  if (statvfs(resolved_path.c_str(), &fs) != 0) {
-    return false;
+  std::string resolved_device;
+  if (!ResolvePath(device_path, resolved_device)) {
+    resolved_device = device_path;
   }
-  unsigned long long total_bytes =
-      static_cast<unsigned long long>(fs.f_frsize) * static_cast<unsigned long long>(fs.f_blocks);
-  volume_id = resolved_path;
 
-  std::string mount_point;
-  std::string mount_source;
-  if (GetMountInfoForResolvedPath(resolved_path, mount_point, mount_source) &&
-      !mount_source.empty()) {
-    unsigned long long device_bytes = 0;
-    // /proc/mounts can directly expose UUID=<uuid>
-    const std::string UuidPrefix = "UUID=";
-    if (mount_source.rfind(UuidPrefix, 0) == 0 && mount_source.size() > UuidPrefix.size()) {
-      std::string uuid = mount_source.substr(UuidPrefix.size());
-      volume_id = uuid;
-      std::string by_uuid_path = "/dev/disk/by-uuid/" + uuid;
-      if (BlockDeviceSizeFromPath(by_uuid_path, device_bytes)) {
-        total_bytes = device_bytes;
-      }
-    } else if (mount_source.rfind("/dev/", 0) == 0) {
-      std::string uuid = UuidFromDevicePath(mount_source);
-      volume_id = uuid.empty() ? mount_source : uuid;
-      if (BlockDeviceSizeFromPath(mount_source, device_bytes)) {
-        total_bytes = device_bytes;
-      }
-    } else {
-      volume_id = mount_source;
+  FILE* fp = setmntent("/proc/self/mounts", "r");
+  if (!fp) return false;
+
+  struct mntent* ent = nullptr;
+  while ((ent = getmntent(fp)) != nullptr) {
+    if (!ent->mnt_dir || !ent->mnt_fsname) continue;
+    std::string source_device;
+    if (!BuildDevicePathFromMountSource(ent->mnt_fsname, source_device)) continue;
+    std::string resolved_source;
+    if (!ResolvePath(source_device, resolved_source)) continue;
+    if (resolved_source == resolved_device) {
+      mount_point = ent->mnt_dir;
+      break;
     }
   }
+  endmntent(fp);
+  return !mount_point.empty();
+}
 
-  size_bytes = static_cast<long long>(total_bytes);
+bool GetBlockDeviceVolumeInfo(const std::string& device_path, std::string& volume_id,
+                              long long& size_bytes) {
+  volume_id.clear();
+  size_bytes = 0;
+  if (device_path.empty()) return false;
+
+  unsigned long long device_bytes = 0;
+  if (!BlockDeviceSizeFromPath(device_path, device_bytes)) {
+    return false;
+  }
+  size_bytes = static_cast<long long>(device_bytes);
+  volume_id = UuidFromDevicePath(device_path);
+  return true;
+}
+
+bool ResolveDiskRootDir(const std::string& disk_value, std::string& root_dir, std::string& error) {
+  root_dir.clear();
+  error.clear();
+  if (disk_value.empty()) {
+    error = "实例磁盘路径为空";
+    return false;
+  }
+
+  std::string resolved;
+  if (ResolvePath(NormalizePath(disk_value), resolved) && IsBlockDevice(resolved)) {
+    std::string mount_point;
+    if (!FindMountPointForDevice(resolved, mount_point)) {
+      error = "实例磁盘分区未挂载: " + resolved;
+      return false;
+    }
+    root_dir = mount_point;
+    return true;
+  }
+
+  root_dir = disk_value;
   return true;
 }
 

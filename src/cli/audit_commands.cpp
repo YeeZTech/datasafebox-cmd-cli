@@ -69,7 +69,11 @@ std::string BuildAuditFilePath(const DomainInstance& instance, const std::string
   if (instance.disk_partition.empty() || file_name.empty()) {
     return file_name;
   }
-  std::string path = instance.disk_partition;
+  std::string path;
+  std::string root_error;
+  if (!utils::ResolveDiskRootDir(instance.disk_partition, path, root_error)) {
+    path = instance.disk_partition;
+  }
   if (path.back() != '/' && path.back() != '\\') {
     path += "/";
   }

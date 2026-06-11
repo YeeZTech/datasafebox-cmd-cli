@@ -1693,6 +1693,11 @@ instance_commands::internal::SubmitHooks& SubmitHooksState() {
   return hooks;
 }
 
+instance_commands::internal::CreateDiskHooks& CreateDiskHooksState() {
+  static instance_commands::internal::CreateDiskHooks hooks;
+  return hooks;
+}
+
 bool IsBlockDevicePath(const std::string& path, std::string& error) {
   error.clear();
   if (path.empty()) {
@@ -1712,6 +1717,52 @@ bool IsBlockDevicePath(const std::string& path, std::string& error) {
   return true;
 }
 
+bool ResolveCreateDiskTargetDefault(const std::string& disk,
+                                    instance_commands::internal::CreateDiskTarget& target,
+                                    std::string& error) {
+  error.clear();
+  target = {};
+
+  if (disk.empty()) {
+    error = "设备路径为空";
+    return false;
+  }
+  if (!utils::ResolveRealPath(disk, target.device_path)) {
+    error = "无法解析设备路径: " + disk;
+    return false;
+  }
+  if (!IsBlockDevicePath(target.device_path, error)) {
+    return false;
+  }
+
+  std::string mount_point;
+  if (utils::FindMountPointForDevice(target.device_path, mount_point)) {
+    error = "设备已挂载，请先卸载。设备: " + target.device_path + "，挂载点: " + mount_point;
+    return false;
+  }
+
+  if (!utils::GetBlockDeviceVolumeInfo(target.device_path, target.volume_id,
+                                       target.volume_size_bytes)) {
+    error = "无法读取设备容量信息: " + target.device_path;
+    return false;
+  }
+  if (target.volume_id.empty()) {
+    error = "无法获取设备文件系统UUID，请先将设备格式化（如 mkfs.ext4）: " + target.device_path;
+    return false;
+  }
+  return true;
+}
+
+bool ResolveCreateDiskTarget(const std::string& disk,
+                             instance_commands::internal::CreateDiskTarget& target,
+                             std::string& error) {
+  const auto& hooks = CreateDiskHooksState();
+  if (hooks.resolve_create_disk_target) {
+    return hooks.resolve_create_disk_target(disk, target, error);
+  }
+  return ResolveCreateDiskTargetDefault(disk, target, error);
+}
+
 bool ResolveStandaloneDiskPartitionTargetDefault(
     const std::string& instance_disk_path, instance_commands::internal::DeleteFormatTarget& target,
     std::string& error) {
@@ -1723,6 +1774,18 @@ bool ResolveStandaloneDiskPartitionTargetDefault(
     return false;
   }
 
+  // New records store the partition block-device path; the device may or may not be mounted.
+  std::string resolved_device;
+  if (utils::ResolveRealPath(instance_disk_path, resolved_device) &&
+      utils::IsBlockDevice(resolved_device)) {
+    target.resolved_path = resolved_device;
+    target.mount_source = resolved_device;
+    target.device_path = resolved_device;
+    (void)utils::FindMountPointForDevice(resolved_device, target.mount_point);
+    return true;
+  }
+
+  // Legacy records store the mount point of the partition.
   if (!utils::ResolveMountInfoForPath(instance_disk_path, target.resolved_path, target.mount_point,
                                       target.mount_source)) {
     error = "解析实例磁盘路径挂载信息失败: " + instance_disk_path;
@@ -1912,6 +1975,67 @@ bool UnmountDeleteMountPoint(const std::string& mount_point, std::string& error)
     return hooks.unmount_mount_point(mount_point, error);
   }
   return UnmountDeleteMountPointDefault(mount_point, error);
+}
+
+// Mount the instance partition for start. New records store a block-device path, which gets
+// mounted at /mnt/<instance_code>; legacy records store the mount point itself and are passed
+// through unchanged. mounted_here reports whether this call performed the mount, so failure
+// paths only roll back mounts they own.
+bool MountInstanceDevice(const std::string& instance_disk_path, const std::string& instance_code,
+                         std::string& mount_point, bool& mounted_here, std::string& error) {
+  error.clear();
+  mount_point.clear();
+  mounted_here = false;
+
+  std::string resolved_device;
+  if (!utils::ResolveRealPath(instance_disk_path, resolved_device) ||
+      !utils::IsBlockDevice(resolved_device)) {
+    mount_point = instance_disk_path;
+    return true;
+  }
+
+  if (instance_code.empty()) {
+    error = "实例编号为空，无法确定挂载点";
+    return false;
+  }
+
+  const std::string target = "/mnt/" + instance_code;
+  std::string existing_mount;
+  if (utils::FindMountPointForDevice(resolved_device, existing_mount)) {
+    if (existing_mount == target) {
+      mount_point = target;
+      return true;
+    }
+    error =
+        "设备已挂载于其他位置，请先卸载。设备: " + resolved_device + "，挂载点: " + existing_mount;
+    return false;
+  }
+
+  if (mkdir(target.c_str(), 0755) != 0 && errno != EEXIST) {
+    error = "创建挂载点目录失败: " + target + ": " + std::string(std::strerror(errno));
+    return false;
+  }
+  if (mount(resolved_device.c_str(), target.c_str(), "ext4", 0, nullptr) != 0) {
+    error = "挂载设备失败: " + resolved_device + " -> " + target + ": " +
+            std::string(std::strerror(errno));
+    return false;
+  }
+  mount_point = target;
+  mounted_here = true;
+  return true;
+}
+
+bool UnmountStartMountPoint(const std::string& mount_point, std::string& error) {
+  error.clear();
+  if (mount_point.empty()) {
+    error = "挂载点为空";
+    return false;
+  }
+  if (umount(mount_point.c_str()) != 0) {
+    error = "卸载挂载点失败: " + mount_point + ": " + std::string(std::strerror(errno));
+    return false;
+  }
+  return true;
 }
 
 bool FormatDeviceExt4Default(const std::string& device_path, std::string& error) {
@@ -2433,6 +2557,10 @@ void SetStartHooksForTest(const StartHooks& hooks) { StartHooksState() = hooks; 
 
 void ResetStartHooksForTest() { StartHooksState() = {}; }
 
+void SetCreateDiskHooksForTest(const CreateDiskHooks& hooks) { CreateDiskHooksState() = hooks; }
+
+void ResetCreateDiskHooksForTest() { CreateDiskHooksState() = {}; }
+
 void SetSubmitHooksForTest(const SubmitHooks& hooks) { SubmitHooksState() = hooks; }
 
 void ResetSubmitHooksForTest() { SubmitHooksState() = {}; }
@@ -2508,36 +2636,31 @@ int Create(const CommandOptions& options) {
     return 7;
   }
 
-  internal::DeleteFormatTarget disk_target;
+  internal::CreateDiskTarget disk_target;
   std::string disk_target_error;
-  if (!ResolveStandaloneDiskPartitionTarget(disk, disk_target, disk_target_error)) {
-    output::PrintError(
-        "创建安全域实例失败：实例路径必须是独立磁盘分区挂载点，且挂载源必须是块设备。原因: " +
-        disk_target_error);
+  if (!ResolveCreateDiskTarget(disk, disk_target, disk_target_error)) {
+    output::PrintError("创建安全域实例失败：--disk 必须是未挂载的磁盘分区块设备路径。原因: " +
+                       disk_target_error);
     return 2;
   }
 
   std::string current_user = auth_commands::GetCurrentUser();
   std::string created_at = utils::GetCurrentTimestamp();
-  std::string volume_id;
-  long long volume_size_bytes = 0;
-  if (!utils::GetVolumeInfo(disk, volume_id, volume_size_bytes)) {
-    output::PrintError("无法获取磁盘分区信息: " + disk);
-    return 2;
-  }
+  const std::string& volume_id = disk_target.volume_id;
+  const long long volume_size_bytes = disk_target.volume_size_bytes;
   bool volume_check_ok = false;
   if (db.IsVolumeIdUsed(volume_id, &volume_check_ok)) {
     std::string occupied_instance_code = db.GetInstanceCodeByVolumeId(volume_id);
-    std::string occupied_mount = db.GetDiskPartitionByVolumeId(volume_id);
+    std::string occupied_disk = db.GetDiskPartitionByVolumeId(volume_id);
     if (occupied_instance_code.empty()) {
       occupied_instance_code = "未知";
     }
-    if (occupied_mount.empty()) {
-      occupied_mount = disk;
+    if (occupied_disk.empty()) {
+      occupied_disk = disk_target.device_path;
     }
     output::PrintError("设备已被安全域实例 \"" + occupied_instance_code +
-                       "\" 占用，无法创建安全域实例。设备UUID: \"" + volume_id + "\"，挂载点: \"" +
-                       occupied_mount + "\"");
+                       "\" 占用，无法创建安全域实例。设备UUID: \"" + volume_id +
+                       "\"，设备路径: \"" + occupied_disk + "\"");
     return 2;
   }
   if (!volume_check_ok) {
@@ -2551,7 +2674,7 @@ int Create(const CommandOptions& options) {
   instance.status = "待审核";
   instance.name = name;
   instance.creator = current_user;
-  instance.disk_partition = disk;
+  instance.disk_partition = disk_target.device_path;
   instance.created_at = created_at;
   instance.volume_id = volume_id;
   instance.volume_size = volume_size_bytes;
@@ -2657,7 +2780,7 @@ int Create(const CommandOptions& options) {
       {"所属安全域", domain_detail->name},
       {"状态", "待审核"},
       {"创建者", ResolveDisplayName(db, current_user)},
-      {"磁盘分区", disk},
+      {"磁盘分区", disk_target.device_path},
       {"申请时间", created_at}};
   output::PrintDetailBox("实例详情", items);
 
@@ -3081,25 +3204,47 @@ int Start(const CommandOptions& options) {
   }
   (void)runtime_private_key_hex;
 
-  auto trammel_add_result = AddStartTrammelDomain(instance->disk_partition);
+  std::string instance_mount_point;
+  bool mounted_here = false;
+  std::string mount_error;
+  if (!MountInstanceDevice(instance->disk_partition, instance->instance_code, instance_mount_point,
+                           mounted_here, mount_error)) {
+    output::PrintError("启动实例失败：挂载实例磁盘分区失败。原因: " + mount_error);
+    return 1;
+  }
+  auto rollback_mount = [&]() {
+    if (!mounted_here) {
+      return;
+    }
+    std::string unmount_error;
+    if (!UnmountStartMountPoint(instance_mount_point, unmount_error)) {
+      output::PrintWarning("回滚卸载实例挂载点失败: " + unmount_error);
+    }
+  };
+
+  auto trammel_add_result = AddStartTrammelDomain(instance_mount_point);
   if (!trammel_add_result.ok) {
+    rollback_mount();
     output::PrintError("启动实例失败：内核注册安全域失败。原因: " + trammel_add_result.error);
     return 1;
   }
   int trammel_domain_id = trammel_add_result.domain_id;
+  auto rollback_start = [&]() {
+    std::string trammel_error;
+    RemoveStartTrammelDomain(trammel_domain_id, trammel_error);
+    rollback_mount();
+  };
 
   // Direct API call to /api/instance/run
   if (api.Enabled()) {
     api_client::Client::BackendResultMeta backend_result;
     if (token.empty()) {
-      std::string trammel_error;
-      RemoveStartTrammelDomain(trammel_domain_id, trammel_error);
+      rollback_start();
       output::PrintError("未获取到token，无法调用 /api/instance/run");
       return 1;
     }
     if (!api.RunDomainInstance(token, instance_code, &backend_result)) {
-      std::string trammel_error;
-      RemoveStartTrammelDomain(trammel_domain_id, trammel_error);
+      rollback_start();
       if (PrintAccountArrearsBlock(backend_result)) {
         return 1;
       }
@@ -3115,8 +3260,7 @@ int Start(const CommandOptions& options) {
   }
   instance->extra = WithForwardedSkey(instance->extra, detail_result.encrypted_domain_pri_key);
   if (!db.SaveDomainInstance(*instance)) {
-    std::string trammel_error;
-    RemoveStartTrammelDomain(trammel_domain_id, trammel_error);
+    rollback_start();
     output::PrintError("启动实例失败");
     return 1;
   }
@@ -3124,6 +3268,7 @@ int Start(const CommandOptions& options) {
   std::cout << std::endl;
   output::PrintSuccess("安全域实例 \"" + instance->name + "\" 已启动！");
   std::cout << "状态: 运行中" << std::endl;
+  std::cout << "挂载点: " << instance_mount_point << std::endl;
 
   return 0;
 }
@@ -3200,11 +3345,13 @@ int DeleteInstance(const CommandOptions& options) {
   if (should_format && format_target_ready) {
     std::cout << std::endl;
     output::PrintWarning("删除实例会卸载并格式化对应磁盘分区，所有数据将无法恢复。");
-    output::PrintDetailBox("格式化确认", {{"实例名称", instance->name},
-                                          {"实例路径", instance->disk_partition},
-                                          {"挂载点", format_target.mount_point},
-                                          {"设备路径", format_target.device_path},
-                                          {"目标文件系统", "ext4"}});
+    output::PrintDetailBox(
+        "格式化确认",
+        {{"实例名称", instance->name},
+         {"实例路径", instance->disk_partition},
+         {"挂载点", format_target.mount_point.empty() ? "未挂载" : format_target.mount_point},
+         {"设备路径", format_target.device_path},
+         {"目标文件系统", "ext4"}});
     output::PrintInfo("请输入以下设备路径以确认格式化：");
     output::PrintInfo(format_target.device_path);
     if (!utils::ConfirmExactInput("设备路径", format_target.device_path)) {
@@ -3252,7 +3399,11 @@ int DeleteInstance(const CommandOptions& options) {
 
     if (format_target_ready) {
       std::string unmount_error;
-      if (!UnmountDeleteMountPoint(format_target.mount_point, unmount_error)) {
+      bool unmounted_ok = true;
+      if (!format_target.mount_point.empty()) {
+        unmounted_ok = UnmountDeleteMountPoint(format_target.mount_point, unmount_error);
+      }
+      if (!unmounted_ok) {
         if (!best_effort_cleanup) {
           output::PrintError(
               "删除实例失败：卸载实例挂载点失败。后端实例可能已删除，本地分区未完成清理。原因: " +
@@ -3671,7 +3822,12 @@ int ImportFile(const CommandOptions& options) {
   }
 
   std::string file_name = utils::GetFileName(file_path);
-  std::string dest_dir = instance->disk_partition;
+  std::string dest_dir;
+  std::string root_error;
+  if (!utils::ResolveDiskRootDir(instance->disk_partition, dest_dir, root_error)) {
+    output::PrintError("无法确定实例挂载目录，无法导入文件。原因: " + root_error);
+    return 1;
+  }
   if (!dest_dir.empty() && dest_dir.back() != '/' && dest_dir.back() != '\\') {
     dest_dir += "/";
   }
@@ -3818,14 +3974,21 @@ int ExportFile(const CommandOptions& options) {
     return 2;
   }
 
-  auto ownership_check = CollectPathsOutsideInstanceRoot(instance->disk_partition, file_paths);
+  std::string instance_root_dir;
+  std::string root_error;
+  if (!utils::ResolveDiskRootDir(instance->disk_partition, instance_root_dir, root_error)) {
+    output::PrintError("无法确定实例挂载目录，无法提交导出申请。原因: " + root_error);
+    return 1;
+  }
+
+  auto ownership_check = CollectPathsOutsideInstanceRoot(instance_root_dir, file_paths);
   if (!ownership_check.ok) {
     output::PrintError(ownership_check.error);
     return 1;
   }
   if (!ownership_check.invalid_paths.empty()) {
     output::PrintError("以下文件不在安全域实例 \"" + instance->name + "\" 的路径 \"" +
-                       instance->disk_partition + "\" 下，无法提交导出申请：");
+                       instance_root_dir + "\" 下，无法提交导出申请：");
     for (const auto& invalid_path : ownership_check.invalid_paths) {
       std::cerr << "  " << invalid_path << std::endl;
     }
@@ -3991,16 +4154,18 @@ void PrintCreateHelp() {
   std::cout << "选项:" << std::endl;
   std::cout << "  -d, --domain <安全域>  所属安全域名称、安全域编号或公钥 (必填)" << std::endl;
   std::cout << "  -n, --name <名称>      实例名称 (必填)" << std::endl;
-  std::cout << "  --disk <路径>          独立磁盘分区挂载点 (必填)" << std::endl;
+  std::cout << "  --disk <设备路径>      独立磁盘分区块设备路径 (必填)" << std::endl;
   std::cout << "  --whitelist <路径>     应用白名单主程序路径" << std::endl;
   std::cout << std::endl;
   std::cout << "说明:" << std::endl;
-  std::cout << "  --disk 必须是独立磁盘分区的挂载点，不能是某个分区下的子目录。" << std::endl;
+  std::cout << "  --disk 必须是磁盘分区的块设备路径（如 /dev/sdb1），且当前未被挂载。" << std::endl;
+  std::cout << "  设备需已有文件系统（建议 ext4），创建时按文件系统UUID识别设备。" << std::endl;
+  std::cout << "  启动实例时会自动将设备挂载到 /mnt/<实例编号>。" << std::endl;
   std::cout << std::endl;
   std::cout << "示例:" << std::endl;
-  std::cout << "  dv instance create -d \"研发数据域\" -n \"开发实例1\" --disk /data/safebox"
+  std::cout << "  dv instance create -d \"研发数据域\" -n \"开发实例1\" --disk /dev/sdb1"
             << std::endl;
-  std::cout << "  dv instance create -d \"财务域\" -n \"财务实例\" --disk /data/finance "
+  std::cout << "  dv instance create -d \"财务域\" -n \"财务实例\" --disk /dev/sdc1 "
                "--whitelist /usr/bin/ls"
             << std::endl;
 }
@@ -4053,6 +4218,9 @@ void PrintStartHelp() {
                "并在内存中解密为安全域私钥。"
             << std::endl;
   std::cout << "说明: 若实例详情缺少 encryptedDomainPriKey，则启动失败。" << std::endl;
+  std::cout << "说明: 启动时会把实例磁盘分区设备挂载到 /mnt/<实例编号>，"
+               "设备已挂载在其他位置时启动失败。"
+            << std::endl;
   std::cout << std::endl;
   std::cout << "注意: 只有状态为\"已授权\"的实例才能启动。" << std::endl;
   std::cout << std::endl;

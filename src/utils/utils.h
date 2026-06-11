@@ -42,11 +42,18 @@ long long GetFileSize(const std::string& path);
 std::string GetFileName(const std::string& path);
 std::string GetFileExtension(const std::string& path);
 std::string Sha256File(const std::string& path);
-bool GetVolumeInfo(const std::string& path, std::string& volume_id, long long& size_bytes);
 bool ResolveRealPath(const std::string& input, std::string& output);
 bool ResolveMountInfoForPath(const std::string& path, std::string& resolved_path,
                              std::string& mount_point, std::string& mount_source);
 bool BuildDevicePathFromMountSource(const std::string& mount_source, std::string& device_path);
+bool IsBlockDevice(const std::string& path);
+bool FindMountPointForDevice(const std::string& device_path, std::string& mount_point);
+bool GetBlockDeviceVolumeInfo(const std::string& device_path, std::string& volume_id,
+                              long long& size_bytes);
+// Resolve the directory root backing an instance disk value: a block-device value resolves to its
+// current mount point (fails when unmounted); other values are treated as directory paths so
+// records created before device-path support keep working.
+bool ResolveDiskRootDir(const std::string& disk_value, std::string& root_dir, std::string& error);
 
 // Path utilities
 std::string NormalizePath(const std::string& path);

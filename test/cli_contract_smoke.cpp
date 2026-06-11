@@ -440,6 +440,14 @@ struct ScopedStartHooks {
   ~ScopedStartHooks() { instance_commands::internal::ResetStartHooksForTest(); }
 };
 
+struct ScopedCreateDiskHooks {
+  explicit ScopedCreateDiskHooks(const instance_commands::internal::CreateDiskHooks& hooks) {
+    instance_commands::internal::SetCreateDiskHooksForTest(hooks);
+  }
+
+  ~ScopedCreateDiskHooks() { instance_commands::internal::ResetCreateDiskHooksForTest(); }
+};
+
 struct ScopedSubmitHooks {
   explicit ScopedSubmitHooks(const instance_commands::internal::SubmitHooks& hooks) {
     instance_commands::internal::SetSubmitHooksForTest(hooks);
@@ -1924,38 +1932,38 @@ int main() {
   {
     SmokeFixture fixture;
     CHECK_OR_FAIL(fixture.ready, "smoke fixture should prepare HOME");
-    CHECK_OR_FAIL(SeedCreateFixture("user-create-subdir", "token-create-subdir"),
-                  "create subdir fixture should seed");
+    CHECK_OR_FAIL(SeedCreateFixture("user-create-mounted", "token-create-mounted"),
+                  "create mounted fixture should seed");
 
-    instance_commands::internal::DeleteFormatHooks hooks;
-    hooks.resolve_format_target = [&](const std::string&,
-                                      instance_commands::internal::DeleteFormatTarget&,
-                                      std::string& error) {
-      error = "实例路径不是独立磁盘分区挂载点。实例路径: /mnt/shared/app，实际挂载点: /mnt/shared";
+    instance_commands::internal::CreateDiskHooks hooks;
+    hooks.resolve_create_disk_target = [&](const std::string&,
+                                           instance_commands::internal::CreateDiskTarget&,
+                                           std::string& error) {
+      error = "设备已挂载，请先卸载。设备: /dev/sdb1，挂载点: /mnt/shared";
       return false;
     };
-    ScopedDeleteFormatHooks scoped_hooks(hooks);
+    ScopedCreateDiskHooks scoped_hooks(hooks);
 
     const size_t request_count_before = server.requests().size();
     CommandOptions options;
     options.options["d"] = "domain-create";
-    options.options["n"] = "CreateSubdir";
-    options.options["disk"] = "/mnt/shared/app";
+    options.options["n"] = "CreateMounted";
+    options.options["disk"] = "/dev/sdb1";
     int rc = 0;
     const std::string output = CaptureCreateOutput(options, &rc);
 
-    CHECK_OR_FAIL(rc == 2, "create should reject subdirectory mount targets");
+    CHECK_OR_FAIL(rc == 2, "create should reject mounted devices");
     CHECK_OR_FAIL(server.requests().size() == request_count_before,
-                  "create subdirectory failure should not call backend");
-    CHECK_OR_FAIL(output.find("实例路径必须是独立磁盘分区挂载点") != std::string::npos,
-                  "create subdirectory failure should explain mount requirement");
-    CHECK_OR_FAIL(output.find("实际挂载点: /mnt/shared") != std::string::npos,
-                  "create subdirectory failure should surface actual mount point");
+                  "create mounted-device failure should not call backend");
+    CHECK_OR_FAIL(output.find("必须是未挂载的磁盘分区块设备路径") != std::string::npos,
+                  "create mounted-device failure should explain unmounted requirement");
+    CHECK_OR_FAIL(output.find("挂载点: /mnt/shared") != std::string::npos,
+                  "create mounted-device failure should surface current mount point");
 
     Database& db = Database::GetInstance();
-    CHECK_OR_FAIL(db.Open(), "database should reopen after create subdirectory failure");
+    CHECK_OR_FAIL(db.Open(), "database should reopen after create mounted-device failure");
     CHECK_OR_FAIL(db.GetDomainInstances().empty(),
-                  "create subdirectory failure should not persist instance");
+                  "create mounted-device failure should not persist instance");
   }
 
   {
@@ -1964,14 +1972,14 @@ int main() {
     CHECK_OR_FAIL(SeedCreateFixture("user-create-tmpfs", "token-create-tmpfs"),
                   "create tmpfs fixture should seed");
 
-    instance_commands::internal::DeleteFormatHooks hooks;
-    hooks.resolve_format_target = [&](const std::string&,
-                                      instance_commands::internal::DeleteFormatTarget&,
-                                      std::string& error) {
-      error = "挂载源不是块设备: tmpfs";
+    instance_commands::internal::CreateDiskHooks hooks;
+    hooks.resolve_create_disk_target = [&](const std::string&,
+                                           instance_commands::internal::CreateDiskTarget&,
+                                           std::string& error) {
+      error = "设备路径不是块设备: /mnt/tmpfs";
       return false;
     };
-    ScopedDeleteFormatHooks scoped_hooks(hooks);
+    ScopedCreateDiskHooks scoped_hooks(hooks);
 
     const size_t request_count_before = server.requests().size();
     CommandOptions options;
@@ -1981,11 +1989,10 @@ int main() {
     int rc = 0;
     const std::string output = CaptureCreateOutput(options, &rc);
 
-    CHECK_OR_FAIL(rc == 2, "create should reject non-block-device mount sources");
+    CHECK_OR_FAIL(rc == 2, "create should reject non-block-device paths");
     CHECK_OR_FAIL(server.requests().size() == request_count_before,
                   "create non-block-device failure should not call backend");
-    CHECK_OR_FAIL(output.find("挂载源必须是块设备") != std::string::npos ||
-                      output.find("挂载源不是块设备") != std::string::npos,
+    CHECK_OR_FAIL(output.find("设备路径不是块设备") != std::string::npos,
                   "create non-block-device failure should explain block-device requirement");
 
     Database& db = Database::GetInstance();
@@ -2000,28 +2007,27 @@ int main() {
     CHECK_OR_FAIL(SeedCreateFixture("user-create-valid", "token-create-valid"),
                   "create valid fixture should seed");
 
-    instance_commands::internal::DeleteFormatHooks hooks;
-    hooks.resolve_format_target = [&](const std::string& instance_disk_path,
-                                      instance_commands::internal::DeleteFormatTarget& target,
-                                      std::string& error) {
+    instance_commands::internal::CreateDiskHooks hooks;
+    hooks.resolve_create_disk_target = [&](const std::string& disk,
+                                           instance_commands::internal::CreateDiskTarget& target,
+                                           std::string& error) {
       error.clear();
-      target.resolved_path = instance_disk_path;
-      target.mount_point = instance_disk_path;
-      target.mount_source = "/dev/mock-create-valid";
-      target.device_path = "/dev/mock-create-valid";
+      target.device_path = disk;
+      target.volume_id = "uuid-create-valid";
+      target.volume_size_bytes = 1024;
       return true;
     };
-    ScopedDeleteFormatHooks scoped_hooks(hooks);
+    ScopedCreateDiskHooks scoped_hooks(hooks);
 
     const size_t request_count_before = server.requests().size();
     CommandOptions options;
     options.options["d"] = "domain-create";
     options.options["n"] = "CreateValid";
-    options.options["disk"] = fixture.home;
+    options.options["disk"] = "/dev/mock-create-valid";
     int rc = 0;
     const std::string output = CaptureCreateOutput(options, &rc);
 
-    CHECK_OR_FAIL(rc == 0, "create should succeed for validated standalone partition");
+    CHECK_OR_FAIL(rc == 0, "create should succeed for unmounted block device");
     CHECK_OR_FAIL(server.requests().size() == request_count_before + 1,
                   "create success should issue one backend request");
     const auto& request = server.requests().back();
@@ -2031,8 +2037,9 @@ int main() {
                   "create success should send domain code");
     CHECK_OR_FAIL(request.body.find("\"instanceName\":\"CreateValid\"") != std::string::npos,
                   "create success should send instance name");
-    CHECK_OR_FAIL(request.body.find("\"volumnPath\":\"" + fixture.home + "\"") != std::string::npos,
-                  "create success should send disk path");
+    CHECK_OR_FAIL(
+        request.body.find("\"volumnPath\":\"/dev/mock-create-valid\"") != std::string::npos,
+        "create success should send device path");
     CHECK_OR_FAIL(output.find("安全域实例创建成功") != std::string::npos,
                   "create success should print success message");
 
@@ -2040,8 +2047,8 @@ int main() {
     CHECK_OR_FAIL(db.Open(), "database should reopen after create success");
     auto created = db.GetDomainInstance("inst-create-valid");
     CHECK_OR_FAIL(created != nullptr, "create success should persist local instance");
-    CHECK_OR_FAIL(created->disk_partition == fixture.home,
-                  "create success should persist requested disk path");
+    CHECK_OR_FAIL(created->disk_partition == "/dev/mock-create-valid",
+                  "create success should persist device path");
   }
 
   {

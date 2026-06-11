@@ -33,6 +33,17 @@ struct DeleteFormatTarget {
   std::string device_path;
 };
 
+struct CreateDiskTarget {
+  std::string device_path;
+  std::string volume_id;
+  long long volume_size_bytes = 0;
+};
+
+struct CreateDiskHooks {
+  std::function<bool(const std::string&, CreateDiskTarget&, std::string&)>
+      resolve_create_disk_target;
+};
+
 struct DeleteFormatHooks {
   std::function<bool(const std::string&, DeleteFormatTarget&, std::string&)> resolve_format_target;
   std::function<bool(const std::string&, std::string&)> unmount_mount_point;
@@ -78,6 +89,8 @@ struct ApplyAutoSubmitTarget {
 
 void SetDeleteFormatHooksForTest(const DeleteFormatHooks& hooks);
 void ResetDeleteFormatHooksForTest();
+void SetCreateDiskHooksForTest(const CreateDiskHooks& hooks);
+void ResetCreateDiskHooksForTest();
 void SetStartHooksForTest(const StartHooks& hooks);
 void ResetStartHooksForTest();
 void SetSubmitHooksForTest(const SubmitHooks& hooks);
