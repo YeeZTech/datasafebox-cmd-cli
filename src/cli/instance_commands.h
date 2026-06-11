@@ -51,9 +51,21 @@ struct DeleteFormatHooks {
   std::function<bool(int, std::string&)> remove_trammel_domain;
 };
 
+struct InstanceMountState {
+  std::string mount_point;
+  std::string mapper_name;
+  bool mounted_here = false;
+  bool opened_here = false;
+  bool luks_formatted = false;
+};
+
 struct StartHooks {
   std::function<bool(const std::string&, int&, std::string&)> add_trammel_domain;
   std::function<bool(int, std::string&)> remove_trammel_domain;
+  // (disk_path, instance_code, domain_private_key_hex, state, error)
+  std::function<bool(const std::string&, const std::string&, const std::string&,
+                     InstanceMountState&, std::string&)>
+      mount_instance_device;
 };
 
 struct SubmitHooks {

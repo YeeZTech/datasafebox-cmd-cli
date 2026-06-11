@@ -495,15 +495,35 @@ bool IsBlockDevice(const std::string& path) {
   return S_ISBLK(st.st_mode);
 }
 
-bool FindMountPointForDevice(const std::string& device_path, std::string& mount_point) {
-  mount_point.clear();
-  if (device_path.empty()) return false;
+namespace {
 
-  std::string resolved_device;
-  if (!ResolvePath(device_path, resolved_device)) {
-    resolved_device = device_path;
+std::string DeviceBaseName(const std::string& device_path) {
+  const size_t pos = device_path.find_last_of('/');
+  return pos == std::string::npos ? device_path : device_path.substr(pos + 1);
+}
+
+bool ListDeviceHolders(const std::string& resolved_device, std::vector<std::string>& holders) {
+  holders.clear();
+  const std::string base = DeviceBaseName(resolved_device);
+  if (base.empty()) return false;
+
+  DIR* dir = opendir(("/sys/class/block/" + base + "/holders").c_str());
+  if (!dir) return false;
+
+  struct dirent* ent = nullptr;
+  while ((ent = readdir(dir)) != nullptr) {
+    const char* name = ent->d_name;
+    if (!name || std::strcmp(name, ".") == 0 || std::strcmp(name, "..") == 0) {
+      continue;
+    }
+    holders.push_back(std::string("/dev/") + name);
   }
+  closedir(dir);
+  return !holders.empty();
+}
 
+bool FindMountPointForResolvedDevice(const std::string& resolved_device, std::string& mount_point,
+                                     int depth) {
   FILE* fp = setmntent("/proc/self/mounts", "r");
   if (!fp) return false;
 
@@ -520,7 +540,47 @@ bool FindMountPointForDevice(const std::string& device_path, std::string& mount_
     }
   }
   endmntent(fp);
-  return !mount_point.empty();
+  if (!mount_point.empty()) return true;
+
+  // The device may be mounted indirectly through a device-mapper holder (e.g. an opened LUKS
+  // container); follow the holder chain.
+  if (depth <= 0) return false;
+  std::vector<std::string> holders;
+  if (!ListDeviceHolders(resolved_device, holders)) return false;
+  for (const auto& holder : holders) {
+    std::string resolved_holder;
+    if (!ResolvePath(holder, resolved_holder)) {
+      resolved_holder = holder;
+    }
+    if (FindMountPointForResolvedDevice(resolved_holder, mount_point, depth - 1)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+}  // namespace
+
+bool DeviceHasHolders(const std::string& device_path) {
+  if (device_path.empty()) return false;
+  std::string resolved_device;
+  if (!ResolvePath(device_path, resolved_device)) {
+    resolved_device = device_path;
+  }
+  std::vector<std::string> holders;
+  return ListDeviceHolders(resolved_device, holders);
+}
+
+bool FindMountPointForDevice(const std::string& device_path, std::string& mount_point) {
+  mount_point.clear();
+  if (device_path.empty()) return false;
+
+  std::string resolved_device;
+  if (!ResolvePath(device_path, resolved_device)) {
+    resolved_device = device_path;
+  }
+
+  return FindMountPointForResolvedDevice(resolved_device, mount_point, 3);
 }
 
 bool GetBlockDeviceVolumeInfo(const std::string& device_path, std::string& volume_id,

@@ -47,6 +47,11 @@ bool ResolveMountInfoForPath(const std::string& path, std::string& resolved_path
                              std::string& mount_point, std::string& mount_source);
 bool BuildDevicePathFromMountSource(const std::string& mount_source, std::string& device_path);
 bool IsBlockDevice(const std::string& path);
+// True when the block device is held by another device (e.g. an opened LUKS/device-mapper
+// mapping), per /sys/class/block/<dev>/holders.
+bool DeviceHasHolders(const std::string& device_path);
+// Finds where a device is mounted, following device-mapper holders so an opened LUKS container
+// resolves to the mount point of its mapper device.
 bool FindMountPointForDevice(const std::string& device_path, std::string& mount_point);
 bool GetBlockDeviceVolumeInfo(const std::string& device_path, std::string& volume_id,
                               long long& size_bytes);

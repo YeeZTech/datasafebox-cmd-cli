@@ -60,6 +60,7 @@ find_package(sentry CONFIG REQUIRED)
 find_package(WCDB REQUIRED)
 find_package(YCrypto REQUIRED)
 find_package(secp256k1 REQUIRED)
+find_package(libcryptsetup REQUIRED)
 
 # Source files
 set(SOURCES
@@ -153,6 +154,7 @@ target_link_libraries(${PROJECT_NAME} PRIVATE
     YCrypto::core
     YCrypto::stdeth
     secp256k1::secp256k1
+    libcryptsetup::libcryptsetup
 )
 
 # Linux-specific settings
@@ -196,6 +198,7 @@ target_link_libraries(cli_contract_smoke PRIVATE
     YCrypto::core
     YCrypto::stdeth
     secp256k1::secp256k1
+    libcryptsetup::libcryptsetup
     pthread
     dl
 )
@@ -270,6 +273,7 @@ target_link_libraries(message_list_smoke PRIVATE
     YCrypto::core
     YCrypto::stdeth
     secp256k1::secp256k1
+    libcryptsetup::libcryptsetup
     pthread
     dl
 )
@@ -293,6 +297,7 @@ target_link_libraries(message_auto_submit_smoke PRIVATE
     YCrypto::core
     YCrypto::stdeth
     secp256k1::secp256k1
+    libcryptsetup::libcryptsetup
     pthread
     dl
 )

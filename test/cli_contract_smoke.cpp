@@ -852,6 +852,8 @@ int main() {
        MakeInstanceDetailResponse("inst-start-success", "启动测试 success", 1, "user-start-success",
                                   "", start_success_key),
        {200, "{\"resultCode\":200,\"resultDesc\":\"OK\"}"},
+       MakeInstanceDetailResponse("inst-start-success", "启动测试 success", 1, "user-start-success",
+                                  "", start_success_key),
        MakeBackendErrorResponse(500, 500, "detail failed"),
        MakeInstanceDetailResponse("inst-start-missing-key", "启动测试 missing key", 1,
                                   "user-start-missing-key"),
@@ -2112,6 +2114,15 @@ int main() {
       calls.push_back("remove:" + std::to_string(domain_id));
       return true;
     };
+    hooks.mount_instance_device =
+        [&](const std::string& disk_path, const std::string&, const std::string&,
+            instance_commands::internal::InstanceMountState& state, std::string& error) {
+          error.clear();
+          state = {};
+          state.mount_point = disk_path;
+          calls.push_back("mount:" + disk_path);
+          return true;
+        };
     ScopedStartHooks scoped_hooks(hooks);
 
     const size_t request_count_before = server.requests().size();
@@ -2122,8 +2133,9 @@ int main() {
     const std::string output = CaptureStartOutput(options, "", &rc);
 
     CHECK_OR_FAIL(rc == 0, "start success should return 0");
-    CHECK_OR_FAIL(calls.size() == 1 && calls[0] == "add:/mnt/start-success",
-                  "start success should add trammel domain and not roll back");
+    CHECK_OR_FAIL(calls.size() == 2 && calls[0] == "mount:/mnt/start-success" &&
+                      calls[1] == "add:/mnt/start-success",
+                  "start success should mount disk, add trammel domain and not roll back");
     CHECK_OR_FAIL(server.requests().size() == request_count_before + 2,
                   "start success should call instance detail and run");
     const auto& requests = server.requests();
@@ -2147,6 +2159,57 @@ int main() {
                   "start success should persist forwarded key ciphertext");
     CHECK_OR_FAIL(started->extra.find("\"trammel_domain_id\":\"1101\"") != std::string::npos,
                   "start success should persist trammel domain id");
+  }
+
+  {
+    // Security contract: without a mount hook the real mount path runs, and a disk path that is
+    // not a block device (i.e. a plain unencrypted filesystem path) must abort the start.
+    SmokeFixture fixture;
+    CHECK_OR_FAIL(fixture.ready, "smoke fixture should prepare HOME");
+    CHECK_OR_FAIL(
+        SeedStartFixture("user-start-success", "token-start-success",
+                         MakeStartDomain("domain-owner-start-success"),
+                         MakeDeleteInstance("inst-start-success", "user-start-success",
+                                            "/mnt/start-plain-path", "启动测试 success", "已授权")),
+        "start plain-path fixture should seed");
+
+    std::vector<std::string> calls;
+    instance_commands::internal::StartHooks hooks;
+    hooks.add_trammel_domain = [&](const std::string& path, int& domain_id, std::string& error) {
+      error.clear();
+      domain_id = 1102;
+      calls.push_back("add:" + path);
+      return true;
+    };
+    hooks.remove_trammel_domain = [&](int domain_id, std::string& error) {
+      error.clear();
+      calls.push_back("remove:" + std::to_string(domain_id));
+      return true;
+    };
+    ScopedStartHooks scoped_hooks(hooks);
+
+    const size_t request_count_before = server.requests().size();
+    CommandOptions options;
+    options.force = true;
+    options.positional_args.push_back("inst-start-success");
+    int rc = 0;
+    const std::string output = CaptureStartOutput(options, "", &rc);
+
+    CHECK_OR_FAIL(rc == 1, "start with non-block-device disk path should fail");
+    CHECK_OR_FAIL(calls.empty(),
+                  "start with non-block-device disk path should not touch trammel hooks");
+    CHECK_OR_FAIL(server.requests().size() == request_count_before + 1,
+                  "start with non-block-device disk path should only call instance detail");
+    CHECK_OR_FAIL(output.find("实例磁盘路径不是块设备") != std::string::npos,
+                  "start with non-block-device disk path should explain the LUKS requirement");
+    CHECK_OR_FAIL(output.find("解锁并挂载实例加密盘失败") != std::string::npos,
+                  "start with non-block-device disk path should report mount failure");
+
+    Database& db = Database::GetInstance();
+    CHECK_OR_FAIL(db.Open(), "database should reopen after plain-path failure");
+    auto instance = db.GetDomainInstance("inst-start-success");
+    CHECK_OR_FAIL(instance != nullptr && instance->status == "已授权",
+                  "start with non-block-device disk path should keep instance status unchanged");
   }
 
   {
@@ -2272,6 +2335,15 @@ int main() {
       calls.push_back("remove:" + std::to_string(domain_id));
       return true;
     };
+    hooks.mount_instance_device =
+        [&](const std::string& disk_path, const std::string&, const std::string&,
+            instance_commands::internal::InstanceMountState& state, std::string& error) {
+          error.clear();
+          state = {};
+          state.mount_point = disk_path;
+          calls.push_back("mount:" + disk_path);
+          return true;
+        };
     ScopedStartHooks scoped_hooks(hooks);
 
     const size_t request_count_before = server.requests().size();
@@ -2282,8 +2354,9 @@ int main() {
     const std::string output = CaptureStartOutput(options, "", &rc);
 
     CHECK_OR_FAIL(rc == 0, "start creator-empty success should return 0");
-    CHECK_OR_FAIL(calls.size() == 1 && calls[0] == "add:/mnt/start-creator-empty",
-                  "start creator-empty success should add trammel domain");
+    CHECK_OR_FAIL(calls.size() == 2 && calls[0] == "mount:/mnt/start-creator-empty" &&
+                      calls[1] == "add:/mnt/start-creator-empty",
+                  "start creator-empty success should mount disk and add trammel domain");
     CHECK_OR_FAIL(server.requests().size() == request_count_before + 3,
                   "start creator-empty success should call detail, domain detail and run");
     const auto& requests = server.requests();
@@ -2519,7 +2592,7 @@ int main() {
                   "audit list happy path should not require instance detail hydration");
 
     const auto& requests = server.requests();
-    CHECK_OR_FAIL(requests.size() == 34,
+    CHECK_OR_FAIL(requests.size() == 35,
                   "cli contract smoke should issue expected remote requests");
     CHECK_OR_FAIL(requests[0].target == "/api/instance/detail" &&
                       requests[0].body.find("\"instanceCode\":\"inst-force\"") != std::string::npos,
@@ -2612,44 +2685,48 @@ int main() {
         requests[22].target == "/api/instance/run" &&
             requests[22].body.find("\"instanceCode\":\"inst-start-success\"") != std::string::npos,
         "start success should call instance run");
-    CHECK_OR_FAIL(requests[23].target == "/api/instance/detail" &&
-                      requests[23].body.find("\"instanceCode\":\"inst-start-detail-fail\"") !=
+    CHECK_OR_FAIL(
+        requests[23].target == "/api/instance/detail" &&
+            requests[23].body.find("\"instanceCode\":\"inst-start-success\"") != std::string::npos,
+        "start with non-block-device disk path should fetch instance detail");
+    CHECK_OR_FAIL(requests[24].target == "/api/instance/detail" &&
+                      requests[24].body.find("\"instanceCode\":\"inst-start-detail-fail\"") !=
                           std::string::npos,
                   "start detail failure should still attempt instance detail");
-    CHECK_OR_FAIL(requests[24].target == "/api/instance/detail" &&
-                      requests[24].body.find("\"instanceCode\":\"inst-start-missing-key\"") !=
+    CHECK_OR_FAIL(requests[25].target == "/api/instance/detail" &&
+                      requests[25].body.find("\"instanceCode\":\"inst-start-missing-key\"") !=
                           std::string::npos,
                   "start missing key should still attempt instance detail");
-    CHECK_OR_FAIL(requests[25].target == "/api/instance/detail" &&
-                      requests[25].body.find("\"instanceCode\":\"inst-start-creator-empty\"") !=
+    CHECK_OR_FAIL(requests[26].target == "/api/instance/detail" &&
+                      requests[26].body.find("\"instanceCode\":\"inst-start-creator-empty\"") !=
                           std::string::npos,
                   "start creator-empty success should fetch instance detail");
     CHECK_OR_FAIL(
-        requests[26].target == "/api/domain/detail" &&
-            requests[26].body.find("\"domainCode\":\"domain-smoke\"") != std::string::npos,
+        requests[27].target == "/api/domain/detail" &&
+            requests[27].body.find("\"domainCode\":\"domain-smoke\"") != std::string::npos,
         "start creator-empty success should fetch domain detail");
-    CHECK_OR_FAIL(requests[27].target == "/api/instance/run" &&
-                      requests[27].body.find("\"instanceCode\":\"inst-start-creator-empty\"") !=
+    CHECK_OR_FAIL(requests[28].target == "/api/instance/run" &&
+                      requests[28].body.find("\"instanceCode\":\"inst-start-creator-empty\"") !=
                           std::string::npos,
                   "start creator-empty success should call instance run");
     CHECK_OR_FAIL(
-        requests[28].target == "/api/instanceApply/create" &&
-            requests[28].body.find("\"applyType\":2") != std::string::npos &&
-            requests[28].body.find("\"instanceCode\":\"inst-export-success\"") != std::string::npos,
+        requests[29].target == "/api/instanceApply/create" &&
+            requests[29].body.find("\"applyType\":2") != std::string::npos &&
+            requests[29].body.find("\"instanceCode\":\"inst-export-success\"") != std::string::npos,
         "export success should call instance apply create before audit list");
-    CHECK_OR_FAIL(requests[29].target == "/api/domain/list",
+    CHECK_OR_FAIL(requests[30].target == "/api/domain/list",
                   "audit list should preload creator domains first");
     CHECK_OR_FAIL(
-        requests[30].target == "/api/instance/list" &&
-            requests[30].body.find("\"domainCode\":\"domain-audit\"") != std::string::npos,
+        requests[31].target == "/api/instance/list" &&
+            requests[31].body.find("\"domainCode\":\"domain-audit\"") != std::string::npos,
         "audit list should preload instances for each creator domain");
-    CHECK_OR_FAIL(requests[31].target == "/api/instance/listAudit",
+    CHECK_OR_FAIL(requests[32].target == "/api/instance/listAudit",
                   "audit list should fetch pending instance audits");
-    CHECK_OR_FAIL(requests[32].target == "/api/instanceApply/listAudit" &&
-                      requests[32].body.find("\"applyType\":1") != std::string::npos,
-                  "audit list should fetch whitelist audits");
     CHECK_OR_FAIL(requests[33].target == "/api/instanceApply/listAudit" &&
-                      requests[33].body.find("\"applyType\":2") != std::string::npos,
+                      requests[33].body.find("\"applyType\":1") != std::string::npos,
+                  "audit list should fetch whitelist audits");
+    CHECK_OR_FAIL(requests[34].target == "/api/instanceApply/listAudit" &&
+                      requests[34].body.find("\"applyType\":2") != std::string::npos,
                   "audit list should fetch export audits");
 
     Database& db = Database::GetInstance();

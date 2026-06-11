@@ -26,6 +26,7 @@
 - `YCrypto`
 - `secp256k1`
 - `sentry-native`
+- `libcryptsetup`（LUKS 加密盘的格式化 / 解锁 / 关闭走库接口，不再调用 `cryptsetup` 命令行）
 
 说明：
 
@@ -39,7 +40,7 @@ Ubuntu / Debian 上，建议先安装基础工具链和常见系统库：
 
 ```bash
 sudo apt-get update
-sudo apt-get install -y cmake build-essential pkg-config libcurl4-openssl-dev libssl-dev
+sudo apt-get install -y cmake build-essential pkg-config libcurl4-openssl-dev libssl-dev libcryptsetup-dev
 ```
 
 其余依赖说明：
@@ -111,6 +112,15 @@ export CASDOOR_ORGANIZATION_NAME="your-org"
 | --- | --- |
 | `secp256k1_INCLUDE_DIR` | 包含 `secp256k1.h` 的目录 |
 | `secp256k1_LIBRARY` | `libsecp256k1` 路径 |
+
+### 5.4 libcryptsetup
+
+| 变量名 | 说明 |
+| --- | --- |
+| `libcryptsetup_INCLUDE_DIR` | 包含 `libcryptsetup.h` 的目录 |
+| `libcryptsetup_LIBRARY` | `libcryptsetup` 路径 |
+
+Ubuntu / Debian 上安装 `libcryptsetup-dev` 后通常无需手动指定。
 
 ## 6. 配置与编译
 

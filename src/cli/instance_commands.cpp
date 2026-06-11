@@ -14,6 +14,7 @@
 #include <core/byte.h>
 #include <crypto/stdeth.h>
 #include <fcntl.h>
+#include <libcryptsetup.h>
 #include <limits.h>
 #include <sys/ioctl.h>
 #include <sys/mount.h>
@@ -60,6 +61,7 @@ using cli_support::ResolveDisplayName;
 using instance_commands::internal::ApplyAutoSubmitTarget;
 using instance_commands::internal::AutoSubmitResultEntry;
 using instance_commands::internal::AutoSubmitSummary;
+using instance_commands::internal::InstanceMountState;
 
 const cli_support::CommandAction kActions[] = {
     {"create", "创建安全域实例", instance_commands::Create, instance_commands::PrintCreateHelp},
@@ -1740,16 +1742,17 @@ bool ResolveCreateDiskTargetDefault(const std::string& disk,
     error = "设备已挂载，请先卸载。设备: " + target.device_path + "，挂载点: " + mount_point;
     return false;
   }
+  if (utils::DeviceHasHolders(target.device_path)) {
+    error = "设备已被其他设备映射占用（可能已被 LUKS 打开），请先关闭。设备: " + target.device_path;
+    return false;
+  }
 
   if (!utils::GetBlockDeviceVolumeInfo(target.device_path, target.volume_id,
                                        target.volume_size_bytes)) {
     error = "无法读取设备容量信息: " + target.device_path;
     return false;
   }
-  if (target.volume_id.empty()) {
-    error = "无法获取设备文件系统UUID，请先将设备格式化（如 mkfs.ext4）: " + target.device_path;
-    return false;
-  }
+  // volume_id 允许为空：空白盘会在首次启动时初始化为 LUKS 加密盘并补记 UUID。
   return true;
 }
 
@@ -1956,6 +1959,135 @@ CommandCaptureResult RunCommandCaptureOutput(const std::vector<std::string>& arg
   return result;
 }
 
+// Instance partitions are LUKS containers keyed by the domain private key; LUKS operations go
+// through libcryptsetup in-process, so the key stays in memory and never reaches a child process
+// or the command line. The key is passed as raw bytes (no trailing newline), matching the byte
+// semantics of the previous `cryptsetup --key-file -` invocation, so disks formatted by older
+// versions keep unlocking.
+struct CryptDeviceDeleter {
+  void operator()(struct crypt_device* cd) const { crypt_free(cd); }
+};
+using CryptDevicePtr = std::unique_ptr<struct crypt_device, CryptDeviceDeleter>;
+
+void CollectCryptErrorLog(int level, const char* msg, void* usrptr) {
+  if (level != CRYPT_LOG_ERROR || msg == nullptr || usrptr == nullptr) {
+    return;
+  }
+  auto* sink = static_cast<std::string*>(usrptr);
+  std::string line(msg);
+  while (!line.empty() && line.back() == '\n') {
+    line.pop_back();
+  }
+  if (line.empty()) {
+    return;
+  }
+  if (!sink->empty()) {
+    sink->append("; ");
+  }
+  sink->append(line);
+}
+
+std::string DescribeCryptFailure(const std::string& operation, int code, const std::string& log) {
+  std::string message = operation + " 失败，返回码 " + std::to_string(code);
+  if (code < 0) {
+    message += " (" + std::string(std::strerror(-code)) + ")";
+  }
+  if (!log.empty()) {
+    message += "，输出: " + log;
+  }
+  return message;
+}
+
+std::string LuksMapperNameForInstance(const std::string& instance_code) {
+  return "dv-" + instance_code;
+}
+
+std::string LuksMapperPathForInstance(const std::string& instance_code) {
+  return "/dev/mapper/" + LuksMapperNameForInstance(instance_code);
+}
+
+bool IsLuksDevice(const std::string& device_path) {
+  struct crypt_device* raw = nullptr;
+  if (crypt_init(&raw, device_path.c_str()) < 0) {
+    return false;
+  }
+  CryptDevicePtr device(raw);
+  return crypt_load(device.get(), CRYPT_LUKS, nullptr) == 0;
+}
+
+bool LuksFormatDevice(const std::string& device_path, const std::string& passphrase,
+                      std::string& error) {
+  error.clear();
+  struct crypt_device* raw = nullptr;
+  int code = crypt_init(&raw, device_path.c_str());
+  if (code < 0) {
+    error = DescribeCryptFailure("打开设备 " + device_path, code, "");
+    return false;
+  }
+  CryptDevicePtr device(raw);
+  std::string crypt_log;
+  crypt_set_log_callback(device.get(), CollectCryptErrorLog, &crypt_log);
+  // Same defaults as `cryptsetup luksFormat` 2.x: LUKS2, aes-xts-plain64, 512-bit volume key.
+  code =
+      crypt_format(device.get(), CRYPT_LUKS2, "aes", "xts-plain64", nullptr, nullptr, 64, nullptr);
+  if (code < 0) {
+    error = DescribeCryptFailure("LUKS 格式化", code, crypt_log);
+    return false;
+  }
+  code = crypt_keyslot_add_by_volume_key(device.get(), CRYPT_ANY_SLOT, nullptr, 0,
+                                         passphrase.data(), passphrase.size());
+  if (code < 0) {
+    error = DescribeCryptFailure("写入 LUKS 密钥槽", code, crypt_log);
+    return false;
+  }
+  return true;
+}
+
+bool LuksOpenDevice(const std::string& device_path, const std::string& mapper_name,
+                    const std::string& passphrase, std::string& error) {
+  error.clear();
+  struct crypt_device* raw = nullptr;
+  int code = crypt_init(&raw, device_path.c_str());
+  if (code < 0) {
+    error = DescribeCryptFailure("打开设备 " + device_path, code, "");
+    return false;
+  }
+  CryptDevicePtr device(raw);
+  std::string crypt_log;
+  crypt_set_log_callback(device.get(), CollectCryptErrorLog, &crypt_log);
+  code = crypt_load(device.get(), CRYPT_LUKS, nullptr);
+  if (code < 0) {
+    error = DescribeCryptFailure("读取 LUKS 头", code, crypt_log);
+    return false;
+  }
+  code = crypt_activate_by_passphrase(device.get(), mapper_name.c_str(), CRYPT_ANY_SLOT,
+                                      passphrase.data(), passphrase.size(), 0);
+  if (code < 0) {
+    error = DescribeCryptFailure("解锁 LUKS 设备", code, crypt_log);
+    return false;
+  }
+  return true;
+}
+
+bool LuksCloseMapping(const std::string& mapper_name, std::string& error) {
+  error.clear();
+  struct crypt_device* raw = nullptr;
+  int code = crypt_init_by_name(&raw, mapper_name.c_str());
+  if (code < 0) {
+    error = DescribeCryptFailure("查找加密映射 " + mapper_name, code, "");
+    return false;
+  }
+  CryptDevicePtr device(raw);
+  std::string crypt_log;
+  crypt_set_log_callback(device.get(), CollectCryptErrorLog, &crypt_log);
+  code = crypt_deactivate(device.get(), mapper_name.c_str());
+  if (code < 0) {
+    error = DescribeCryptFailure("关闭加密映射", code, crypt_log);
+    return false;
+  }
+  return true;
+}
+
 bool UnmountDeleteMountPointDefault(const std::string& mount_point, std::string& error) {
   error.clear();
   if (mount_point.empty()) {
@@ -1977,21 +2109,28 @@ bool UnmountDeleteMountPoint(const std::string& mount_point, std::string& error)
   return UnmountDeleteMountPointDefault(mount_point, error);
 }
 
-// Mount the instance partition for start. New records store a block-device path, which gets
-// mounted at /mnt/<instance_code>; legacy records store the mount point itself and are passed
-// through unchanged. mounted_here reports whether this call performed the mount, so failure
-// paths only roll back mounts they own.
-bool MountInstanceDevice(const std::string& instance_disk_path, const std::string& instance_code,
-                         std::string& mount_point, bool& mounted_here, std::string& error) {
+bool FormatDeviceExt4Default(const std::string& device_path, std::string& error);
+
+// Unlock and mount the instance partition for start. The instance record must store a
+// block-device path: the device is a LUKS container keyed by the domain private key — blank
+// devices are initialized (luksFormat + inner ext4) on first start — then opened as
+// /dev/mapper/dv-<instance_code> and mounted at /mnt/<instance_code>. Plain (non-LUKS)
+// filesystem paths are rejected: instance data is only allowed on an encrypted volume, and any
+// failure to set up the LUKS container aborts the start. mounted_here/opened_here report what
+// this call performed, so failure paths only roll back state they own.
+bool MountInstanceDeviceDefault(const std::string& instance_disk_path,
+                                const std::string& instance_code,
+                                const std::string& domain_private_key_hex,
+                                InstanceMountState& state, std::string& error) {
   error.clear();
-  mount_point.clear();
-  mounted_here = false;
+  state = {};
 
   std::string resolved_device;
   if (!utils::ResolveRealPath(instance_disk_path, resolved_device) ||
       !utils::IsBlockDevice(resolved_device)) {
-    mount_point = instance_disk_path;
-    return true;
+    error = "实例磁盘路径不是块设备: " + instance_disk_path +
+            "。实例数据必须存放在 LUKS 加密盘上，不允许使用未加密的普通文件系统路径";
+    return false;
   }
 
   if (instance_code.empty()) {
@@ -1999,30 +2138,101 @@ bool MountInstanceDevice(const std::string& instance_disk_path, const std::strin
     return false;
   }
 
+  const std::string mapper_name = LuksMapperNameForInstance(instance_code);
+  const std::string mapper_path = LuksMapperPathForInstance(instance_code);
   const std::string target = "/mnt/" + instance_code;
-  std::string existing_mount;
-  if (utils::FindMountPointForDevice(resolved_device, existing_mount)) {
-    if (existing_mount == target) {
-      mount_point = target;
+
+  if (utils::FileExists(mapper_path)) {
+    // Mapping left over from a previous run; reuse it.
+    state.mapper_name = mapper_name;
+  } else {
+    std::string existing_mount;
+    if (utils::FindMountPointForDevice(resolved_device, existing_mount)) {
+      error = "设备已挂载于其他位置，请先卸载。设备: " + resolved_device +
+              "，挂载点: " + existing_mount;
+      return false;
+    }
+    if (utils::DeviceHasHolders(resolved_device)) {
+      error = "设备已被其他设备映射占用（可能已被 LUKS 打开），请先关闭。设备: " + resolved_device;
+      return false;
+    }
+    if (domain_private_key_hex.empty()) {
+      error = "缺少安全域私钥，无法解锁加密盘";
+      return false;
+    }
+
+    if (!IsLuksDevice(resolved_device)) {
+      std::string luks_error;
+      if (!LuksFormatDevice(resolved_device, domain_private_key_hex, luks_error)) {
+        error = "初始化 LUKS 加密盘失败: " + luks_error;
+        return false;
+      }
+      state.luks_formatted = true;
+    }
+
+    std::string open_error;
+    if (!LuksOpenDevice(resolved_device, mapper_name, domain_private_key_hex, open_error)) {
+      error = "解锁 LUKS 加密盘失败（安全域私钥不匹配或设备异常）: " + open_error;
+      return false;
+    }
+    state.mapper_name = mapper_name;
+    state.opened_here = true;
+
+    if (state.luks_formatted) {
+      std::string mkfs_error;
+      if (!FormatDeviceExt4Default(mapper_path, mkfs_error)) {
+        std::string close_error;
+        LuksCloseMapping(mapper_name, close_error);
+        state.opened_here = false;
+        error = "初始化加密盘文件系统失败: " + mkfs_error;
+        return false;
+      }
+    }
+  }
+
+  auto fail_with_close = [&](const std::string& message) {
+    if (state.opened_here) {
+      std::string close_error;
+      LuksCloseMapping(mapper_name, close_error);
+      state.opened_here = false;
+    }
+    error = message;
+    return false;
+  };
+
+  std::string mapper_mount;
+  if (utils::FindMountPointForDevice(mapper_path, mapper_mount)) {
+    if (mapper_mount == target) {
+      state.mount_point = target;
       return true;
     }
-    error =
-        "设备已挂载于其他位置，请先卸载。设备: " + resolved_device + "，挂载点: " + existing_mount;
-    return false;
+    return fail_with_close("加密盘已挂载于其他位置，请先卸载。映射设备: " + mapper_path +
+                           "，挂载点: " + mapper_mount);
   }
 
   if (mkdir(target.c_str(), 0755) != 0 && errno != EEXIST) {
-    error = "创建挂载点目录失败: " + target + ": " + std::string(std::strerror(errno));
-    return false;
+    return fail_with_close("创建挂载点目录失败: " + target + ": " +
+                           std::string(std::strerror(errno)));
   }
-  if (mount(resolved_device.c_str(), target.c_str(), "ext4", 0, nullptr) != 0) {
-    error = "挂载设备失败: " + resolved_device + " -> " + target + ": " +
-            std::string(std::strerror(errno));
-    return false;
+  if (mount(mapper_path.c_str(), target.c_str(), "ext4", 0, nullptr) != 0) {
+    return fail_with_close("挂载加密盘失败: " + mapper_path + " -> " + target + ": " +
+                           std::string(std::strerror(errno)));
   }
-  mount_point = target;
-  mounted_here = true;
+  state.mount_point = target;
+  state.mounted_here = true;
   return true;
+}
+
+bool MountInstanceDevice(const std::string& instance_disk_path, const std::string& instance_code,
+                         const std::string& domain_private_key_hex, InstanceMountState& state,
+                         std::string& error) {
+  const auto& hooks = StartHooksState();
+  if (hooks.mount_instance_device) {
+    return hooks.mount_instance_device(instance_disk_path, instance_code, domain_private_key_hex,
+                                       state, error);
+  }
+  return MountInstanceDeviceDefault(instance_disk_path, instance_code, domain_private_key_hex,
+                                    state, error);
 }
 
 bool UnmountStartMountPoint(const std::string& mount_point, std::string& error) {
@@ -2648,8 +2858,8 @@ int Create(const CommandOptions& options) {
   std::string created_at = utils::GetCurrentTimestamp();
   const std::string& volume_id = disk_target.volume_id;
   const long long volume_size_bytes = disk_target.volume_size_bytes;
-  bool volume_check_ok = false;
-  if (db.IsVolumeIdUsed(volume_id, &volume_check_ok)) {
+  bool volume_check_ok = volume_id.empty();
+  if (!volume_id.empty() && db.IsVolumeIdUsed(volume_id, &volume_check_ok)) {
     std::string occupied_instance_code = db.GetInstanceCodeByVolumeId(volume_id);
     std::string occupied_disk = db.GetDiskPartitionByVolumeId(volume_id);
     if (occupied_instance_code.empty()) {
@@ -3202,23 +3412,26 @@ int Start(const CommandOptions& options) {
     output::PrintError("解析 encryptedDomainPriKey 失败: " + decrypt_error);
     return 1;
   }
-  (void)runtime_private_key_hex;
-
-  std::string instance_mount_point;
-  bool mounted_here = false;
+  InstanceMountState mount_state;
   std::string mount_error;
-  if (!MountInstanceDevice(instance->disk_partition, instance->instance_code, instance_mount_point,
-                           mounted_here, mount_error)) {
-    output::PrintError("启动实例失败：挂载实例磁盘分区失败。原因: " + mount_error);
+  if (!MountInstanceDevice(instance->disk_partition, instance->instance_code,
+                           runtime_private_key_hex, mount_state, mount_error)) {
+    output::PrintError("启动实例失败：解锁并挂载实例加密盘失败。原因: " + mount_error);
     return 1;
   }
+  const std::string& instance_mount_point = mount_state.mount_point;
   auto rollback_mount = [&]() {
-    if (!mounted_here) {
-      return;
+    if (mount_state.mounted_here) {
+      std::string unmount_error;
+      if (!UnmountStartMountPoint(instance_mount_point, unmount_error)) {
+        output::PrintWarning("回滚卸载实例挂载点失败: " + unmount_error);
+      }
     }
-    std::string unmount_error;
-    if (!UnmountStartMountPoint(instance_mount_point, unmount_error)) {
-      output::PrintWarning("回滚卸载实例挂载点失败: " + unmount_error);
+    if (mount_state.opened_here) {
+      std::string close_error;
+      if (!LuksCloseMapping(mount_state.mapper_name, close_error)) {
+        output::PrintWarning("回滚关闭加密盘映射失败: " + close_error);
+      }
     }
   };
 
@@ -3259,6 +3472,19 @@ int Start(const CommandOptions& options) {
     instance->extra = WithTrammelDomainId(instance->extra, trammel_domain_id);
   }
   instance->extra = WithForwardedSkey(instance->extra, detail_result.encrypted_domain_pri_key);
+  if (mount_state.luks_formatted) {
+    // First start initialized the LUKS container; record its UUID as the stable volume identity.
+    std::string resolved_device;
+    if (utils::ResolveRealPath(instance->disk_partition, resolved_device)) {
+      std::string new_volume_id;
+      long long new_volume_size = 0;
+      if (utils::GetBlockDeviceVolumeInfo(resolved_device, new_volume_id, new_volume_size) &&
+          !new_volume_id.empty()) {
+        instance->volume_id = new_volume_id;
+        instance->volume_size = new_volume_size;
+      }
+    }
+  }
   if (!db.SaveDomainInstance(*instance)) {
     rollback_start();
     output::PrintError("启动实例失败");
@@ -3403,6 +3629,12 @@ int DeleteInstance(const CommandOptions& options) {
       if (!format_target.mount_point.empty()) {
         unmounted_ok = UnmountDeleteMountPoint(format_target.mount_point, unmount_error);
       }
+      std::string luks_close_error;
+      bool luks_closed_ok = true;
+      if (unmounted_ok && utils::FileExists(LuksMapperPathForInstance(instance->instance_code))) {
+        luks_closed_ok =
+            LuksCloseMapping(LuksMapperNameForInstance(instance->instance_code), luks_close_error);
+      }
       if (!unmounted_ok) {
         if (!best_effort_cleanup) {
           output::PrintError(
@@ -3412,6 +3644,14 @@ int DeleteInstance(const CommandOptions& options) {
         }
         append_cleanup_warning("卸载实例挂载点失败，挂载点未卸载，已跳过格式化。原因: " +
                                unmount_error);
+      } else if (!luks_closed_ok) {
+        if (!best_effort_cleanup) {
+          output::PrintError(
+              "删除实例失败：关闭加密盘映射失败。后端实例可能已删除，本地分区未完成清理。原因: " +
+              luks_close_error);
+          return 1;
+        }
+        append_cleanup_warning("关闭加密盘映射失败，已跳过格式化。原因: " + luks_close_error);
       } else {
         std::string mkfs_error;
         if (!FormatDeviceExt4(format_target.device_path, mkfs_error)) {
@@ -4158,9 +4398,11 @@ void PrintCreateHelp() {
   std::cout << "  --whitelist <路径>     应用白名单主程序路径" << std::endl;
   std::cout << std::endl;
   std::cout << "说明:" << std::endl;
-  std::cout << "  --disk 必须是磁盘分区的块设备路径（如 /dev/sdb1），且当前未被挂载。" << std::endl;
-  std::cout << "  设备需已有文件系统（建议 ext4），创建时按文件系统UUID识别设备。" << std::endl;
-  std::cout << "  启动实例时会自动将设备挂载到 /mnt/<实例编号>。" << std::endl;
+  std::cout << "  --disk 必须是磁盘分区的块设备路径（如 /dev/sdb1），且当前未被挂载或占用。"
+            << std::endl;
+  std::cout << "  设备将作为 LUKS 加密盘使用，加密密钥为安全域私钥。" << std::endl;
+  std::cout << "  空白盘会在首次启动实例时自动初始化（luksFormat + ext4）。" << std::endl;
+  std::cout << "  启动实例时会自动解锁加密盘并挂载到 /mnt/<实例编号>。" << std::endl;
   std::cout << std::endl;
   std::cout << "示例:" << std::endl;
   std::cout << "  dv instance create -d \"研发数据域\" -n \"开发实例1\" --disk /dev/sdb1"
@@ -4218,8 +4460,8 @@ void PrintStartHelp() {
                "并在内存中解密为安全域私钥。"
             << std::endl;
   std::cout << "说明: 若实例详情缺少 encryptedDomainPriKey，则启动失败。" << std::endl;
-  std::cout << "说明: 启动时会把实例磁盘分区设备挂载到 /mnt/<实例编号>，"
-               "设备已挂载在其他位置时启动失败。"
+  std::cout << "说明: 启动时会用安全域私钥解锁实例 LUKS 加密盘（空白盘首次启动自动初始化），"
+               "并挂载到 /mnt/<实例编号>；设备已被挂载或占用时启动失败。"
             << std::endl;
   std::cout << std::endl;
   std::cout << "注意: 只有状态为\"已授权\"的实例才能启动。" << std::endl;
@@ -4239,9 +4481,9 @@ void PrintDeleteHelp() {
             << std::endl;
   std::cout << std::endl;
   std::cout << "说明:" << std::endl;
-  std::cout
-      << "  运行中的实例会卸载并格式化对应块设备；非运行中的实例只删除实例记录，不格式化磁盘。"
-      << std::endl;
+  std::cout << "  运行中的实例会卸载、关闭加密盘映射并格式化对应块设备；"
+               "非运行中的实例只删除实例记录，不格式化磁盘。"
+            << std::endl;
   std::cout << "  删除运行中实例前会要求输入待格式化设备路径，必须与提示内容完全一致。"
             << std::endl;
   std::cout
