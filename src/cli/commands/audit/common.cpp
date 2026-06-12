@@ -53,7 +53,6 @@ std::string ApplyAuditReadOnlyAction(int apply_type) {
   return apply_type == 1 ? "审核应用白名单申请" : "审核文件导出申请";
 }
 
-
 void MergeCreatorDomainCacheFromListItem(Domain* domain,
                                          const api_client::Client::DomainListItem& remote,
                                          const std::string& current_user) {

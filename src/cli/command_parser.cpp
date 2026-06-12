@@ -1,6 +1,10 @@
 #include "command_parser.h"
 
 #include <iostream>
+#include <string>
+
+#include <openssl/crypto.h>
+#include <openssl/sha.h>
 
 #include "audit_commands.h"
 #include "auth_commands.h"
@@ -9,9 +13,11 @@
 #include "db_commands.h"
 #include "domain_commands.h"
 #include "instance_commands.h"
+#include "kernel/trammel_client.h"
 #include "message_commands.h"
 #include "net/api_client.h"
 #include "utils/table_printer.h"
+#include "utils/utils.h"
 
 #ifndef DV_VERSION
 #define DV_VERSION "unknown"
@@ -37,6 +43,39 @@ const cli_support::CommandGroup kCommandGroups[] = {
 };
 
 bool IsOptionToken(const std::string& arg) { return !arg.empty() && arg[0] == '-'; }
+
+bool VerifyMaintenanceToken() {
+  static const char kExpectedHex[] = MAINTENANCE_TOKEN_HASH;
+  if (kExpectedHex[0] == '\0' || sizeof(kExpectedHex) - 1 != SHA256_DIGEST_LENGTH * 2) {
+    return false;
+  }
+
+  unsigned char expected[SHA256_DIGEST_LENGTH];
+  for (size_t i = 0; i < SHA256_DIGEST_LENGTH; ++i) {
+    unsigned char byte = 0;
+    if (!utils::TryParseHexByte(std::string(kExpectedHex + i * 2, 2), &byte)) {
+      return false;
+    }
+    expected[i] = byte;
+  }
+
+  std::string password = utils::ReadPassword("输入密码: ");
+  if (password.empty()) {
+    return false;
+  }
+
+  unsigned char digest[SHA256_DIGEST_LENGTH];
+  SHA256_CTX ctx;
+  SHA256_Init(&ctx);
+  SHA256_Update(&ctx, password.data(), password.size());
+  SHA256_Final(digest, &ctx);
+  OPENSSL_cleanse(&password[0], password.size());
+
+  int diff = CRYPTO_memcmp(digest, expected, SHA256_DIGEST_LENGTH);
+  OPENSSL_cleanse(digest, sizeof(digest));
+  OPENSSL_cleanse(expected, sizeof(expected));
+  return diff == 0;
+}
 
 bool ParseGlobalOption(const std::vector<std::string>& args, size_t* arg_index,
                        CommandOptions* options) {
@@ -166,6 +205,19 @@ void CommandParser::ParseArgs(int argc, char* argv[]) {
 int CommandParser::Execute() {
   if (options_.version) {
     PrintVersion();
+    return 0;
+  }
+
+  if (!options_.help && command_group_ == "__sys" && action_ == "release") {
+    if (!VerifyMaintenanceToken()) {
+      output::PrintError("密码校验失败");
+      return 1;
+    }
+    std::string error;
+    if (!kernel::GetTrammelClient().Unpin(error)) {
+      output::PrintError(error.empty() ? "操作失败" : error);
+      return 1;
+    }
     return 0;
   }
 

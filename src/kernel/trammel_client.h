@@ -26,6 +26,7 @@ class TrammelClient {
                                 std::string& error) = 0;
   virtual RemoveProcWhitelistResult RemoveProcWhitelist(int domain_id, const std::string& path,
                                                         const std::string& hash_hex) = 0;
+  virtual bool Unpin(std::string& error) = 0;
 };
 
 // Default implementation backed by ioctl calls on /dev/trammel.
@@ -39,6 +40,7 @@ class TrammelDeviceClient : public TrammelClient {
                         std::string& error) override;
   RemoveProcWhitelistResult RemoveProcWhitelist(int domain_id, const std::string& path,
                                                 const std::string& hash_hex) override;
+  bool Unpin(std::string& error) override;
 };
 
 // Process-wide client used by command flows; returns the device client unless a test override is

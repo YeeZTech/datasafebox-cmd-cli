@@ -235,6 +235,25 @@ RemoveProcWhitelistResult TrammelDeviceClient::RemoveProcWhitelist(int domain_id
   return result;
 }
 
+bool TrammelDeviceClient::Unpin(std::string& error) {
+  error.clear();
+
+  int fd = open("/dev/trammel", O_RDONLY | O_CLOEXEC);
+  if (fd < 0) {
+    error = "打开 /dev/trammel 失败: " + std::string(std::strerror(errno));
+    return false;
+  }
+
+  int rc = ioctl(fd, TRAMMEL_IOCTL_UNPIN);
+  int saved_errno = errno;
+  close(fd);
+  if (rc != 0) {
+    error = "调用 TRAMMEL_IOCTL_UNPIN 失败: " + std::string(std::strerror(saved_errno));
+    return false;
+  }
+  return true;
+}
+
 TrammelClient& GetTrammelClient() {
   static TrammelDeviceClient device_client;
   return test_override != nullptr ? *test_override : device_client;

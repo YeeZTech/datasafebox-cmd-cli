@@ -47,6 +47,7 @@ struct trammel_ioctl_remove_proc_whitelist {
   _IOW(TRAMMEL_IOCTL_MAGIC, 4, struct trammel_ioctl_add_proc_whitelist)
 #define TRAMMEL_IOCTL_REMOVE_PROC_WHITELIST \
   _IOW(TRAMMEL_IOCTL_MAGIC, 5, struct trammel_ioctl_remove_proc_whitelist)
+#define TRAMMEL_IOCTL_UNPIN _IO(TRAMMEL_IOCTL_MAGIC, 6)
 
 int trammel_dev_init(void);
 void trammel_dev_exit(void);

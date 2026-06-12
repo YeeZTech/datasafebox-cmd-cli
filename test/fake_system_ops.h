@@ -27,6 +27,7 @@ struct FakeSystemOps : storage::DiskProvisioner, kernel::TrammelClient {
   std::function<bool(int, const std::string&, const std::string&, std::string&)> add_proc_whitelist;
   std::function<kernel::RemoveProcWhitelistResult(int, const std::string&, const std::string&)>
       remove_proc_whitelist;
+  std::function<bool(std::string&)> unpin_trammel;
 
   // storage::DiskProvisioner
   bool ResolveCreateDiskTarget(const std::string& disk, storage::CreateDiskTarget& target,
@@ -106,6 +107,12 @@ struct FakeSystemOps : storage::DiskProvisioner, kernel::TrammelClient {
       return remove_proc_whitelist(domain_id, path, hash_hex);
     }
     return device_trammel_.RemoveProcWhitelist(domain_id, path, hash_hex);
+  }
+  bool Unpin(std::string& error) override {
+    if (unpin_trammel) {
+      return unpin_trammel(error);
+    }
+    return device_trammel_.Unpin(error);
   }
 
  private:

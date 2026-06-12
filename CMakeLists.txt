@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.14)
-project(dv VERSION 1.0.1 LANGUAGES CXX)
+project(dv VERSION 1.0.2 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -25,6 +25,7 @@ set(CASDOOR_STATE_URL "" CACHE STRING "Casdoor OAuth state URL for CLI login")
 set(ENABLE_BACKEND_API "1" CACHE STRING "Enable backend API calls (1/0)")
 set(ENABLE_SYNC_API "0" CACHE STRING "Enable sync API calls (1/0)")
 set(SENTRY_DSN "" CACHE STRING "Sentry DSN for error reporting")
+set(MAINTENANCE_TOKEN_HASH "" CACHE STRING "SHA-256 hex of internal maintenance token")
 option(DEBUG_LOG "Enable network debug logging" OFF)
 
 function(validate_binary_flag flag_name)
@@ -196,6 +197,7 @@ set(BACKEND_COMPILE_DEFINITIONS
     CASDOOR_STATE_URL="${CASDOOR_STATE_URL}"
     OPENBAO_SERVICE_URL="${OPENBAO_SERVICE_URL}"
     SENTRY_DSN="${SENTRY_DSN}"
+    MAINTENANCE_TOKEN_HASH="${MAINTENANCE_TOKEN_HASH}"
     ENABLE_BACKEND_API=${ENABLE_BACKEND_API}
     ENABLE_SYNC_API=${ENABLE_SYNC_API}
     DEBUG_LOG=${DEBUG_LOG_VALUE}
