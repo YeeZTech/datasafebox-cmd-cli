@@ -15,7 +15,7 @@ Checks: >-
   -readability-isolate-declaration,
   -readability-magic-numbers,
   readability-identifier-naming
-HeaderFilterRegex: '^.*/src/(cli/(audit_commands|auth_commands|command_parser|db_commands|domain_commands|instance_commands|message_commands)\.h|(crypto|db|net|utils)/.*)$'
+HeaderFilterRegex: '^.*/src/(cli/((audit_commands|auth_commands|command|command_parser|db_commands|domain_commands|instance_commands|message_commands)\.h|commands/.*)|(crypto|db|kernel|net|storage|utils)/.*)$'
 FormatStyle: file
 CheckOptions:
   - key: readability-identifier-naming.MacroDefinitionIgnoredRegexp

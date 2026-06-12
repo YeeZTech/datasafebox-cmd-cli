@@ -1,82 +1,28 @@
-﻿#include "auth_commands.h"
-#include <algorithm>
-#include <cctype>
-#include <iomanip>
+#include "auth_commands.h"
+
 #include <iostream>
-#include <sstream>
+#include <string>
 
+#include "cli/command.h"
+#include "cli/commands/auth/actions.h"
+#include "cli/commands/auth/common.h"
 #include "command_support.h"
-#include "db/database.h"
-#include "net/api_client.h"
 #include "utils/table_printer.h"
-#include "utils/utils.h"
-
-namespace {
-
-std::string TrimTrailingSlashes(std::string value) {
-  while (!value.empty() && value.back() == '/') {
-    value.pop_back();
-  }
-  return value;
-}
-
-std::string UrlEncode(const std::string& value) {
-  std::ostringstream out;
-  out.imbue(std::locale::classic());
-  out << std::uppercase << std::hex;
-
-  for (unsigned char ch : value) {
-    if (std::isalnum(ch) || ch == '-' || ch == '_' || ch == '.' || ch == '~') {
-      out << static_cast<char>(ch);
-      continue;
-    }
-    out << '%' << std::setw(2) << std::setfill('0') << static_cast<int>(ch);
-  }
-
-  return out.str();
-}
-
-void PrintLoginHelp() {
-  std::cout << "用户登录 (dv auth login)" << std::endl;
-  std::cout << std::endl;
-  std::cout << "用法: dv auth login" << std::endl;
-  std::cout << std::endl;
-  std::cout << "说明:" << std::endl;
-  std::cout << "  执行后会输出三方登录链接，请在浏览器登录后将授权码输入命令行。" << std::endl;
-  std::cout << std::endl;
-  std::cout << "示例:" << std::endl;
-  std::cout << "  dv auth login" << std::endl;
-}
-
-void PrintLogoutHelp() {
-  std::cout << "用户登出 (dv auth logout)" << std::endl;
-  std::cout << std::endl;
-  std::cout << "用法: dv auth logout" << std::endl;
-  std::cout << std::endl;
-  std::cout << "示例:" << std::endl;
-  std::cout << "  dv auth logout" << std::endl;
-}
-
-void PrintWhoAmIHelp() {
-  std::cout << "查看当前用户 (dv auth whoami)" << std::endl;
-  std::cout << std::endl;
-  std::cout << "用法: dv auth whoami" << std::endl;
-  std::cout << std::endl;
-  std::cout << "示例:" << std::endl;
-  std::cout << "  dv auth whoami" << std::endl;
-}
-
-}  // namespace
 
 namespace auth_commands {
 
 namespace {
 
-const cli_support::CommandAction kActions[] = {
-    {"login", "用户登录", Login, PrintLoginHelp},
-    {"logout", "用户登出", Logout, PrintLogoutHelp},
-    {"whoami", "查看当前用户", WhoAmI, PrintWhoAmIHelp},
-};
+cli_support::CommandRegistry& Registry() {
+  static cli_support::CommandRegistry registry = [] {
+    cli_support::CommandRegistry registry;
+    registry.Register(MakeLoginCommand());
+    registry.Register(MakeLogoutCommand());
+    registry.Register(MakeWhoAmICommand());
+    return registry;
+  }();
+  return registry;
+}
 
 }  // namespace
 
@@ -91,177 +37,14 @@ int Execute(const std::string& action, const CommandOptions& options) {
     return 0;
   }
 
-  return cli_support::DispatchAction(action, options, kActions, PrintHelp);
+  return Registry().Dispatch(cli_support::AppContext::Default(), action, options, PrintHelp);
 }
-
-int Login(const CommandOptions& options) {
-  (void)options;
-  Database& db = Database::GetInstance();
-  std::string current_user = db.LoadSession();
-  if (!current_user.empty()) {
-    std::string display_name = current_user;
-    if (db.Open()) {
-      display_name = db.ResolveUserDisplayName(current_user);
-    }
-    output::PrintInfo("已登录 " + display_name + " (" + current_user + ")，无需重复登录。");
-    return 0;
-  }
-
-  std::string sso_base_url = TrimTrailingSlashes(DIANSHU_SSO_SERVICE_URL);
-  const std::string client_id = CASDOOR_CLIENT_ID;
-  const std::string redirect_uri = CASDOOR_REDIRECT_URI;
-  const std::string state_url = CASDOOR_STATE_URL;
-  if (sso_base_url.empty() || client_id.empty() || redirect_uri.empty() || state_url.empty()) {
-    output::PrintError("Casdoor SSO 配置缺失，无法生成登录链接");
-    return 1;
-  }
-
-  const std::string encoded_client_id = UrlEncode(client_id);
-  const std::string encoded_redirect_uri = UrlEncode(redirect_uri);
-  const std::string encoded_state_url = UrlEncode(state_url);
-  const std::string AuthUrl = sso_base_url +
-                              "/login/oauth/authorize?client_id=" + encoded_client_id +
-                              "&response_type=code&redirect_uri=" + encoded_redirect_uri +
-                              "&scope=read&state=" + encoded_state_url;
-  std::cout << std::endl;
-  std::cout << "请在浏览器打开以下链接完成登录:" << std::endl;
-  std::cout << AuthUrl << std::endl;
-
-  std::string auth_code = utils::ReadPassword("输入授权码: ");
-  if (auth_code.empty()) {
-    output::PrintError("授权码不能为空");
-    return 2;
-  }
-
-  auto& api = api_client::Client::Instance();
-  if (!api.Enabled()) {
-    output::PrintError("后端接口未启用，无法完成授权登录");
-    return 1;
-  }
-
-  auto login_result = api.UserLogin(auth_code);
-  if (!login_result.ok || login_result.token.empty()) {
-    std::string err = login_result.error.empty()
-                          ? "调用 /api/user/login/callback 失败"
-                          : ("调用 /api/user/login/callback 失败: " + login_result.error);
-    output::PrintError(err);
-    return 1;
-  }
-
-  User profile;
-  auto info_result = api.UserInfo(login_result.token);
-  if (info_result.ok) {
-    profile.username = info_result.info.display_name;
-    profile.auth_user_id = info_result.info.auth_user_id;
-    profile.auth_user_name = info_result.info.auth_user_name;
-    profile.phone = info_result.info.phone;
-    profile.email = info_result.info.email;
-    profile.avatar = info_result.info.avatar;
-    profile.last_login_time = info_result.info.last_signin_time;
-  } else {
-    output::PrintError("获取用户信息失败: " + info_result.error);
-    return 1;
-  }
-
-  if (profile.auth_user_id.empty()) {
-    output::PrintError("Casdoor 返回 auth_user_id 为空，无法完成登录");
-    return 1;
-  }
-
-  if (!db.OpenForAuthUserId(profile.auth_user_id)) {
-    output::PrintError("无法连接到数据库");
-    return 1;
-  }
-
-  profile.token = login_result.token;
-  profile.refresh_token = login_result.refresh_token;
-  if (!db.UpsertUserByAuthUserId(profile)) {
-    output::PrintWarning("无法保存用户信息");
-  }
-
-  if (!db.SaveSession(profile.auth_user_id)) {
-    output::PrintWarning("无法保存登录会话");
-  }
-
-  auto user = db.GetUserByAuthUserId(profile.auth_user_id);
-
-  std::cout << std::endl;
-  output::PrintSuccess("登录成功！");
-  std::cout << "认证用户名: "
-            << (user && !user->auth_user_name.empty()
-                    ? user->auth_user_name
-                    : db.ResolveUserDisplayName(profile.auth_user_id))
-            << std::endl;
-  std::cout << "认证用户ID: " << profile.auth_user_id << std::endl;
-  std::cout << "登录时间: " << utils::GetCurrentTimestamp() << std::endl;
-
-  return 0;
-}
-
-int Logout(const CommandOptions& options) {
-  (void)options;
-  const std::string current_user = cli_support::GetCurrentUser();
-  if (current_user.empty()) {
-    output::PrintInfo("当前未登录。");
-    return 0;
-  }
-
-  cli_support::CommandRuntime runtime;
-  int runtime_rc =
-      cli_support::PrepareRuntime(&runtime, cli_support::RuntimeRequirements(false, false));
-  if (runtime_rc != 0) {
-    return runtime_rc;
-  }
-
-  auto user = runtime.db.GetUserByAuthUserId(current_user);
-  if (user && !user->token.empty()) {
-    runtime.db.UpdateUserTokensByAuthUserId(user->auth_user_id, "", "");
-  }
-
-  runtime.db.ClearSession();
-
-  std::cout << std::endl;
-  output::PrintSuccess("已退出登录。");
-
-  return 0;
-}
-
-int WhoAmI(const CommandOptions& options) {
-  (void)options;
-  const std::string current_user = cli_support::GetCurrentUser();
-  if (current_user.empty()) {
-    output::PrintInfo("当前未登录。请使用 'dv auth login' 登录。");
-    return 0;
-  }
-
-  cli_support::CommandRuntime runtime;
-  int runtime_rc =
-      cli_support::PrepareRuntime(&runtime, cli_support::RuntimeRequirements(false, false));
-  if (runtime_rc != 0) {
-    return runtime_rc;
-  }
-
-  auto user = runtime.db.GetUserByAuthUserId(current_user);
-  std::string auth_user_name =
-      (user && !user->auth_user_name.empty()) ? user->auth_user_name : current_user;
-
-  std::cout << std::endl;
-  std::cout << "认证用户名: " << auth_user_name << std::endl;
-  std::cout << "认证用户ID: " << current_user << std::endl;
-  std::cout << "登录时间: " << utils::GetCurrentTimestamp() << std::endl;
-
-  return 0;
-}
-
-bool IsLoggedIn() { return cli_support::IsLoggedIn(); }
-
-std::string GetCurrentUser() { return cli_support::GetCurrentUser(); }
 
 void PrintHelp() {
   std::cout << "用户认证命令 (dv auth)" << std::endl;
   std::cout << std::endl;
   std::cout << "操作:" << std::endl;
-  cli_support::PrintActionList(kActions);
+  Registry().PrintActionList();
   std::cout << std::endl;
   std::cout << "登录选项:" << std::endl;
   std::cout << "  无（命令将输出三方登录链接，并要求输入授权码）" << std::endl;
@@ -272,8 +55,6 @@ void PrintHelp() {
   std::cout << "  dv auth whoami" << std::endl;
 }
 
-void PrintActionHelp(const std::string& action) {
-  cli_support::PrintActionHelp(action, kActions, PrintHelp);
-}
+void PrintActionHelp(const std::string& action) { Registry().PrintActionHelp(action, PrintHelp); }
 
 }  // namespace auth_commands

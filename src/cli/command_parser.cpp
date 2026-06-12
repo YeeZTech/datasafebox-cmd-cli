@@ -252,7 +252,7 @@ int CommandParser::EnsureCommandAllowedByArrears() const {
     return 0;
   }
 
-  cli_support::CommandRuntime runtime;
+  cli_support::CommandRuntime runtime(cli_support::AppContext::Default());
   int runtime_rc = cli_support::PrepareRuntime(
       &runtime, cli_support::RuntimeRequirements(true, true, "当前登录态无效，请重新登录。"));
   if (runtime_rc != 0) {

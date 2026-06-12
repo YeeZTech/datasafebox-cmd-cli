@@ -20,6 +20,7 @@
 #include "cli/message_commands.h"
 #include "crypto/encrypt_utils.h"
 #include "db/database.h"
+#include "fake_system_ops.h"
 #include "net/sentry_client.h"
 #include "utils/table_printer.h"
 
@@ -422,38 +423,6 @@ struct SmokeFixture {
 
   std::string home;
   bool ready = false;
-};
-
-struct ScopedDeleteFormatHooks {
-  explicit ScopedDeleteFormatHooks(const instance_commands::internal::DeleteFormatHooks& hooks) {
-    instance_commands::internal::SetDeleteFormatHooksForTest(hooks);
-  }
-
-  ~ScopedDeleteFormatHooks() { instance_commands::internal::ResetDeleteFormatHooksForTest(); }
-};
-
-struct ScopedStartHooks {
-  explicit ScopedStartHooks(const instance_commands::internal::StartHooks& hooks) {
-    instance_commands::internal::SetStartHooksForTest(hooks);
-  }
-
-  ~ScopedStartHooks() { instance_commands::internal::ResetStartHooksForTest(); }
-};
-
-struct ScopedCreateDiskHooks {
-  explicit ScopedCreateDiskHooks(const instance_commands::internal::CreateDiskHooks& hooks) {
-    instance_commands::internal::SetCreateDiskHooksForTest(hooks);
-  }
-
-  ~ScopedCreateDiskHooks() { instance_commands::internal::ResetCreateDiskHooksForTest(); }
-};
-
-struct ScopedSubmitHooks {
-  explicit ScopedSubmitHooks(const instance_commands::internal::SubmitHooks& hooks) {
-    instance_commands::internal::SetSubmitHooksForTest(hooks);
-  }
-
-  ~ScopedSubmitHooks() { instance_commands::internal::ResetSubmitHooksForTest(); }
 };
 
 struct ScopedEnvVar {
@@ -1216,10 +1185,9 @@ int main() {
     int unmount_calls = 0;
     int format_calls = 0;
     int trammel_calls = 0;
-    instance_commands::internal::DeleteFormatHooks hooks;
+    FakeSystemOps hooks;
     hooks.resolve_format_target = [&](const std::string& instance_disk_path,
-                                      instance_commands::internal::DeleteFormatTarget& target,
-                                      std::string& error) {
+                                      storage::DiskPartitionTarget& target, std::string& error) {
       ++resolve_calls;
       error.clear();
       target.resolved_path = instance_disk_path;
@@ -1243,7 +1211,7 @@ int main() {
       error.clear();
       return true;
     };
-    ScopedDeleteFormatHooks scoped_hooks(hooks);
+    ScopedSystemOpsOverride scoped_hooks(hooks);
 
     CommandOptions options;
     options.force = true;
@@ -1274,10 +1242,9 @@ int main() {
         "success delete fixture should seed");
 
     std::vector<std::string> calls;
-    instance_commands::internal::DeleteFormatHooks hooks;
+    FakeSystemOps hooks;
     hooks.resolve_format_target = [&](const std::string& instance_disk_path,
-                                      instance_commands::internal::DeleteFormatTarget& target,
-                                      std::string& error) {
+                                      storage::DiskPartitionTarget& target, std::string& error) {
       error.clear();
       target.resolved_path = instance_disk_path;
       target.mount_point = "/mnt/delete-success";
@@ -1300,7 +1267,7 @@ int main() {
       calls.push_back("trammel:" + std::to_string(domain_id));
       return true;
     };
-    ScopedDeleteFormatHooks scoped_hooks(hooks);
+    ScopedSystemOpsOverride scoped_hooks(hooks);
 
     CommandOptions options;
     options.positional_args.push_back("inst-success");
@@ -1344,9 +1311,8 @@ int main() {
     int unmount_calls = 0;
     int format_calls = 0;
     int trammel_calls = 0;
-    instance_commands::internal::DeleteFormatHooks hooks;
-    hooks.resolve_format_target = [&](const std::string&,
-                                      instance_commands::internal::DeleteFormatTarget&,
+    FakeSystemOps hooks;
+    hooks.resolve_format_target = [&](const std::string&, storage::DiskPartitionTarget&,
                                       std::string& error) {
       ++resolve_calls;
       error.clear();
@@ -1367,7 +1333,7 @@ int main() {
       error.clear();
       return true;
     };
-    ScopedDeleteFormatHooks scoped_hooks(hooks);
+    ScopedSystemOpsOverride scoped_hooks(hooks);
 
     CommandOptions options;
     options.force = true;
@@ -1408,9 +1374,8 @@ int main() {
     int unmount_calls = 0;
     int format_calls = 0;
     int trammel_calls = 0;
-    instance_commands::internal::DeleteFormatHooks hooks;
-    hooks.resolve_format_target = [&](const std::string&,
-                                      instance_commands::internal::DeleteFormatTarget&,
+    FakeSystemOps hooks;
+    hooks.resolve_format_target = [&](const std::string&, storage::DiskPartitionTarget&,
                                       std::string& error) {
       ++resolve_calls;
       error.clear();
@@ -1431,7 +1396,7 @@ int main() {
       error.clear();
       return true;
     };
-    ScopedDeleteFormatHooks scoped_hooks(hooks);
+    ScopedSystemOpsOverride scoped_hooks(hooks);
 
     CommandOptions options;
     options.positional_args.push_back("inst-nonrunning-confirm");
@@ -1463,10 +1428,9 @@ int main() {
         "remote running delete fixture should seed");
 
     std::vector<std::string> calls;
-    instance_commands::internal::DeleteFormatHooks hooks;
+    FakeSystemOps hooks;
     hooks.resolve_format_target = [&](const std::string& instance_disk_path,
-                                      instance_commands::internal::DeleteFormatTarget& target,
-                                      std::string& error) {
+                                      storage::DiskPartitionTarget& target, std::string& error) {
       error.clear();
       target.resolved_path = instance_disk_path;
       target.mount_point = "/mnt/remote-running";
@@ -1489,7 +1453,7 @@ int main() {
       calls.push_back("trammel:" + std::to_string(domain_id));
       return true;
     };
-    ScopedDeleteFormatHooks scoped_hooks(hooks);
+    ScopedSystemOpsOverride scoped_hooks(hooks);
 
     CommandOptions options;
     options.force = true;
@@ -1522,10 +1486,9 @@ int main() {
         "detail fallback delete fixture should seed");
 
     std::vector<std::string> calls;
-    instance_commands::internal::DeleteFormatHooks hooks;
+    FakeSystemOps hooks;
     hooks.resolve_format_target = [&](const std::string& instance_disk_path,
-                                      instance_commands::internal::DeleteFormatTarget& target,
-                                      std::string& error) {
+                                      storage::DiskPartitionTarget& target, std::string& error) {
       error.clear();
       target.resolved_path = instance_disk_path;
       target.mount_point = "/mnt/detail-fallback";
@@ -1548,7 +1511,7 @@ int main() {
       calls.push_back("trammel:" + std::to_string(domain_id));
       return true;
     };
-    ScopedDeleteFormatHooks scoped_hooks(hooks);
+    ScopedSystemOpsOverride scoped_hooks(hooks);
 
     CommandOptions options;
     options.force = true;
@@ -1587,9 +1550,8 @@ int main() {
     int unmount_calls = 0;
     int format_calls = 0;
     int trammel_calls = 0;
-    instance_commands::internal::DeleteFormatHooks hooks;
-    hooks.resolve_format_target = [&](const std::string&,
-                                      instance_commands::internal::DeleteFormatTarget&,
+    FakeSystemOps hooks;
+    hooks.resolve_format_target = [&](const std::string&, storage::DiskPartitionTarget&,
                                       std::string& error) {
       ++resolve_calls;
       error = "实例磁盘路径为空";
@@ -1610,7 +1572,7 @@ int main() {
       error.clear();
       return true;
     };
-    ScopedDeleteFormatHooks scoped_hooks(hooks);
+    ScopedSystemOpsOverride scoped_hooks(hooks);
 
     const size_t request_count_before = server.requests().size();
     CommandOptions options;
@@ -1661,10 +1623,9 @@ int main() {
         "force trammel-fail delete fixture should seed");
 
     std::vector<std::string> calls;
-    instance_commands::internal::DeleteFormatHooks hooks;
+    FakeSystemOps hooks;
     hooks.resolve_format_target = [&](const std::string& instance_disk_path,
-                                      instance_commands::internal::DeleteFormatTarget& target,
-                                      std::string& error) {
+                                      storage::DiskPartitionTarget& target, std::string& error) {
       error.clear();
       target.resolved_path = instance_disk_path;
       target.mount_point = "/mnt/delete-force-trammel-fail";
@@ -1687,7 +1648,7 @@ int main() {
       error = "mock trammel fail";
       return false;
     };
-    ScopedDeleteFormatHooks scoped_hooks(hooks);
+    ScopedSystemOpsOverride scoped_hooks(hooks);
 
     const size_t request_count_before = server.requests().size();
     CommandOptions options;
@@ -1732,10 +1693,9 @@ int main() {
         "force unmount-fail delete fixture should seed");
 
     std::vector<std::string> calls;
-    instance_commands::internal::DeleteFormatHooks hooks;
+    FakeSystemOps hooks;
     hooks.resolve_format_target = [&](const std::string& instance_disk_path,
-                                      instance_commands::internal::DeleteFormatTarget& target,
-                                      std::string& error) {
+                                      storage::DiskPartitionTarget& target, std::string& error) {
       error.clear();
       target.resolved_path = instance_disk_path;
       target.mount_point = "/mnt/delete-force-unmount-fail";
@@ -1758,7 +1718,7 @@ int main() {
       calls.push_back("trammel:" + std::to_string(domain_id));
       return true;
     };
-    ScopedDeleteFormatHooks scoped_hooks(hooks);
+    ScopedSystemOpsOverride scoped_hooks(hooks);
 
     const size_t request_count_before = server.requests().size();
     CommandOptions options;
@@ -1803,10 +1763,9 @@ int main() {
         "force format-fail delete fixture should seed");
 
     std::vector<std::string> calls;
-    instance_commands::internal::DeleteFormatHooks hooks;
+    FakeSystemOps hooks;
     hooks.resolve_format_target = [&](const std::string& instance_disk_path,
-                                      instance_commands::internal::DeleteFormatTarget& target,
-                                      std::string& error) {
+                                      storage::DiskPartitionTarget& target, std::string& error) {
       error.clear();
       target.resolved_path = instance_disk_path;
       target.mount_point = "/mnt/delete-force-format-fail";
@@ -1829,7 +1788,7 @@ int main() {
       calls.push_back("trammel:" + std::to_string(domain_id));
       return true;
     };
-    ScopedDeleteFormatHooks scoped_hooks(hooks);
+    ScopedSystemOpsOverride scoped_hooks(hooks);
 
     const size_t request_count_before = server.requests().size();
     CommandOptions options;
@@ -1879,9 +1838,8 @@ int main() {
     int trammel_calls = 0;
     int unmount_calls = 0;
     int format_calls = 0;
-    instance_commands::internal::DeleteFormatHooks hooks;
-    hooks.resolve_format_target = [&](const std::string&,
-                                      instance_commands::internal::DeleteFormatTarget&,
+    FakeSystemOps hooks;
+    hooks.resolve_format_target = [&](const std::string&, storage::DiskPartitionTarget&,
                                       std::string& error) {
       ++resolve_calls;
       error = "实例磁盘路径为空";
@@ -1902,7 +1860,7 @@ int main() {
       error.clear();
       return true;
     };
-    ScopedDeleteFormatHooks scoped_hooks(hooks);
+    ScopedSystemOpsOverride scoped_hooks(hooks);
 
     const size_t request_count_before = server.requests().size();
     CommandOptions options;
@@ -1937,14 +1895,13 @@ int main() {
     CHECK_OR_FAIL(SeedCreateFixture("user-create-mounted", "token-create-mounted"),
                   "create mounted fixture should seed");
 
-    instance_commands::internal::CreateDiskHooks hooks;
-    hooks.resolve_create_disk_target = [&](const std::string&,
-                                           instance_commands::internal::CreateDiskTarget&,
+    FakeSystemOps hooks;
+    hooks.resolve_create_disk_target = [&](const std::string&, storage::CreateDiskTarget&,
                                            std::string& error) {
       error = "设备已挂载，请先卸载。设备: /dev/sdb1，挂载点: /mnt/shared";
       return false;
     };
-    ScopedCreateDiskHooks scoped_hooks(hooks);
+    ScopedSystemOpsOverride scoped_hooks(hooks);
 
     const size_t request_count_before = server.requests().size();
     CommandOptions options;
@@ -1974,14 +1931,13 @@ int main() {
     CHECK_OR_FAIL(SeedCreateFixture("user-create-tmpfs", "token-create-tmpfs"),
                   "create tmpfs fixture should seed");
 
-    instance_commands::internal::CreateDiskHooks hooks;
-    hooks.resolve_create_disk_target = [&](const std::string&,
-                                           instance_commands::internal::CreateDiskTarget&,
+    FakeSystemOps hooks;
+    hooks.resolve_create_disk_target = [&](const std::string&, storage::CreateDiskTarget&,
                                            std::string& error) {
       error = "设备路径不是块设备: /mnt/tmpfs";
       return false;
     };
-    ScopedCreateDiskHooks scoped_hooks(hooks);
+    ScopedSystemOpsOverride scoped_hooks(hooks);
 
     const size_t request_count_before = server.requests().size();
     CommandOptions options;
@@ -2009,17 +1965,16 @@ int main() {
     CHECK_OR_FAIL(SeedCreateFixture("user-create-valid", "token-create-valid"),
                   "create valid fixture should seed");
 
-    instance_commands::internal::CreateDiskHooks hooks;
+    FakeSystemOps hooks;
     hooks.resolve_create_disk_target = [&](const std::string& disk,
-                                           instance_commands::internal::CreateDiskTarget& target,
-                                           std::string& error) {
+                                           storage::CreateDiskTarget& target, std::string& error) {
       error.clear();
       target.device_path = disk;
       target.volume_id = "uuid-create-valid";
       target.volume_size_bytes = 1024;
       return true;
     };
-    ScopedCreateDiskHooks scoped_hooks(hooks);
+    ScopedSystemOpsOverride scoped_hooks(hooks);
 
     const size_t request_count_before = server.requests().size();
     CommandOptions options;
@@ -2102,7 +2057,7 @@ int main() {
         "start success fixture should seed");
 
     std::vector<std::string> calls;
-    instance_commands::internal::StartHooks hooks;
+    FakeSystemOps hooks;
     hooks.add_trammel_domain = [&](const std::string& path, int& domain_id, std::string& error) {
       error.clear();
       domain_id = 1101;
@@ -2114,16 +2069,16 @@ int main() {
       calls.push_back("remove:" + std::to_string(domain_id));
       return true;
     };
-    hooks.mount_instance_device =
-        [&](const std::string& disk_path, const std::string&, const std::string&,
-            instance_commands::internal::InstanceMountState& state, std::string& error) {
-          error.clear();
-          state = {};
-          state.mount_point = disk_path;
-          calls.push_back("mount:" + disk_path);
-          return true;
-        };
-    ScopedStartHooks scoped_hooks(hooks);
+    hooks.mount_instance_device = [&](const std::string& disk_path, const std::string&,
+                                      const std::string&, storage::InstanceMountState& state,
+                                      std::string& error) {
+      error.clear();
+      state = {};
+      state.mount_point = disk_path;
+      calls.push_back("mount:" + disk_path);
+      return true;
+    };
+    ScopedSystemOpsOverride scoped_hooks(hooks);
 
     const size_t request_count_before = server.requests().size();
     CommandOptions options;
@@ -2174,7 +2129,7 @@ int main() {
         "start plain-path fixture should seed");
 
     std::vector<std::string> calls;
-    instance_commands::internal::StartHooks hooks;
+    FakeSystemOps hooks;
     hooks.add_trammel_domain = [&](const std::string& path, int& domain_id, std::string& error) {
       error.clear();
       domain_id = 1102;
@@ -2186,7 +2141,7 @@ int main() {
       calls.push_back("remove:" + std::to_string(domain_id));
       return true;
     };
-    ScopedStartHooks scoped_hooks(hooks);
+    ScopedSystemOpsOverride scoped_hooks(hooks);
 
     const size_t request_count_before = server.requests().size();
     CommandOptions options;
@@ -2223,7 +2178,7 @@ int main() {
                   "start detail failure fixture should seed");
 
     std::vector<std::string> calls;
-    instance_commands::internal::StartHooks hooks;
+    FakeSystemOps hooks;
     hooks.add_trammel_domain = [&](const std::string& path, int& domain_id, std::string& error) {
       error.clear();
       domain_id = 0;
@@ -2235,7 +2190,7 @@ int main() {
       calls.push_back("remove:" + std::to_string(domain_id));
       return true;
     };
-    ScopedStartHooks scoped_hooks(hooks);
+    ScopedSystemOpsOverride scoped_hooks(hooks);
 
     const size_t request_count_before = server.requests().size();
     CommandOptions options;
@@ -2273,7 +2228,7 @@ int main() {
                   "start missing key fixture should seed");
 
     std::vector<std::string> calls;
-    instance_commands::internal::StartHooks hooks;
+    FakeSystemOps hooks;
     hooks.add_trammel_domain = [&](const std::string& path, int& domain_id, std::string& error) {
       error.clear();
       domain_id = 0;
@@ -2285,7 +2240,7 @@ int main() {
       calls.push_back("remove:" + std::to_string(domain_id));
       return true;
     };
-    ScopedStartHooks scoped_hooks(hooks);
+    ScopedSystemOpsOverride scoped_hooks(hooks);
 
     const size_t request_count_before = server.requests().size();
     CommandOptions options;
@@ -2323,7 +2278,7 @@ int main() {
         "start creator-empty fixture should seed");
 
     std::vector<std::string> calls;
-    instance_commands::internal::StartHooks hooks;
+    FakeSystemOps hooks;
     hooks.add_trammel_domain = [&](const std::string& path, int& domain_id, std::string& error) {
       error.clear();
       domain_id = 1201;
@@ -2335,16 +2290,16 @@ int main() {
       calls.push_back("remove:" + std::to_string(domain_id));
       return true;
     };
-    hooks.mount_instance_device =
-        [&](const std::string& disk_path, const std::string&, const std::string&,
-            instance_commands::internal::InstanceMountState& state, std::string& error) {
-          error.clear();
-          state = {};
-          state.mount_point = disk_path;
-          calls.push_back("mount:" + disk_path);
-          return true;
-        };
-    ScopedStartHooks scoped_hooks(hooks);
+    hooks.mount_instance_device = [&](const std::string& disk_path, const std::string&,
+                                      const std::string&, storage::InstanceMountState& state,
+                                      std::string& error) {
+      error.clear();
+      state = {};
+      state.mount_point = disk_path;
+      calls.push_back("mount:" + disk_path);
+      return true;
+    };
+    ScopedSystemOpsOverride scoped_hooks(hooks);
 
     const size_t request_count_before = server.requests().size();
     CommandOptions options;
@@ -2784,14 +2739,14 @@ int main() {
         "whitelist show fixture should seed");
 
     std::vector<std::string> calls;
-    instance_commands::internal::SubmitHooks hooks;
+    FakeSystemOps hooks;
     hooks.add_proc_whitelist = [&](int domain_id, const std::string& path,
                                    const std::string& hash_hex, std::string& error) {
       error.clear();
       calls.push_back("proc:" + std::to_string(domain_id) + ":" + path + ":" + hash_hex);
       return true;
     };
-    ScopedSubmitHooks scoped_hooks(hooks);
+    ScopedSystemOpsOverride scoped_hooks(hooks);
 
     CommandOptions options;
     options.positional_args.push_back("inst-show-whitelist");
@@ -2873,14 +2828,14 @@ int main() {
                   "export mixed show fixture should seed");
 
     std::vector<std::string> calls;
-    instance_commands::internal::SubmitHooks hooks;
+    FakeSystemOps hooks;
     hooks.add_file_whitelist = [&](const std::string& path, const std::string& hash_hex,
                                    std::string& error) {
       error.clear();
       calls.push_back("file:" + path + ":" + hash_hex);
       return true;
     };
-    ScopedSubmitHooks scoped_hooks(hooks);
+    ScopedSystemOpsOverride scoped_hooks(hooks);
 
     CommandOptions options;
     options.positional_args.push_back("inst-show-export-mixed");
@@ -2959,7 +2914,7 @@ int main() {
 
     std::vector<std::string> calls;
     int partial_failures = 0;
-    instance_commands::internal::SubmitHooks hooks;
+    FakeSystemOps hooks;
     hooks.add_file_whitelist = [&](const std::string& path, const std::string& hash_hex,
                                    std::string& error) {
       calls.push_back("file:" + path + ":" + hash_hex);
@@ -2971,7 +2926,7 @@ int main() {
       error.clear();
       return true;
     };
-    ScopedSubmitHooks scoped_hooks(hooks);
+    ScopedSystemOpsOverride scoped_hooks(hooks);
 
     CommandOptions options;
     options.positional_args.push_back("inst-show-export-partial");
@@ -3041,7 +2996,7 @@ int main() {
 
     int file_calls = 0;
     int proc_calls = 0;
-    instance_commands::internal::SubmitHooks hooks;
+    FakeSystemOps hooks;
     hooks.add_file_whitelist = [&](const std::string&, const std::string&, std::string& error) {
       ++file_calls;
       error.clear();
@@ -3053,7 +3008,7 @@ int main() {
       error.clear();
       return true;
     };
-    ScopedSubmitHooks scoped_hooks(hooks);
+    ScopedSystemOpsOverride scoped_hooks(hooks);
 
     CommandOptions options;
     options.positional_args.push_back("inst-show-info");
@@ -3106,7 +3061,7 @@ int main() {
 
     int file_calls = 0;
     int proc_calls = 0;
-    instance_commands::internal::SubmitHooks hooks;
+    FakeSystemOps hooks;
     hooks.add_file_whitelist = [&](const std::string&, const std::string&, std::string& error) {
       ++file_calls;
       error.clear();
@@ -3118,7 +3073,7 @@ int main() {
       error.clear();
       return true;
     };
-    ScopedSubmitHooks scoped_hooks(hooks);
+    ScopedSystemOpsOverride scoped_hooks(hooks);
 
     CommandOptions options;
     options.positional_args.push_back("inst-show-all");
@@ -3211,14 +3166,14 @@ int main() {
                   "whitelist fail show fixture should seed");
 
     int proc_calls = 0;
-    instance_commands::internal::SubmitHooks hooks;
+    FakeSystemOps hooks;
     hooks.add_proc_whitelist = [&](int, const std::string&, const std::string&,
                                    std::string& error) {
       ++proc_calls;
       error.clear();
       return true;
     };
-    ScopedSubmitHooks scoped_hooks(hooks);
+    ScopedSystemOpsOverride scoped_hooks(hooks);
 
     CommandOptions options;
     options.positional_args.push_back("inst-show-whitelist-fail");

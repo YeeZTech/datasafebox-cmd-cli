@@ -66,16 +66,72 @@ find_package(libcryptsetup REQUIRED)
 set(SOURCES
     src/main.cpp
     src/db/database.cpp
+    src/db/database_audit.cpp
+    src/db/database_domain.cpp
+    src/db/database_instance.cpp
+    src/db/database_message.cpp
+    src/db/database_user.cpp
     src/db/database_path.cpp
+    src/cli/app_context.cpp
+    src/cli/command.cpp
     src/cli/command_support.cpp
     src/cli/command_parser.cpp
     src/cli/auth_commands.cpp
+    src/cli/commands/auth/common.cpp
+    src/cli/commands/auth/login_command.cpp
+    src/cli/commands/auth/logout_command.cpp
+    src/cli/commands/auth/whoami_command.cpp
     src/cli/domain_commands.cpp
+    src/cli/commands/domain/common.cpp
+    src/cli/commands/domain/create_command.cpp
+    src/cli/commands/domain/list_command.cpp
+    src/cli/commands/domain/show_command.cpp
+    src/cli/commands/domain/update_command.cpp
+    src/cli/commands/domain/close_command.cpp
+    src/cli/commands/domain/add_user_command.cpp
+    src/cli/commands/domain/remove_user_command.cpp
+    src/cli/commands/domain/encrypt_command.cpp
     src/cli/instance_commands.cpp
+    src/cli/commands/instance/common.cpp
+    src/cli/commands/instance/create_command.cpp
+    src/cli/commands/instance/list_command.cpp
+    src/cli/commands/instance/show_command.cpp
+    src/cli/commands/instance/start_command.cpp
+    src/cli/commands/instance/delete_command.cpp
+    src/cli/commands/instance/add_whitelist_command.cpp
+    src/cli/commands/instance/remove_whitelist_command.cpp
+    src/cli/commands/instance/import_command.cpp
+    src/cli/commands/instance/export_command.cpp
     src/cli/instance_whitelist_utils.cpp
     src/cli/audit_commands.cpp
+    src/cli/commands/audit/common.cpp
+    src/cli/commands/audit/list_command.cpp
+    src/cli/commands/audit/instance_detail_command.cpp
+    src/cli/commands/audit/instance_command.cpp
+    src/cli/commands/audit/whitelist_detail_command.cpp
+    src/cli/commands/audit/whitelist_command.cpp
+    src/cli/commands/audit/export_detail_command.cpp
+    src/cli/commands/audit/export_command.cpp
     src/cli/message_commands.cpp
+    src/cli/commands/message/common.cpp
+    src/cli/commands/message/list_command.cpp
+    src/cli/commands/message/show_command.cpp
+    src/cli/commands/message/read_command.cpp
+    src/cli/commands/message/read_all_command.cpp
+    src/cli/commands/message/delete_command.cpp
     src/cli/db_commands.cpp
+    src/cli/commands/db/common.cpp
+    src/cli/commands/db/show_command.cpp
+    src/cli/commands/db/list_tables_command.cpp
+    src/kernel/trammel_client.cpp
+    src/services/audit_file_items.cpp
+    src/services/auto_submit_service.cpp
+    src/services/backend_labels.cpp
+    src/services/domain_key_service.cpp
+    src/services/instance_extra.cpp
+    src/services/instance_sync.cpp
+    src/storage/disk_provisioner.cpp
+    src/storage/luks_volume.cpp
     src/net/api_client.cpp
     src/net/api_client_domain.cpp
     src/net/api_client_instance.cpp
@@ -90,8 +146,11 @@ set(SOURCES
 
 set(HEADERS
     src/db/database.h
+    src/db/database_internal.h
     src/db/database_path.h
     src/cli/command_parser.h
+    src/cli/app_context.h
+    src/cli/command.h
     src/cli/command_support.h
     src/cli/auth_commands.h
     src/cli/domain_commands.h
@@ -100,6 +159,16 @@ set(HEADERS
     src/cli/audit_commands.h
     src/cli/message_commands.h
     src/cli/db_commands.h
+    src/kernel/trammel_client.h
+    src/kernel/trammel_dev.h
+    src/services/audit_file_items.h
+    src/services/auto_submit_service.h
+    src/services/backend_labels.h
+    src/services/domain_key_service.h
+    src/services/instance_extra.h
+    src/services/instance_sync.h
+    src/storage/disk_provisioner.h
+    src/storage/luks_volume.h
     src/net/api_client.h
     src/net/api_client_domain.h
     src/net/api_client_instance.h
@@ -165,6 +234,11 @@ enable_testing()
 add_executable(database_smoke
     test/database_smoke.cpp
     src/db/database.cpp
+    src/db/database_audit.cpp
+    src/db/database_domain.cpp
+    src/db/database_instance.cpp
+    src/db/database_message.cpp
+    src/db/database_user.cpp
     src/db/database_path.cpp
     src/utils/json_helper.cpp
     src/utils/utils.cpp

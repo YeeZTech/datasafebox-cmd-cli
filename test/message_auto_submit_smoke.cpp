@@ -19,6 +19,7 @@
 #include "cli/message_commands.h"
 #include "crypto/encrypt_utils.h"
 #include "db/database.h"
+#include "fake_system_ops.h"
 
 namespace {
 
@@ -240,14 +241,6 @@ struct SmokeFixture {
 
   std::string home;
   bool ready = false;
-};
-
-struct ScopedSubmitHooks {
-  explicit ScopedSubmitHooks(const instance_commands::internal::SubmitHooks& hooks) {
-    instance_commands::internal::SetSubmitHooksForTest(hooks);
-  }
-
-  ~ScopedSubmitHooks() { instance_commands::internal::ResetSubmitHooksForTest(); }
 };
 
 struct MessageRow {
@@ -740,7 +733,7 @@ int main() {
 
     std::vector<std::string> proc_calls;
     std::vector<std::string> file_calls;
-    instance_commands::internal::SubmitHooks hooks;
+    FakeSystemOps hooks;
     hooks.add_proc_whitelist = [&](int domain_id, const std::string& path,
                                    const std::string& hash_hex, std::string& error) {
       error.clear();
@@ -753,7 +746,7 @@ int main() {
       file_calls.push_back("file:" + path + ":" + hash_hex);
       return true;
     };
-    ScopedSubmitHooks scoped_hooks(hooks);
+    ScopedSystemOpsOverride scoped_hooks(hooks);
 
     int rc = 0;
     const std::string first_output = CaptureListOutput(MakeListOptions(2, 3), &rc);
@@ -816,14 +809,14 @@ int main() {
     const size_t request_count_before = server.requests().size();
 
     std::vector<std::string> file_calls;
-    instance_commands::internal::SubmitHooks hooks;
+    FakeSystemOps hooks;
     hooks.add_file_whitelist = [&](const std::string& path, const std::string& hash_hex,
                                    std::string& error) {
       error.clear();
       file_calls.push_back("file:" + path + ":" + hash_hex);
       return true;
     };
-    ScopedSubmitHooks scoped_hooks(hooks);
+    ScopedSystemOpsOverride scoped_hooks(hooks);
 
     int rc = 0;
     const std::string output = CaptureListOutput(MakeListOptions(2, 2), &rc);
@@ -861,14 +854,14 @@ int main() {
     CHECK_OR_FAIL(SeedUserSession(user), "failed to seed dep-only-success user");
 
     std::vector<std::string> proc_calls;
-    instance_commands::internal::SubmitHooks hooks;
+    FakeSystemOps hooks;
     hooks.add_proc_whitelist = [&](int domain_id, const std::string& path,
                                    const std::string& hash_hex, std::string& error) {
       error.clear();
       proc_calls.push_back("proc:" + std::to_string(domain_id) + ":" + path + ":" + hash_hex);
       return true;
     };
-    ScopedSubmitHooks scoped_hooks(hooks);
+    ScopedSystemOpsOverride scoped_hooks(hooks);
 
     const size_t request_count_before = server.requests().size();
     int rc = 0;
@@ -905,14 +898,14 @@ int main() {
     CHECK_OR_FAIL(SeedUserSession(user), "failed to seed dep-failure user");
 
     std::vector<std::string> proc_calls;
-    instance_commands::internal::SubmitHooks hooks;
+    FakeSystemOps hooks;
     hooks.add_proc_whitelist = [&](int domain_id, const std::string& path,
                                    const std::string& hash_hex, std::string& error) {
       error.clear();
       proc_calls.push_back("proc:" + std::to_string(domain_id) + ":" + path + ":" + hash_hex);
       return true;
     };
-    ScopedSubmitHooks scoped_hooks(hooks);
+    ScopedSystemOpsOverride scoped_hooks(hooks);
 
     const size_t request_count_before = server.requests().size();
     int rc = 0;
@@ -957,14 +950,14 @@ int main() {
         "failed to seed show-dep message");
 
     std::vector<std::string> proc_calls;
-    instance_commands::internal::SubmitHooks hooks;
+    FakeSystemOps hooks;
     hooks.add_proc_whitelist = [&](int domain_id, const std::string& path,
                                    const std::string& hash_hex, std::string& error) {
       error.clear();
       proc_calls.push_back("proc:" + std::to_string(domain_id) + ":" + path + ":" + hash_hex);
       return true;
     };
-    ScopedSubmitHooks scoped_hooks(hooks);
+    ScopedSystemOpsOverride scoped_hooks(hooks);
 
     CommandOptions options;
     options.positional_args.push_back("show-dep-msg");
@@ -1005,14 +998,14 @@ int main() {
 
     const size_t request_count_before = server.requests().size();
     std::vector<std::string> file_calls;
-    instance_commands::internal::SubmitHooks hooks;
+    FakeSystemOps hooks;
     hooks.add_file_whitelist = [&](const std::string& path, const std::string& hash_hex,
                                    std::string& error) {
       error.clear();
       file_calls.push_back("file:" + path + ":" + hash_hex);
       return true;
     };
-    ScopedSubmitHooks scoped_hooks(hooks);
+    ScopedSystemOpsOverride scoped_hooks(hooks);
 
     int rc = 0;
     const std::string output = CaptureListOutput(MakeListOptions(1, 2), &rc);
@@ -1047,14 +1040,14 @@ int main() {
 
     const size_t request_count_before = server.requests().size();
     std::vector<std::string> file_calls;
-    instance_commands::internal::SubmitHooks hooks;
+    FakeSystemOps hooks;
     hooks.add_file_whitelist = [&](const std::string& path, const std::string& hash_hex,
                                    std::string& error) {
       error.clear();
       file_calls.push_back("file:" + path + ":" + hash_hex);
       return true;
     };
-    ScopedSubmitHooks scoped_hooks(hooks);
+    ScopedSystemOpsOverride scoped_hooks(hooks);
 
     int rc = 0;
     const std::string output = CaptureListOutput(MakeListOptions(1, 1), &rc);
@@ -1090,14 +1083,14 @@ int main() {
 
     const size_t request_count_before = server.requests().size();
     std::vector<std::string> file_calls;
-    instance_commands::internal::SubmitHooks hooks;
+    FakeSystemOps hooks;
     hooks.add_file_whitelist = [&](const std::string& path, const std::string& hash_hex,
                                    std::string& error) {
       error.clear();
       file_calls.push_back("file:" + path + ":" + hash_hex);
       return true;
     };
-    ScopedSubmitHooks scoped_hooks(hooks);
+    ScopedSystemOpsOverride scoped_hooks(hooks);
 
     int rc = 0;
     const std::string output = CaptureListOutput(MakeListOptions(1, 1), &rc);

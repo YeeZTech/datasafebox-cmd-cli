@@ -7,7 +7,7 @@
 
 - `tools/format_cpp.sh` 会格式化 `src/` 和 `test/` 下的 `*.cpp`、`*.h`、`*.hpp`
 - `tools/lint_cpp.sh` 会对 `src/` 下的 `*.cpp` 逐个运行 `clang-tidy`
-- 头文件诊断是否出现，还受 `.clang-tidy` 中 `HeaderFilterRegex` 限制；当前只覆盖 `src/cli` 的命令头文件，以及 `src/crypto`、`src/db`、`src/net`、`src/utils` 下的头文件
+- 头文件诊断是否出现，还受 `.clang-tidy` 中 `HeaderFilterRegex` 限制；当前只覆盖 `src/cli` 的命令头文件，以及 `src/crypto`、`src/db`、`src/kernel`、`src/net`、`src/storage`、`src/utils` 下的头文件
 - `tools/` 等其他目录不在当前格式化和 lint 脚本的默认覆盖范围内
 
 ## Naming
@@ -33,7 +33,7 @@
 
 如果内部 C++ 字段名发生重构，序列化和反序列化仍需保持现有外部协议不变。
 
-`src/cli/trammel_dev.h` 属于 ABI 镜像头文件，只做格式化、include guard 和
+`src/kernel/trammel_dev.h` 属于 ABI 镜像头文件，只做格式化、include guard 和
 include 顺序整理，不做协议级命名修改。
 
 ## Local Commands
