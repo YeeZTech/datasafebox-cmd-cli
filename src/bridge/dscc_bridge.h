@@ -1,0 +1,114 @@
+#ifndef DATASAFEBOX_CMD_CLI_SRC_BRIDGE_DSCC_BRIDGE_H_
+#define DATASAFEBOX_CMD_CLI_SRC_BRIDGE_DSCC_BRIDGE_H_
+
+#include <QString>
+#include <functional>
+#include <memory>
+#include <optional>
+
+#include "bridge/session_store.h"
+#include "dscc/core/interface/user_assets.h"
+
+namespace bridge {
+
+// 一次异步操作的结果。error 为面向用户的中文文本。
+struct OpResult {
+  bool ok = false;
+  QString error;
+};
+
+// CLI 的 Bridge 层：与桌面客户端 DsccBridge 同职责，把 DSCC-SDK 的异步
+// 信号模型适配成命令行的同步调用。每次 dv 进程内：
+//   InitializeApp() -> StartUserSession(session) -> [SyncData()] -> 查询/操作
+// 查询直接读 SDK 的本地缓存库；操作提交 Handle 并阻塞等待对应 operation_id
+// 的成功/失败信号（带超时）。
+class DsccBridge {
+ public:
+  DsccBridge(const QString& meta_db_path, const QString& data_root, const QString& server_url);
+  ~DsccBridge();
+
+  DsccBridge(const DsccBridge&) = delete;
+  DsccBridge& operator=(const DsccBridge&) = delete;
+
+  // 进程级初始化：注入服务端点（SSO/OpenBao）、核心日志路径、信任服务器。
+  bool InitializeApp(QString* error = nullptr);
+
+  // 以当前登录用户初始化 UserAssets（解析域库凭证、启动执行引擎）。
+  bool StartUserSession(const Session& session, QString* error = nullptr);
+  void Shutdown();
+  bool Ready() const { return assets_ != nullptr; }
+
+  // 主动触发一轮数据同步并等待完成（尽力而为；超时返回 false，调用方可
+  // 继续使用本地缓存数据）。
+  bool SyncData(int timeout_ms = kSyncTimeoutMs);
+
+  // ---- 查询（读 SDK 本地缓存库）----
+  QList<dscc::DomainInfo> ListDomains() const;
+  std::optional<dscc::DomainInfo> DetailDomain(const QString& domain_code) const;
+  // 按 安全域编号/名称/公钥 查找安全域。
+  std::optional<dscc::DomainInfo> FindDomainByIdentifier(const QString& identifier) const;
+  QList<dscc::InstanceInfo> ListInstances(const QString& domain_code) const;
+  QList<dscc::AuditInfo> ListAudits(const QString& domain_code, uint32_t apply_type) const;
+  QList<dscc::MessageInfo> ListMessages() const;
+  std::optional<dscc::VisibleUserInfo> DetailVisibleUser(const QString& auth_user_id) const;
+
+  // ---- 操作（阻塞等待信号）----
+  OpResult CreateDomain(const dscc::DomainInfo& info, QString* domain_code_out = nullptr);
+  OpResult UpdateDomainDesc(const QString& domain_code, const QString& desc);
+  OpResult CloseDomain(const QString& domain_code);
+  OpResult DeleteDomain(const QString& domain_code);
+  OpResult ArchiveDomain(const QString& domain_code);
+  OpResult UnarchiveDomain(const QString& domain_code);
+  OpResult AddUserToDomain(const QString& domain_code, const QString& user_id);
+  OpResult RemoveUserFromDomain(const QString& domain_code, const QString& user_id);
+  OpResult AuditRequest(const QString& audit_code, const QString& file_code, bool approved,
+                        const QString& reason);
+  OpResult AuditInstanceRequest(const QString& instance_code, bool approved);
+  OpResult ReadMessage(const QString& message_code);
+  OpResult ReadAllMessages();
+  OpResult DeleteMessage(const QString& message_code);
+
+  // progress(processed_bytes, total_bytes)，total 为 0 时未知。
+  using ProgressFn = std::function<void(quint64, quint64)>;
+  OpResult EncryptFile(const QString& src_file, const QString& dst_file, const QString& public_key,
+                       const ProgressFn& progress = nullptr);
+
+  static constexpr int kSyncTimeoutMs = 20 * 1000;
+  static constexpr int kOpTimeoutMs = 120 * 1000;
+
+ private:
+  std::unique_ptr<dscc::UserAssets> assets_;
+  QString meta_db_path_;
+  QString data_root_;
+  QString server_url_;
+};
+
+// 与 dscc/core/db/table/domain_ops.h 中的取值保持一致（该头依赖 WCDB，
+// CLI 不直接包含）。
+constexpr uint32_t kDomainStatusClosed = 0;
+constexpr uint32_t kDomainStatusRunning = 1;
+constexpr uint32_t kDomainSyncStatusFailed = 3;
+
+// 实例状态取值与 dscc OpTask 一致：0 待审核 / 1 已授权 / 2 已拒绝 / 3 运行中。
+constexpr uint32_t kInstanceStatusPending = 0;
+constexpr uint32_t kInstanceStatusApproved = 1;
+constexpr uint32_t kInstanceStatusRejected = 2;
+constexpr uint32_t kInstanceStatusRunning = 3;
+
+// 审核申请类型，与桌面端 loadAudits 的 applyType 一致。
+constexpr uint32_t kApplyTypeWhitelist = 1;
+constexpr uint32_t kApplyTypeExport = 2;
+
+// ---- 显示文本辅助 ----
+QString NotificationText(const dscc::Notification& notification, const QString& fallback);
+QString FormatTimestamp(uint64_t timestamp);  // 秒或毫秒时间戳 -> 本地时间文本
+bool IsDomainCreateFailed(const dscc::DomainInfo& info);
+bool IsDomainInactive(const dscc::DomainInfo& info);
+QString DomainStatusText(const dscc::DomainInfo& info);
+QString InstanceStatusText(uint32_t instance_status);
+QString AuditStatusText(uint32_t status);
+QString PayerText(int pay_type);
+
+}  // namespace bridge
+
+#endif  // DATASAFEBOX_CMD_CLI_SRC_BRIDGE_DSCC_BRIDGE_H_

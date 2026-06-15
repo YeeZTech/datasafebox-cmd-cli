@@ -1,5 +1,10 @@
 #include "cli/commands/auth/common.h"
 
+#include <cctype>
+#include <iomanip>
+#include <locale>
+#include <sstream>
+
 namespace auth_commands {
 
 std::string TrimTrailingSlashes(std::string value) {
@@ -24,9 +29,5 @@ std::string UrlEncode(const std::string& value) {
 
   return out.str();
 }
-
-bool IsLoggedIn() { return cli_support::IsLoggedIn(); }
-
-std::string GetCurrentUser() { return cli_support::GetCurrentUser(); }
 
 }  // namespace auth_commands

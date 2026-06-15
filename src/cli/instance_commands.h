@@ -5,18 +5,11 @@
 
 #include "command_parser.h"
 
+// 实例管理（创建/启动/白名单/导入导出等）尚未迁移至 DSCC-SDK 架构，
+// 当前版本仅保留命令占位。
 namespace instance_commands {
-int Execute(const std::string& action, const CommandOptions& options);
 
-int Create(const CommandOptions& options);
-int List(const CommandOptions& options);
-int Show(const CommandOptions& options);
-int Start(const CommandOptions& options);
-int DeleteInstance(const CommandOptions& options);
-int AddWhitelist(const CommandOptions& options);
-int RemoveWhitelist(const CommandOptions& options);
-int ImportFile(const CommandOptions& options);
-int ExportFile(const CommandOptions& options);
+int Execute(const std::string& action, const CommandOptions& options);
 
 void PrintHelp();
 void PrintActionHelp(const std::string& action);

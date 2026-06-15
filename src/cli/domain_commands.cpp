@@ -5,7 +5,6 @@
 
 #include "cli/command.h"
 #include "cli/commands/domain/actions.h"
-#include "cli/commands/domain/common.h"
 #include "command_support.h"
 #include "utils/table_printer.h"
 
@@ -21,6 +20,9 @@ cli_support::CommandRegistry& Registry() {
     registry.Register(MakeShowCommand());
     registry.Register(MakeUpdateCommand());
     registry.Register(MakeCloseCommand());
+    registry.Register(MakeDeleteCommand());
+    registry.Register(MakeArchiveCommand());
+    registry.Register(MakeUnarchiveCommand());
     registry.Register(MakeAddUserCommand());
     registry.Register(MakeRemoveUserCommand());
     registry.Register(MakeEncryptCommand());
@@ -65,6 +67,7 @@ void PrintHelp() {
   std::cout << std::endl;
   std::cout << "list 选项:" << std::endl;
   std::cout << "  --status <状态>  按状态筛选: running/closed" << std::endl;
+  std::cout << "  --archived       查看已归档的安全域" << std::endl;
   std::cout << "  --format <格式>  输出格式: table/json" << std::endl;
   std::cout << std::endl;
   std::cout << "show 选项:" << std::endl;
@@ -82,6 +85,7 @@ void PrintHelp() {
   std::cout << "  dv domain list" << std::endl;
   std::cout << "  dv domain show \"研发数据域\"" << std::endl;
   std::cout << "  dv domain update \"研发数据域\" --desc \"新的描述\"" << std::endl;
+  std::cout << "  dv domain archive \"研发数据域\"" << std::endl;
   std::cout << "  dv domain add-user \"研发数据域\" -u user1" << std::endl;
   std::cout << "  dv domain encrypt \"研发数据域\" -f /path/to/file.docx" << std::endl;
 }

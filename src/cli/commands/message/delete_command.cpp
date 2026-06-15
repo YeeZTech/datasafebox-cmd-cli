@@ -1,24 +1,20 @@
 #include <iostream>
-#include <set>
+#include <memory>
 
-#include "cli/auth_commands.h"
+#include "bridge/dscc_bridge.h"
 #include "cli/command.h"
 #include "cli/command_support.h"
 #include "cli/commands/message/actions.h"
 #include "cli/commands/message/common.h"
-#include "cli/instance_commands.h"
-#include "cli/message_commands.h"
-#include "db/database.h"
-#include "net/api_client.h"
-#include "services/auto_submit_service.h"
-#include "utils/json_helper.h"
 #include "utils/table_printer.h"
-#include "utils/utils.h"
 
 namespace message_commands {
 namespace {
 
-class DeleteMessageCommand : public cli_support::Command {
+using cli_support::ToQ;
+using cli_support::ToStd;
+
+class DeleteCommand : public cli_support::Command {
  public:
   const char* Name() const override { return "delete"; }
   const char* Summary() const override { return "删除消息"; }
@@ -26,50 +22,41 @@ class DeleteMessageCommand : public cli_support::Command {
   void PrintHelp() const override;
 };
 
-int DeleteMessageCommand::Run(const cli_support::AppContext& ctx, const CommandOptions& options) {
-  std::string message_code = options.GetPositionalArg(0);
-  bool force = options.force;
-
+int DeleteCommand::Run(const cli_support::AppContext& ctx, const CommandOptions& options) {
+  const std::string message_code = options.GetPositionalArg(0);
   if (message_code.empty()) {
     output::PrintError("请提供消息编号");
-    return 2;
+    return cli_support::kUnknownActionErrorCode;
   }
 
   cli_support::CommandRuntime runtime(ctx);
-  int runtime_rc = PrepareMessageRuntime(&runtime);
+  int runtime_rc = cli_support::PrepareRuntime(&runtime);
   if (runtime_rc != 0) {
     return runtime_rc;
   }
 
-  auto message = runtime.db.GetMessageByCode(runtime.current_user, message_code);
-  if (!message) {
+  const auto message = FindMessageByCode(runtime, message_code);
+  if (!message.has_value()) {
     output::PrintError("未找到消息: " + message_code);
-    return 5;
+    return cli_support::kNotFoundErrorCode;
   }
 
-  if (!force) {
-    if (!output::Confirm("确认删除消息 \"" + message_code + "\"？", false)) {
-      output::PrintInfo("操作已取消。");
-      return 0;
-    }
-  }
-  int update_rc = UpdateMessageOnBackend(runtime, message->message_code, -1, 1, "删除消息");
-  if (update_rc != 0) {
-    return update_rc;
+  if (!options.force && !output::Confirm("确认删除消息 \"" + message_code + "\" ?")) {
+    output::PrintInfo("已取消。");
+    return 0;
   }
 
-  if (!runtime.db.DeleteMessageByCode(message->message_code)) {
-    output::PrintError("删除消息失败");
-    return 1;
+  const bridge::OpResult result = runtime.bridge.DeleteMessage(ToQ(message_code));
+  if (!result.ok) {
+    output::PrintError(ToStd(result.error));
+    return cli_support::kGeneralErrorCode;
   }
 
-  std::cout << std::endl;
   output::PrintSuccess("消息 \"" + message_code + "\" 已删除。");
-
   return 0;
 }
 
-void DeleteMessageCommand::PrintHelp() const {
+void DeleteCommand::PrintHelp() const {
   std::cout << "删除消息 (dv message delete)" << std::endl;
   std::cout << std::endl;
   std::cout << "用法: dv message delete <消息编号> [选项]" << std::endl;
@@ -78,18 +65,13 @@ void DeleteMessageCommand::PrintHelp() const {
   std::cout << "  --force  跳过确认提示" << std::endl;
   std::cout << std::endl;
   std::cout << "示例:" << std::endl;
-  std::cout << "  dv message delete M17726119432052285" << std::endl;
-  std::cout << "  dv message delete M17726119432052285 --force" << std::endl;
+  std::cout << "  dv message delete MSG_xxx" << std::endl;
 }
 
 }  // namespace
 
-std::unique_ptr<cli_support::Command> MakeDeleteMessageCommand() {
-  return std::make_unique<DeleteMessageCommand>();
-}
-
-int DeleteMessage(const CommandOptions& options) {
-  return DeleteMessageCommand().Run(cli_support::AppContext::Default(), options);
+std::unique_ptr<cli_support::Command> MakeDeleteCommand() {
+  return std::make_unique<DeleteCommand>();
 }
 
 }  // namespace message_commands

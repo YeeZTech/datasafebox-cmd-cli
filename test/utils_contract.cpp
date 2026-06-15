@@ -1,8 +1,6 @@
 #include <iostream>
 #include <string>
-#include <vector>
 
-#include "utils/json_helper.h"
 #include "utils/utils.h"
 
 namespace {
@@ -19,6 +17,19 @@ namespace {
 
 int main() {
   {
+    CHECK_OR_FAIL(utils::Trim("  abc \t\n") == "abc", "Trim should strip whitespace");
+    CHECK_OR_FAIL(utils::Trim("   ") == "", "Trim of blanks should be empty");
+  }
+
+  {
+    const auto tokens = utils::Split("a, b ,,c", ',');
+    CHECK_OR_FAIL(tokens.size() == 3 && tokens[0] == "a" && tokens[1] == "b" && tokens[2] == "c",
+                  "Split should trim tokens and drop empties");
+    CHECK_OR_FAIL(utils::Join({"a", "b", "c"}, "-") == "a-b-c", "Join basic");
+    CHECK_OR_FAIL(utils::ToLower("AbC") == "abc", "ToLower basic");
+  }
+
+  {
     int value = 0;
     CHECK_OR_FAIL(utils::TryParseInt("42", &value) && value == 42, "TryParseInt basic parse");
     CHECK_OR_FAIL(utils::TryParseInt(" 7 ", &value) && value == 7, "TryParseInt trim parse");
@@ -30,94 +41,42 @@ int main() {
   {
     long long value = 0;
     CHECK_OR_FAIL(utils::TryParseLongLong("922337203685477580", &value) && value > 0,
-                  "TryParseLongLong basic parse");
+                  "TryParseLongLong large parse");
     CHECK_OR_FAIL(!utils::TryParseLongLong("12x", &value),
-                  "TryParseLongLong should reject trailing text");
-  }
-
-  {
-    unsigned char byte = 0;
-    CHECK_OR_FAIL(utils::TryParseHexByte("ff", &byte) && byte == 0xFF,
-                  "TryParseHexByte should parse lowercase hex");
-    CHECK_OR_FAIL(utils::TryParseHexByte("0A", &byte) && byte == 0x0A,
-                  "TryParseHexByte should parse uppercase hex");
-    CHECK_OR_FAIL(!utils::TryParseHexByte("gg", &byte),
-                  "TryParseHexByte should reject invalid hex");
+                  "TryParseLongLong should reject trailing junk");
   }
 
   {
     int page = 0;
     std::string error;
     CHECK_OR_FAIL(utils::ParsePositiveIntOption("", "--page", 1, &page, &error) && page == 1,
-                  "ParsePositiveIntOption should apply default");
+                  "ParsePositiveIntOption empty uses default");
     CHECK_OR_FAIL(utils::ParsePositiveIntOption("3", "--page", 1, &page, &error) && page == 3,
-                  "ParsePositiveIntOption should parse positive numbers");
-    CHECK_OR_FAIL(!utils::ParsePositiveIntOption("0", "--page", 1, &page, &error) &&
-                      error.find("正整数") != std::string::npos,
-                  "ParsePositiveIntOption should reject non-positive numbers");
+                  "ParsePositiveIntOption parses value");
+    CHECK_OR_FAIL(!utils::ParsePositiveIntOption("0", "--page", 1, &page, &error) && !error.empty(),
+                  "ParsePositiveIntOption should reject non-positive value");
   }
 
   {
-    const std::string json =
-        "{\"name\":\"line1\\nline2\",\"data\":{\"value\":1},"
-        "\"items\":[{\"id\":\"one\"}],\"status\":null}";
-    auto obj = json_helper::ParseJsonObject(json);
-    CHECK_OR_FAIL(obj["name"] == "line1\nline2", "ParseJsonObject should unescape strings");
-    CHECK_OR_FAIL(obj["data"] == "{\"value\":1}", "ParseJsonObject should keep nested objects");
-    CHECK_OR_FAIL(obj["items"] == "[{\"id\":\"one\"}]",
-                  "ParseJsonObject should keep nested arrays");
-    CHECK_OR_FAIL(obj["status"] == "null", "ParseJsonObject should preserve null literal");
+    CHECK_OR_FAIL(utils::Utf8CodePointCount("abc") == 3, "Utf8CodePointCount ascii");
+    CHECK_OR_FAIL(utils::Utf8CodePointCount("数据域") == 3, "Utf8CodePointCount chinese");
+    std::string error;
+    CHECK_OR_FAIL(utils::ValidateMaxUtf8Length("12345", 5, "too long", &error),
+                  "ValidateMaxUtf8Length at limit should pass");
+    CHECK_OR_FAIL(
+        !utils::ValidateMaxUtf8Length("123456", 5, "too long", &error) && error == "too long",
+        "ValidateMaxUtf8Length over limit should fail");
   }
 
   {
-    std::vector<std::string> paths = {"/bin/ls", "/usr/bin/env"};
-    const std::string json = json_helper::VectorToJsonArray(paths);
-    const std::vector<std::string> parsed = json_helper::JsonArrayToVector(json);
-    CHECK_OR_FAIL(parsed == paths, "JSON string array roundtrip failed");
-    const std::vector<std::string> whitelist =
-        json_helper::ParseWhitelistFromExtra("{\"whitelist\":[\"/tmp/a\",\"/tmp/b\"]}");
-    CHECK_OR_FAIL(whitelist.size() == 2 && whitelist[1] == "/tmp/b",
-                  "ParseWhitelistFromExtra failed");
+    std::string error;
+    CHECK_OR_FAIL(utils::ValidateDomainName("研发数据域", &error), "domain name chinese ok");
+    CHECK_OR_FAIL(utils::ValidateDomainName("dev_data-01", &error), "domain name ascii ok");
+    CHECK_OR_FAIL(!utils::ValidateDomainName("a", &error), "domain name too short");
+    CHECK_OR_FAIL(!utils::ValidateDomainName("bad name", &error),
+                  "domain name with space should fail");
   }
 
-  {
-    const std::string files_json =
-        "[{\"fileCode\":\"code-1\",\"fileName\":\"report.txt\",\"filePath\":\"/tmp/report.txt\","
-        "\"fileHash\":\"hash-1\",\"fileSize\":\"12\",\"approveSig\":\"sig\"},"
-        "{\"file_code\":\"code-2\",\"file_name\":\"broken.txt\",\"file_path\":\"/tmp/broken.txt\","
-        "\"file_size\":\"oops\"}]";
-    const std::vector<FileItem> items = json_helper::JsonArrayToFileItems(files_json);
-    CHECK_OR_FAIL(items.size() == 2, "JsonArrayToFileItems should keep both entries");
-    CHECK_OR_FAIL(items[0].file_code == "code-1" && items[0].file_size == 12,
-                  "JsonArrayToFileItems should parse alias fields and size");
-    CHECK_OR_FAIL(items[1].file_code == "code-2" && items[1].file_size == 0,
-                  "JsonArrayToFileItems should default invalid sizes to 0");
-  }
-
-  {
-    std::string device_path;
-    CHECK_OR_FAIL(utils::BuildDevicePathFromMountSource("/dev/nvme0n1p1", device_path) &&
-                      device_path == "/dev/nvme0n1p1",
-                  "BuildDevicePathFromMountSource should keep /dev path");
-    CHECK_OR_FAIL(utils::BuildDevicePathFromMountSource("UUID=abc-123", device_path) &&
-                      device_path == "/dev/disk/by-uuid/abc-123",
-                  "BuildDevicePathFromMountSource should expand UUID source");
-    CHECK_OR_FAIL(!utils::BuildDevicePathFromMountSource("tmpfs", device_path),
-                  "BuildDevicePathFromMountSource should reject non-device source");
-  }
-
-  {
-    CHECK_OR_FAIL(utils::ExactInputMatches("/dev/sdb1", "/dev/sdb1"),
-                  "ExactInputMatches should accept identical strings");
-    CHECK_OR_FAIL(!utils::ExactInputMatches("/dev/sdb1", "/dev/sdb2"),
-                  "ExactInputMatches should reject different strings");
-    CHECK_OR_FAIL(!utils::ExactInputMatches(" /dev/sdb1", "/dev/sdb1"),
-                  "ExactInputMatches should not trim leading spaces");
-    CHECK_OR_FAIL(!utils::ExactInputMatches("/dev/sdb1 ", "/dev/sdb1"),
-                  "ExactInputMatches should not trim trailing spaces");
-    CHECK_OR_FAIL(!utils::ExactInputMatches("/DEV/SDB1", "/dev/sdb1"),
-                  "ExactInputMatches should remain case-sensitive");
-  }
-
+  std::cout << "utils_contract passed" << std::endl;
   return 0;
 }

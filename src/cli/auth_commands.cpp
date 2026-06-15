@@ -4,9 +4,8 @@
 #include <string>
 
 #include "cli/command.h"
+#include "cli/command_support.h"
 #include "cli/commands/auth/actions.h"
-#include "cli/commands/auth/common.h"
-#include "command_support.h"
 #include "utils/table_printer.h"
 
 namespace auth_commands {
@@ -39,6 +38,10 @@ int Execute(const std::string& action, const CommandOptions& options) {
 
   return Registry().Dispatch(cli_support::AppContext::Default(), action, options, PrintHelp);
 }
+
+bool IsLoggedIn() { return cli_support::IsLoggedIn(); }
+
+std::string GetCurrentUser() { return cli_support::GetCurrentUser(); }
 
 void PrintHelp() {
   std::cout << "用户认证命令 (dv auth)" << std::endl;

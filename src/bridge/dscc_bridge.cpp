@@ -1,0 +1,680 @@
+#include "bridge/dscc_bridge.h"
+
+#include <QCoreApplication>
+#include <QDateTime>
+#include <QDir>
+#include <QEventLoop>
+#include <QFileInfo>
+#include <QMetaType>
+#include <QTimer>
+
+#include "bridge/app_paths.h"
+#include "dscc/core/interface/app_assets.h"
+#include "dscc/core/net/service_endpoints.h"
+
+namespace bridge {
+namespace {
+
+void RegisterDsccMetaTypes() {
+  static const bool registered = [] {
+    qRegisterMetaType<dscc::Notification>("dscc::Notification");
+    qRegisterMetaType<dscc::Notification>("Notification");
+    qRegisterMetaType<quint64>("quint64");
+    qRegisterMetaType<uint64_t>("uint64_t");
+    qRegisterMetaType<uint32_t>("uint32_t");
+    return true;
+  }();
+  Q_UNUSED(registered);
+}
+
+// 把一次 Handle 操作的信号等待收敛到一处：连接以 Context() 为接收上下文，
+// 析构时随事件循环对象一起断开。
+class OpWaiter {
+ public:
+  explicit OpWaiter(int timeout_ms) : timeout_ms_(timeout_ms) {}
+
+  QObject* Context() { return &loop_; }
+
+  void SetOperationId(uint32_t operation_id) { operation_id_ = operation_id; }
+  bool Matches(uint32_t operation_id) const { return operation_id == operation_id_; }
+
+  void Finish(bool ok, const QString& error = QString()) {
+    result_.ok = ok;
+    result_.error = error;
+    done_ = true;
+    loop_.quit();
+  }
+
+  // 长任务（如大文件加密）收到进度信号时调用，超时窗口重新计时。
+  void Touch() {
+    if (timer_.isActive()) {
+      timer_.start(timeout_ms_);
+    }
+  }
+
+  OpResult Exec() {
+    timer_.setSingleShot(true);
+    QObject::connect(&timer_, &QTimer::timeout, &loop_, [this]() {
+      result_.ok = false;
+      result_.error = QStringLiteral("操作超时，请稍后通过列表确认结果");
+      loop_.quit();
+    });
+    timer_.start(timeout_ms_);
+    if (!done_) {
+      loop_.exec();
+    }
+    return result_;
+  }
+
+ private:
+  QEventLoop loop_;
+  QTimer timer_;
+  int timeout_ms_;
+  bool done_ = false;
+  OpResult result_;
+  uint32_t operation_id_ = 0;
+};
+
+OpResult NotReady() {
+  return OpResult{false, QStringLiteral("用户会话未初始化，请先执行 dv auth login")};
+}
+
+}  // namespace
+
+QString NotificationText(const dscc::Notification& notification, const QString& fallback) {
+  QString message = notification.Localized().trimmed();
+  if (message.isEmpty()) {
+    message = notification.DefaultText().trimmed();
+  }
+  return message.isEmpty() ? fallback : message;
+}
+
+QString FormatTimestamp(uint64_t timestamp) {
+  if (timestamp == 0) {
+    return QStringLiteral("-");
+  }
+  const qint64 value = static_cast<qint64>(timestamp);
+  const QDateTime time = timestamp > 100000000000ULL ? QDateTime::fromMSecsSinceEpoch(value)
+                                                     : QDateTime::fromSecsSinceEpoch(value);
+  return time.toString(QStringLiteral("yyyy-MM-dd HH:mm:ss"));
+}
+
+bool IsDomainCreateFailed(const dscc::DomainInfo& info) {
+  return info.sync_status == kDomainSyncStatusFailed &&
+         info.domain_code.startsWith(QStringLiteral("TMP_D"));
+}
+
+bool IsDomainInactive(const dscc::DomainInfo& info) {
+  return info.domain_status == kDomainStatusClosed || IsDomainCreateFailed(info);
+}
+
+QString DomainStatusText(const dscc::DomainInfo& info) {
+  if (IsDomainCreateFailed(info)) {
+    return QStringLiteral("创建失败");
+  }
+  return info.domain_status == kDomainStatusClosed ? QStringLiteral("已关闭")
+                                                   : QStringLiteral("运行中");
+}
+
+QString InstanceStatusText(uint32_t instance_status) {
+  switch (instance_status) {
+    case kInstanceStatusPending:
+      return QStringLiteral("待审核");
+    case kInstanceStatusApproved:
+      return QStringLiteral("已授权");
+    case kInstanceStatusRejected:
+      return QStringLiteral("已拒绝");
+    case kInstanceStatusRunning:
+      return QStringLiteral("运行中");
+    default:
+      return QString::number(instance_status);
+  }
+}
+
+QString AuditStatusText(uint32_t status) {
+  switch (status) {
+    case 0:
+      return QStringLiteral("待审核");
+    case 1:
+      return QStringLiteral("已授权");
+    case 2:
+      return QStringLiteral("已拒绝");
+    default:
+      return QString::number(status);
+  }
+}
+
+QString PayerText(int pay_type) {
+  return pay_type == 2 ? QStringLiteral("使用者") : QStringLiteral("创建者");
+}
+
+DsccBridge::DsccBridge(const QString& meta_db_path, const QString& data_root,
+                       const QString& server_url)
+    : meta_db_path_(meta_db_path),
+      data_root_(QDir::cleanPath(data_root)),
+      server_url_(server_url.trimmed()) {
+  RegisterDsccMetaTypes();
+}
+
+DsccBridge::~DsccBridge() { Shutdown(); }
+
+bool DsccBridge::InitializeApp(QString* error) {
+  if (!app_paths::EnsureDataRoot(error)) {
+    return false;
+  }
+
+  // SSO 用户查询与 OpenBao KMS 的服务地址必须在任何 DSCC 网络操作之前注入。
+  dscc::SetServiceEndpoints(QLatin1String(DIANSHU_SSO_SERVICE_URL),
+                            QLatin1String(OPENBAO_SERVICE_URL));
+  dscc::SetLogFilePath(app_paths::CoreLogPath());
+
+  dscc::AppAssets app_assets(meta_db_path_);
+  app_assets.AddTrustedServer(server_url_, QStringLiteral("{}"));
+  return true;
+}
+
+bool DsccBridge::StartUserSession(const Session& session, QString* error) {
+  if (!session.IsValid()) {
+    if (error) {
+      *error = QStringLiteral("登录会话无效，请重新登录");
+    }
+    return false;
+  }
+  if (assets_) {
+    Shutdown();
+  }
+
+  const QString domain_db_path = app_paths::UserDomainDbPath(session.user_id);
+  QDir().mkpath(QFileInfo(domain_db_path).absolutePath());
+  const bool domain_db_existed = QFileInfo::exists(domain_db_path);
+
+  assets_ = std::make_unique<dscc::UserAssets>(domain_db_path, QString());
+  assets_->SetMetaDbPath(meta_db_path_);
+  assets_->SetCurrentUser(session.user_id, session.user_name, server_url_, session.access_token,
+                          session.refresh_token);
+
+  // Initialize 过程中的 ErrorOccurred 即初始化失败（域库凭证解析、建库等）。
+  dscc::Notification init_error;
+  const QMetaObject::Connection conn = QObject::connect(
+      static_cast<dscc::ActiveNotify*>(assets_.get()), &dscc::ActiveNotify::ErrorOccurred,
+      [&init_error](dscc::Notification notification) {
+        if (init_error.IsEmpty()) {
+          init_error = notification;
+        }
+      });
+  assets_->Initialize();
+  QObject::disconnect(conn);
+
+  if (init_error.IsEmpty() && !domain_db_existed && !QFileInfo::exists(domain_db_path)) {
+    init_error =
+        dscc::Notification(dscc::Notification::kDbNotInitialized, dscc::Notification::kError);
+  }
+
+  if (!init_error.IsEmpty()) {
+    assets_->Shutdown();
+    assets_.reset();
+    if (error) {
+      *error = NotificationText(init_error, QStringLiteral("初始化用户数据失败"));
+    }
+    return false;
+  }
+  return true;
+}
+
+void DsccBridge::Shutdown() {
+  if (assets_) {
+    assets_->Shutdown();
+    assets_.reset();
+  }
+}
+
+bool DsccBridge::SyncData(int timeout_ms) {
+  if (!assets_) {
+    return false;
+  }
+
+  OpWaiter waiter(timeout_ms);
+  QObject::connect(assets_.get(), &dscc::UserAssets::DataSyncFinished, waiter.Context(),
+                   [&waiter](uint32_t operation_id) {
+                     if (waiter.Matches(operation_id)) {
+                       waiter.Finish(true);
+                     }
+                   });
+  const dscc::Handle handle = assets_->SyncData();
+  waiter.SetOperationId(handle.GetOperationId());
+  handle.Submit();
+  return waiter.Exec().ok;
+}
+
+QList<dscc::DomainInfo> DsccBridge::ListDomains() const {
+  return assets_ ? assets_->ListDomains() : QList<dscc::DomainInfo>();
+}
+
+std::optional<dscc::DomainInfo> DsccBridge::DetailDomain(const QString& domain_code) const {
+  if (!assets_ || domain_code.trimmed().isEmpty()) {
+    return std::nullopt;
+  }
+  return assets_->DetailDomainInfo(domain_code.trimmed());
+}
+
+std::optional<dscc::DomainInfo> DsccBridge::FindDomainByIdentifier(
+    const QString& identifier) const {
+  const QString trimmed = identifier.trimmed();
+  if (!assets_ || trimmed.isEmpty()) {
+    return std::nullopt;
+  }
+
+  const auto by_code = assets_->DetailDomainInfo(trimmed);
+  if (by_code.has_value()) {
+    return by_code;
+  }
+  const QList<dscc::DomainInfo> domains = assets_->ListDomains();
+  for (const dscc::DomainInfo& domain : domains) {
+    if (domain.domain_name == trimmed || domain.domain_pub_key == trimmed) {
+      // 列表项可能缺少可见用户等明细，统一回到 Detail 取全量。
+      const auto detail = assets_->DetailDomainInfo(domain.domain_code);
+      return detail.has_value() ? detail : std::optional<dscc::DomainInfo>(domain);
+    }
+  }
+  return std::nullopt;
+}
+
+QList<dscc::InstanceInfo> DsccBridge::ListInstances(const QString& domain_code) const {
+  return assets_ ? assets_->ListInstances(domain_code.trimmed()) : QList<dscc::InstanceInfo>();
+}
+
+QList<dscc::AuditInfo> DsccBridge::ListAudits(const QString& domain_code,
+                                              uint32_t apply_type) const {
+  return assets_ ? assets_->ListAudits(domain_code.trimmed(), apply_type)
+                 : QList<dscc::AuditInfo>();
+}
+
+QList<dscc::MessageInfo> DsccBridge::ListMessages() const {
+  return assets_ ? assets_->ListMessages() : QList<dscc::MessageInfo>();
+}
+
+std::optional<dscc::VisibleUserInfo> DsccBridge::DetailVisibleUser(
+    const QString& auth_user_id) const {
+  if (!assets_ || auth_user_id.trimmed().isEmpty()) {
+    return std::nullopt;
+  }
+  return assets_->DetailVisibleUserInfo(auth_user_id.trimmed());
+}
+
+OpResult DsccBridge::CreateDomain(const dscc::DomainInfo& info, QString* domain_code_out) {
+  if (!assets_) {
+    return NotReady();
+  }
+
+  OpWaiter waiter(kOpTimeoutMs);
+  QObject::connect(assets_.get(), &dscc::UserAssets::DomainCreated, waiter.Context(),
+                   [&waiter, domain_code_out](uint32_t operation_id, QString domain_code) {
+                     if (!waiter.Matches(operation_id)) {
+                       return;
+                     }
+                     if (domain_code_out) {
+                       *domain_code_out = domain_code;
+                     }
+                     waiter.Finish(true);
+                   });
+  QObject::connect(assets_.get(), &dscc::UserAssets::DomainCreateFailed, waiter.Context(),
+                   [&waiter](uint32_t operation_id, dscc::Notification notification) {
+                     if (waiter.Matches(operation_id)) {
+                       waiter.Finish(
+                           false, NotificationText(notification, QStringLiteral("创建安全域失败")));
+                     }
+                   });
+  const dscc::Handle handle = assets_->CreateDomain(info);
+  waiter.SetOperationId(handle.GetOperationId());
+  handle.Submit();
+  return waiter.Exec();
+}
+
+OpResult DsccBridge::UpdateDomainDesc(const QString& domain_code, const QString& desc) {
+  if (!assets_) {
+    return NotReady();
+  }
+
+  OpWaiter waiter(kOpTimeoutMs);
+  QObject::connect(assets_.get(), &dscc::UserAssets::DomainUpdated, waiter.Context(),
+                   [&waiter](uint32_t operation_id, QString) {
+                     if (waiter.Matches(operation_id)) {
+                       waiter.Finish(true);
+                     }
+                   });
+  QObject::connect(assets_.get(), &dscc::UserAssets::DomainUpdateFailed, waiter.Context(),
+                   [&waiter](uint32_t operation_id, QString, dscc::Notification notification) {
+                     if (waiter.Matches(operation_id)) {
+                       waiter.Finish(false, NotificationText(notification,
+                                                             QStringLiteral("更新安全域描述失败")));
+                     }
+                   });
+  const dscc::Handle handle = assets_->UpdateDomainDesc(domain_code.trimmed(), desc.trimmed());
+  waiter.SetOperationId(handle.GetOperationId());
+  handle.Submit();
+  return waiter.Exec();
+}
+
+OpResult DsccBridge::CloseDomain(const QString& domain_code) {
+  if (!assets_) {
+    return NotReady();
+  }
+
+  OpWaiter waiter(kOpTimeoutMs);
+  QObject::connect(assets_.get(), &dscc::UserAssets::CloseDomainSuccess, waiter.Context(),
+                   [&waiter](uint32_t operation_id, QString) {
+                     if (waiter.Matches(operation_id)) {
+                       waiter.Finish(true);
+                     }
+                   });
+  QObject::connect(assets_.get(), &dscc::UserAssets::CloseDomainFailed, waiter.Context(),
+                   [&waiter](uint32_t operation_id, QString, dscc::Notification notification) {
+                     if (waiter.Matches(operation_id)) {
+                       waiter.Finish(
+                           false, NotificationText(notification, QStringLiteral("关闭安全域失败")));
+                     }
+                   });
+  const dscc::Handle handle = assets_->CloseDomain(domain_code.trimmed());
+  waiter.SetOperationId(handle.GetOperationId());
+  handle.Submit();
+  return waiter.Exec();
+}
+
+OpResult DsccBridge::DeleteDomain(const QString& domain_code) {
+  if (!assets_) {
+    return NotReady();
+  }
+
+  OpWaiter waiter(kOpTimeoutMs);
+  QObject::connect(assets_.get(), &dscc::UserAssets::DeleteDomainSuccess, waiter.Context(),
+                   [&waiter](uint32_t operation_id, QString) {
+                     if (waiter.Matches(operation_id)) {
+                       waiter.Finish(true);
+                     }
+                   });
+  QObject::connect(assets_.get(), &dscc::UserAssets::DeleteDomainFailed, waiter.Context(),
+                   [&waiter](uint32_t operation_id, QString, dscc::Notification notification) {
+                     if (waiter.Matches(operation_id)) {
+                       waiter.Finish(
+                           false, NotificationText(notification, QStringLiteral("删除安全域失败")));
+                     }
+                   });
+  const dscc::Handle handle = assets_->DeleteDomain(domain_code.trimmed());
+  waiter.SetOperationId(handle.GetOperationId());
+  handle.Submit();
+  return waiter.Exec();
+}
+
+OpResult DsccBridge::ArchiveDomain(const QString& domain_code) {
+  if (!assets_) {
+    return NotReady();
+  }
+
+  OpWaiter waiter(kOpTimeoutMs);
+  QObject::connect(assets_.get(), &dscc::UserAssets::ArchiveDomainSuccess, waiter.Context(),
+                   [&waiter](uint32_t operation_id, QString) {
+                     if (waiter.Matches(operation_id)) {
+                       waiter.Finish(true);
+                     }
+                   });
+  QObject::connect(assets_.get(), &dscc::UserAssets::ArchiveDomainFailed, waiter.Context(),
+                   [&waiter](uint32_t operation_id, QString, dscc::Notification notification) {
+                     if (waiter.Matches(operation_id)) {
+                       waiter.Finish(
+                           false, NotificationText(notification, QStringLiteral("归档安全域失败")));
+                     }
+                   });
+  const dscc::Handle handle = assets_->ArchiveDomain(domain_code.trimmed());
+  waiter.SetOperationId(handle.GetOperationId());
+  handle.Submit();
+  return waiter.Exec();
+}
+
+OpResult DsccBridge::UnarchiveDomain(const QString& domain_code) {
+  if (!assets_) {
+    return NotReady();
+  }
+
+  OpWaiter waiter(kOpTimeoutMs);
+  QObject::connect(assets_.get(), &dscc::UserAssets::UnarchiveDomainSuccess, waiter.Context(),
+                   [&waiter](uint32_t operation_id, QString) {
+                     if (waiter.Matches(operation_id)) {
+                       waiter.Finish(true);
+                     }
+                   });
+  QObject::connect(assets_.get(), &dscc::UserAssets::UnarchiveDomainFailed, waiter.Context(),
+                   [&waiter](uint32_t operation_id, QString, dscc::Notification notification) {
+                     if (waiter.Matches(operation_id)) {
+                       waiter.Finish(
+                           false, NotificationText(notification, QStringLiteral("恢复安全域失败")));
+                     }
+                   });
+  const dscc::Handle handle = assets_->UnarchiveDomain(domain_code.trimmed());
+  waiter.SetOperationId(handle.GetOperationId());
+  handle.Submit();
+  return waiter.Exec();
+}
+
+OpResult DsccBridge::AddUserToDomain(const QString& domain_code, const QString& user_id) {
+  if (!assets_) {
+    return NotReady();
+  }
+
+  OpWaiter waiter(kOpTimeoutMs);
+  QObject::connect(assets_.get(), &dscc::UserAssets::AddUserToDomainSuccess, waiter.Context(),
+                   [&waiter](uint32_t operation_id, QString, QString) {
+                     if (waiter.Matches(operation_id)) {
+                       waiter.Finish(true);
+                     }
+                   });
+  QObject::connect(
+      assets_.get(), &dscc::UserAssets::AddUserToDomainFailed, waiter.Context(),
+      [&waiter](uint32_t operation_id, QString, QString, dscc::Notification notification) {
+        if (waiter.Matches(operation_id)) {
+          waiter.Finish(false, NotificationText(notification, QStringLiteral("添加可见用户失败")));
+        }
+      });
+  const dscc::Handle handle = assets_->AddUserToDomain(domain_code.trimmed(), user_id.trimmed());
+  waiter.SetOperationId(handle.GetOperationId());
+  handle.Submit();
+  return waiter.Exec();
+}
+
+OpResult DsccBridge::RemoveUserFromDomain(const QString& domain_code, const QString& user_id) {
+  if (!assets_) {
+    return NotReady();
+  }
+
+  OpWaiter waiter(kOpTimeoutMs);
+  QObject::connect(assets_.get(), &dscc::UserAssets::RemoveUserFromDomainSuccess, waiter.Context(),
+                   [&waiter](uint32_t operation_id, QString, QString) {
+                     if (waiter.Matches(operation_id)) {
+                       waiter.Finish(true);
+                     }
+                   });
+  QObject::connect(
+      assets_.get(), &dscc::UserAssets::RemoveUserFromDomainFailed, waiter.Context(),
+      [&waiter](uint32_t operation_id, QString, QString, dscc::Notification notification) {
+        if (waiter.Matches(operation_id)) {
+          waiter.Finish(false, NotificationText(notification, QStringLiteral("移除可见用户失败")));
+        }
+      });
+  const dscc::Handle handle =
+      assets_->RemoveUserFromDomain(domain_code.trimmed(), user_id.trimmed());
+  waiter.SetOperationId(handle.GetOperationId());
+  handle.Submit();
+  return waiter.Exec();
+}
+
+OpResult DsccBridge::AuditRequest(const QString& audit_code, const QString& file_code,
+                                  bool approved, const QString& reason) {
+  if (!assets_) {
+    return NotReady();
+  }
+
+  OpWaiter waiter(kOpTimeoutMs);
+  QObject::connect(assets_.get(), &dscc::UserAssets::AuditRequestSuccess, waiter.Context(),
+                   [&waiter](uint32_t operation_id, QString, QString) {
+                     if (waiter.Matches(operation_id)) {
+                       waiter.Finish(true);
+                     }
+                   });
+  QObject::connect(
+      assets_.get(), &dscc::UserAssets::AuditRequestFailed, waiter.Context(),
+      [&waiter](uint32_t operation_id, QString, QString, dscc::Notification notification) {
+        if (waiter.Matches(operation_id)) {
+          waiter.Finish(false, NotificationText(notification, QStringLiteral("提交审核失败")));
+        }
+      });
+  const dscc::Handle handle =
+      assets_->AuditRequest(audit_code.trimmed(), file_code.trimmed(), approved, reason.trimmed());
+  waiter.SetOperationId(handle.GetOperationId());
+  handle.Submit();
+  return waiter.Exec();
+}
+
+OpResult DsccBridge::AuditInstanceRequest(const QString& instance_code, bool approved) {
+  if (!assets_) {
+    return NotReady();
+  }
+
+  OpWaiter waiter(kOpTimeoutMs);
+  QObject::connect(assets_.get(), &dscc::UserAssets::AuditInstanceRequestSuccess, waiter.Context(),
+                   [&waiter](uint32_t operation_id, QString) {
+                     if (waiter.Matches(operation_id)) {
+                       waiter.Finish(true);
+                     }
+                   });
+  QObject::connect(assets_.get(), &dscc::UserAssets::AuditInstanceRequestFailed, waiter.Context(),
+                   [&waiter](uint32_t operation_id, QString, dscc::Notification notification) {
+                     if (waiter.Matches(operation_id)) {
+                       waiter.Finish(false, NotificationText(notification,
+                                                             QStringLiteral("审核实例化申请失败")));
+                     }
+                   });
+  const dscc::Handle handle = assets_->AuditInstanceRequest(instance_code.trimmed(), approved);
+  waiter.SetOperationId(handle.GetOperationId());
+  handle.Submit();
+  return waiter.Exec();
+}
+
+OpResult DsccBridge::ReadMessage(const QString& message_code) {
+  if (!assets_) {
+    return NotReady();
+  }
+
+  OpWaiter waiter(kOpTimeoutMs);
+  QObject::connect(assets_.get(), &dscc::UserAssets::MessageRead, waiter.Context(),
+                   [&waiter](uint32_t operation_id, QString) {
+                     if (waiter.Matches(operation_id)) {
+                       waiter.Finish(true);
+                     }
+                   });
+  QObject::connect(
+      assets_.get(), &dscc::UserAssets::MessageReadFailed, waiter.Context(),
+      [&waiter](uint32_t operation_id, QString, dscc::Notification notification) {
+        if (waiter.Matches(operation_id)) {
+          waiter.Finish(false, NotificationText(notification, QStringLiteral("标记消息已读失败")));
+        }
+      });
+  const dscc::Handle handle = assets_->ReadMessage(message_code.trimmed());
+  waiter.SetOperationId(handle.GetOperationId());
+  handle.Submit();
+  return waiter.Exec();
+}
+
+OpResult DsccBridge::ReadAllMessages() {
+  if (!assets_) {
+    return NotReady();
+  }
+
+  OpWaiter waiter(kOpTimeoutMs);
+  QObject::connect(assets_.get(), &dscc::UserAssets::AllMessagesRead, waiter.Context(),
+                   [&waiter](uint32_t operation_id) {
+                     if (waiter.Matches(operation_id)) {
+                       waiter.Finish(true);
+                     }
+                   });
+  QObject::connect(assets_.get(), &dscc::UserAssets::AllMessagesReadFailed, waiter.Context(),
+                   [&waiter](uint32_t operation_id, dscc::Notification notification) {
+                     if (waiter.Matches(operation_id)) {
+                       waiter.Finish(
+                           false,
+                           NotificationText(notification, QStringLiteral("标记全部消息已读失败")));
+                     }
+                   });
+  const dscc::Handle handle = assets_->ReadAllMessages();
+  waiter.SetOperationId(handle.GetOperationId());
+  handle.Submit();
+  return waiter.Exec();
+}
+
+OpResult DsccBridge::DeleteMessage(const QString& message_code) {
+  if (!assets_) {
+    return NotReady();
+  }
+
+  OpWaiter waiter(kOpTimeoutMs);
+  QObject::connect(assets_.get(), &dscc::UserAssets::MessageDeleted, waiter.Context(),
+                   [&waiter](uint32_t operation_id, QString) {
+                     if (waiter.Matches(operation_id)) {
+                       waiter.Finish(true);
+                     }
+                   });
+  QObject::connect(assets_.get(), &dscc::UserAssets::MessageDeleteFailed, waiter.Context(),
+                   [&waiter](uint32_t operation_id, QString, dscc::Notification notification) {
+                     if (waiter.Matches(operation_id)) {
+                       waiter.Finish(
+                           false, NotificationText(notification, QStringLiteral("删除消息失败")));
+                     }
+                   });
+  const dscc::Handle handle = assets_->DeleteMessage(message_code.trimmed());
+  waiter.SetOperationId(handle.GetOperationId());
+  handle.Submit();
+  return waiter.Exec();
+}
+
+OpResult DsccBridge::EncryptFile(const QString& src_file, const QString& dst_file,
+                                 const QString& public_key, const ProgressFn& progress) {
+  if (!assets_) {
+    return NotReady();
+  }
+
+  OpWaiter waiter(kOpTimeoutMs);
+  QObject::connect(
+      assets_.get(), &dscc::UserAssets::CryptoOperationProgress, waiter.Context(),
+      [&waiter, &progress](uint32_t operation_id, uint64_t processed_bytes, uint64_t total_bytes) {
+        if (!waiter.Matches(operation_id)) {
+          return;
+        }
+        waiter.Touch();
+        if (progress) {
+          progress(quint64(processed_bytes), quint64(total_bytes));
+        }
+      });
+  QObject::connect(assets_.get(), &dscc::UserAssets::CryptoOperationFinish, waiter.Context(),
+                   [&waiter, dst_file](uint32_t operation_id) {
+                     if (!waiter.Matches(operation_id)) {
+                       return;
+                     }
+                     // 与桌面端一致：Finish 后以目标文件落盘为准判定成功。
+                     if (QFileInfo(dst_file).isFile()) {
+                       waiter.Finish(true);
+                     } else {
+                       waiter.Finish(false, QStringLiteral("加密完成但未生成目标文件"));
+                     }
+                   });
+  QObject::connect(assets_.get(), &dscc::UserAssets::CryptoOperationCanceled, waiter.Context(),
+                   [&waiter](uint32_t operation_id) {
+                     if (waiter.Matches(operation_id)) {
+                       waiter.Finish(false, QStringLiteral("加密操作已取消"));
+                     }
+                   });
+  const dscc::Handle handle =
+      assets_->EncryptFile(src_file.trimmed(), dst_file.trimmed(), public_key.trimmed());
+  waiter.SetOperationId(handle.GetOperationId());
+  handle.Submit();
+  return waiter.Exec();
+}
+
+}  // namespace bridge

@@ -1,21 +1,19 @@
-#include <algorithm>
-#include <cctype>
-#include <iomanip>
+#include <QDateTime>
 #include <iostream>
-#include <sstream>
+#include <memory>
 
-#include "cli/auth_commands.h"
 #include "cli/command.h"
 #include "cli/command_support.h"
 #include "cli/commands/auth/actions.h"
 #include "cli/commands/auth/common.h"
-#include "db/database.h"
-#include "net/api_client.h"
 #include "utils/table_printer.h"
 #include "utils/utils.h"
 
 namespace auth_commands {
 namespace {
+
+using cli_support::ToQ;
+using cli_support::ToStd;
 
 class LoginCommand : public cli_support::Command {
  public:
@@ -27,104 +25,80 @@ class LoginCommand : public cli_support::Command {
 
 int LoginCommand::Run(const cli_support::AppContext& ctx, const CommandOptions& options) {
   (void)options;
-  Database& db = Database::GetInstance();
-  std::string current_user = db.LoadSession();
-  if (!current_user.empty()) {
-    std::string display_name = current_user;
-    if (db.Open()) {
-      display_name = db.ResolveUserDisplayName(current_user);
-    }
-    output::PrintInfo("已登录 " + display_name + " (" + current_user + ")，无需重复登录。");
+  const auto existing = bridge::session_store::Load();
+  if (existing.has_value()) {
+    const QString display =
+        !existing->user_name.isEmpty() ? existing->user_name : existing->display_name;
+    output::PrintInfo("已登录 " + ToStd(display) + " (" + ToStd(existing->user_id) +
+                      ")，无需重复登录。");
     return 0;
   }
 
-  std::string sso_base_url = TrimTrailingSlashes(DIANSHU_SSO_SERVICE_URL);
+  const std::string sso_base_url = TrimTrailingSlashes(DIANSHU_SSO_SERVICE_URL);
   const std::string client_id = CASDOOR_CLIENT_ID;
   const std::string redirect_uri = CASDOOR_REDIRECT_URI;
   const std::string state_url = CASDOOR_STATE_URL;
   if (sso_base_url.empty() || client_id.empty() || redirect_uri.empty() || state_url.empty()) {
     output::PrintError("Casdoor SSO 配置缺失，无法生成登录链接");
-    return 1;
+    return cli_support::kGeneralErrorCode;
   }
 
-  const std::string encoded_client_id = UrlEncode(client_id);
-  const std::string encoded_redirect_uri = UrlEncode(redirect_uri);
-  const std::string encoded_state_url = UrlEncode(state_url);
-  const std::string AuthUrl = sso_base_url +
-                              "/login/oauth/authorize?client_id=" + encoded_client_id +
-                              "&response_type=code&redirect_uri=" + encoded_redirect_uri +
-                              "&scope=read&state=" + encoded_state_url;
+  const std::string auth_url = sso_base_url +
+                               "/login/oauth/authorize?client_id=" + UrlEncode(client_id) +
+                               "&response_type=code&redirect_uri=" + UrlEncode(redirect_uri) +
+                               "&scope=read&state=" + UrlEncode(state_url);
   std::cout << std::endl;
   std::cout << "请在浏览器打开以下链接完成登录:" << std::endl;
-  std::cout << AuthUrl << std::endl;
+  std::cout << auth_url << std::endl;
 
-  std::string auth_code = utils::ReadPassword("输入授权码: ");
+  const std::string auth_code = utils::ReadPassword("输入授权码: ");
   if (auth_code.empty()) {
     output::PrintError("授权码不能为空");
-    return 2;
+    return cli_support::kUnknownActionErrorCode;
   }
 
-  auto& api = api_client::Client::Instance();
-  if (!api.Enabled()) {
+  if (!ctx.backend.Enabled()) {
     output::PrintError("后端接口未启用，无法完成授权登录");
-    return 1;
+    return cli_support::kGeneralErrorCode;
   }
 
-  auto login_result = api.UserLogin(auth_code);
-  if (!login_result.ok || login_result.token.empty()) {
-    std::string err = login_result.error.empty()
-                          ? "调用 /api/user/login/callback 失败"
-                          : ("调用 /api/user/login/callback 失败: " + login_result.error);
-    output::PrintError(err);
-    return 1;
+  const auto login_result = ctx.backend.Login(ToQ(auth_code));
+  if (!login_result.ok) {
+    output::PrintError("调用 /api/user/login/callback 失败: " + ToStd(login_result.error));
+    return cli_support::kGeneralErrorCode;
   }
 
-  User profile;
-  auto info_result = api.UserInfo(login_result.token);
-  if (info_result.ok) {
-    profile.username = info_result.info.display_name;
-    profile.auth_user_id = info_result.info.auth_user_id;
-    profile.auth_user_name = info_result.info.auth_user_name;
-    profile.phone = info_result.info.phone;
-    profile.email = info_result.info.email;
-    profile.avatar = info_result.info.avatar;
-    profile.last_login_time = info_result.info.last_signin_time;
-  } else {
-    output::PrintError("获取用户信息失败: " + info_result.error);
-    return 1;
+  const auto info_result = ctx.backend.UserInfo(login_result.token);
+  if (!info_result.ok) {
+    output::PrintError("获取用户信息失败: " + ToStd(info_result.error));
+    return cli_support::kGeneralErrorCode;
   }
-
-  if (profile.auth_user_id.empty()) {
+  if (info_result.auth_user_id.isEmpty()) {
     output::PrintError("Casdoor 返回 auth_user_id 为空，无法完成登录");
-    return 1;
+    return cli_support::kGeneralErrorCode;
   }
 
-  if (!db.OpenForAuthUserId(profile.auth_user_id)) {
-    output::PrintError("无法连接到数据库");
-    return 1;
+  bridge::Session session;
+  session.user_id = info_result.auth_user_id;
+  session.user_name = info_result.auth_user_name;
+  session.display_name = info_result.display_name;
+  session.access_token = login_result.token;
+  session.refresh_token = login_result.refresh_token;
+  session.server_url = QLatin1String(DOMAIN_MGR_SERVICE_URL);
+  session.login_time = QDateTime::currentDateTime().toString(QStringLiteral("yyyy-MM-dd HH:mm:ss"));
+
+  QString save_error;
+  if (!bridge::session_store::Save(session, &save_error)) {
+    output::PrintError("无法保存登录会话: " + ToStd(save_error));
+    return cli_support::kGeneralErrorCode;
   }
 
-  profile.token = login_result.token;
-  profile.refresh_token = login_result.refresh_token;
-  if (!db.UpsertUserByAuthUserId(profile)) {
-    output::PrintWarning("无法保存用户信息");
-  }
-
-  if (!db.SaveSession(profile.auth_user_id)) {
-    output::PrintWarning("无法保存登录会话");
-  }
-
-  auto user = db.GetUserByAuthUserId(profile.auth_user_id);
-
+  const QString display = !session.user_name.isEmpty() ? session.user_name : session.display_name;
   std::cout << std::endl;
   output::PrintSuccess("登录成功！");
-  std::cout << "认证用户名: "
-            << (user && !user->auth_user_name.empty()
-                    ? user->auth_user_name
-                    : db.ResolveUserDisplayName(profile.auth_user_id))
-            << std::endl;
-  std::cout << "认证用户ID: " << profile.auth_user_id << std::endl;
-  std::cout << "登录时间: " << utils::GetCurrentTimestamp() << std::endl;
+  std::cout << "认证用户名: " << ToStd(display.isEmpty() ? session.user_id : display) << std::endl;
+  std::cout << "认证用户ID: " << ToStd(session.user_id) << std::endl;
+  std::cout << "登录时间: " << ToStd(session.login_time) << std::endl;
 
   return 0;
 }
@@ -145,10 +119,6 @@ void LoginCommand::PrintHelp() const {
 
 std::unique_ptr<cli_support::Command> MakeLoginCommand() {
   return std::make_unique<LoginCommand>();
-}
-
-int Login(const CommandOptions& options) {
-  return LoginCommand().Run(cli_support::AppContext::Default(), options);
 }
 
 }  // namespace auth_commands
