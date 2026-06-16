@@ -47,11 +47,13 @@ dv <子命令组> <操作> [参数] [选项]
 - `audit`：审核管理（`list` / `instance` / `instance-detail` / `whitelist` /
   `whitelist-detail` / `export` / `export-detail`）
 - `message`：消息中心（`list` / `show` / `read` / `read-all` / `delete`）
+- `config`：环境配置（`show` / `use`）—— 单个 `dv` 内置 test/prod 两套环境，运行时切换
 
 ## 2. 全局选项
 
 - `-h, --help`：显示帮助信息
 - `-v, --version`：显示版本信息
+- `--env <test|prod>`：本次命令使用的环境（覆盖默认；另可用 `DV_ENV` 环境变量）
 - `--format <table|json>`：输出格式，默认 `table`
 - `--no-color`：禁用彩色输出
 - `-q, --quiet`：静默模式
@@ -97,6 +99,10 @@ dv message read-all
 
 ## 5. 本地数据
 
-运行期数据位于 `$DV_DATA_DIR`（未设置时为 `~/.local/share/dv`），其中
-`session.json` 保存登录会话（属主读写），业务数据缓存在 DSCC-SDK 管理的
-`users/<sha256(uid)>/domain.db` 加密库中，凭证经 OpenBao 解析。
+运行期数据位于 `$DV_DATA_DIR`（未设置时为 `~/.local/share/dv`），并**按环境隔离**：
+共享的 `config.ini` 保存持久化默认环境，其余数据落在 `<env>/` 子目录下（`<env>` 为
+`test` / `prod`）。其中 `<env>/session.json` 保存该环境的登录会话（属主读写），业务数据
+缓存在 DSCC-SDK 管理的 `<env>/users/<sha256(uid)>/domain.db` 加密库中，凭证经 OpenBao
+解析。两环境互不干扰，可同时保持登录。
+
+环境选择优先级：`--env` > `DV_ENV` > `dv config use` 持久化默认 > 内置默认（prod）。

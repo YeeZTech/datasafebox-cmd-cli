@@ -6,7 +6,9 @@
 #include <string>
 #include <vector>
 
+#include "bridge/app_paths.h"
 #include "cli/command_parser.h"
+#include "config/cli_config.h"
 
 namespace {
 
@@ -45,6 +47,9 @@ int main(int argc, char* argv[]) {
   QTemporaryDir temp_dir;
   CHECK_OR_FAIL(temp_dir.isValid(), "failed to create temp data dir");
   qputenv("DV_DATA_DIR", temp_dir.path().toUtf8());
+  // 清除可能从外部继承的环境选择，保证默认解析为 prod。
+  qunsetenv("DV_ENV");
+  cli_config::SetEnvOverride(QString());
 
   {
     ArgvBuilder args({"domain", "show", "研发数据域", "--section", "users", "--format=json"});
@@ -121,6 +126,69 @@ int main(int argc, char* argv[]) {
     ArgvBuilder args({"domain", "--help"});
     CommandParser parser(args.argc(), args.argv());
     CHECK_OR_FAIL(parser.Execute() == 0, "domain --help should exit 0");
+  }
+
+  // ---- 环境选择 (test/prod) ----
+  {
+    // --env 解析为 options.env。
+    ArgvBuilder args({"--env", "test", "domain", "list"});
+    CommandParser parser(args.argc(), args.argv());
+    CHECK_OR_FAIL(parser.GetOptions().env == "test", "--env value parse");
+    CHECK_OR_FAIL(parser.GetCommandGroup() == "domain", "group parse after --env");
+  }
+  {
+    ArgvBuilder args({"domain", "list", "--env=prod"});
+    CommandParser parser(args.argc(), args.argv());
+    CHECK_OR_FAIL(parser.GetOptions().env == "prod", "--env= value parse");
+  }
+  {
+    // 默认环境为 prod；config 组无需登录。
+    cli_config::SetEnvOverride(QString());
+    CHECK_OR_FAIL(cli_config::CurrentEnvId() == QLatin1String("prod"), "default env is prod");
+    CHECK_OR_FAIL(app_paths::DataRoot().endsWith(QStringLiteral("/prod")),
+                  "data root isolated under prod by default");
+  }
+  {
+    ArgvBuilder args({"config"});
+    CommandParser parser(args.argc(), args.argv());
+    CHECK_OR_FAIL(parser.Execute() == 0, "config group help should exit 0");
+  }
+  {
+    ArgvBuilder args({"config", "show"});
+    CommandParser parser(args.argc(), args.argv());
+    CHECK_OR_FAIL(parser.Execute() == 0, "config show should exit 0 without login");
+  }
+  {
+    // 非法环境覆盖应返回参数错误码 2。
+    ArgvBuilder args({"--env", "staging", "domain", "list"});
+    CommandParser parser(args.argc(), args.argv());
+    CHECK_OR_FAIL(parser.Execute() == 2, "invalid --env should exit 2");
+  }
+  {
+    // config use bogus 应返回参数错误码 2。
+    ArgvBuilder args({"config", "use", "bogus"});
+    CommandParser parser(args.argc(), args.argv());
+    CHECK_OR_FAIL(parser.Execute() == 2, "config use bogus should exit 2");
+  }
+  {
+    // config use test 持久化默认环境，数据目录随之隔离到 test。
+    ArgvBuilder args({"config", "use", "test"});
+    CommandParser parser(args.argc(), args.argv());
+    CHECK_OR_FAIL(parser.Execute() == 0, "config use test should exit 0");
+    cli_config::SetEnvOverride(QString());
+    CHECK_OR_FAIL(cli_config::CurrentEnvId() == QLatin1String("test"),
+                  "persisted default env should be test");
+    CHECK_OR_FAIL(app_paths::DataRoot().endsWith(QStringLiteral("/test")),
+                  "data root isolated under test after config use");
+  }
+  {
+    // --env 单次覆盖优先于持久化默认 (当前持久化为 test)。
+    cli_config::SetEnvOverride(QStringLiteral("prod"));
+    CHECK_OR_FAIL(cli_config::CurrentEnvId() == QLatin1String("prod"),
+                  "--env override beats persisted default");
+    CHECK_OR_FAIL(app_paths::DataRoot().endsWith(QStringLiteral("/prod")),
+                  "override isolates data root to prod");
+    cli_config::SetEnvOverride(QString());
   }
 
   std::cout << "cli_contract_smoke passed" << std::endl;

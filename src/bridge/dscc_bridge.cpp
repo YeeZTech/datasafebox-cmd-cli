@@ -9,6 +9,7 @@
 #include <QTimer>
 
 #include "bridge/app_paths.h"
+#include "config/cli_config.h"
 #include "dscc/core/interface/app_assets.h"
 #include "dscc/core/net/service_endpoints.h"
 
@@ -164,8 +165,8 @@ bool DsccBridge::InitializeApp(QString* error) {
   }
 
   // SSO 用户查询与 OpenBao KMS 的服务地址必须在任何 DSCC 网络操作之前注入。
-  dscc::SetServiceEndpoints(QLatin1String(DIANSHU_SSO_SERVICE_URL),
-                            QLatin1String(OPENBAO_SERVICE_URL));
+  const cli_config::ServerProfile& profile = cli_config::CurrentProfile();
+  dscc::SetServiceEndpoints(QLatin1String(profile.sso_url), QLatin1String(profile.openbao_url));
   dscc::SetLogFilePath(app_paths::CoreLogPath());
 
   dscc::AppAssets app_assets(meta_db_path_);

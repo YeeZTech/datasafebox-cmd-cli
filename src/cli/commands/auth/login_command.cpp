@@ -6,6 +6,7 @@
 #include "cli/command_support.h"
 #include "cli/commands/auth/actions.h"
 #include "cli/commands/auth/common.h"
+#include "config/cli_config.h"
 #include "utils/table_printer.h"
 #include "utils/utils.h"
 
@@ -34,10 +35,11 @@ int LoginCommand::Run(const cli_support::AppContext& ctx, const CommandOptions& 
     return 0;
   }
 
-  const std::string sso_base_url = TrimTrailingSlashes(DIANSHU_SSO_SERVICE_URL);
-  const std::string client_id = CASDOOR_CLIENT_ID;
-  const std::string redirect_uri = CASDOOR_REDIRECT_URI;
-  const std::string state_url = CASDOOR_STATE_URL;
+  const cli_config::ServerProfile& profile = cli_config::CurrentProfile();
+  const std::string sso_base_url = TrimTrailingSlashes(profile.sso_url);
+  const std::string client_id = profile.casdoor_client_id;
+  const std::string redirect_uri = profile.casdoor_redirect_uri;
+  const std::string state_url = profile.casdoor_state_url;
   if (sso_base_url.empty() || client_id.empty() || redirect_uri.empty() || state_url.empty()) {
     output::PrintError("Casdoor SSO 配置缺失，无法生成登录链接");
     return cli_support::kGeneralErrorCode;
@@ -84,7 +86,7 @@ int LoginCommand::Run(const cli_support::AppContext& ctx, const CommandOptions& 
   session.display_name = info_result.display_name;
   session.access_token = login_result.token;
   session.refresh_token = login_result.refresh_token;
-  session.server_url = QLatin1String(DOMAIN_MGR_SERVICE_URL);
+  session.server_url = QLatin1String(profile.api_base_url);
   session.login_time = QDateTime::currentDateTime().toString(QStringLiteral("yyyy-MM-dd HH:mm:ss"));
 
   QString save_error;

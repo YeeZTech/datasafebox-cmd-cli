@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.14)
-project(dv VERSION 2.0.0 LANGUAGES CXX)
+project(dv VERSION 1.0.5 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -17,20 +17,31 @@ if(NOT CMAKE_SYSTEM_NAME STREQUAL "Linux")
     message(FATAL_ERROR "This project supports Linux only.")
 endif()
 
-# Backend API configuration (compile-time)
-set(DOMAIN_MGR_SERVICE_URL "" CACHE STRING "Domain manager service base URL")
-set(DIANSHU_SSO_SERVICE_URL "" CACHE STRING "Casdoor SSO service base URL")
-set(CASDOOR_CLIENT_ID "$ENV{CASDOOR_CLIENT_ID}" CACHE STRING
-    "Casdoor client ID for CLI login" FORCE)
-set(CASDOOR_REDIRECT_URI "" CACHE STRING "Casdoor OAuth redirect URI for CLI login")
-set(CASDOOR_STATE_URL "" CACHE STRING "Casdoor OAuth state URL for CLI login")
+# Backend service configuration (compile-time, dual environment).
+# 单个 dv 二进制内置 test/prod 两套配置，运行时由 cli_config 选择
+# (dv config use / --env / DV_ENV)。每套端点通过 <ENV>_<KEY> 宏注入。
+# 兼容旧的单环境变量：若未提供 <ENV>_<KEY>，回退到同名旧变量（两环境取同值）。
+set(DOMAIN_MGR_SERVICE_URL "" CACHE STRING "Legacy single-env domain manager base URL (fallback for both envs)")
+set(DIANSHU_SSO_SERVICE_URL "" CACHE STRING "Legacy single-env Casdoor SSO base URL (fallback)")
+set(CASDOOR_CLIENT_ID "$ENV{CASDOOR_CLIENT_ID}" CACHE STRING "Legacy single-env Casdoor client ID (fallback)" FORCE)
+set(CASDOOR_REDIRECT_URI "" CACHE STRING "Legacy single-env Casdoor redirect URI (fallback)")
+set(CASDOOR_STATE_URL "" CACHE STRING "Legacy single-env Casdoor state URL (fallback)")
+set(OPENBAO_SERVICE_URL "" CACHE STRING "Legacy single-env OpenBao base URL (fallback)")
 
-# OpenBao configuration (compile-time)
-# Must be provided explicitly (no default) to avoid accidentally sending plaintext keys.
-set(OPENBAO_SERVICE_URL "" CACHE STRING "OpenBao service base URL (e.g. https://bao.example.com or http://127.0.0.1:8200)")
-if(NOT OPENBAO_SERVICE_URL)
-    message(FATAL_ERROR "OPENBAO_SERVICE_URL not set. Please provide -DOPENBAO_SERVICE_URL=... when configuring.")
-endif()
+set(DV_ENV_KEYS
+    DOMAIN_MGR_SERVICE_URL
+    DIANSHU_SSO_SERVICE_URL
+    OPENBAO_SERVICE_URL
+    CASDOOR_CLIENT_ID
+    CASDOOR_REDIRECT_URI
+    CASDOOR_STATE_URL)
+
+foreach(env PROD TEST)
+    foreach(key ${DV_ENV_KEYS})
+        # Per-env override; falls back to the legacy single-env value when empty.
+        set(${env}_${key} "${${key}}" CACHE STRING "${env} ${key}")
+    endforeach()
+endforeach()
 
 # DSCC-SDK (data-safebox-core). 业务核心逻辑统一由 SDK 提供，本项目仅保留
 # UI(TUI) 与 Bridge 层。DSCC_DIR 指向 SDK 检出目录（源码布局）或打包目录
@@ -70,6 +81,7 @@ find_package(Qt5 5.12 REQUIRED COMPONENTS Core Network)
 
 # Source files
 set(CLI_CORE_SOURCES
+    src/config/cli_config.cpp
     src/bridge/app_paths.cpp
     src/bridge/session_store.cpp
     src/bridge/backend_client.cpp
@@ -78,6 +90,9 @@ set(CLI_CORE_SOURCES
     src/cli/command.cpp
     src/cli/command_support.cpp
     src/cli/command_parser.cpp
+    src/cli/config_commands.cpp
+    src/cli/commands/config/show_command.cpp
+    src/cli/commands/config/use_command.cpp
     src/cli/auth_commands.cpp
     src/cli/commands/auth/common.cpp
     src/cli/commands/auth/login_command.cpp
@@ -117,15 +132,12 @@ set(CLI_CORE_SOURCES
     src/utils/utils.cpp
 )
 
-set(BACKEND_COMPILE_DEFINITIONS
-    DV_VERSION="${PROJECT_VERSION}"
-    DOMAIN_MGR_SERVICE_URL="${DOMAIN_MGR_SERVICE_URL}"
-    DIANSHU_SSO_SERVICE_URL="${DIANSHU_SSO_SERVICE_URL}"
-    CASDOOR_CLIENT_ID="${CASDOOR_CLIENT_ID}"
-    CASDOOR_REDIRECT_URI="${CASDOOR_REDIRECT_URI}"
-    CASDOOR_STATE_URL="${CASDOOR_STATE_URL}"
-    OPENBAO_SERVICE_URL="${OPENBAO_SERVICE_URL}"
-)
+set(BACKEND_COMPILE_DEFINITIONS DV_VERSION="${PROJECT_VERSION}")
+foreach(env PROD TEST)
+    foreach(key ${DV_ENV_KEYS})
+        list(APPEND BACKEND_COMPILE_DEFINITIONS ${env}_${key}="${${env}_${key}}")
+    endforeach()
+endforeach()
 
 function(dv_configure_target target)
     target_compile_definitions(${target} PRIVATE ${BACKEND_COMPILE_DEFINITIONS})

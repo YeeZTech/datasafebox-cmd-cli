@@ -4,9 +4,11 @@
 #include <QDir>
 #include <QStandardPaths>
 
+#include "config/cli_config.h"
+
 namespace app_paths {
 
-QString DataRoot() {
+QString BaseDir() {
   const QByteArray override_dir = qgetenv("DV_DATA_DIR");
   if (!override_dir.isEmpty()) {
     return QDir::cleanPath(QString::fromLocal8Bit(override_dir));
@@ -14,6 +16,10 @@ QString DataRoot() {
   const QString base = QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation);
   return QDir(base).filePath(QStringLiteral("dv"));
 }
+
+QString DataRoot() { return QDir(BaseDir()).filePath(cli_config::CurrentEnvId()); }
+
+QString ConfigFilePath() { return QDir(BaseDir()).filePath(QStringLiteral("config.ini")); }
 
 QString MetaDbPath() { return QDir(DataRoot()).filePath(QStringLiteral("meta.db")); }
 

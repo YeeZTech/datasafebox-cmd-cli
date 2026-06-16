@@ -10,6 +10,7 @@ struct CommandOptions {
   std::map<std::string, std::string> options;
   std::vector<std::string> positional_args;
   std::string format;  // output format: table, json
+  std::string env;     // 本次调用的环境覆盖（--env）：test / prod，空表示未指定
   bool no_color;
   bool quiet;
   bool debug;

@@ -7,6 +7,8 @@
 #include "auth_commands.h"
 #include "bridge/session_store.h"
 #include "command_support.h"
+#include "config/cli_config.h"
+#include "config_commands.h"
 #include "domain_commands.h"
 #include "instance_commands.h"
 #include "message_commands.h"
@@ -21,7 +23,7 @@ namespace {
 const cli_support::CommandGroup kCommandGroups[] = {
     {"auth", auth_commands::Execute},         {"domain", domain_commands::Execute},
     {"instance", instance_commands::Execute}, {"audit", audit_commands::Execute},
-    {"message", message_commands::Execute},
+    {"message", message_commands::Execute},   {"config", config_commands::Execute},
 };
 
 bool IsOptionToken(const std::string& arg) { return !arg.empty() && arg[0] == '-'; }
@@ -72,6 +74,18 @@ bool ParseGlobalOption(const std::vector<std::string>& args, size_t* arg_index,
   if (arg.rfind("--format=", 0) == 0) {
     options->format = arg.substr(std::string("--format=").size());
     options->options["format"] = options->format;
+    ++(*arg_index);
+    return true;
+  }
+  if (arg == "--env" && *arg_index + 1 < args.size()) {
+    options->env = args[*arg_index + 1];
+    options->options["env"] = options->env;
+    *arg_index += 2;
+    return true;
+  }
+  if (arg.rfind("--env=", 0) == 0) {
+    options->env = arg.substr(std::string("--env=").size());
+    options->options["env"] = options->env;
     ++(*arg_index);
     return true;
   }
@@ -155,6 +169,18 @@ int CommandParser::Execute() {
   if (options_.version) {
     PrintVersion();
     return 0;
+  }
+
+  // 应用本次调用的环境覆盖（每次都先清除，保证按本次 --env 重新生效）。
+  // 必须在任何 AppContext / 数据目录解析之前完成。
+  cli_config::SetEnvOverride(QString());
+  if (!options_.env.empty()) {
+    const QString env = QString::fromStdString(options_.env);
+    if (!cli_config::IsValidEnvId(env)) {
+      output::PrintError("无效的环境: " + options_.env + "（可选 test 或 prod）");
+      return cli_support::kUnknownActionErrorCode;
+    }
+    cli_config::SetEnvOverride(env);
   }
 
   if (command_group_.empty()) {
@@ -248,10 +274,12 @@ void CommandParser::PrintHelp() const {
   std::cout << "  instance  安全域实例管理 (迁移中，暂不可用)" << std::endl;
   std::cout << "  audit     审核相关" << std::endl;
   std::cout << "  message   消息中心" << std::endl;
+  std::cout << "  config    环境配置 (test/prod 切换)" << std::endl;
   std::cout << std::endl;
   std::cout << "全局选项:" << std::endl;
   std::cout << "  -h, --help      显示帮助信息" << std::endl;
   std::cout << "  -v, --version   显示版本信息" << std::endl;
+  std::cout << "  --env <环境>    本次命令使用的环境: test / prod (覆盖默认)" << std::endl;
   std::cout << "  --format <格式> 输出格式: table (默认), json" << std::endl;
   std::cout << "  --no-color      禁用彩色输出" << std::endl;
   std::cout << "  -q, --quiet     静默模式" << std::endl;
