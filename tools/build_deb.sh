@@ -539,10 +539,11 @@ module_is_loaded() {
   lsmod | grep -q "^\${MODULE_NAME} "
 }
 
-unload_module() {
-  if module_is_loaded; then
-    modprobe -r "\${MODULE_NAME}" >/dev/null 2>&1 || rmmod "\${MODULE_NAME}" >/dev/null 2>&1
-  fi
+# Route A never force-unloads the self-pinned module. This helper stages the
+# freshly built module for autoload; it becomes active on the next reboot.
+write_autoload_conf() {
+  mkdir -p /etc/modules-load.d
+  printf '%s\n' "\${MODULE_NAME}" > "\${AUTOLOAD_CONF}"
 }
 
 wait_for_device() {
@@ -584,25 +585,6 @@ ensure_dkms_added() {
   fi
 }
 
-prepare_reload() {
-  cleanup_autoload_conf
-
-  if module_is_loaded; then
-    if ! unload_module; then
-      warn "failed to unload an existing \${MODULE_NAME} module before reloading the DKMS build."
-      return 1
-    fi
-  fi
-
-  if module_is_loaded; then
-    warn "existing \${MODULE_NAME} module is still loaded after unload attempt."
-    return 1
-  fi
-
-  cleanup_legacy_static_module
-  return 0
-}
-
 install_current_kernel() {
   if ! command -v dkms >/dev/null 2>&1; then
     warn "dkms is not available on this system."
@@ -612,11 +594,6 @@ install_current_kernel() {
 
   if [ ! -d "\${DKMS_SOURCE_DIR}" ]; then
     warn "DKMS source tree is missing: \${DKMS_SOURCE_DIR}"
-    return 0
-  fi
-
-  if ! prepare_reload; then
-    show_retry_hint
     return 0
   fi
 
@@ -632,6 +609,22 @@ install_current_kernel() {
     return 0
   fi
 
+  # Drop any stale statically-installed module so the DKMS build wins on reboot.
+  cleanup_legacy_static_module
+
+  if module_is_loaded; then
+    # Route A: a previous trammel module is still resident and self-pinned. We
+    # never force-unload it, so the freshly built module is staged on disk and
+    # becomes active only after the next reboot. A resident module can never be
+    # replaced in place, so we always ask for a reboot when one is loaded.
+    write_autoload_conf
+    info "\${MODULE_NAME} \${MODULE_VERSION} built for \${CURRENT_KERNEL_RELEASE}, but a previous \${MODULE_NAME} module is still loaded."
+    info "REBOOT REQUIRED: the running module cannot be replaced in place; reboot to activate the new \${MODULE_NAME}."
+    info "Until then 'dv' talks to the old module; its privileged kernel operations may be rejected (DVAgent hash mismatch)."
+    return 0
+  fi
+
+  # Fresh install (or first boot after activation): safe to load now.
   if ! modprobe "\${MODULE_NAME}"; then
     warn "failed to load \${MODULE_NAME} after DKMS installation."
     warn "Secure Boot is not handled automatically by this package."
@@ -641,36 +634,29 @@ install_current_kernel() {
 
   if ! wait_for_device; then
     warn "/dev/\${MODULE_NAME} was not created after loading the module."
-    modprobe -r "\${MODULE_NAME}" >/dev/null 2>&1 || true
     show_retry_hint
     return 0
   fi
 
-  mkdir -p /etc/modules-load.d
-  printf '%s\n' "\${MODULE_NAME}" > "\${AUTOLOAD_CONF}"
+  write_autoload_conf
   info "\${MODULE_NAME} is installed for \${CURRENT_KERNEL_RELEASE} and /dev/\${MODULE_NAME} is ready."
 }
 
 remove_all() {
   cleanup_autoload_conf
 
-  if module_is_loaded; then
-    if ! unload_module; then
-      echo "ERROR: failed to unload \${MODULE_NAME} module." >&2
-      exit 1
-    fi
-  fi
-
-  if module_is_loaded; then
-    echo "ERROR: \${MODULE_NAME} module is still loaded after unload attempt." >&2
-    exit 1
-  fi
-
   if command -v dkms >/dev/null 2>&1; then
     dkms remove -m "\${MODULE_NAME}" -v "\${MODULE_VERSION}" --all >/dev/null 2>&1 || true
   fi
 
   cleanup_legacy_static_module
+
+  if module_is_loaded; then
+    # Route A: the resident module is self-pinned and cannot be force-unloaded.
+    # Disk state is cleaned so it will not reload after the next reboot.
+    info "\${MODULE_NAME} is still loaded and self-protected; it will not be reloaded after the next reboot."
+    info "To unload it immediately, authorize removal with 'dv __sys release' and then 'rmmod \${MODULE_NAME}'."
+  fi
 }
 
 case "\${1:-}" in
@@ -726,23 +712,19 @@ warn() {
   echo "WARNING: \$*" >&2
 }
 
-fail() {
-  echo "ERROR: \$*" >&2
-  exit 1
+info() {
+  echo "INFO: \$*" >&2
 }
 
 module_is_loaded() {
   lsmod | grep -q "^\${MODULE_NAME} "
 }
 
-unload_module() {
-  if module_is_loaded; then
-    modprobe -r "\${MODULE_NAME}" >/dev/null 2>&1 || rmmod "\${MODULE_NAME}" >/dev/null 2>&1
-  fi
+cleanup_autoload_conf() {
+  rm -f "\${AUTOLOAD_CONF}" "\${LEGACY_AUTOLOAD_CONF}"
 }
 
-cleanup_legacy_static_module() {
-  rm -f "\${AUTOLOAD_CONF}" "\${LEGACY_AUTOLOAD_CONF}"
+remove_legacy_static_module() {
   if [ -f "\${CURRENT_EXTRA_MODULE_PATH}" ]; then
     rm -f "\${CURRENT_EXTRA_MODULE_PATH}"
     if ! depmod "\${CURRENT_KERNEL_RELEASE}"; then
@@ -751,23 +733,35 @@ cleanup_legacy_static_module() {
   fi
 }
 
+dkms_remove_this_version() {
+  if command -v dkms >/dev/null 2>&1; then
+    dkms remove -m "\${MODULE_NAME}" -v "\${MODULE_VERSION}" --all >/dev/null 2>&1 || true
+  fi
+}
+
+# Route A: never force-unload the self-pinned trammel module. On upgrade we only
+# clear the old DKMS registration so postinst can build/install the new version;
+# the resident module keeps protecting the system until the next reboot, when
+# the freshly built module is loaded instead. On removal we additionally drop
+# the autoload entry so nothing reloads after the reboot.
+warn_resident_module() {
+  if module_is_loaded; then
+    info "\${MODULE_NAME} is loaded and self-protected; it is left running and is never force-unloaded."
+    info "REBOOT REQUIRED to complete activation/removal of \${MODULE_NAME}."
+  fi
+}
+
 case "\${1:-}" in
-  remove|upgrade|deconfigure)
-    cleanup_legacy_static_module
-
-    if module_is_loaded; then
-      if ! unload_module; then
-        fail "failed to unload \${MODULE_NAME} module."
-      fi
-    fi
-
-    if module_is_loaded; then
-      fail "\${MODULE_NAME} module is still loaded after unload attempt."
-    fi
-
-    if command -v dkms >/dev/null 2>&1; then
-      dkms remove -m "\${MODULE_NAME}" -v "\${MODULE_VERSION}" --all >/dev/null 2>&1 || true
-    fi
+  upgrade|deconfigure)
+    remove_legacy_static_module
+    dkms_remove_this_version
+    warn_resident_module
+    ;;
+  remove)
+    cleanup_autoload_conf
+    remove_legacy_static_module
+    dkms_remove_this_version
+    warn_resident_module
     ;;
 esac
 EOF
