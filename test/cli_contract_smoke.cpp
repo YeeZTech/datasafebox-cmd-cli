@@ -87,7 +87,7 @@ int main(int argc, char* argv[]) {
   }
 
   {
-    // 实例命令组为迁移占位：组帮助可用，具体操作返回错误。
+    // 实例命令组：组帮助可用；未登录时业务操作要求先登录（同 domain）。
     ArgvBuilder args({"instance"});
     CommandParser parser(args.argc(), args.argv());
     CHECK_OR_FAIL(parser.Execute() == 0, "instance group help should exit 0");
@@ -95,7 +95,7 @@ int main(int argc, char* argv[]) {
   {
     ArgvBuilder args({"instance", "list"});
     CommandParser parser(args.argc(), args.argv());
-    CHECK_OR_FAIL(parser.Execute() == 1, "instance action should report unavailable");
+    CHECK_OR_FAIL(parser.Execute() == 3, "instance list without login should exit 3");
   }
 
   {

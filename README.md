@@ -43,7 +43,8 @@ dv <子命令组> <操作> [参数] [选项]
 - `auth`：用户认证（`login` / `logout` / `whoami`）
 - `domain`：安全域管理（`create` / `list` / `show` / `update` / `close` / `delete` /
   `archive` / `unarchive` / `add-user` / `remove-user` / `encrypt`）
-- `instance`：安全域实例管理（迁移中，暂不可用）
+- `instance`：安全域实例管理（`create` / `list` / `show` / `start` / `delete` /
+  `add-whitelist` / `remove-whitelist` / `import` / `export`）
 - `audit`：审核管理（`list` / `instance` / `instance-detail` / `whitelist` /
   `whitelist-detail` / `export` / `export-detail`）
 - `message`：消息中心（`list` / `show` / `read` / `read-all` / `delete`）
@@ -74,6 +75,16 @@ dv domain show "研发数据域"
 dv domain update "研发数据域" --desc "新的描述"
 dv domain archive "研发数据域"
 dv domain encrypt "研发数据域" -f /path/to/file.docx -o /tmp/out
+
+# 安全域实例（实例数据存放于 LUKS 加密盘，需 root 权限）
+dv instance create -d "研发数据域" -n "开发实例1" --disk /dev/sdb1 --whitelist /usr/bin/ls
+dv instance list
+dv instance show "开发实例1"
+dv instance start "开发实例1"            # 解锁并挂载加密盘到 /mnt/<实例编号>
+dv instance add-whitelist "开发实例1" -p /usr/bin/python3 --reason "数据处理"
+dv instance import "开发实例1" -f /data/report.pdf.sealed   # .sealed 自动解密
+dv instance export "开发实例1" -f "/mnt/INS_xxx/result.csv" --reason "结果汇报"
+dv instance delete "开发实例1"
 
 # 审核
 dv audit list

@@ -284,6 +284,13 @@ QList<dscc::InstanceInfo> DsccBridge::ListInstances(const QString& domain_code) 
   return assets_ ? assets_->ListInstances(domain_code.trimmed()) : QList<dscc::InstanceInfo>();
 }
 
+std::optional<dscc::InstanceInfo> DsccBridge::DetailInstance(const QString& instance_code) const {
+  if (!assets_ || instance_code.trimmed().isEmpty()) {
+    return std::nullopt;
+  }
+  return assets_->DetailInstance(instance_code.trimmed());
+}
+
 QList<dscc::AuditInfo> DsccBridge::ListAudits(const QString& domain_code,
                                               uint32_t apply_type) const {
   return assets_ ? assets_->ListAudits(domain_code.trimmed(), apply_type)
@@ -673,6 +680,207 @@ OpResult DsccBridge::EncryptFile(const QString& src_file, const QString& dst_fil
                    });
   const dscc::Handle handle =
       assets_->EncryptFile(src_file.trimmed(), dst_file.trimmed(), public_key.trimmed());
+  waiter.SetOperationId(handle.GetOperationId());
+  handle.Submit();
+  return waiter.Exec();
+}
+
+OpResult DsccBridge::CreateInstance(const dscc::InstanceInfo& info, const QString& whitelist_path,
+                                    QString* instance_code_out) {
+  if (!assets_) {
+    return NotReady();
+  }
+
+  OpWaiter waiter(kOpTimeoutMs);
+  QObject::connect(assets_.get(), &dscc::UserAssets::InstanceCreated, waiter.Context(),
+                   [&waiter, instance_code_out](uint32_t operation_id, QString instance_code) {
+                     if (!waiter.Matches(operation_id)) {
+                       return;
+                     }
+                     if (instance_code_out) {
+                       *instance_code_out = instance_code;
+                     }
+                     waiter.Finish(true);
+                   });
+  QObject::connect(assets_.get(), &dscc::UserAssets::InstanceCreateFailed, waiter.Context(),
+                   [&waiter](uint32_t operation_id, QString, dscc::Notification notification) {
+                     if (waiter.Matches(operation_id)) {
+                       waiter.Finish(
+                           false, NotificationText(notification, QStringLiteral("创建实例失败")));
+                     }
+                   });
+  const dscc::Handle handle = assets_->CreateInstance(info, whitelist_path.trimmed());
+  waiter.SetOperationId(handle.GetOperationId());
+  handle.Submit();
+  return waiter.Exec();
+}
+
+OpResult DsccBridge::StartInstance(const QString& instance_code) {
+  if (!assets_) {
+    return NotReady();
+  }
+
+  OpWaiter waiter(kOpTimeoutMs);
+  QObject::connect(assets_.get(), &dscc::UserAssets::InstanceStarted, waiter.Context(),
+                   [&waiter](uint32_t operation_id, QString) {
+                     if (waiter.Matches(operation_id)) {
+                       waiter.Finish(true);
+                     }
+                   });
+  QObject::connect(assets_.get(), &dscc::UserAssets::InstanceStartFailed, waiter.Context(),
+                   [&waiter](uint32_t operation_id, QString, dscc::Notification notification) {
+                     if (waiter.Matches(operation_id)) {
+                       waiter.Finish(
+                           false, NotificationText(notification, QStringLiteral("启动实例失败")));
+                     }
+                   });
+  const dscc::Handle handle = assets_->StartInstance(instance_code.trimmed());
+  waiter.SetOperationId(handle.GetOperationId());
+  handle.Submit();
+  return waiter.Exec();
+}
+
+OpResult DsccBridge::DeleteInstance(const QString& instance_code) {
+  if (!assets_) {
+    return NotReady();
+  }
+
+  OpWaiter waiter(kOpTimeoutMs);
+  QObject::connect(assets_.get(), &dscc::UserAssets::InstanceDeleted, waiter.Context(),
+                   [&waiter](uint32_t operation_id, QString) {
+                     if (waiter.Matches(operation_id)) {
+                       waiter.Finish(true);
+                     }
+                   });
+  QObject::connect(assets_.get(), &dscc::UserAssets::InstanceDeleteFailed, waiter.Context(),
+                   [&waiter](uint32_t operation_id, QString, dscc::Notification notification) {
+                     if (waiter.Matches(operation_id)) {
+                       waiter.Finish(
+                           false, NotificationText(notification, QStringLiteral("删除实例失败")));
+                     }
+                   });
+  const dscc::Handle handle = assets_->DeleteInstance(instance_code.trimmed());
+  waiter.SetOperationId(handle.GetOperationId());
+  handle.Submit();
+  return waiter.Exec();
+}
+
+OpResult DsccBridge::AddWhitelistToInstance(const QString& instance_code,
+                                            const QString& file_path) {
+  if (!assets_) {
+    return NotReady();
+  }
+
+  OpWaiter waiter(kOpTimeoutMs);
+  QObject::connect(assets_.get(), &dscc::UserAssets::AddWhitelistToInstanceSuccess,
+                   waiter.Context(), [&waiter](uint32_t operation_id, QString, QString) {
+                     if (waiter.Matches(operation_id)) {
+                       waiter.Finish(true);
+                     }
+                   });
+  QObject::connect(
+      assets_.get(), &dscc::UserAssets::AddWhitelistToInstanceFailed, waiter.Context(),
+      [&waiter](uint32_t operation_id, QString, QString, dscc::Notification notification) {
+        if (waiter.Matches(operation_id)) {
+          waiter.Finish(false,
+                        NotificationText(notification, QStringLiteral("添加应用白名单失败")));
+        }
+      });
+  const dscc::Handle handle =
+      assets_->AddWhitelistToInstance(instance_code.trimmed(), file_path.trimmed());
+  waiter.SetOperationId(handle.GetOperationId());
+  handle.Submit();
+  return waiter.Exec();
+}
+
+OpResult DsccBridge::RemoveWhitelistFromInstance(const QString& instance_code,
+                                                 const QString& file_code) {
+  if (!assets_) {
+    return NotReady();
+  }
+
+  OpWaiter waiter(kOpTimeoutMs);
+  QObject::connect(assets_.get(), &dscc::UserAssets::RemoveWhitelistFromInstanceSuccess,
+                   waiter.Context(), [&waiter](uint32_t operation_id, QString, QString) {
+                     if (waiter.Matches(operation_id)) {
+                       waiter.Finish(true);
+                     }
+                   });
+  QObject::connect(
+      assets_.get(), &dscc::UserAssets::RemoveWhitelistFromInstanceFailed, waiter.Context(),
+      [&waiter](uint32_t operation_id, QString, QString, dscc::Notification notification) {
+        if (waiter.Matches(operation_id)) {
+          waiter.Finish(false,
+                        NotificationText(notification, QStringLiteral("移除应用白名单失败")));
+        }
+      });
+  const dscc::Handle handle =
+      assets_->RemoveWhitelistFromInstance(instance_code.trimmed(), file_code.trimmed());
+  waiter.SetOperationId(handle.GetOperationId());
+  handle.Submit();
+  return waiter.Exec();
+}
+
+OpResult DsccBridge::ExportFileFromInstance(const QString& instance_code,
+                                            const QString& file_path) {
+  if (!assets_) {
+    return NotReady();
+  }
+
+  OpWaiter waiter(kOpTimeoutMs);
+  QObject::connect(assets_.get(), &dscc::UserAssets::ExportFileFromInstanceSuccess,
+                   waiter.Context(), [&waiter](uint32_t operation_id, QString, QString) {
+                     if (waiter.Matches(operation_id)) {
+                       waiter.Finish(true);
+                     }
+                   });
+  QObject::connect(
+      assets_.get(), &dscc::UserAssets::ExportFileFromInstanceFailed, waiter.Context(),
+      [&waiter](uint32_t operation_id, QString, QString, dscc::Notification notification) {
+        if (waiter.Matches(operation_id)) {
+          waiter.Finish(false, NotificationText(notification, QStringLiteral("提交导出申请失败")));
+        }
+      });
+  const dscc::Handle handle =
+      assets_->ExportFileFromInstance(instance_code.trimmed(), file_path.trimmed());
+  waiter.SetOperationId(handle.GetOperationId());
+  handle.Submit();
+  return waiter.Exec();
+}
+
+OpResult DsccBridge::ImportFileToInstance(const QString& instance_code, const QString& file_path,
+                                          const ProgressFn& progress) {
+  if (!assets_) {
+    return NotReady();
+  }
+
+  OpWaiter waiter(kOpTimeoutMs);
+  QObject::connect(assets_.get(), &dscc::UserAssets::ImportFileToInstanceProgress, waiter.Context(),
+                   [&waiter, &progress](uint32_t operation_id, QString, QString,
+                                        uint64_t processed_bytes, uint64_t total_bytes) {
+                     if (!waiter.Matches(operation_id)) {
+                       return;
+                     }
+                     waiter.Touch();
+                     if (progress) {
+                       progress(quint64(processed_bytes), quint64(total_bytes));
+                     }
+                   });
+  QObject::connect(assets_.get(), &dscc::UserAssets::ImportFileToInstanceSuccess, waiter.Context(),
+                   [&waiter](uint32_t operation_id, QString, QString) {
+                     if (waiter.Matches(operation_id)) {
+                       waiter.Finish(true);
+                     }
+                   });
+  QObject::connect(
+      assets_.get(), &dscc::UserAssets::ImportFileToInstanceFailed, waiter.Context(),
+      [&waiter](uint32_t operation_id, QString, QString, dscc::Notification notification) {
+        if (waiter.Matches(operation_id)) {
+          waiter.Finish(false, NotificationText(notification, QStringLiteral("导入文件失败")));
+        }
+      });
+  const dscc::Handle handle =
+      assets_->ImportFileToInstance(instance_code.trimmed(), file_path.trimmed());
   waiter.SetOperationId(handle.GetOperationId());
   handle.Submit();
   return waiter.Exec();

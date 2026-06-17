@@ -48,6 +48,7 @@ class DsccBridge {
   // 按 安全域编号/名称/公钥 查找安全域。
   std::optional<dscc::DomainInfo> FindDomainByIdentifier(const QString& identifier) const;
   QList<dscc::InstanceInfo> ListInstances(const QString& domain_code) const;
+  std::optional<dscc::InstanceInfo> DetailInstance(const QString& instance_code) const;
   QList<dscc::AuditInfo> ListAudits(const QString& domain_code, uint32_t apply_type) const;
   QList<dscc::MessageInfo> ListMessages() const;
   std::optional<dscc::VisibleUserInfo> DetailVisibleUser(const QString& auth_user_id) const;
@@ -68,10 +69,24 @@ class DsccBridge {
   OpResult ReadAllMessages();
   OpResult DeleteMessage(const QString& message_code);
 
+  // ---- 实例操作（阻塞等待信号）----
+  // info.disk_partition 传入 --disk 块设备路径；SDK 内部解析为 volume/磁盘并按需
+  // 用 whitelist_path 跑 ldd 生成应用白名单申请文件。成功时回填 instance_code。
+  OpResult CreateInstance(const dscc::InstanceInfo& info, const QString& whitelist_path,
+                          QString* instance_code_out = nullptr);
+  OpResult StartInstance(const QString& instance_code);
+  OpResult DeleteInstance(const QString& instance_code);
+  OpResult AddWhitelistToInstance(const QString& instance_code, const QString& file_path);
+  OpResult RemoveWhitelistFromInstance(const QString& instance_code, const QString& file_code);
+  OpResult ExportFileFromInstance(const QString& instance_code, const QString& file_path);
+
   // progress(processed_bytes, total_bytes)，total 为 0 时未知。
   using ProgressFn = std::function<void(quint64, quint64)>;
   OpResult EncryptFile(const QString& src_file, const QString& dst_file, const QString& public_key,
                        const ProgressFn& progress = nullptr);
+  // 导入文件（.sealed 自动解密）。带进度回调，仿 EncryptFile。
+  OpResult ImportFileToInstance(const QString& instance_code, const QString& file_path,
+                                const ProgressFn& progress = nullptr);
 
   static constexpr int kSyncTimeoutMs = 20 * 1000;
   static constexpr int kOpTimeoutMs = 120 * 1000;

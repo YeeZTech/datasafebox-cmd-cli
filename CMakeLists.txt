@@ -112,6 +112,16 @@ set(CLI_CORE_SOURCES
     src/cli/commands/domain/remove_user_command.cpp
     src/cli/commands/domain/encrypt_command.cpp
     src/cli/instance_commands.cpp
+    src/cli/commands/instance/common.cpp
+    src/cli/commands/instance/create_command.cpp
+    src/cli/commands/instance/list_command.cpp
+    src/cli/commands/instance/show_command.cpp
+    src/cli/commands/instance/start_command.cpp
+    src/cli/commands/instance/delete_command.cpp
+    src/cli/commands/instance/add_whitelist_command.cpp
+    src/cli/commands/instance/remove_whitelist_command.cpp
+    src/cli/commands/instance/import_command.cpp
+    src/cli/commands/instance/export_command.cpp
     src/cli/audit_commands.cpp
     src/cli/commands/audit/common.cpp
     src/cli/commands/audit/list_command.cpp

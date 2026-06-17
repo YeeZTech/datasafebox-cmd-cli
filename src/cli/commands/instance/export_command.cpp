@@ -1,0 +1,105 @@
+#include <iostream>
+#include <memory>
+
+#include "bridge/dscc_bridge.h"
+#include "cli/command.h"
+#include "cli/command_support.h"
+#include "cli/commands/instance/actions.h"
+#include "cli/commands/instance/common.h"
+#include "utils/table_printer.h"
+#include "utils/utils.h"
+
+namespace instance_commands {
+namespace {
+
+using cli_support::ToQ;
+using cli_support::ToStd;
+
+class ExportFileCommand : public cli_support::Command {
+ public:
+  const char* Name() const override { return "export"; }
+  const char* Summary() const override { return "提交文件导出申请"; }
+  int Run(const cli_support::AppContext& ctx, const CommandOptions& options) override;
+  void PrintHelp() const override;
+};
+
+int ExportFileCommand::Run(const cli_support::AppContext& ctx, const CommandOptions& options) {
+  const std::string identifier = options.GetPositionalArg(0);
+  const std::string files_str = options.GetOption("f", options.GetOption("files"));
+  const std::string reason = options.GetOption("reason", "");
+
+  if (identifier.empty()) {
+    output::PrintError("请提供实例名称或编号");
+    return cli_support::kUnknownActionErrorCode;
+  }
+  if (files_str.empty()) {
+    output::PrintError("请提供要导出的文件路径 (-f 或 --files)");
+    return cli_support::kUnknownActionErrorCode;
+  }
+  std::string validation_error;
+  if (!utils::ValidateMaxUtf8Length(reason, 500, "申请原因不能超过500个字符", &validation_error)) {
+    output::PrintError(validation_error);
+    return cli_support::kUnknownActionErrorCode;
+  }
+
+  const std::vector<std::string> file_paths = utils::Split(files_str, ',');
+  if (file_paths.empty()) {
+    output::PrintError("请至少提供一个文件路径");
+    return cli_support::kUnknownActionErrorCode;
+  }
+
+  cli_support::CommandRuntime runtime(ctx);
+  int runtime_rc = cli_support::PrepareRuntime(&runtime);
+  if (runtime_rc != 0) {
+    return runtime_rc;
+  }
+
+  int rc = 0;
+  const auto instance = ResolveInstance(runtime, identifier, rc);
+  if (!instance.has_value()) {
+    return rc;
+  }
+  if (!EnsureInstanceRunning(*instance, "导出文件")) {
+    return cli_support::kInvalidStateErrorCode;
+  }
+
+  int submitted = 0;
+  for (const std::string& path : file_paths) {
+    const std::string trimmed = utils::Trim(path);
+    if (trimmed.empty()) {
+      continue;
+    }
+    const bridge::OpResult result =
+        runtime.bridge.ExportFileFromInstance(instance->instance_code, ToQ(trimmed));
+    if (!result.ok) {
+      output::PrintError(ToStd(result.error) + " (" + trimmed + ")");
+      return cli_support::kGeneralErrorCode;
+    }
+    ++submitted;
+  }
+
+  output::PrintSuccess("已提交 " + std::to_string(submitted) + " 个文件的导出申请，等待审核。");
+  return 0;
+}
+
+void ExportFileCommand::PrintHelp() const {
+  std::cout << "提交文件导出申请 (dv instance export)" << std::endl;
+  std::cout << std::endl;
+  std::cout << "用法: dv instance export <实例名称或编号> -f <文件路径>[,<文件路径>...] "
+               "[--reason <原因>]"
+            << std::endl;
+  std::cout << std::endl;
+  std::cout << "选项:" << std::endl;
+  std::cout << "  -f, --files <路径>  要导出的文件路径，逗号分隔 (必填)" << std::endl;
+  std::cout << "  --reason <原因>     申请原因 (最多500字符)" << std::endl;
+  std::cout << std::endl;
+  std::cout << "说明: 文件必须位于实例挂载目录内；需实例处于运行中。" << std::endl;
+}
+
+}  // namespace
+
+std::unique_ptr<cli_support::Command> MakeExportFileCommand() {
+  return std::make_unique<ExportFileCommand>();
+}
+
+}  // namespace instance_commands

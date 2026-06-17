@@ -1,0 +1,92 @@
+#include <iostream>
+#include <memory>
+
+#include "bridge/dscc_bridge.h"
+#include "cli/command.h"
+#include "cli/command_support.h"
+#include "cli/commands/instance/actions.h"
+#include "cli/commands/instance/common.h"
+#include "utils/table_printer.h"
+#include "utils/utils.h"
+
+namespace instance_commands {
+namespace {
+
+using cli_support::ToQ;
+using cli_support::ToStd;
+
+class AddWhitelistCommand : public cli_support::Command {
+ public:
+  const char* Name() const override { return "add-whitelist"; }
+  const char* Summary() const override { return "添加应用白名单"; }
+  int Run(const cli_support::AppContext& ctx, const CommandOptions& options) override;
+  void PrintHelp() const override;
+};
+
+int AddWhitelistCommand::Run(const cli_support::AppContext& ctx, const CommandOptions& options) {
+  const std::string identifier = options.GetPositionalArg(0);
+  const std::string app_path = options.GetOption("p", options.GetOption("path"));
+  const std::string reason = options.GetOption("reason", "");
+
+  if (identifier.empty()) {
+    output::PrintError("请提供实例名称或编号");
+    return cli_support::kUnknownActionErrorCode;
+  }
+  if (app_path.empty()) {
+    output::PrintError("请提供应用程序路径 (-p 或 --path)");
+    return cli_support::kUnknownActionErrorCode;
+  }
+  std::string validation_error;
+  if (!utils::ValidateMaxUtf8Length(reason, 500, "申请原因不能超过500个字符", &validation_error)) {
+    output::PrintError(validation_error);
+    return cli_support::kUnknownActionErrorCode;
+  }
+
+  cli_support::CommandRuntime runtime(ctx);
+  int runtime_rc = cli_support::PrepareRuntime(&runtime);
+  if (runtime_rc != 0) {
+    return runtime_rc;
+  }
+
+  int rc = 0;
+  const auto instance = ResolveInstance(runtime, identifier, rc);
+  if (!instance.has_value()) {
+    return rc;
+  }
+  if (!EnsureInstanceCreator(runtime, *instance, "修改应用白名单")) {
+    return cli_support::kPermissionErrorCode;
+  }
+  if (!EnsureInstanceRunning(*instance, "添加应用白名单")) {
+    return cli_support::kInvalidStateErrorCode;
+  }
+
+  const bridge::OpResult result =
+      runtime.bridge.AddWhitelistToInstance(instance->instance_code, ToQ(app_path));
+  if (!result.ok) {
+    output::PrintError(ToStd(result.error));
+    return cli_support::kGeneralErrorCode;
+  }
+
+  output::PrintSuccess("已提交应用白名单申请: " + app_path);
+  output::PrintInfo("申请需等待安全域创建者审核。");
+  return 0;
+}
+
+void AddWhitelistCommand::PrintHelp() const {
+  std::cout << "添加应用白名单 (dv instance add-whitelist)" << std::endl;
+  std::cout << std::endl;
+  std::cout << "用法: dv instance add-whitelist <实例名称或编号> -p <应用路径> [--reason <原因>]"
+            << std::endl;
+  std::cout << std::endl;
+  std::cout << "选项:" << std::endl;
+  std::cout << "  -p, --path <路径>  应用程序主程序路径 (必填，自动解析动态依赖)" << std::endl;
+  std::cout << "  --reason <原因>    申请原因 (最多500字符)" << std::endl;
+}
+
+}  // namespace
+
+std::unique_ptr<cli_support::Command> MakeAddWhitelistCommand() {
+  return std::make_unique<AddWhitelistCommand>();
+}
+
+}  // namespace instance_commands

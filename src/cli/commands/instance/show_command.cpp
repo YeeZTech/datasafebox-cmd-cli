@@ -1,0 +1,139 @@
+#include <algorithm>
+#include <iostream>
+#include <memory>
+
+#include "bridge/dscc_bridge.h"
+#include "cli/command.h"
+#include "cli/command_support.h"
+#include "cli/commands/instance/actions.h"
+#include "cli/commands/instance/common.h"
+#include "utils/table_printer.h"
+
+namespace instance_commands {
+namespace {
+
+using cli_support::ResolveDisplayName;
+using cli_support::ToStd;
+
+class ShowCommand : public cli_support::Command {
+ public:
+  const char* Name() const override { return "show"; }
+  const char* Summary() const override { return "查看实例详情"; }
+  int Run(const cli_support::AppContext& ctx, const CommandOptions& options) override;
+  void PrintHelp() const override;
+};
+
+int ShowCommand::Run(const cli_support::AppContext& ctx, const CommandOptions& options) {
+  const std::string identifier = options.GetPositionalArg(0);
+  const std::string section = options.GetOption("section", "all");
+
+  if (identifier.empty()) {
+    output::PrintError("请提供实例名称或编号");
+    return cli_support::kUnknownActionErrorCode;
+  }
+
+  cli_support::CommandRuntime runtime(ctx);
+  int runtime_rc = cli_support::PrepareRuntime(&runtime);
+  if (runtime_rc != 0) {
+    return runtime_rc;
+  }
+
+  int rc = 0;
+  const auto instance = ResolveInstance(runtime, identifier, rc);
+  if (!instance.has_value()) {
+    return rc;
+  }
+
+  QString domain_name = instance->domain_code;
+  const auto domain = runtime.bridge.DetailDomain(instance->domain_code);
+  if (domain.has_value()) {
+    domain_name = domain->domain_name;
+  }
+
+  if (section == "all" || section == "info") {
+    std::vector<std::pair<std::string, std::string>> items = {
+        {"实例编号", ToStd(instance->instance_code)},
+        {"实例名称", ToStd(instance->instance_name)},
+        {"所属安全域", ToStd(domain_name)},
+        {"状态", ToStd(bridge::InstanceStatusText(instance->instance_status))},
+        {"创建者", ResolveDisplayName(runtime, instance->creator_user_id)},
+        {"磁盘分区", ToStd(instance->disk_partition)},
+        {"创建时间", ToStd(bridge::FormatTimestamp(instance->created_at))}};
+    std::cout << std::endl;
+    output::PrintDetailBox("基本信息", items);
+  }
+
+  if (section == "all" || section == "whitelist") {
+    QList<dscc::AuditInfo> audits =
+        runtime.bridge.ListAudits(instance->domain_code, bridge::kApplyTypeWhitelist);
+    std::sort(audits.begin(), audits.end(), [](const dscc::AuditInfo& a, const dscc::AuditInfo& b) {
+      return a.created_at > b.created_at;
+    });
+    output::PrintSectionHeader("应用白名单申请");
+    bool any = false;
+    TablePrinter table;
+    table.SetHeaders({"#", "申请编号", "应用名称", "状态", "申请时间"});
+    int index = 1;
+    for (const dscc::AuditInfo& audit : audits) {
+      if (audit.instance_code != instance->instance_code) {
+        continue;
+      }
+      any = true;
+      table.AddRow({std::to_string(index++), ToStd(audit.apply_code),
+                    audit.file_name.isEmpty() ? "-" : ToStd(audit.file_name),
+                    ToStd(bridge::AuditStatusText(audit.status)),
+                    ToStd(bridge::FormatTimestamp(audit.created_at))});
+    }
+    if (any) {
+      table.Print();
+    } else {
+      output::PrintInfo("暂无应用白名单申请。");
+    }
+  }
+
+  if (section == "all" || section == "exports") {
+    QList<dscc::AuditInfo> audits =
+        runtime.bridge.ListAudits(instance->domain_code, bridge::kApplyTypeExport);
+    std::sort(audits.begin(), audits.end(), [](const dscc::AuditInfo& a, const dscc::AuditInfo& b) {
+      return a.created_at > b.created_at;
+    });
+    output::PrintSectionHeader("文件导出申请");
+    bool any = false;
+    TablePrinter table;
+    table.SetHeaders({"#", "申请编号", "文件名称", "文件大小", "状态", "申请时间"});
+    int index = 1;
+    for (const dscc::AuditInfo& audit : audits) {
+      if (audit.instance_code != instance->instance_code) {
+        continue;
+      }
+      any = true;
+      table.AddRow({std::to_string(index++), ToStd(audit.apply_code),
+                    audit.file_name.isEmpty() ? "-" : ToStd(audit.file_name),
+                    output::FormatFileSize(static_cast<long long>(audit.file_size)),
+                    ToStd(bridge::AuditStatusText(audit.status)),
+                    ToStd(bridge::FormatTimestamp(audit.created_at))});
+    }
+    if (any) {
+      table.Print();
+    } else {
+      output::PrintInfo("暂无文件导出申请。");
+    }
+  }
+
+  return 0;
+}
+
+void ShowCommand::PrintHelp() const {
+  std::cout << "查看实例详情 (dv instance show)" << std::endl;
+  std::cout << std::endl;
+  std::cout << "用法: dv instance show <实例名称|实例编号> [选项]" << std::endl;
+  std::cout << std::endl;
+  std::cout << "选项:" << std::endl;
+  std::cout << "  --section <部分>  显示部分: info/whitelist/exports/all" << std::endl;
+}
+
+}  // namespace
+
+std::unique_ptr<cli_support::Command> MakeShowCommand() { return std::make_unique<ShowCommand>(); }
+
+}  // namespace instance_commands

@@ -5,8 +5,8 @@
 
 #include "command_parser.h"
 
-// 实例管理（创建/启动/白名单/导入导出等）尚未迁移至 DSCC-SDK 架构，
-// 当前版本仅保留命令占位。
+// 安全域实例管理（创建/启动/白名单/导入导出等）。功能逻辑由 DSCC-SDK 承载，
+// 本层负责参数解析、创建者/状态校验、交互确认与结果展示。
 namespace instance_commands {
 
 int Execute(const std::string& action, const CommandOptions& options);
