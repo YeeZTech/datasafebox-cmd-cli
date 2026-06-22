@@ -11,7 +11,7 @@ std::unique_ptr<cli_support::Command> MakeListCommand();
 std::unique_ptr<cli_support::Command> MakeShowCommand();
 std::unique_ptr<cli_support::Command> MakeReadCommand();
 std::unique_ptr<cli_support::Command> MakeReadAllCommand();
-std::unique_ptr<cli_support::Command> MakeDeleteMessageCommand();
+std::unique_ptr<cli_support::Command> MakeDeleteCommand();
 
 }  // namespace message_commands
 

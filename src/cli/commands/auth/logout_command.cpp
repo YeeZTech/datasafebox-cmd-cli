@@ -1,18 +1,10 @@
-#include <algorithm>
-#include <cctype>
-#include <iomanip>
 #include <iostream>
-#include <sstream>
+#include <memory>
 
-#include "cli/auth_commands.h"
 #include "cli/command.h"
 #include "cli/command_support.h"
 #include "cli/commands/auth/actions.h"
-#include "cli/commands/auth/common.h"
-#include "db/database.h"
-#include "net/api_client.h"
 #include "utils/table_printer.h"
-#include "utils/utils.h"
 
 namespace auth_commands {
 namespace {
@@ -26,30 +18,21 @@ class LogoutCommand : public cli_support::Command {
 };
 
 int LogoutCommand::Run(const cli_support::AppContext& ctx, const CommandOptions& options) {
+  (void)ctx;
   (void)options;
-  const std::string current_user = cli_support::GetCurrentUser();
-  if (current_user.empty()) {
+  const auto session = bridge::session_store::Load();
+  if (!session.has_value()) {
     output::PrintInfo("当前未登录。");
     return 0;
   }
 
-  cli_support::CommandRuntime runtime(ctx);
-  int runtime_rc =
-      cli_support::PrepareRuntime(&runtime, cli_support::RuntimeRequirements(false, false));
-  if (runtime_rc != 0) {
-    return runtime_rc;
+  if (!bridge::session_store::Clear()) {
+    output::PrintError("清除登录会话失败");
+    return cli_support::kGeneralErrorCode;
   }
-
-  auto user = runtime.db.GetUserByAuthUserId(current_user);
-  if (user && !user->token.empty()) {
-    runtime.db.UpdateUserTokensByAuthUserId(user->auth_user_id, "", "");
-  }
-
-  runtime.db.ClearSession();
 
   std::cout << std::endl;
   output::PrintSuccess("已退出登录。");
-
   return 0;
 }
 
@@ -66,10 +49,6 @@ void LogoutCommand::PrintHelp() const {
 
 std::unique_ptr<cli_support::Command> MakeLogoutCommand() {
   return std::make_unique<LogoutCommand>();
-}
-
-int Logout(const CommandOptions& options) {
-  return LogoutCommand().Run(cli_support::AppContext::Default(), options);
 }
 
 }  // namespace auth_commands

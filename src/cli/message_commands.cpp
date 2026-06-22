@@ -5,7 +5,6 @@
 
 #include "cli/command.h"
 #include "cli/commands/message/actions.h"
-#include "cli/commands/message/common.h"
 #include "command_support.h"
 #include "utils/table_printer.h"
 
@@ -20,7 +19,7 @@ cli_support::CommandRegistry& Registry() {
     registry.Register(MakeShowCommand());
     registry.Register(MakeReadCommand());
     registry.Register(MakeReadAllCommand());
-    registry.Register(MakeDeleteMessageCommand());
+    registry.Register(MakeDeleteCommand());
     return registry;
   }();
   return registry;
@@ -58,16 +57,12 @@ void PrintHelp() {
   std::cout << "  --page <页码>    页码，默认为 1" << std::endl;
   std::cout << "  --size <数量>    每页数量，默认为 10" << std::endl;
   std::cout << std::endl;
-  std::cout << "delete 选项:" << std::endl;
-  std::cout << "  --force  跳过确认" << std::endl;
-  std::cout << std::endl;
   std::cout << "示例:" << std::endl;
   std::cout << "  dv message list" << std::endl;
-  std::cout << "  dv message list --filter unread" << std::endl;
-  std::cout << "  dv message show msg_001" << std::endl;
-  std::cout << "  dv message read msg_001" << std::endl;
+  std::cout << "  dv message show MSG_xxx" << std::endl;
+  std::cout << "  dv message read MSG_xxx" << std::endl;
   std::cout << "  dv message read-all" << std::endl;
-  std::cout << "  dv message delete msg_001" << std::endl;
+  std::cout << "  dv message delete MSG_xxx" << std::endl;
 }
 
 void PrintActionHelp(const std::string& action) { Registry().PrintActionHelp(action, PrintHelp); }

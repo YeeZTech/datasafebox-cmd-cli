@@ -8,12 +8,12 @@
 namespace audit_commands {
 
 std::unique_ptr<cli_support::Command> MakeListCommand();
+std::unique_ptr<cli_support::Command> MakeInstanceCommand();
 std::unique_ptr<cli_support::Command> MakeInstanceDetailCommand();
-std::unique_ptr<cli_support::Command> MakeAuditInstanceCommand();
+std::unique_ptr<cli_support::Command> MakeWhitelistCommand();
 std::unique_ptr<cli_support::Command> MakeWhitelistDetailCommand();
-std::unique_ptr<cli_support::Command> MakeAuditWhitelistCommand();
+std::unique_ptr<cli_support::Command> MakeExportCommand();
 std::unique_ptr<cli_support::Command> MakeExportDetailCommand();
-std::unique_ptr<cli_support::Command> MakeAuditExportCommand();
 
 }  // namespace audit_commands
 

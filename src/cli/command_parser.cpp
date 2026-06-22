@@ -3,21 +3,16 @@
 #include <iostream>
 #include <string>
 
-#include <openssl/crypto.h>
-#include <openssl/sha.h>
-
 #include "audit_commands.h"
 #include "auth_commands.h"
+#include "bridge/session_store.h"
 #include "command_support.h"
-#include "db/database.h"
-#include "db_commands.h"
+#include "config/cli_config.h"
+#include "config_commands.h"
 #include "domain_commands.h"
 #include "instance_commands.h"
-#include "kernel/trammel_client.h"
 #include "message_commands.h"
-#include "net/api_client.h"
 #include "utils/table_printer.h"
-#include "utils/utils.h"
 
 #ifndef DV_VERSION
 #define DV_VERSION "unknown"
@@ -25,57 +20,13 @@
 
 namespace {
 
-std::string ArrearsCheckErrorMessage(const api_client::Client::BackendResultMeta& backend_result,
-                                     const std::string& error) {
-  if (!backend_result.result_desc.empty()) {
-    return backend_result.result_desc;
-  }
-  if (!error.empty()) {
-    return "欠费检查失败: " + error;
-  }
-  return "欠费检查失败: 调用 /api/user/arrears/overview 失败";
-}
-
 const cli_support::CommandGroup kCommandGroups[] = {
     {"auth", auth_commands::Execute},         {"domain", domain_commands::Execute},
     {"instance", instance_commands::Execute}, {"audit", audit_commands::Execute},
-    {"message", message_commands::Execute},   {"db", db_commands::Execute},
+    {"message", message_commands::Execute},   {"config", config_commands::Execute},
 };
 
 bool IsOptionToken(const std::string& arg) { return !arg.empty() && arg[0] == '-'; }
-
-bool VerifyMaintenanceToken() {
-  static const char kExpectedHex[] = MAINTENANCE_TOKEN_HASH;
-  if (kExpectedHex[0] == '\0' || sizeof(kExpectedHex) - 1 != SHA256_DIGEST_LENGTH * 2) {
-    return false;
-  }
-
-  unsigned char expected[SHA256_DIGEST_LENGTH];
-  for (size_t i = 0; i < SHA256_DIGEST_LENGTH; ++i) {
-    unsigned char byte = 0;
-    if (!utils::TryParseHexByte(std::string(kExpectedHex + i * 2, 2), &byte)) {
-      return false;
-    }
-    expected[i] = byte;
-  }
-
-  std::string password = utils::ReadPassword("输入密码: ");
-  if (password.empty()) {
-    return false;
-  }
-
-  unsigned char digest[SHA256_DIGEST_LENGTH];
-  SHA256_CTX ctx;
-  SHA256_Init(&ctx);
-  SHA256_Update(&ctx, password.data(), password.size());
-  SHA256_Final(digest, &ctx);
-  OPENSSL_cleanse(&password[0], password.size());
-
-  int diff = CRYPTO_memcmp(digest, expected, SHA256_DIGEST_LENGTH);
-  OPENSSL_cleanse(digest, sizeof(digest));
-  OPENSSL_cleanse(expected, sizeof(expected));
-  return diff == 0;
-}
 
 bool ParseGlobalOption(const std::vector<std::string>& args, size_t* arg_index,
                        CommandOptions* options) {
@@ -123,6 +74,18 @@ bool ParseGlobalOption(const std::vector<std::string>& args, size_t* arg_index,
   if (arg.rfind("--format=", 0) == 0) {
     options->format = arg.substr(std::string("--format=").size());
     options->options["format"] = options->format;
+    ++(*arg_index);
+    return true;
+  }
+  if (arg == "--env" && *arg_index + 1 < args.size()) {
+    options->env = args[*arg_index + 1];
+    options->options["env"] = options->env;
+    *arg_index += 2;
+    return true;
+  }
+  if (arg.rfind("--env=", 0) == 0) {
+    options->env = arg.substr(std::string("--env=").size());
+    options->options["env"] = options->env;
     ++(*arg_index);
     return true;
   }
@@ -208,17 +171,16 @@ int CommandParser::Execute() {
     return 0;
   }
 
-  if (!options_.help && command_group_ == "__sys" && action_ == "release") {
-    if (!VerifyMaintenanceToken()) {
-      output::PrintError("密码校验失败");
-      return 1;
+  // 应用本次调用的环境覆盖（每次都先清除，保证按本次 --env 重新生效）。
+  // 必须在任何 AppContext / 数据目录解析之前完成。
+  cli_config::SetEnvOverride(QString());
+  if (!options_.env.empty()) {
+    const QString env = QString::fromStdString(options_.env);
+    if (!cli_config::IsValidEnvId(env)) {
+      output::PrintError("无效的环境: " + options_.env + "（可选 test 或 prod）");
+      return cli_support::kUnknownActionErrorCode;
     }
-    std::string error;
-    if (!kernel::GetTrammelClient().Unpin(error)) {
-      output::PrintError(error.empty() ? "操作失败" : error);
-      return 1;
-    }
-    return 0;
+    cli_config::SetEnvOverride(env);
   }
 
   if (command_group_.empty()) {
@@ -240,41 +202,19 @@ bool CommandParser::ShouldBypassArrearsCheck() const {
     return true;
   }
 
-  if (command_group_ == "auth") {
+  if (command_group_ == "auth" || command_group_ == "instance") {
     return true;
   }
 
   if (command_group_ == "domain") {
-    if (action_ == "list" || action_ == "show") {
-      return true;
-    }
-    if (action_ == "create" || action_ == "close" || action_ == "add-user" ||
+    if (action_ == "create" || action_ == "close" || action_ == "delete" || action_ == "add-user" ||
         action_ == "remove-user" || action_ == "encrypt") {
       return false;
     }
     return true;
   }
 
-  if (command_group_ == "instance") {
-    if (action_ == "list") {
-      return true;
-    }
-    if (action_ == "show") {
-      return options_.GetOption("section", "all") == "info";
-    }
-    if (action_ == "create" || action_ == "start" || action_ == "delete" ||
-        action_ == "add-whitelist" || action_ == "remove-whitelist" || action_ == "import" ||
-        action_ == "export") {
-      return false;
-    }
-    return true;
-  }
-
   if (command_group_ == "audit") {
-    if (action_ == "list" || action_ == "instance-detail" || action_ == "whitelist-detail" ||
-        action_ == "export-detail") {
-      return true;
-    }
     if (action_ == "instance" || action_ == "whitelist" || action_ == "export") {
       return false;
     }
@@ -289,13 +229,6 @@ bool CommandParser::ShouldBypassArrearsCheck() const {
     return true;
   }
 
-  if (command_group_ == "db") {
-    if (action_ == "show" || action_ == "list-tables") {
-      return true;
-    }
-    return true;
-  }
-
   return true;
 }
 
@@ -304,25 +237,30 @@ int CommandParser::EnsureCommandAllowedByArrears() const {
     return 0;
   }
 
-  cli_support::CommandRuntime runtime(cli_support::AppContext::Default());
-  int runtime_rc = cli_support::PrepareRuntime(
-      &runtime, cli_support::RuntimeRequirements(true, true, "当前登录态无效，请重新登录。"));
-  if (runtime_rc != 0) {
-    return runtime_rc;
+  const auto session = bridge::session_store::Load();
+  if (!session.has_value()) {
+    output::PrintError("当前登录态无效，请重新登录。");
+    return cli_support::kLoginRequiredErrorCode;
   }
 
-  api_client::Client::BackendResultMeta backend_result;
-  std::string error;
-  if (!runtime.api.CheckCurrentAccountArrears(runtime.token, &backend_result, &error)) {
-    if (cli_support::PrintAccountArrearsBlock(backend_result)) {
-      return 1;
-    }
-
-    output::PrintError(ArrearsCheckErrorMessage(backend_result, error));
-    return 1;
+  const auto ctx = cli_support::AppContext::Default();
+  if (!ctx.backend.Enabled()) {
+    return 0;
   }
 
-  return 0;
+  const auto arrears = ctx.backend.CheckArrears(session->access_token);
+  if (arrears.ok) {
+    return 0;
+  }
+  if (arrears.blocked) {
+    output::PrintError(arrears.message.isEmpty() ? "账号欠费停服，操作受限"
+                                                 : cli_support::ToStd(arrears.message));
+    return cli_support::kGeneralErrorCode;
+  }
+  output::PrintError(arrears.error.isEmpty()
+                         ? "欠费检查失败: 调用 /api/user/arrears/overview 失败"
+                         : ("欠费检查失败: " + cli_support::ToStd(arrears.error)));
+  return cli_support::kGeneralErrorCode;
 }
 
 void CommandParser::PrintHelp() const {
@@ -333,13 +271,15 @@ void CommandParser::PrintHelp() const {
   std::cout << "子命令组:" << std::endl;
   std::cout << "  auth      用户认证相关" << std::endl;
   std::cout << "  domain    安全域管理" << std::endl;
-  std::cout << "  instance  安全域实例管理" << std::endl;
+  std::cout << "  instance  安全域实例管理 (迁移中，暂不可用)" << std::endl;
   std::cout << "  audit     审核相关" << std::endl;
   std::cout << "  message   消息中心" << std::endl;
+  std::cout << "  config    环境配置 (test/prod 切换)" << std::endl;
   std::cout << std::endl;
   std::cout << "全局选项:" << std::endl;
   std::cout << "  -h, --help      显示帮助信息" << std::endl;
   std::cout << "  -v, --version   显示版本信息" << std::endl;
+  std::cout << "  --env <环境>    本次命令使用的环境: test / prod (覆盖默认)" << std::endl;
   std::cout << "  --format <格式> 输出格式: table (默认), json" << std::endl;
   std::cout << "  --no-color      禁用彩色输出" << std::endl;
   std::cout << "  -q, --quiet     静默模式" << std::endl;
@@ -350,12 +290,8 @@ void CommandParser::PrintHelp() const {
   std::cout << "示例:" << std::endl;
   std::cout << "  dv auth login" << std::endl;
   std::cout << "  dv domain list" << std::endl;
-  std::cout << "  dv instance create -d \"研发数据域\" -n \"开发实例1\" "
-               "--disk /data/safebox"
-            << std::endl;
-  std::cout << "  dv instance create -d \"研发数据域\" -n \"开发实例1\" "
-               "--disk /data/safebox --whitelist /usr/bin/ls"
-            << std::endl;
+  std::cout << "  dv audit list" << std::endl;
+  std::cout << "  dv message list" << std::endl;
 }
 
 void CommandParser::PrintVersion() const { std::cout << "dv version " << DV_VERSION << std::endl; }

@@ -1,60 +1,59 @@
 #ifndef DATASAFEBOX_CMD_CLI_SRC_CLI_COMMAND_SUPPORT_H_
 #define DATASAFEBOX_CMD_CLI_SRC_CLI_COMMAND_SUPPORT_H_
 
-#include <algorithm>
-#include <cstddef>
-#include <iomanip>
-#include <iostream>
-#include <memory>
+#include <QString>
+#include <optional>
 #include <string>
-#include <utility>
-#include <vector>
 
 #include "app_context.h"
+#include "bridge/session_store.h"
 #include "command_parser.h"
-#include "db/database.h"
-#include "net/api_client.h"
 #include "utils/table_printer.h"
 
 namespace cli_support {
 
-constexpr int kDatabaseErrorCode = 1;
+constexpr int kGeneralErrorCode = 1;
 constexpr int kUnknownActionErrorCode = 2;
 constexpr int kLoginRequiredErrorCode = 3;
+constexpr int kPermissionErrorCode = 4;
+constexpr int kNotFoundErrorCode = 5;
+constexpr int kInvalidStateErrorCode = 7;
 
-struct RuntimeRequirements {
-  RuntimeRequirements(bool require_login = true, bool require_token = false,
-                      std::string missing_token_error = "未找到当前登录用户的 token")
-      : require_login(require_login),
-        require_token(require_token),
-        missing_token_error(std::move(missing_token_error)) {}
+// std::string(UTF-8) 与 QString 互转，命令层统一经此转换。
+inline QString ToQ(const std::string& value) { return QString::fromStdString(value); }
+inline std::string ToStd(const QString& value) { return value.toStdString(); }
 
-  bool require_login;
-  bool require_token;
-  std::string missing_token_error;
+struct RuntimeOptions {
+  RuntimeOptions() {}
+  // 需要已登录（读取本地会话）。
+  bool require_login = true;
+  // 初始化 DSCC 用户会话（UserAssets）。
+  bool start_session = true;
+  // 启动后先做一轮数据同步（尽力而为，超时继续用本地缓存）。
+  bool sync_data = true;
 };
 
 struct CommandRuntime {
-  explicit CommandRuntime(const AppContext& ctx);
+  explicit CommandRuntime(const AppContext& ctx) : bridge(ctx.bridge), backend(ctx.backend) {}
 
-  Database& db;
-  api_client::Client& api;
-  std::string current_user;
-  std::unique_ptr<User> current_user_info;
-  std::string token;
+  bridge::DsccBridge& bridge;
+  bridge::BackendClient& backend;
+  bridge::Session session;
 };
 
-int PrepareRuntime(CommandRuntime* runtime,
-                   const RuntimeRequirements& requirements = RuntimeRequirements());
+// 加载会话并按需初始化 DSCC 用户会话。返回 0 表示就绪，否则为退出码。
+int PrepareRuntime(CommandRuntime* runtime, const RuntimeOptions& options = RuntimeOptions());
+
 int RequireLoggedIn();
 bool IsLoggedIn();
 std::string GetCurrentUser();
 
-std::string ResolveDisplayName(Database& db, const std::string& auth_user_id);
-bool PrintAccountArrearsBlock(const api_client::Client::BackendResultMeta& backend_result);
+// 解析用户显示名：当前用户 -> 会话中的名字；其他用户 -> SDK 本地缓存。
+std::string ResolveDisplayName(const CommandRuntime& runtime, const QString& auth_user_id);
 
-// Looks up a domain by code or name; prints the error and sets rc on failure.
-std::unique_ptr<Domain> ResolveDomain(Database& db, const std::string& identifier, int& rc);
+// 按 安全域编号/名称/公钥 查找安全域；失败时打印错误并设置 rc。
+std::optional<dscc::DomainInfo> ResolveDomain(const CommandRuntime& runtime,
+                                              const std::string& identifier, int& rc);
 
 struct CommandGroup {
   const char* name;
@@ -73,7 +72,7 @@ int DispatchCommandGroup(const std::string& command_group, const std::string& ac
 
   output::PrintError("未知命令组: " + command_group);
   print_help();
-  return kDatabaseErrorCode;
+  return kGeneralErrorCode;
 }
 
 }  // namespace cli_support

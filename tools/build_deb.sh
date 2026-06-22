@@ -5,7 +5,8 @@ ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 PKG_NAME="datasafebox-cmd-cli"
 MODULE_NAME="trammel"
 APP_DIR="/opt/${PKG_NAME}"
-TRAMMEL_DIR="${ROOT_DIR}/trammel_lkm"
+TRAMMEL_DIR="${TRAMMEL_DIR:-${ROOT_DIR}/trammel_lkm}"
+DSCC_DIR="${DSCC_DIR:-}"
 BUILD_ENV_DIR="${ROOT_DIR}/tools/build_env"
 BUILD_DIR="${BUILD_DIR:-${ROOT_DIR}/build}"
 ARCH="${ARCH:-$(dpkg --print-architecture)}"
@@ -45,29 +46,18 @@ if [[ -z "${VERSION}" ]]; then
   VERSION="1.0.1"
 fi
 
-CONFIG_KEYS=(
+# 单个 dv 二进制内置 test/prod 两套端点配置，打包时同时注入两套（前缀 PROD_/TEST_）。
+# 这些是 CLI CMake 实际消费的编译期端点；.env 中其余字段（Sentry/maintenance/
+# enable 开关等）当前 CLI 构建未使用，故不再传入 cmake。
+PROFILE_KEYS=(
   DOMAIN_MGR_SERVICE_URL
   DIANSHU_SSO_SERVICE_URL
+  OPENBAO_SERVICE_URL
   CASDOOR_CLIENT_ID
-  CASDOOR_CLIENT_SECRET
-  CASDOOR_ORGANIZATION_NAME
   CASDOOR_REDIRECT_URI
   CASDOOR_STATE_URL
-  OPENBAO_SERVICE_URL
-  ENABLE_BACKEND_API
-  DEBUG_LOG
-  ENABLE_SYNC_API
-  SENTRY_DSN
-  MAINTENANCE_TOKEN_HASH
-)
-BOOLEAN_KEYS=(
-  ENABLE_BACKEND_API
-  DEBUG_LOG
-  ENABLE_SYNC_API
 )
 BUILD_ENV=""
-ENV_FILE=""
-ENV_EXAMPLE_FILE=""
 
 DIST_DIR="${ROOT_DIR}/dist"
 STAGE_DIR=""
@@ -98,20 +88,28 @@ trap cleanup_stage_dir EXIT
 
 usage() {
   cat <<EOF
-Usage: $(basename "$0") --env <test|prod>
+Usage: $(basename "$0") [--dscc-dir DIR] [--trammel-dir DIR]
 
-Build the ${PKG_NAME} deb package using the selected environment profile.
+Build a single ${PKG_NAME} deb package that bundles BOTH the test and prod
+environment profiles. The runtime environment is selected by the user via
+\`dv config use <test|prod>\`, \`--env\`, or the DV_ENV variable.
 
-Required profile files:
-  ${BUILD_ENV_DIR}/test.env
+Options:
+  --dscc-dir DIR     Path to the DSCC SDK (passed to cmake as -DDSCC_DIR).
+                     Falls back to the DSCC_DIR env var, then the build cache.
+  --trammel-dir DIR  Path to the complete trammel kernel-module sources.
+                     Falls back to the TRAMMEL_DIR env var, then
+                     ${ROOT_DIR}/trammel_lkm.
+
+Required profile files (both):
   ${BUILD_ENV_DIR}/prod.env
+  ${BUILD_ENV_DIR}/test.env
 
 Template files:
-  ${BUILD_ENV_DIR}/test.env.example
   ${BUILD_ENV_DIR}/prod.env.example
+  ${BUILD_ENV_DIR}/test.env.example
 
-Environment variables exported before invoking this script override values from
-the selected profile file.
+(\`--env\` is accepted for backward compatibility but ignored.)
 EOF
 }
 
@@ -126,6 +124,22 @@ parse_args() {
       --env=*)
         BUILD_ENV="${1#*=}"
         ;;
+      --dscc-dir)
+        shift
+        [[ $# -gt 0 ]] || fail "missing value for --dscc-dir"
+        DSCC_DIR="$1"
+        ;;
+      --dscc-dir=*)
+        DSCC_DIR="${1#*=}"
+        ;;
+      --trammel-dir)
+        shift
+        [[ $# -gt 0 ]] || fail "missing value for --trammel-dir"
+        TRAMMEL_DIR="$1"
+        ;;
+      --trammel-dir=*)
+        TRAMMEL_DIR="${1#*=}"
+        ;;
       -h|--help)
         usage
         exit 0
@@ -137,66 +151,53 @@ parse_args() {
     shift
   done
 
-  case "${BUILD_ENV}" in
-    test|prod)
-      ;;
-    "")
-      fail "missing required argument --env <test|prod>"
-      ;;
-    *)
-      fail "invalid --env value '${BUILD_ENV}', expected 'test' or 'prod'"
-      ;;
-  esac
-
-  ENV_FILE="${BUILD_ENV_DIR}/${BUILD_ENV}.env"
-  ENV_EXAMPLE_FILE="${BUILD_ENV_DIR}/${BUILD_ENV}.env.example"
-}
-
-load_build_profile() {
-  local key
-  local -A preserved_values=()
-  local -A preserved_is_set=()
-
-  if [[ ! -f "${ENV_FILE}" ]]; then
-    fail "profile file not found: ${ENV_FILE}. Copy ${ENV_EXAMPLE_FILE} to ${ENV_FILE} and fill in real values."
-  fi
-
-  for key in "${CONFIG_KEYS[@]}"; do
-    if [[ ${!key+x} == x ]]; then
-      preserved_is_set["${key}"]=1
-      preserved_values["${key}"]="${!key}"
-    fi
-  done
-
-  set -a
-  # shellcheck disable=SC1090
-  source "${ENV_FILE}"
-  set +a
-
-  for key in "${CONFIG_KEYS[@]}"; do
-    if [[ -n "${preserved_is_set[${key}]:-}" ]]; then
-      printf -v "${key}" '%s' "${preserved_values[${key}]}"
-      export "${key}"
-    fi
-  done
-}
-
-validate_required_value() {
-  local key="$1"
-  if [[ -z "${!key:-}" ]]; then
-    fail "${key} must be set via ${ENV_FILE} or the shell environment"
+  if [[ -n "${BUILD_ENV}" ]]; then
+    echo "WARNING: --env is deprecated and ignored; the package now bundles both test and prod." >&2
   fi
 }
 
-validate_boolean_value() {
-  local key="$1"
-  case "${!key:-}" in
-    0|1)
-      ;;
-    *)
-      fail "${key} must be 0 or 1, got '${!key:-}'"
-      ;;
-  esac
+# 把单个环境的 .env 中 PROFILE_KEYS 读入带前缀的变量（PROD_* / TEST_*）。
+# 在子 shell 中 source，避免两套配置互相污染。
+load_profile_prefixed() {
+  local env_name="$1" prefix="$2"
+  local env_file="${BUILD_ENV_DIR}/${env_name}.env"
+  local example_file="${BUILD_ENV_DIR}/${env_name}.env.example"
+
+  if [[ ! -f "${env_file}" ]]; then
+    fail "profile file not found: ${env_file}. Copy ${example_file} to ${env_file} and fill in real values."
+  fi
+
+  local key value
+  while IFS='=' read -r key value; do
+    printf -v "${prefix}${key}" '%s' "${value}"
+  done < <(
+    set -a
+    # shellcheck disable=SC1090
+    source "${env_file}"
+    set +a
+    for key in "${PROFILE_KEYS[@]}"; do
+      printf '%s=%s\n' "${key}" "${!key:-}"
+    done
+  )
+}
+
+load_build_profiles() {
+  load_profile_prefixed prod PROD_
+  load_profile_prefixed test TEST_
+}
+
+validate_profiles() {
+  local spec env prefix key var
+  for spec in "prod:PROD_" "test:TEST_"; do
+    env="${spec%%:*}"
+    prefix="${spec#*:}"
+    for key in "${PROFILE_KEYS[@]}"; do
+      var="${prefix}${key}"
+      if [[ -z "${!var:-}" ]]; then
+        fail "${key} must be set in ${BUILD_ENV_DIR}/${env}.env"
+      fi
+    done
+  done
 }
 
 resolve_dv_binary() {
@@ -212,19 +213,19 @@ resolve_dv_binary() {
 }
 
 init_paths() {
-  DEB_FINAL="${DIST_DIR}/${PKG_NAME}_${VERSION}_${BUILD_ENV}_${ARCH}.deb"
-  DISPLAY_DEB_FINAL="./dist/${PKG_NAME}_${VERSION}_${BUILD_ENV}_${ARCH}.deb"
-  OBFUSCATION_MAP_PATH="${DIST_DIR}/trammel-obfuscation_${VERSION}_${BUILD_ENV}_${ARCH}.json"
+  DEB_FINAL="${DIST_DIR}/${PKG_NAME}_${VERSION}_${ARCH}.deb"
+  DISPLAY_DEB_FINAL="./dist/${PKG_NAME}_${VERSION}_${ARCH}.deb"
+  OBFUSCATION_MAP_PATH="${DIST_DIR}/trammel-obfuscation_${VERSION}_${ARCH}.json"
 }
 
 cleanup_dist_outputs() {
   shopt -s nullglob
   local path
   for path in \
-    "${DIST_DIR}/${PKG_NAME}_${BUILD_ENV}.deb" \
-    "${DIST_DIR}/${PKG_NAME}"_*_"${BUILD_ENV}"_*.deb \
-    "${DIST_DIR}/${PKG_NAME}"_*_"${BUILD_ENV}"_* \
-    "${DIST_DIR}/trammel-obfuscation_"*_"${BUILD_ENV}"_"${ARCH}".json; do
+    "${DIST_DIR}/${PKG_NAME}.deb" \
+    "${DIST_DIR}/${PKG_NAME}"_*.deb \
+    "${DIST_DIR}/${PKG_NAME}"_*_"${ARCH}" \
+    "${DIST_DIR}/trammel-obfuscation_"*_"${ARCH}".json; do
     rm -rf "${path}"
   done
   shopt -u nullglob
@@ -232,7 +233,7 @@ cleanup_dist_outputs() {
 
 prepare_stage_tree() {
   cleanup_stage_dir
-  STAGE_DIR="$(mktemp -d "${ROOT_DIR}/.pkg-staging.${PKG_NAME}.${BUILD_ENV}.XXXXXX")"
+  STAGE_DIR="$(mktemp -d "${ROOT_DIR}/.pkg-staging.${PKG_NAME}.XXXXXX")"
   STAGED_DV_PATH="${STAGE_DIR}${APP_DIR}/bin/dv"
   STAGED_WRAPPER_PATH="${STAGE_DIR}/usr/bin/dv"
   DKMS_STAGE_SOURCE_DIR="${STAGE_DIR}${DKMS_SOURCE_DIR}"
@@ -818,17 +819,8 @@ build_package() {
 }
 
 parse_args "$@"
-load_build_profile
-
-for key in "${CONFIG_KEYS[@]}"; do
-  validate_required_value "${key}"
-done
-
-for key in "${BOOLEAN_KEYS[@]}"; do
-  validate_boolean_value "${key}"
-done
-
-export CASDOOR_CLIENT_ID CASDOOR_CLIENT_SECRET CASDOOR_ORGANIZATION_NAME
+load_build_profiles
+validate_profiles
 
 case "${TRAMMEL_OBFUSCATE}" in
   0|1)
@@ -840,21 +832,28 @@ esac
 
 init_paths
 
-echo "Build environment: ${BUILD_ENV}"
-echo "Using profile: ${ENV_FILE}"
+# 组装两套环境的编译期定义：-DPROD_<KEY>=... -DTEST_<KEY>=...
+CMAKE_PROFILE_ARGS=()
+for prefix in PROD TEST; do
+  for key in "${PROFILE_KEYS[@]}"; do
+    var="${prefix}_${key}"
+    CMAKE_PROFILE_ARGS+=("-D${var}=${!var}")
+  done
+done
+
+# DSCC SDK 路径：优先 --dscc-dir / DSCC_DIR 环境变量；未提供则沿用 build 缓存。
+if [[ -n "${DSCC_DIR}" ]]; then
+  if [[ ! -d "${DSCC_DIR}" ]]; then
+    fail "DSCC_DIR does not exist: ${DSCC_DIR}"
+  fi
+  CMAKE_PROFILE_ARGS+=("-DDSCC_DIR=${DSCC_DIR}")
+fi
+
+echo "Building single dual-environment package (test + prod)."
 echo "[1/5] Configure + build dv"
 cmake -S "${ROOT_DIR}" -B "${BUILD_DIR}" \
   -DCMAKE_BUILD_TYPE=Release \
-  -DDOMAIN_MGR_SERVICE_URL="${DOMAIN_MGR_SERVICE_URL}" \
-  -DDIANSHU_SSO_SERVICE_URL="${DIANSHU_SSO_SERVICE_URL}" \
-  -DCASDOOR_REDIRECT_URI="${CASDOOR_REDIRECT_URI}" \
-  -DCASDOOR_STATE_URL="${CASDOOR_STATE_URL}" \
-  -DOPENBAO_SERVICE_URL="${OPENBAO_SERVICE_URL}" \
-  -DSENTRY_DSN="${SENTRY_DSN}" \
-  -DMAINTENANCE_TOKEN_HASH="${MAINTENANCE_TOKEN_HASH}" \
-  -DENABLE_BACKEND_API="${ENABLE_BACKEND_API}" \
-  -DDEBUG_LOG="${DEBUG_LOG}" \
-  -DENABLE_SYNC_API="${ENABLE_SYNC_API}"
+  "${CMAKE_PROFILE_ARGS[@]}"
 cmake --build "${BUILD_DIR}" -j"$(nproc)"
 
 DV_BIN_SOURCE="$(resolve_dv_binary)"

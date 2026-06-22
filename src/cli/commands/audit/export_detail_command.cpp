@@ -1,110 +1,86 @@
-#include <iomanip>
 #include <iostream>
-#include <map>
-#include <set>
-#include <sstream>
+#include <memory>
 
-#include <core/byte.h>
-
-#include "cli/audit_commands.h"
-#include "cli/auth_commands.h"
+#include "bridge/dscc_bridge.h"
 #include "cli/command.h"
 #include "cli/command_support.h"
 #include "cli/commands/audit/actions.h"
 #include "cli/commands/audit/common.h"
-#include "crypto/encrypt_utils.h"
-#include "db/database.h"
-#include "net/api_client.h"
-#include "services/backend_labels.h"
-#include "services/domain_key_service.h"
-#include "utils/export_audit_utils.h"
-#include "utils/json_helper.h"
 #include "utils/table_printer.h"
-#include "utils/utils.h"
-
-using cli_support::PrintAccountArrearsBlock;
-using cli_support::ResolveDisplayName;
-using services::AggregateWhitelistApplyState;
-using services::AggregateWhitelistApplyStatus;
-using services::ChooseApplicant;
-using services::ChooseCreator;
-using services::DisplayNullableText;
-using services::DomainStatusFromBackend;
-using services::HasMeaningfulText;
-using services::InstanceStatusFromBackend;
-using services::IsNullLiteral;
 
 namespace audit_commands {
 namespace {
+
+using cli_support::ResolveDisplayName;
+using cli_support::ToQ;
+using cli_support::ToStd;
 
 class ExportDetailCommand : public cli_support::Command {
  public:
   const char* Name() const override { return "export-detail"; }
   const char* Summary() const override { return "查看导出申请详情"; }
-  int Run(const cli_support::AppContext& app_ctx, const CommandOptions& options) override;
+  int Run(const cli_support::AppContext& ctx, const CommandOptions& options) override;
   void PrintHelp() const override;
 };
 
-int ExportDetailCommand::Run(const cli_support::AppContext& app_ctx,
-                             const CommandOptions& options) {
-  std::string apply_code = options.GetPositionalArg(0);
-  std::string file_code = options.GetOption("file-code");
-
+int ExportDetailCommand::Run(const cli_support::AppContext& ctx, const CommandOptions& options) {
+  const std::string apply_code = options.GetPositionalArg(0);
+  const std::string file_code = options.GetOption("file-code", "");
   if (apply_code.empty()) {
     output::PrintError("请提供申请编号");
-    return 2;
-  }
-  if (file_code.empty()) {
-    output::PrintError("请提供文件编号 (--file-code)");
-    return 2;
+    return cli_support::kUnknownActionErrorCode;
   }
 
-  Database& db = Database::GetInstance();
-  if (!db.Open()) {
-    output::PrintError("无法连接到数据库");
-    return 1;
+  cli_support::CommandRuntime runtime(ctx);
+  int runtime_rc = cli_support::PrepareRuntime(&runtime);
+  if (runtime_rc != 0) {
+    return runtime_rc;
   }
 
-  ApplyAuditContext ctx;
-  int rc = LoadApplyAuditContext(db, apply_code, 2, "查看", ctx);
-  if (rc != 0) {
-    return rc;
+  std::vector<AuditMatch> matches =
+      FindAuditsByApplyCode(runtime, apply_code, bridge::kApplyTypeExport);
+  if (matches.empty()) {
+    output::PrintError("未找到文件导出申请: " + apply_code);
+    return cli_support::kNotFoundErrorCode;
   }
 
-  auto& api = api_client::Client::Instance();
-  if (api.Enabled()) {
-    auto current_user_info = db.GetUserByAuthUserId(ctx.current_user);
-    std::string token = current_user_info ? current_user_info->token : "";
-    std::string hydrate_error;
-    if (!HydrateApplyAuditFilesFromBackendIfNeeded(db, api, token, *ctx.request, *ctx.instance,
-                                                   file_code, false, hydrate_error)) {
-      output::PrintError(hydrate_error);
-      return 1;
+  if (!file_code.empty()) {
+    std::vector<AuditMatch> filtered;
+    for (const AuditMatch& match : matches) {
+      if (match.audit.file_code == ToQ(file_code).trimmed()) {
+        filtered.push_back(match);
+      }
     }
+    if (filtered.empty()) {
+      output::PrintError("文件导出申请 \"" + apply_code + "\" 中未找到文件编号: " + file_code);
+      return cli_support::kNotFoundErrorCode;
+    }
+    matches = filtered;
   }
 
-  export_audit_utils::EnsurePendingFileStatuses(ctx.request->file_items);
-  const FileItem* target_item = FindFileItemByCode(ctx.request->file_items, file_code);
-  if (!target_item) {
-    output::PrintError("文件导出申请 \"" + ctx.request->apply_code +
-                       "\" 中未找到文件编号: " + file_code);
-    return 5;
-  }
-
-  std::cout << std::endl;
-  std::cout << "文件导出申请详情" << std::endl;
-
+  const AuditMatch& first = matches.front();
   std::vector<std::pair<std::string, std::string>> items = {
-      {"申请编号", ctx.request->apply_code},
-      {"文件编号", target_item->file_code.empty() ? "-" : target_item->file_code},
-      {"状态", export_audit_utils::NormalizeFileStatus(target_item->status)},
-      {"申请方", ResolveDisplayName(db, ctx.request->applicant.empty() ? ctx.instance->creator
-                                                                       : ctx.request->applicant)},
-      {"申请时间", ctx.request->apply_time},
-      {"文件名称", DisplayFileName(*target_item)},
-      {"文件大小", output::FormatFileSize(target_item->file_size)},
-      {"导出原因", DisplayNullableText(ctx.request->reason)}};
+      {"申请编号", ToStd(first.audit.apply_code)},
+      {"所属安全域", ToStd(first.domain.domain_name)},
+      {"申请方", ResolveDisplayName(runtime, first.audit.applicant_user_id)},
+      {"安全域实例名称",
+       ResolveInstanceName(runtime, first.domain.domain_code, first.audit.instance_code)},
+      {"申请时间", ToStd(bridge::FormatTimestamp(first.audit.created_at))}};
+  std::cout << std::endl;
   output::PrintDetailBox("申请详情", items);
+
+  output::PrintSectionHeader("申请文件");
+  TablePrinter table;
+  table.SetHeaders({"#", "文件编号", "文件名称", "文件大小", "状态"});
+  int index = 1;
+  for (const AuditMatch& match : matches) {
+    table.AddRow({std::to_string(index++),
+                  match.audit.file_code.isEmpty() ? "-" : ToStd(match.audit.file_code),
+                  match.audit.file_name.isEmpty() ? "-" : ToStd(match.audit.file_name),
+                  output::FormatFileSize(static_cast<long long>(match.audit.file_size)),
+                  ToStd(bridge::AuditStatusText(match.audit.status))});
+  }
+  table.Print();
 
   return 0;
 }
@@ -112,24 +88,17 @@ int ExportDetailCommand::Run(const cli_support::AppContext& app_ctx,
 void ExportDetailCommand::PrintHelp() const {
   std::cout << "查看导出申请详情 (dv audit export-detail)" << std::endl;
   std::cout << std::endl;
-  std::cout << "用法: dv audit export-detail <申请编号> --file-code <文件编号>" << std::endl;
-  std::cout << std::endl;
-  std::cout << "选项:" << std::endl;
-  std::cout << "  --file-code <文件编号>  指定要查看的文件编号 (必填)" << std::endl;
+  std::cout << "用法: dv audit export-detail <申请编号> [--file-code <文件编号>]" << std::endl;
   std::cout << std::endl;
   std::cout << "示例:" << std::endl;
-  std::cout << "  dv audit export-detail A17735869339174558 --file-code F17735869339170001"
-            << std::endl;
+  std::cout << "  dv audit export-detail APPLY_xxx" << std::endl;
+  std::cout << "  dv audit export-detail APPLY_xxx --file-code FILE_xxx" << std::endl;
 }
 
 }  // namespace
 
 std::unique_ptr<cli_support::Command> MakeExportDetailCommand() {
   return std::make_unique<ExportDetailCommand>();
-}
-
-int ExportDetail(const CommandOptions& options) {
-  return ExportDetailCommand().Run(cli_support::AppContext::Default(), options);
 }
 
 }  // namespace audit_commands

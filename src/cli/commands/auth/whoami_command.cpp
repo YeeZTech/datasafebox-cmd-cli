@@ -1,21 +1,15 @@
-#include <algorithm>
-#include <cctype>
-#include <iomanip>
 #include <iostream>
-#include <sstream>
+#include <memory>
 
-#include "cli/auth_commands.h"
 #include "cli/command.h"
 #include "cli/command_support.h"
 #include "cli/commands/auth/actions.h"
-#include "cli/commands/auth/common.h"
-#include "db/database.h"
-#include "net/api_client.h"
 #include "utils/table_printer.h"
-#include "utils/utils.h"
 
 namespace auth_commands {
 namespace {
+
+using cli_support::ToStd;
 
 class WhoAmICommand : public cli_support::Command {
  public:
@@ -26,28 +20,22 @@ class WhoAmICommand : public cli_support::Command {
 };
 
 int WhoAmICommand::Run(const cli_support::AppContext& ctx, const CommandOptions& options) {
+  (void)ctx;
   (void)options;
-  const std::string current_user = cli_support::GetCurrentUser();
-  if (current_user.empty()) {
+  const auto session = bridge::session_store::Load();
+  if (!session.has_value()) {
     output::PrintInfo("当前未登录。请使用 'dv auth login' 登录。");
     return 0;
   }
 
-  cli_support::CommandRuntime runtime(ctx);
-  int runtime_rc =
-      cli_support::PrepareRuntime(&runtime, cli_support::RuntimeRequirements(false, false));
-  if (runtime_rc != 0) {
-    return runtime_rc;
-  }
-
-  auto user = runtime.db.GetUserByAuthUserId(current_user);
-  std::string auth_user_name =
-      (user && !user->auth_user_name.empty()) ? user->auth_user_name : current_user;
-
+  const QString display =
+      !session->user_name.isEmpty() ? session->user_name : session->display_name;
   std::cout << std::endl;
-  std::cout << "认证用户名: " << auth_user_name << std::endl;
-  std::cout << "认证用户ID: " << current_user << std::endl;
-  std::cout << "登录时间: " << utils::GetCurrentTimestamp() << std::endl;
+  std::cout << "认证用户名: " << ToStd(display.isEmpty() ? session->user_id : display) << std::endl;
+  std::cout << "认证用户ID: " << ToStd(session->user_id) << std::endl;
+  if (!session->login_time.isEmpty()) {
+    std::cout << "登录时间: " << ToStd(session->login_time) << std::endl;
+  }
 
   return 0;
 }
@@ -65,10 +53,6 @@ void WhoAmICommand::PrintHelp() const {
 
 std::unique_ptr<cli_support::Command> MakeWhoAmICommand() {
   return std::make_unique<WhoAmICommand>();
-}
-
-int WhoAmI(const CommandOptions& options) {
-  return WhoAmICommand().Run(cli_support::AppContext::Default(), options);
 }
 
 }  // namespace auth_commands
