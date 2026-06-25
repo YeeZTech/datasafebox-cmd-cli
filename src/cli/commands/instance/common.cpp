@@ -1,6 +1,6 @@
 #include "cli/commands/instance/common.h"
 
-#include "bridge/dscc_bridge.h"
+#include "cli/sdk_facade.h"
 #include "utils/table_printer.h"
 
 namespace instance_commands {

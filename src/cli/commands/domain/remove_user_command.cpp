@@ -2,11 +2,11 @@
 #include <memory>
 #include <vector>
 
-#include "bridge/dscc_bridge.h"
 #include "cli/command.h"
 #include "cli/command_support.h"
 #include "cli/commands/domain/actions.h"
 #include "cli/commands/domain/common.h"
+#include "cli/sdk_facade.h"
 #include "utils/table_printer.h"
 
 namespace domain_commands {

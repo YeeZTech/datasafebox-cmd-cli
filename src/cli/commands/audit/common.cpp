@@ -1,6 +1,6 @@
 #include "cli/commands/audit/common.h"
 
-#include "bridge/dscc_bridge.h"
+#include "cli/sdk_facade.h"
 #include "utils/table_printer.h"
 
 namespace audit_commands {

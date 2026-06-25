@@ -39,6 +39,14 @@ int PrepareRuntime(CommandRuntime* runtime, const RuntimeOptions& options) {
     return kGeneralErrorCode;
   }
 
+  // Fail fast if the daemon is unreachable so commands return the general error
+  // exit code rather than silently empty query results (design: exit 1 also
+  // covers "守护进程不可达").
+  if (!runtime->bridge.Ping(&error)) {
+    output::PrintError(ToStd(error));
+    return kGeneralErrorCode;
+  }
+
   if (options.sync_data && !runtime->bridge.SyncData()) {
     output::PrintWarning("数据同步超时，以下结果可能不是最新数据。");
   }

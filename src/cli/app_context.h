@@ -2,7 +2,7 @@
 #define DATASAFEBOX_CMD_CLI_SRC_CLI_APP_CONTEXT_H_
 
 #include "bridge/backend_client.h"
-#include "bridge/dscc_bridge.h"
+#include "cli/sdk_facade.h"
 
 namespace cli_support {
 

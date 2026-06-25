@@ -9,8 +9,9 @@ namespace {
 bridge::DsccBridge* g_default_bridge = nullptr;
 
 bridge::DsccBridge& DefaultBridge() {
-  static bridge::DsccBridge bridge(app_paths::MetaDbPath(), app_paths::DataRoot(),
-                                   QLatin1String(cli_config::CurrentProfile().api_base_url));
+  // Thin client: connects to the dvagentd daemon over its Unix domain socket
+  // (DV_AGENT_SOCKET or the default /run/dvagent/dvagent.sock).
+  static bridge::DsccBridge bridge;
   g_default_bridge = &bridge;
   return bridge;
 }

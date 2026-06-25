@@ -1,0 +1,228 @@
+#ifndef DATASAFEBOX_CMD_CLI_SRC_CLI_SDK_FACADE_H_
+#define DATASAFEBOX_CMD_CLI_SRC_CLI_SDK_FACADE_H_
+
+// Thin-client facade. `dv` no longer links CoreLib; it talks to the resident
+// dvagentd daemon over gRPC. This header re-declares exactly the surface the
+// command layer used to get from bridge/dscc_bridge.h — the dscc::* data
+// structs (as plain mirrors), bridge::OpResult, the bridge::DsccBridge class
+// (now a gRPC client with identical method signatures) and the display helpers
+// — so command bodies compile unchanged; only their include line moves here.
+
+#include <QList>
+#include <QString>
+#include <functional>
+#include <memory>
+#include <optional>
+
+#include "bridge/session_store.h"
+
+namespace dscc {
+
+struct VisibleUserInfo {
+  QString account;
+  QString auth_user_id;
+  QString auth_user_name;
+  QString display_name;
+};
+
+struct DomainInfo {
+  QString domain_code;
+  QString domain_name;
+  QString domain_pub_key;
+  QString domain_pri_key;
+  QString remarks;
+  int pay_type = 0;
+  QList<VisibleUserInfo> visible_users;
+  uint32_t domain_status = 0;
+  uint32_t sync_status = 0;
+  uint32_t is_archived = 0;
+  QString creator_user_id;
+  QString creator_user_name;
+  QString creator_display_name;
+  uint64_t created_at = 0;
+  uint64_t updated_at = 0;
+};
+
+struct InstanceApplyFileInfo {
+  QString file_name;
+  QString file_path;
+  QString file_code;
+  QString file_hash;
+  uint64_t file_size = 0;
+  int is_master = -1;
+};
+
+struct InstanceInfo {
+  QString instance_code;
+  QString domain_code;
+  QString instance_name;
+  int total_run_time = 0;
+  QString volumn_id;
+  uint64_t volumn_size = 0;
+  QString disk_partition;
+  QString creator_user_id;
+  uint32_t instance_status = 0;
+  uint32_t sync_status = 0;
+  uint64_t created_at = 0;
+  QList<InstanceApplyFileInfo> instance_apply_files;
+  int domain_id = 0;
+};
+
+struct AuditInfo {
+  QString apply_code;
+  QString applicant_user_id;
+  QString file_code;
+  QString file_name;
+  QString file_hash;
+  uint64_t file_size = 0;
+  uint32_t status = 0;
+  uint64_t created_at = 0;
+  QString instance_code;
+};
+
+struct MessageInfo {
+  QString recipient;
+  QString message_code;
+  QString content;
+  uint32_t type = 0;
+  uint64_t time = 0;
+  uint32_t read_status = 0;
+  uint64_t created_at = 0;
+};
+
+}  // namespace dscc
+
+namespace bridge {
+
+struct OpResult {
+  bool ok = false;
+  QString error;
+};
+
+// One kernel interception event delivered to `dv events` / `dv instance monitor`.
+struct EventInfo {
+  int type = 0;  // 0 file-open-deny, 1 export-block, 2 net, 3 ipc, 4 ptrace
+  uint32_t pid = 0;
+  uint32_t tgid = 0;
+  int domain_id = -1;
+  bool is_read = false;
+  uint64_t timestamp = 0;
+  QString exec_path;
+  QString file_path;
+};
+
+struct InstanceStatusInfo {
+  QString instance_code;
+  int domain_id = 0;
+  QString mount_point;
+  int state = 0;  // 0 stopped, 1 running
+  uint64_t last_event_ts = 0;
+};
+
+// gRPC client for dvagentd. Mirrors the former in-process DsccBridge API so the
+// command layer is unchanged. Lifecycle methods are benign (the daemon owns the
+// session and periodic sync); login is pushed to the daemon via Login().
+class DsccBridge {
+ public:
+  explicit DsccBridge(const QString& socket_path = QString());
+  ~DsccBridge();
+
+  DsccBridge(const DsccBridge&) = delete;
+  DsccBridge& operator=(const DsccBridge&) = delete;
+
+  // Lifecycle (kept for source-compat with PrepareRuntime; the daemon does the
+  // real work). InitializeApp/StartUserSession/SyncData are no-ops returning
+  // true; Ready() reflects whether a local session exists.
+  bool InitializeApp(QString* error = nullptr);
+  bool StartUserSession(const Session& session, QString* error = nullptr);
+  void Shutdown();
+  bool Ready() const;
+  bool SyncData(int timeout_ms = kSyncTimeoutMs);
+
+  // Hands the locally-completed login session to the daemon (Login RPC).
+  bool Login(const Session& session, QString* error = nullptr);
+  // Tells the daemon to drop its in-memory session (Logout RPC).
+  bool Logout(QString* error = nullptr);
+  // True if the daemon answers (a cheap WhoAmI). Lets the command layer fail
+  // fast with "daemon unreachable" instead of silently empty query results.
+  bool Ping(QString* error = nullptr);
+
+  // ---- queries ----
+  QList<dscc::DomainInfo> ListDomains() const;
+  std::optional<dscc::DomainInfo> DetailDomain(const QString& domain_code) const;
+  std::optional<dscc::DomainInfo> FindDomainByIdentifier(const QString& identifier) const;
+  QList<dscc::InstanceInfo> ListInstances(const QString& domain_code) const;
+  std::optional<dscc::InstanceInfo> DetailInstance(const QString& instance_code) const;
+  QList<dscc::AuditInfo> ListAudits(const QString& domain_code, uint32_t apply_type) const;
+  QList<dscc::MessageInfo> ListMessages() const;
+  std::optional<dscc::VisibleUserInfo> DetailVisibleUser(const QString& auth_user_id) const;
+
+  // ---- operations ----
+  OpResult CreateDomain(const dscc::DomainInfo& info, QString* domain_code_out = nullptr);
+  OpResult UpdateDomainDesc(const QString& domain_code, const QString& desc);
+  OpResult CloseDomain(const QString& domain_code);
+  OpResult DeleteDomain(const QString& domain_code);
+  OpResult ArchiveDomain(const QString& domain_code);
+  OpResult UnarchiveDomain(const QString& domain_code);
+  OpResult AddUserToDomain(const QString& domain_code, const QString& user_id);
+  OpResult RemoveUserFromDomain(const QString& domain_code, const QString& user_id);
+  OpResult AuditRequest(const QString& audit_code, const QString& file_code, bool approved,
+                        const QString& reason);
+  OpResult AuditInstanceRequest(const QString& instance_code, bool approved);
+  OpResult ReadMessage(const QString& message_code);
+  OpResult ReadAllMessages();
+  OpResult DeleteMessage(const QString& message_code);
+
+  OpResult CreateInstance(const dscc::InstanceInfo& info, const QString& whitelist_path,
+                          QString* instance_code_out = nullptr);
+  OpResult StartInstance(const QString& instance_code);
+  OpResult DeleteInstance(const QString& instance_code);
+  OpResult AddWhitelistToInstance(const QString& instance_code, const QString& file_path);
+  OpResult RemoveWhitelistFromInstance(const QString& instance_code, const QString& file_code);
+  OpResult ExportFileFromInstance(const QString& instance_code, const QString& file_path);
+
+  using ProgressFn = std::function<void(quint64, quint64)>;
+  OpResult EncryptFile(const QString& src_file, const QString& dst_file, const QString& public_key,
+                       const ProgressFn& progress = nullptr);
+  OpResult ImportFileToInstance(const QString& instance_code, const QString& file_path,
+                                const ProgressFn& progress = nullptr);
+
+  // ---- realtime streams (return when the callback returns false or the stream
+  // ends). Used by `dv events` and `dv instance monitor`. ----
+  bool StreamEvents(int domain_filter, const std::function<bool(const EventInfo&)>& on_event,
+                    QString* error = nullptr);
+  bool StreamInstanceStatus(const QString& instance_code,
+                            const std::function<bool(const InstanceStatusInfo&)>& on_status,
+                            QString* error = nullptr);
+
+  static constexpr int kSyncTimeoutMs = 20 * 1000;
+  static constexpr int kOpTimeoutMs = 120 * 1000;
+
+ private:
+  struct Impl;
+  std::unique_ptr<Impl> impl_;
+};
+
+// 与 dscc OpTask 状态取值一致。
+constexpr uint32_t kDomainStatusClosed = 0;
+constexpr uint32_t kDomainStatusRunning = 1;
+constexpr uint32_t kDomainSyncStatusFailed = 3;
+constexpr uint32_t kInstanceStatusPending = 0;
+constexpr uint32_t kInstanceStatusApproved = 1;
+constexpr uint32_t kInstanceStatusRejected = 2;
+constexpr uint32_t kInstanceStatusRunning = 3;
+constexpr uint32_t kApplyTypeWhitelist = 1;
+constexpr uint32_t kApplyTypeExport = 2;
+
+// ---- display helpers (operate on the mirror structs) ----
+QString FormatTimestamp(uint64_t timestamp);
+bool IsDomainCreateFailed(const dscc::DomainInfo& info);
+bool IsDomainInactive(const dscc::DomainInfo& info);
+QString DomainStatusText(const dscc::DomainInfo& info);
+QString InstanceStatusText(uint32_t instance_status);
+QString AuditStatusText(uint32_t status);
+QString PayerText(int pay_type);
+
+}  // namespace bridge
+
+#endif  // DATASAFEBOX_CMD_CLI_SRC_CLI_SDK_FACADE_H_

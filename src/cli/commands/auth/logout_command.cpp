@@ -18,13 +18,16 @@ class LogoutCommand : public cli_support::Command {
 };
 
 int LogoutCommand::Run(const cli_support::AppContext& ctx, const CommandOptions& options) {
-  (void)ctx;
   (void)options;
   const auto session = bridge::session_store::Load();
   if (!session.has_value()) {
     output::PrintInfo("当前未登录。");
     return 0;
   }
+
+  // Drop the daemon's in-memory session (best-effort; the local clear below is
+  // authoritative for the login gate).
+  ctx.bridge.Logout();
 
   if (!bridge::session_store::Clear()) {
     output::PrintError("清除登录会话失败");

@@ -95,6 +95,13 @@ int LoginCommand::Run(const cli_support::AppContext& ctx, const CommandOptions& 
     return cli_support::kGeneralErrorCode;
   }
 
+  // Hand the session to the daemon so a running dvagentd adopts it immediately;
+  // if the daemon is down it will pick up the saved session.json on next start.
+  QString daemon_error;
+  if (!ctx.bridge.Login(session, &daemon_error)) {
+    output::PrintWarning("守护进程未就绪，登录将在 dvagentd 启动后生效: " + ToStd(daemon_error));
+  }
+
   const QString display = !session.user_name.isEmpty() ? session.user_name : session.display_name;
   std::cout << std::endl;
   output::PrintSuccess("登录成功！");

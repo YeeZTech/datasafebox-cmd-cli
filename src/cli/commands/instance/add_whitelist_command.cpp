@@ -1,11 +1,11 @@
 #include <iostream>
 #include <memory>
 
-#include "bridge/dscc_bridge.h"
 #include "cli/command.h"
 #include "cli/command_support.h"
 #include "cli/commands/instance/actions.h"
 #include "cli/commands/instance/common.h"
+#include "cli/sdk_facade.h"
 #include "utils/table_printer.h"
 #include "utils/utils.h"
 

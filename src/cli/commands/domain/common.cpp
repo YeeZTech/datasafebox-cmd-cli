@@ -3,7 +3,7 @@
 #include <algorithm>
 #include <iostream>
 
-#include "bridge/dscc_bridge.h"
+#include "cli/sdk_facade.h"
 #include "utils/table_printer.h"
 
 namespace domain_commands {

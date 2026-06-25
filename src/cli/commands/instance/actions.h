@@ -16,6 +16,7 @@ std::unique_ptr<cli_support::Command> MakeAddWhitelistCommand();
 std::unique_ptr<cli_support::Command> MakeRemoveWhitelistCommand();
 std::unique_ptr<cli_support::Command> MakeImportFileCommand();
 std::unique_ptr<cli_support::Command> MakeExportFileCommand();
+std::unique_ptr<cli_support::Command> MakeMonitorCommand();
 
 }  // namespace instance_commands
 
