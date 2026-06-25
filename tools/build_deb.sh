@@ -25,6 +25,7 @@ TRAMMEL_BUNDLE_SOURCES=(
   net.c
   shm.c
   trammel_dev.c
+  trammel_genl.c
 )
 TRAMMEL_FLATTEN_HEADERS=(
   config.h
@@ -38,6 +39,7 @@ TRAMMEL_FLATTEN_HEADERS=(
   pipe.h
   syscall.h
   trammel_dev.h
+  trammel_genl.h
   util.h
   whitelist.h
 )
@@ -399,6 +401,7 @@ copy_trammel_sources() {
   done < <(
     cd "${TRAMMEL_DIR}" && find . \
       \( -path './test' -o -path './.git' \) -prune -o \
+      -name '*.mod.c' -prune -o \
       -type f \
       \( -name '*.c' -o -name '*.h' -o -name 'Makefile' -o -name 'dkms.conf.in' -o -name 'dkms-make.sh' \) \
       -print0
