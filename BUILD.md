@@ -4,26 +4,50 @@
 
 ## 1. 架构说明
 
-自 v2.0.0 起，本项目只承担 **UI（TUI）层与 Bridge 层**：
+本项目已拆分为 **瘦客户端 + 常驻守护进程 + 内核模块** 三部分：
 
-- 安全域/审核/消息等核心业务逻辑统一由 **DSCC-SDK**（`data-safebox-core`，动态库 `libdscc_core` / `libdscc_common`）处理；
-- 本项目的 `src/bridge/` 将 SDK 的 Qt 异步信号模型适配为命令行同步调用；
-- 登录回调、用户搜索、欠费检查等认证侧接口由 `src/bridge/backend_client.cpp` 直连后端（与桌面客户端 CasdoorHelper 职责对应）。
+- **`dv`（瘦 gRPC 客户端）**：仅负责命令解析与 TUI 输出。它**不再链接 CoreLib**，而是通过
+  Unix 域套接字（默认 `/run/dvagent/dvagent.sock`，可用 `DV_AGENT_SOCKET` 覆盖）以 gRPC
+  调用守护进程。客户端侧的 gRPC 适配层在 `src/cli/sdk_facade.cpp`，对命令层暴露与旧
+  `dscc_bridge` 完全一致的同步接口。
+- **`dvagentd`（常驻守护进程，承载 CoreLib）**：以 root 身份常驻运行，内部链接
+  **DSCC-SDK**（`data-safebox-core`，动态库 `libdscc_core` / `libdscc_common`）处理安全域/
+  实例/审核/消息等全部核心业务逻辑，并复用 Bridge/会话/后端/配置层
+  （`src/bridge/`、`src/config/`）。它将这些能力通过 `proto/dvagent.proto`（服务
+  `DvAgent`）以 gRPC 暴露给 `dv`；同时通过 `KernelChannel`（libnl-genl-3.0）加入 trammel
+  内核模块的 netlink「events」组，承载实例运行态监控与内核拦截事件转发。守护进程的运行与
+  systemd 单元 `dvagent.service` 见 §7、§8。
+- **trammel 内核模块**（`trammel_lkm/`）：LSM 式访问拦截，以 DKMS 源码随包分发，打包时由
+  `tools/obfuscate_trammel.py` 难混淆并扁平化为单个 `trammel.c`。其 generic-netlink 事件面
+  （`trammel_genl.c`）将拦截事件多播给守护进程。
 
-旧版的本地数据库（WCDB）、HTTP（libcurl）、密钥（YCrypto/secp256k1）、磁盘（libcryptsetup）与内核模块交互等代码已移除。
+登录回调、用户搜索、欠费检查等认证侧接口由 `src/bridge/backend_client.cpp` 直连后端（与
+桌面客户端 CasdoorHelper 职责对应），现运行在守护进程内。旧版的本地数据库（WCDB）、HTTP
+（libcurl）、密钥（YCrypto/secp256k1）等代码已移除；磁盘（LUKS）与内核模块交互等特权操作
+统一由 root 守护进程执行。
 
 ## 2. 系统要求与依赖
 
 - Linux（`CMakeLists.txt` 在非 Linux 平台直接报错）
 - CMake 3.14+，C++17 编译器（GCC 7+ / Clang 5+）
 - Qt 5.12+（Core、Network）
-- 已编译的 DSCC-SDK（`data-safebox-core` 检出目录，先在其中完成构建）
+- gRPC / protobuf：`grpc++`、`protobuf`（pkg-config 发现）以及 `protoc`、`grpc_cpp_plugin`
+  可执行文件——`dv` 与 `dvagentd` 在构建时由它们生成并链接 `proto/dvagent.proto` 的桩代码
+- libnl-genl-3.0（`dvagentd` 的 `KernelChannel` 订阅 trammel netlink「events」组）
+- 已编译的 DSCC-SDK（`data-safebox-core` 检出目录，先在其中完成构建；仅 `dvagentd` 链接它）
+- 仅打包（`tools/build_deb.sh`）时另需：`dkms` 与目标内核头文件，用于在安装机上构建 trammel
+  内核模块
 
 Ubuntu / Debian：
 
 ```bash
 sudo apt-get update
-sudo apt-get install -y cmake build-essential qtbase5-dev
+sudo apt-get install -y \
+  cmake build-essential pkg-config qtbase5-dev \
+  protobuf-compiler protobuf-compiler-grpc \
+  libprotobuf-dev libgrpc++-dev libnl-genl-3-dev
+# 打包时另需：
+sudo apt-get install -y dkms linux-headers-$(uname -r)
 ```
 
 ## 3. CMake 配置输入
@@ -36,7 +60,7 @@ sudo apt-get install -y cmake build-essential qtbase5-dev
 
 ### 3.2 双环境编译期变量
 
-单个 `dv` 二进制内置 **test/prod 两套**端点配置，运行时由用户选择（见 §7 的
+单个 `dv` 二进制内置 **test/prod 两套**端点配置，运行时由用户选择（见 §6 的
 `dv config`）。每套端点用 `PROD_<KEY>` / `TEST_<KEY>` 注入。未显式提供 `PROD_*`/
 `TEST_*` 时，回退到同名旧变量（两环境取同值），保证旧的单环境构建命令仍可编译。
 
@@ -81,7 +105,10 @@ cmake -S . -B build \
 cmake --build build -j$(nproc)
 ```
 
-可执行文件输出到 `bin/dv`，运行期通过 RPATH 定位 `DSCC_DIR` 下的 `libdscc_core.so`。
+构建产出两个可执行文件：瘦客户端 `bin/dv` 与守护进程 `bin/dvagentd`。`dvagentd` 运行期通过
+RPATH 定位 `DSCC_DIR` 下的 `libdscc_core.so`；`dv` 不链接 SDK，仅链接 gRPC 桩，运行时需要
+`dvagentd` 已在监听（见 §7）。`proto/dvagent.proto` 的 C++ 桩在构建时由 `protoc` 自动生成到
+`build/proto_gen/`，无需手工维护。
 
 ## 5. 测试
 
@@ -90,7 +117,8 @@ cd build && ctest --output-on-failure
 ```
 
 - `utils_contract`：字符串/校验工具契约
-- `cli_contract_smoke`：命令解析、帮助/版本、未登录拦截、instance 占位等 CLI 契约
+- `cli_contract_smoke`：命令解析、帮助/版本、未登录拦截（如 `instance list` 未登录退出码 3）等
+  CLI 契约
 
 ## 6. 环境选择与本地数据目录
 
@@ -119,10 +147,38 @@ config.ini                          共享:持久化的默认环境
 其中 `<env>` 为 `test` / `prod`。两环境数据互不干扰，可同时保持登录、随时互切。
 旧的扁平布局（无环境段）在首次运行时会自动迁移到当前环境目录下。
 
-## 7. 已知遗留
+## 7. 守护进程与运行前置
 
-- `dv instance` 功能尚未迁移至 DSCC-SDK，当前为占位提示。
-- `tools/build_deb.sh` 已更新为**单包双环境**（同时从 `tools/build_env/{prod,test}.env`
-  注入两套配置，产物不再带环境后缀；`--env` 参数保留但忽略）。但该脚本的 trammel
-  内核模块打包部分依赖 `trammel_lkm/` 源码目录，当前仓库缺失该目录，完整打包仍会在
-  该步骤中止——属与本次环境改造无关的既有遗留。
+`dv` 是瘦客户端，任何业务命令都需 `dvagentd` 已在监听套接字：
+
+```bash
+systemctl status dvagent          # 由 deb 安装并 enable
+# 开发期手动起守护进程（前台，需能访问 DSCC_DIR 下的 SDK 动态库）：
+DV_AGENT_SOCKET=/tmp/dvagent.sock LD_LIBRARY_PATH=/path/to/data-safebox-core/build_debug/lib \
+  ./bin/dvagentd
+DV_AGENT_SOCKET=/tmp/dvagent.sock ./bin/dv whoami
+```
+
+- `dvagentd` 默认监听 `/run/dvagent/dvagent.sock`，`dv` 与 `dvagentd` 都读取 `DV_AGENT_SOCKET`
+  覆盖；二者共享同一套会话/数据目录（见 §6），故守护进程持有登录态，`dv` 仅转发请求。
+- 守护进程以 root 运行：LUKS 解锁/挂载、trammel 控制 ioctl（`/dev/trammel`）等特权操作都在
+  其内执行，因此普通用户跑 `dv instance start` 等命令无需自身具备 root。
+- 连接失败时 `dv` 返回一般错误并提示 `systemctl status dvagent`。
+
+## 8. 打包（deb）
+
+`tools/build_deb.sh` 产出**单包双环境** deb（同时从 `tools/build_env/{prod,test}.env` 注入
+两套端点，产物不带环境后缀；`--env` 参数保留但忽略）。包内容：
+
+- `/opt/datasafebox-cmd-cli/bin/{dv,dvagentd}` 与捆绑的 SDK / 依赖动态库（`.../lib`）；
+  `/usr/bin/dv` 为薄包装器。
+- `/lib/systemd/system/dvagent.service`：postinst 中 `enable` 并启动。
+- trammel DKMS 源码（难混淆后的单文件 `trammel.c`）置于 `/usr/src/trammel-<version>/`，由
+  postinst 经 DKMS 构建安装；`tools/build_deb.sh` 的 `TRAMMEL_BUNDLE_SOURCES` /
+  `TRAMMEL_FLATTEN_HEADERS` 是源码白名单，**新增 trammel `.c`/`.h` 需同步登记**，否则打包在
+  收集步骤报「unexpected .c files not listed for bundling」。
+
+```bash
+./tools/build_deb.sh           # 产出 dist/datasafebox-cmd-cli_<version>_<arch>.deb
+sudo dpkg -i ./dist/datasafebox-cmd-cli_*.deb || sudo apt-get install -f -y
+```

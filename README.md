@@ -2,8 +2,9 @@
 
 本文档只描述当前仓库中的实际实现。
 
-- CLI 真值来源：`src/cli/*.cpp` 与当前帮助输出
-- Bridge 真值来源：`src/bridge/*.cpp`（DSCC-SDK 适配层）
+- CLI 真值来源：`src/cli/*.cpp` 与当前帮助输出（`src/cli/sdk_facade.*` 为 gRPC 客户端适配层）
+- 守护进程真值来源：`src/daemon/*.cpp`、`src/bridge/*.cpp`（DSCC-SDK 适配层）
+- IPC 契约真值来源：`proto/dvagent.proto`（`dv` ↔ `dvagentd` gRPC 服务）
 - 构建真值来源：`CMakeLists.txt`
 - C++ 代码风格真值来源：`.clang-format`、`.clang-tidy`、`tools/format_cpp.sh`、`tools/lint_cpp.sh`
 
@@ -14,23 +15,36 @@
 
 ## 0. 架构
 
-本项目是数据安全柜的命令行客户端，与桌面客户端（DataSafeboxClientQT）同构：
+本项目是数据安全柜的命令行客户端，拆分为**瘦客户端 `dv` + 常驻守护进程 `dvagentd` + trammel
+内核模块**三部分：
 
 ```
 ┌─────────────────────────────┐
-│ UI 层  src/cli/             │  命令解析、表格/详情输出、交互确认
-├─────────────────────────────┤
-│ Bridge 层  src/bridge/      │  dscc_bridge: 同步等待 SDK 异步信号
-│                             │  backend_client: 登录/用户搜索/欠费检查
-│                             │  session_store: 本地登录会话
-├─────────────────────────────┤
-│ DSCC-SDK  (data-safebox-core)│ 安全域/审核/消息核心逻辑、本地缓存库、
-│ libdscc_core / libdscc_common│ 数据同步、OpenBao 密钥、文件加密
+│ dv  (瘦客户端) src/cli/      │  命令解析、表格/详情输出、交互确认
+│  └ sdk_facade               │  gRPC 客户端（不链接 CoreLib）
+└──────────────┬──────────────┘
+        gRPC（Unix 套接字 /run/dvagent/dvagent.sock）
+┌──────────────┴──────────────┐
+│ dvagentd (常驻 root 守护进程) │  src/daemon/ + src/bridge/
+│  ├ DvAgent gRPC 服务         │  proto/dvagent.proto
+│  ├ dscc_bridge: 同步等待 SDK │  backend_client: 登录/用户搜索/欠费
+│  ├ DSCC-SDK (CoreLib)        │  安全域/审核/消息核心逻辑、本地缓存库、
+│  │  libdscc_core/common      │  数据同步、OpenBao 密钥、文件加密、LUKS
+│  └ KernelChannel (libnl)     │  订阅 trammel netlink「events」组
+└──────────────┬──────────────┘
+        generic-netlink（events 多播组）
+┌──────────────┴──────────────┐
+│ trammel 内核模块 trammel_lkm/ │  LSM 式访问拦截 + 事件上报
 └─────────────────────────────┘
 ```
 
-每次 `dv` 命令执行时：加载会话 → 初始化 SDK 用户资产 → 主动触发一轮数据同步
-（`UserAssets::SyncData`，超时则使用本地缓存并提示）→ 读取/提交操作 → 等待结果。
+`dv` 仅把命令翻译成 gRPC 请求发给 `dvagentd`，自身不持有业务逻辑，**运行前需 `dvagentd`
+已在监听**（`systemctl status dvagent`；连接失败时 `dv` 报一般错误并给出提示）。守护进程以
+root 常驻，LUKS 解锁/挂载、trammel ioctl 等特权操作都在其内执行。
+
+守护进程处理每个业务请求时：加载会话 → 初始化 SDK 用户资产 → 主动触发一轮数据同步
+（`UserAssets::SyncData`，超时则使用本地缓存并提示）→ 读取/提交操作 → 返回结果。`dv` 与
+`dvagentd` 共享同一会话/数据目录，故守护进程持有登录态。
 
 ## 1. 命令结构
 
@@ -44,10 +58,11 @@ dv <子命令组> <操作> [参数] [选项]
 - `domain`：安全域管理（`create` / `list` / `show` / `update` / `close` / `delete` /
   `archive` / `unarchive` / `add-user` / `remove-user` / `encrypt`）
 - `instance`：安全域实例管理（`create` / `list` / `show` / `start` / `delete` /
-  `add-whitelist` / `remove-whitelist` / `import` / `export`）
+  `add-whitelist` / `remove-whitelist` / `import` / `export` / `monitor`）
 - `audit`：审核管理（`list` / `instance` / `instance-detail` / `whitelist` /
   `whitelist-detail` / `export` / `export-detail`）
 - `message`：消息中心（`list` / `show` / `read` / `read-all` / `delete`）
+- `events`：实时内核拦截事件流（订阅守护进程转发的内核 LSM 拦截事件）
 - `config`：环境配置（`show` / `use`）—— 单个 `dv` 内置 test/prod 两套环境，运行时切换
 
 ## 2. 全局选项
@@ -76,7 +91,7 @@ dv domain update "研发数据域" --desc "新的描述"
 dv domain archive "研发数据域"
 dv domain encrypt "研发数据域" -f /path/to/file.docx -o /tmp/out
 
-# 安全域实例（实例数据存放于 LUKS 加密盘，需 root 权限）
+# 安全域实例（实例数据存放于 LUKS 加密盘；解锁/挂载等特权操作由 root 守护进程执行）
 dv instance create -d "研发数据域" -n "开发实例1" --disk /dev/sdb1 --whitelist /usr/bin/ls
 dv instance list
 dv instance show "开发实例1"
@@ -84,7 +99,12 @@ dv instance start "开发实例1"            # 解锁并挂载加密盘到 /mnt/
 dv instance add-whitelist "开发实例1" -p /usr/bin/python3 --reason "数据处理"
 dv instance import "开发实例1" -f /data/report.pdf.sealed   # .sealed 自动解密
 dv instance export "开发实例1" -f "/mnt/INS_xxx/result.csv" --reason "结果汇报"
+dv instance monitor "开发实例1"          # 实时打印实例运行态与最近一次内核事件 (Ctrl-C 退出)
 dv instance delete "开发实例1"
+
+# 实时内核拦截事件（订阅守护进程转发的 LSM 拦截事件，Ctrl-C 退出）
+dv events                    # 全部事件
+dv events --domain DOM_xxx   # 仅某安全域
 
 # 审核
 dv audit list
