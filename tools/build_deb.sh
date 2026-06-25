@@ -212,6 +212,18 @@ resolve_dv_binary() {
   fail "dv binary not found in ${ROOT_DIR}/bin or ${BUILD_DIR}"
 }
 
+resolve_dvagentd_binary() {
+  if [[ -f "${ROOT_DIR}/bin/dvagentd" ]]; then
+    printf '%s\n' "${ROOT_DIR}/bin/dvagentd"
+    return 0
+  fi
+  if [[ -f "${BUILD_DIR}/dvagentd" ]]; then
+    printf '%s\n' "${BUILD_DIR}/dvagentd"
+    return 0
+  fi
+  fail "dvagentd binary not found in ${ROOT_DIR}/bin or ${BUILD_DIR}"
+}
+
 init_paths() {
   DEB_FINAL="${DIST_DIR}/${PKG_NAME}_${VERSION}_${ARCH}.deb"
   DISPLAY_DEB_FINAL="./dist/${PKG_NAME}_${VERSION}_${ARCH}.deb"
@@ -235,6 +247,7 @@ prepare_stage_tree() {
   cleanup_stage_dir
   STAGE_DIR="$(mktemp -d "${ROOT_DIR}/.pkg-staging.${PKG_NAME}.XXXXXX")"
   STAGED_DV_PATH="${STAGE_DIR}${APP_DIR}/bin/dv"
+  STAGED_DVAGENT_PATH="${STAGE_DIR}${APP_DIR}/bin/dvagentd"
   STAGED_WRAPPER_PATH="${STAGE_DIR}/usr/bin/dv"
   DKMS_STAGE_SOURCE_DIR="${STAGE_DIR}${DKMS_SOURCE_DIR}"
   HELPER_STAGE_DIR="${STAGE_DIR}${HELPER_DIR}"
@@ -259,8 +272,12 @@ copy_runtime_tree_if_exists() {
 
 stage_cli_payload() {
   local dv_bin_source="$1"
+  local dvagent_bin_source="${2:-}"
 
   install -m 0755 "${dv_bin_source}" "${STAGED_DV_PATH}"
+  if [[ -n "${dvagent_bin_source}" ]]; then
+    install -m 0755 "${dvagent_bin_source}" "${STAGED_DVAGENT_PATH}"
+  fi
 
   copy_runtime_tree_if_exists "${ROOT_DIR}/lib" "${STAGE_DIR}${APP_DIR}/lib"
   copy_runtime_tree_if_exists "${ROOT_DIR}/include" "${STAGE_DIR}${APP_DIR}/include"
@@ -301,7 +318,12 @@ skip_dep() {
 
 stage_runtime_dependencies() {
   declare -A seen=()
+  # Seed with both binaries so the daemon's extra runtime libs (CoreLib, gRPC,
+  # protobuf, libnl) are bundled alongside the thin client's.
   local queue=("${STAGED_DV_PATH}")
+  if [[ -f "${STAGED_DVAGENT_PATH}" ]]; then
+    queue+=("${STAGED_DVAGENT_PATH}")
+  fi
   local current dep base
 
   while ((${#queue[@]} > 0)); do
@@ -332,6 +354,15 @@ export LD_LIBRARY_PATH="${APP_ROOT}/lib${LD_LIBRARY_PATH:+:${LD_LIBRARY_PATH}}"
 exec "${APP_ROOT}/bin/dv" "$@"
 EOF
   chmod 0755 "${STAGED_WRAPPER_PATH}"
+}
+
+install_systemd_unit() {
+  local unit_source="${ROOT_DIR}/packaging/dvagent.service"
+  if [[ ! -f "${unit_source}" ]]; then
+    fail "missing systemd unit: ${unit_source}"
+  fi
+  mkdir -p "${STAGE_DIR}/lib/systemd/system"
+  install -m 0644 "${unit_source}" "${STAGE_DIR}/lib/systemd/system/dvagent.service"
 }
 
 render_dkms_conf() {
@@ -691,6 +722,13 @@ case "\${1:-}" in
     else
       echo "WARNING: missing DKMS helper script: \${HELPER}" >&2
     fi
+    # Enable and (re)start the resident DVAgent daemon. It is the kernel-allowed
+    # DVAgent and must be running for the dv client and instance monitoring.
+    if command -v systemctl >/dev/null 2>&1; then
+      systemctl daemon-reload || true
+      systemctl enable dvagent.service || true
+      systemctl restart dvagent.service || true
+    fi
     ;;
 esac
 EOF
@@ -752,13 +790,26 @@ warn_resident_module() {
   fi
 }
 
+stop_dvagent_service() {
+  # Stop the resident daemon before swapping binaries / removing. Never fails the
+  # prerm (Route A: the kernel module itself is left resident until reboot).
+  if command -v systemctl >/dev/null 2>&1; then
+    systemctl stop dvagent.service || true
+    case "\${1:-}" in
+      remove) systemctl disable dvagent.service || true ;;
+    esac
+  fi
+}
+
 case "\${1:-}" in
   upgrade|deconfigure)
+    stop_dvagent_service "\${1:-}"
     remove_legacy_static_module
     dkms_remove_this_version
     warn_resident_module
     ;;
   remove)
+    stop_dvagent_service "\${1:-}"
     cleanup_autoload_conf
     remove_legacy_static_module
     dkms_remove_this_version
@@ -857,16 +908,18 @@ cmake -S "${ROOT_DIR}" -B "${BUILD_DIR}" \
 cmake --build "${BUILD_DIR}" -j"$(nproc)"
 
 DV_BIN_SOURCE="$(resolve_dv_binary)"
+DVAGENT_BIN_SOURCE="$(resolve_dvagentd_binary)"
 
 echo "[2/5] Prepare staging tree"
 mkdir -p "${DIST_DIR}"
 cleanup_dist_outputs
 prepare_stage_tree
 
-echo "[3/5] Stage CLI and DKMS payloads"
-stage_cli_payload "${DV_BIN_SOURCE}"
+echo "[3/5] Stage CLI, daemon and DKMS payloads"
+stage_cli_payload "${DV_BIN_SOURCE}" "${DVAGENT_BIN_SOURCE}"
 stage_runtime_dependencies
 write_cli_wrapper
+install_systemd_unit
 copy_trammel_sources
 obfuscate_trammel_sources
 finalize_bundled_trammel_layout

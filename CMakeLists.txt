@@ -79,13 +79,44 @@ set(CMAKE_INSTALL_RPATH "${DSCC_LIBRARY_DIR}")
 
 find_package(Qt5 5.12 REQUIRED COMPONENTS Core Network)
 
+# ---- gRPC / protobuf (dv <-> dvagentd IPC) ----
+# Discovered via pkg-config; the daemon (dvagentd) and the thin client (dv) both
+# link the generated stub. protoc + grpc_cpp_plugin generate the C++ sources at
+# build time into ${PROTO_GEN_DIR}.
+find_package(PkgConfig REQUIRED)
+pkg_check_modules(PROTOBUF REQUIRED IMPORTED_TARGET protobuf)
+pkg_check_modules(GRPCPP REQUIRED IMPORTED_TARGET grpc++)
+# libnl: the daemon's KernelChannel joins the trammel netlink "events" group.
+pkg_check_modules(LIBNL_GENL REQUIRED IMPORTED_TARGET libnl-genl-3.0)
+find_program(PROTOC_EXECUTABLE protoc REQUIRED)
+find_program(GRPC_CPP_PLUGIN_EXECUTABLE grpc_cpp_plugin REQUIRED)
+
+set(PROTO_DIR ${CMAKE_CURRENT_SOURCE_DIR}/proto)
+set(PROTO_GEN_DIR ${CMAKE_CURRENT_BINARY_DIR}/proto_gen)
+file(MAKE_DIRECTORY ${PROTO_GEN_DIR})
+set(DVAGENT_PROTO ${PROTO_DIR}/dvagent.proto)
+set(PROTO_SRCS ${PROTO_GEN_DIR}/dvagent.pb.cc ${PROTO_GEN_DIR}/dvagent.grpc.pb.cc)
+set(PROTO_HDRS ${PROTO_GEN_DIR}/dvagent.pb.h ${PROTO_GEN_DIR}/dvagent.grpc.pb.h)
+add_custom_command(
+    OUTPUT ${PROTO_SRCS} ${PROTO_HDRS}
+    COMMAND ${PROTOC_EXECUTABLE}
+        -I ${PROTO_DIR}
+        --cpp_out=${PROTO_GEN_DIR}
+        --grpc_out=${PROTO_GEN_DIR}
+        --plugin=protoc-gen-grpc=${GRPC_CPP_PLUGIN_EXECUTABLE}
+        ${DVAGENT_PROTO}
+    DEPENDS ${DVAGENT_PROTO}
+    COMMENT "Generating dvagent gRPC/protobuf C++ sources"
+    VERBATIM)
+add_custom_target(dvagent_proto DEPENDS ${PROTO_SRCS} ${PROTO_HDRS})
+
 # Source files
 set(CLI_CORE_SOURCES
     src/config/cli_config.cpp
     src/bridge/app_paths.cpp
     src/bridge/session_store.cpp
     src/bridge/backend_client.cpp
-    src/bridge/dscc_bridge.cpp
+    src/cli/sdk_facade.cpp
     src/cli/app_context.cpp
     src/cli/command.cpp
     src/cli/command_support.cpp
@@ -122,6 +153,8 @@ set(CLI_CORE_SOURCES
     src/cli/commands/instance/remove_whitelist_command.cpp
     src/cli/commands/instance/import_command.cpp
     src/cli/commands/instance/export_command.cpp
+    src/cli/commands/instance/monitor_command.cpp
+    src/cli/events_commands.cpp
     src/cli/audit_commands.cpp
     src/cli/commands/audit/common.cpp
     src/cli/commands/audit/list_command.cpp
@@ -140,6 +173,7 @@ set(CLI_CORE_SOURCES
     src/cli/commands/message/delete_command.cpp
     src/utils/table_printer.cpp
     src/utils/utils.cpp
+    ${PROTO_SRCS}
 )
 
 set(BACKEND_COMPILE_DEFINITIONS DV_VERSION="${PROJECT_VERSION}")
@@ -149,17 +183,20 @@ foreach(env PROD TEST)
     endforeach()
 endforeach()
 
+# The thin `dv` client links the generated gRPC stub instead of CoreLib; it
+# talks to dvagentd over the Unix domain socket.
 function(dv_configure_target target)
+    add_dependencies(${target} dvagent_proto)
     target_compile_definitions(${target} PRIVATE ${BACKEND_COMPILE_DEFINITIONS})
     target_include_directories(${target} PRIVATE
         ${CMAKE_CURRENT_SOURCE_DIR}/src
-        ${DSCC_INCLUDE_DIR}
+        ${PROTO_GEN_DIR}
     )
     target_link_libraries(${target} PRIVATE
-        ${DSCC_CORE_LIBRARY}
-        ${DSCC_COMMON_LIBRARY}
         Qt5::Core
         Qt5::Network
+        PkgConfig::GRPCPP
+        PkgConfig::PROTOBUF
         pthread
         dl
     )
@@ -168,6 +205,45 @@ endfunction()
 # Create executable
 add_executable(${PROJECT_NAME} src/main.cpp ${CLI_CORE_SOURCES})
 dv_configure_target(${PROJECT_NAME})
+
+# ---- dvagentd (resident daemon hosting CoreLib) ----
+# Reuses the CoreLib-linking Bridge/session/backend/config layer and exposes it
+# over gRPC on a Unix domain socket. The thin `dv` client cutover happens in a
+# later phase; for now `dv` remains the fat client and builds unchanged.
+set(DAEMON_SOURCES
+    src/config/cli_config.cpp
+    src/bridge/app_paths.cpp
+    src/bridge/session_store.cpp
+    src/bridge/backend_client.cpp
+    src/bridge/dscc_bridge.cpp
+    src/daemon/dvagent_daemon.cpp
+    src/daemon/dvagent_service.cpp
+    src/daemon/kernel_channel.cpp
+    src/daemon/instance_monitor.cpp
+    src/daemon/event_dispatcher.cpp
+    ${PROTO_SRCS}
+)
+add_executable(dvagentd src/daemon/dvagentd_main.cpp ${DAEMON_SOURCES})
+add_dependencies(dvagentd dvagent_proto)
+target_compile_definitions(dvagentd PRIVATE ${BACKEND_COMPILE_DEFINITIONS})
+target_include_directories(dvagentd PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/src
+    ${CMAKE_CURRENT_SOURCE_DIR}        # for trammel_lkm/trammel_genl.h (shared protocol header)
+    ${DSCC_INCLUDE_DIR}
+    ${PROTO_GEN_DIR}
+)
+target_link_libraries(dvagentd PRIVATE
+    ${DSCC_CORE_LIBRARY}
+    ${DSCC_COMMON_LIBRARY}
+    Qt5::Core
+    Qt5::Network
+    PkgConfig::GRPCPP
+    PkgConfig::PROTOBUF
+    PkgConfig::LIBNL_GENL
+    pthread
+    dl
+)
+install(TARGETS dvagentd RUNTIME DESTINATION bin)
 
 enable_testing()
 

@@ -10,6 +10,7 @@
 #include "config/cli_config.h"
 #include "config_commands.h"
 #include "domain_commands.h"
+#include "events_commands.h"
 #include "instance_commands.h"
 #include "message_commands.h"
 #include "utils/table_printer.h"
@@ -24,6 +25,7 @@ const cli_support::CommandGroup kCommandGroups[] = {
     {"auth", auth_commands::Execute},         {"domain", domain_commands::Execute},
     {"instance", instance_commands::Execute}, {"audit", audit_commands::Execute},
     {"message", message_commands::Execute},   {"config", config_commands::Execute},
+    {"events", events_commands::Execute},
 };
 
 bool IsOptionToken(const std::string& arg) { return !arg.empty() && arg[0] == '-'; }
@@ -271,9 +273,10 @@ void CommandParser::PrintHelp() const {
   std::cout << "子命令组:" << std::endl;
   std::cout << "  auth      用户认证相关" << std::endl;
   std::cout << "  domain    安全域管理" << std::endl;
-  std::cout << "  instance  安全域实例管理 (迁移中，暂不可用)" << std::endl;
+  std::cout << "  instance  安全域实例管理" << std::endl;
   std::cout << "  audit     审核相关" << std::endl;
   std::cout << "  message   消息中心" << std::endl;
+  std::cout << "  events    实时内核拦截事件流" << std::endl;
   std::cout << "  config    环境配置 (test/prod 切换)" << std::endl;
   std::cout << std::endl;
   std::cout << "全局选项:" << std::endl;

@@ -24,6 +24,7 @@ cli_support::CommandRegistry& Registry() {
     registry.Register(MakeRemoveWhitelistCommand());
     registry.Register(MakeImportFileCommand());
     registry.Register(MakeExportFileCommand());
+    registry.Register(MakeMonitorCommand());
     return registry;
   }();
   return registry;
