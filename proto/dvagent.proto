@@ -1,0 +1,317 @@
+// gRPC contract between the thin `dv` client and the `dvagentd` daemon.
+//
+// Transport: gRPC over a Unix domain socket (unix:///run/dvagent/dvagent.sock).
+// The daemon hosts CoreLib (AppAssets + per-user UserAssets) and performs all
+// business logic, kernel ioctl control and netlink event reception; `dv` only
+// translates each subcommand into one RPC and maps StatusReply.code to its
+// process exit code.
+//
+// Message field layouts mirror dscc/core/interface/user_assets.h so the daemon
+// can convert dscc::* <-> proto with a flat copy.
+
+syntax = "proto3";
+
+package dvagent.v1;
+
+option cc_enable_arenas = true;
+
+service DvAgent {
+  // ---- session ----
+  rpc Login(LoginRequest) returns (LoginReply);
+  rpc Logout(Empty) returns (StatusReply);
+  rpc WhoAmI(Empty) returns (WhoAmIReply);
+  rpc CheckArrears(Empty) returns (StatusReply);
+  rpc GetVisibleUser(UserRef) returns (VisibleUserReply);
+
+  // ---- domain ----
+  rpc ListDomains(ListDomainsRequest) returns (DomainListReply);
+  rpc GetDomain(DomainRef) returns (DomainReply);
+  rpc CreateDomain(CreateDomainRequest) returns (DomainReply);
+  rpc UpdateDomain(UpdateDomainRequest) returns (StatusReply);
+  rpc CloseDomain(DomainRef) returns (StatusReply);
+  rpc DeleteDomain(DomainRef) returns (StatusReply);
+  rpc ArchiveDomain(DomainRef) returns (StatusReply);
+  rpc UnarchiveDomain(DomainRef) returns (StatusReply);
+  rpc AddUserToDomain(DomainUserRequest) returns (StatusReply);
+  rpc RemoveUserFromDomain(DomainUserRequest) returns (StatusReply);
+  rpc EncryptFile(EncryptFileRequest) returns (stream Progress);
+
+  // ---- instance (extra Linux capability) ----
+  rpc ListInstances(ListInstancesRequest) returns (InstanceListReply);
+  rpc GetInstance(InstanceRef) returns (InstanceReply);
+  rpc CreateInstance(CreateInstanceRequest) returns (InstanceReply);
+  rpc StartInstance(InstanceRef) returns (InstanceReply);
+  rpc DeleteInstance(InstanceRef) returns (StatusReply);
+  rpc AddWhitelist(WhitelistRequest) returns (StatusReply);
+  rpc RemoveWhitelist(WhitelistRef) returns (StatusReply);
+  rpc ImportFile(ImportRequest) returns (stream Progress);
+  rpc ExportFile(ExportRequest) returns (stream Progress);
+
+  // ---- audit ----
+  rpc ListAudits(ListAuditsRequest) returns (AuditListReply);
+  rpc AuditRequest(AuditDecision) returns (StatusReply);
+  rpc AuditInstanceRequest(AuditInstanceDecision) returns (StatusReply);
+
+  // ---- message ----
+  rpc ListMessages(Empty) returns (MessageListReply);
+  rpc ReadMessage(MessageRef) returns (StatusReply);
+  rpc ReadAllMessages(Empty) returns (StatusReply);
+  rpc DeleteMessage(MessageRef) returns (StatusReply);
+
+  // ---- realtime streams (kernel events / instance runtime state) ----
+  rpc StreamEvents(StreamEventsRequest) returns (stream Event);
+  rpc StreamInstanceStatus(InstanceRef) returns (stream InstanceStatus);
+}
+
+message Empty {}
+
+// Unified reply: code maps to dv exit codes (0 ok; 1 general; 2 args; 3 not
+// logged in; 4 permission; 5 not found; 6 name taken; 7 invalid state).
+message StatusReply {
+  int32 code = 1;
+  string message = 2;
+}
+
+// ---- session messages ----
+message LoginRequest {
+  // The browser three-party login + backend token exchange happen on the
+  // client; the resulting session is handed to the daemon here.
+  string user_id = 1;
+  string user_name = 2;
+  string display_name = 3;
+  string access_token = 4;
+  string refresh_token = 5;
+  string server_url = 6;
+}
+
+message UserInfo {
+  string user_id = 1;
+  string user_name = 2;
+  string display_name = 3;
+  string access_token = 4;
+  string refresh_token = 5;
+}
+
+message LoginReply {
+  StatusReply status = 1;
+  UserInfo user = 2;
+}
+
+message WhoAmIReply {
+  StatusReply status = 1;
+  UserInfo user = 2;
+  string login_time = 3;
+}
+
+message UserRef { string auth_user_id = 1; }
+message VisibleUserReply {
+  StatusReply status = 1;
+  VisibleUserInfo user = 2;
+}
+
+// ---- shared data types (mirror dscc::*) ----
+message VisibleUserInfo {
+  string account = 1;
+  string auth_user_id = 2;
+  string auth_user_name = 3;
+  string display_name = 4;
+}
+
+message DomainInfo {
+  string domain_code = 1;
+  string domain_name = 2;
+  string domain_pub_key = 3;
+  string domain_pri_key = 4;
+  string remarks = 5;
+  int32 pay_type = 6;
+  repeated VisibleUserInfo visible_users = 7;
+  uint32 domain_status = 8;
+  uint32 sync_status = 9;
+  uint32 is_archived = 10;
+  string creator_user_id = 11;
+  string creator_user_name = 12;
+  string creator_display_name = 13;
+  uint64 created_at = 14;
+  uint64 updated_at = 15;
+}
+
+message InstanceApplyFileInfo {
+  string file_name = 1;
+  string file_path = 2;
+  string file_code = 3;
+  string file_hash = 4;
+  uint64 file_size = 5;
+  int32 is_master = 6;
+}
+
+message InstanceInfo {
+  string instance_code = 1;
+  string domain_code = 2;
+  string instance_name = 3;
+  int32 total_run_time = 4;
+  string volumn_id = 5;
+  uint64 volumn_size = 6;
+  string disk_partition = 7;
+  string creator_user_id = 8;
+  uint32 instance_status = 9;
+  uint32 sync_status = 10;
+  uint64 created_at = 11;
+  repeated InstanceApplyFileInfo instance_apply_files = 12;
+  int32 domain_id = 13;  // kernel-assigned domain id (Phase 5)
+}
+
+message AuditInfo {
+  string apply_code = 1;
+  string applicant_user_id = 2;
+  string file_code = 3;
+  string file_name = 4;
+  string file_hash = 5;
+  uint64 file_size = 6;
+  uint32 status = 7;
+  uint64 created_at = 8;
+  string instance_code = 9;
+}
+
+message MessageInfo {
+  string recipient = 1;
+  string message_code = 2;
+  string content = 3;
+  uint32 type = 4;
+  uint64 time = 5;
+  uint32 read_status = 6;
+  uint64 created_at = 7;
+}
+
+// ---- domain requests ----
+message ListDomainsRequest { bool include_archived = 1; }
+message DomainRef { string identifier = 1; }  // code / name / pubkey
+message DomainListReply {
+  StatusReply status = 1;
+  repeated DomainInfo domains = 2;
+}
+message DomainReply {
+  StatusReply status = 1;
+  DomainInfo domain = 2;
+}
+message CreateDomainRequest {
+  string domain_name = 1;
+  string remarks = 2;
+  int32 pay_type = 3;
+  repeated string visible_user_ids = 4;
+}
+message UpdateDomainRequest {
+  string domain_code = 1;
+  string remarks = 2;
+}
+message DomainUserRequest {
+  string domain_code = 1;
+  string user_id = 2;
+}
+message EncryptFileRequest {
+  string src_file = 1;
+  string dst_file = 2;
+  string public_key = 3;
+}
+
+// ---- instance requests ----
+message ListInstancesRequest { string domain_code = 1; }
+message InstanceRef { string instance_code = 1; }
+message InstanceListReply {
+  StatusReply status = 1;
+  repeated InstanceInfo instances = 2;
+}
+message InstanceReply {
+  StatusReply status = 1;
+  InstanceInfo instance = 2;
+}
+message CreateInstanceRequest {
+  InstanceInfo info = 1;          // instance_name / domain_code / disk_partition
+  string whitelist_path = 2;      // executable to ldd for the proc whitelist
+}
+message WhitelistRequest {
+  string instance_code = 1;
+  string file_path = 2;
+}
+message WhitelistRef {
+  string instance_code = 1;
+  string file_code = 2;
+}
+message ImportRequest {
+  string instance_code = 1;
+  string file_path = 2;
+}
+message ExportRequest {
+  string instance_code = 1;
+  string file_path = 2;
+}
+
+// ---- audit requests ----
+message ListAuditsRequest {
+  string domain_code = 1;
+  uint32 apply_type = 2;   // 1 whitelist, 2 export
+}
+message AuditListReply {
+  StatusReply status = 1;
+  repeated AuditInfo audits = 2;
+}
+message AuditDecision {
+  string audit_code = 1;
+  string file_code = 2;
+  bool approved = 3;
+  string reason = 4;
+}
+message AuditInstanceDecision {
+  string instance_code = 1;
+  bool approved = 2;
+}
+
+// ---- message requests ----
+message MessageRef { string message_code = 1; }
+message MessageListReply {
+  StatusReply status = 1;
+  repeated MessageInfo messages = 2;
+}
+
+// ---- file transfer progress ----
+message Progress {
+  uint64 processed_bytes = 1;
+  uint64 total_bytes = 2;       // 0 = unknown
+  bool finished = 3;
+  StatusReply status = 4;       // populated when finished=true
+}
+
+// ---- realtime streams ----
+message StreamEventsRequest {
+  // 0 = all domains; otherwise filter to this kernel domain id.
+  int32 domain_id = 1;
+}
+
+message Event {
+  enum Type {
+    FILE_OPEN_DENY = 0;
+    EXPORT_BLOCK = 1;
+    NET_BLOCK = 2;
+    IPC_BLOCK = 3;
+    PTRACE_BLOCK = 4;
+  }
+  Type type = 1;
+  uint32 pid = 2;
+  uint32 tgid = 3;
+  int32 domain_id = 4;
+  bool is_read = 5;
+  uint64 timestamp = 6;     // ns
+  string exec_path = 7;
+  string file_path = 8;
+}
+
+message InstanceStatus {
+  enum State {
+    STOPPED = 0;
+    RUNNING = 1;
+  }
+  string instance_code = 1;
+  int32 domain_id = 2;
+  string mount_point = 3;
+  State state = 4;
+  uint64 last_event_ts = 5;
+}

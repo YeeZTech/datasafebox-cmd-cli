@@ -1,0 +1,127 @@
+#ifndef DATASAFEBOX_CMD_CLI_SRC_DAEMON_DVAGENT_SERVICE_H_
+#define DATASAFEBOX_CMD_CLI_SRC_DAEMON_DVAGENT_SERVICE_H_
+
+#include <mutex>
+
+#include "bridge/backend_client.h"
+#include "bridge/dscc_bridge.h"
+#include "daemon/bridge_executor.h"
+#include "daemon/event_dispatcher.h"
+#include "daemon/instance_monitor.h"
+#include "dvagent.grpc.pb.h"
+
+namespace daemon_rt {
+
+// gRPC service implementation. Each unary handler serializes access to the
+// CoreLib-backed bridge (DsccBridge is not safe for concurrent operations) and
+// maps the result to a StatusReply: code 0 on success, 3 when no session is
+// active, 1 otherwise; the localized Notification text goes into .message.
+// Finer exit codes (4/5/6/7) are derived client-side from the returned data,
+// keeping DaemonClient a drop-in for DsccBridge.
+class DvAgentServiceImpl final : public dvagent::v1::DvAgent::Service {
+ public:
+  DvAgentServiceImpl(BridgeExecutor& executor, bridge::DsccBridge& bridge,
+                     bridge::BackendClient& backend, EventDispatcher& dispatcher,
+                     InstanceMonitor& monitor);
+
+  // session
+  grpc::Status Login(grpc::ServerContext*, const dvagent::v1::LoginRequest*,
+                     dvagent::v1::LoginReply*) override;
+  grpc::Status Logout(grpc::ServerContext*, const dvagent::v1::Empty*,
+                      dvagent::v1::StatusReply*) override;
+  grpc::Status WhoAmI(grpc::ServerContext*, const dvagent::v1::Empty*,
+                      dvagent::v1::WhoAmIReply*) override;
+  grpc::Status CheckArrears(grpc::ServerContext*, const dvagent::v1::Empty*,
+                            dvagent::v1::StatusReply*) override;
+  grpc::Status GetVisibleUser(grpc::ServerContext*, const dvagent::v1::UserRef*,
+                              dvagent::v1::VisibleUserReply*) override;
+
+  // domain
+  grpc::Status ListDomains(grpc::ServerContext*, const dvagent::v1::ListDomainsRequest*,
+                           dvagent::v1::DomainListReply*) override;
+  grpc::Status GetDomain(grpc::ServerContext*, const dvagent::v1::DomainRef*,
+                         dvagent::v1::DomainReply*) override;
+  grpc::Status CreateDomain(grpc::ServerContext*, const dvagent::v1::CreateDomainRequest*,
+                            dvagent::v1::DomainReply*) override;
+  grpc::Status UpdateDomain(grpc::ServerContext*, const dvagent::v1::UpdateDomainRequest*,
+                            dvagent::v1::StatusReply*) override;
+  grpc::Status CloseDomain(grpc::ServerContext*, const dvagent::v1::DomainRef*,
+                           dvagent::v1::StatusReply*) override;
+  grpc::Status DeleteDomain(grpc::ServerContext*, const dvagent::v1::DomainRef*,
+                            dvagent::v1::StatusReply*) override;
+  grpc::Status ArchiveDomain(grpc::ServerContext*, const dvagent::v1::DomainRef*,
+                             dvagent::v1::StatusReply*) override;
+  grpc::Status UnarchiveDomain(grpc::ServerContext*, const dvagent::v1::DomainRef*,
+                               dvagent::v1::StatusReply*) override;
+  grpc::Status AddUserToDomain(grpc::ServerContext*, const dvagent::v1::DomainUserRequest*,
+                               dvagent::v1::StatusReply*) override;
+  grpc::Status RemoveUserFromDomain(grpc::ServerContext*, const dvagent::v1::DomainUserRequest*,
+                                    dvagent::v1::StatusReply*) override;
+
+  // instance
+  grpc::Status ListInstances(grpc::ServerContext*, const dvagent::v1::ListInstancesRequest*,
+                             dvagent::v1::InstanceListReply*) override;
+  grpc::Status GetInstance(grpc::ServerContext*, const dvagent::v1::InstanceRef*,
+                           dvagent::v1::InstanceReply*) override;
+  grpc::Status CreateInstance(grpc::ServerContext*, const dvagent::v1::CreateInstanceRequest*,
+                              dvagent::v1::InstanceReply*) override;
+  grpc::Status StartInstance(grpc::ServerContext*, const dvagent::v1::InstanceRef*,
+                             dvagent::v1::InstanceReply*) override;
+  grpc::Status DeleteInstance(grpc::ServerContext*, const dvagent::v1::InstanceRef*,
+                              dvagent::v1::StatusReply*) override;
+  grpc::Status AddWhitelist(grpc::ServerContext*, const dvagent::v1::WhitelistRequest*,
+                            dvagent::v1::StatusReply*) override;
+  grpc::Status RemoveWhitelist(grpc::ServerContext*, const dvagent::v1::WhitelistRef*,
+                               dvagent::v1::StatusReply*) override;
+
+  // audit
+  grpc::Status ListAudits(grpc::ServerContext*, const dvagent::v1::ListAuditsRequest*,
+                          dvagent::v1::AuditListReply*) override;
+  grpc::Status AuditRequest(grpc::ServerContext*, const dvagent::v1::AuditDecision*,
+                            dvagent::v1::StatusReply*) override;
+  grpc::Status AuditInstanceRequest(grpc::ServerContext*, const dvagent::v1::AuditInstanceDecision*,
+                                    dvagent::v1::StatusReply*) override;
+
+  // message
+  grpc::Status ListMessages(grpc::ServerContext*, const dvagent::v1::Empty*,
+                            dvagent::v1::MessageListReply*) override;
+  grpc::Status ReadMessage(grpc::ServerContext*, const dvagent::v1::MessageRef*,
+                           dvagent::v1::StatusReply*) override;
+  grpc::Status ReadAllMessages(grpc::ServerContext*, const dvagent::v1::Empty*,
+                               dvagent::v1::StatusReply*) override;
+  grpc::Status DeleteMessage(grpc::ServerContext*, const dvagent::v1::MessageRef*,
+                             dvagent::v1::StatusReply*) override;
+
+  // streaming file transfer (real progress wired in Phase 3)
+  grpc::Status EncryptFile(grpc::ServerContext*, const dvagent::v1::EncryptFileRequest*,
+                           grpc::ServerWriter<dvagent::v1::Progress>*) override;
+  grpc::Status ImportFile(grpc::ServerContext*, const dvagent::v1::ImportRequest*,
+                          grpc::ServerWriter<dvagent::v1::Progress>*) override;
+  grpc::Status ExportFile(grpc::ServerContext*, const dvagent::v1::ExportRequest*,
+                          grpc::ServerWriter<dvagent::v1::Progress>*) override;
+
+  // realtime streams (implemented in Phase 3 with the kernel event channel)
+  grpc::Status StreamEvents(grpc::ServerContext*, const dvagent::v1::StreamEventsRequest*,
+                            grpc::ServerWriter<dvagent::v1::Event>*) override;
+  grpc::Status StreamInstanceStatus(grpc::ServerContext*, const dvagent::v1::InstanceRef*,
+                                    grpc::ServerWriter<dvagent::v1::InstanceStatus>*) override;
+
+  // Restore a previously persisted session at daemon startup (best-effort).
+  void RestoreSession();
+
+ private:
+  // Returns true and leaves the bridge ready when a session is active; on
+  // failure fills `reply` with code 3 (not logged in) / 1 and returns false.
+  bool EnsureSession(dvagent::v1::StatusReply* reply);
+
+  BridgeExecutor& executor_;
+  bridge::DsccBridge& bridge_;
+  bridge::BackendClient& backend_;
+  EventDispatcher& dispatcher_;
+  InstanceMonitor& monitor_;
+  std::mutex op_mutex_;
+};
+
+}  // namespace daemon_rt
+
+#endif  // DATASAFEBOX_CMD_CLI_SRC_DAEMON_DVAGENT_SERVICE_H_

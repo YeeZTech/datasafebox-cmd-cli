@@ -1,0 +1,24 @@
+[Unit]
+Description=DataSafebox DVAgent daemon (dvagentd)
+Documentation=man:dvagentd(8)
+# The daemon hosts CoreLib and talks to the trammel kernel module; bring it up
+# after the network and local filesystems are ready.
+After=network-online.target local-fs.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+# Runs as root: needs CAP_SYS_ADMIN for the trammel control ioctls (/dev/trammel),
+# LUKS unlock/mount, and to own the restricted /run/dvagent socket directory.
+ExecStart=/opt/datasafebox-cmd-cli/bin/dvagentd
+Environment=LD_LIBRARY_PATH=/opt/datasafebox-cmd-cli/lib
+# Resident: restart on crash so instance monitoring and the kernel event channel
+# recover automatically (the daemon rebuilds running-instance state on start).
+Restart=on-failure
+RestartSec=2
+# Creates /run/dvagent (0700) for the Unix domain socket.
+RuntimeDirectory=dvagent
+RuntimeDirectoryMode=0700
+
+[Install]
+WantedBy=multi-user.target
