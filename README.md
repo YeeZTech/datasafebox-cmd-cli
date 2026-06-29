@@ -137,3 +137,21 @@ dv message read-all
 解析。两环境互不干扰，可同时保持登录。
 
 环境选择优先级：`--env` > `DV_ENV` > `dv config use` 持久化默认 > 内置默认（prod）。
+
+> 守护进程 `dvagentd` 由 systemd 以 root 启动，单元里显式设置了 `HOME=/root`，使其与
+> 交互式 `dv` 共享同一数据根（`/root/.local/share/dv`）。若该变量丢失，`dvagentd` 会退化
+> 到 `/.local/share/dv` 并读不到 `config.ini`、恒按 `prod` 运行，表现为 `dv` 已 `config use
+> test` 但 `domain list` 为空。
+
+## 6. 日志与故障排查
+
+- **守护进程日志（启动、内核事件、错误）**：`journalctl -u dvagent`
+  —— 注意 systemd 单元名是 **`dvagent`**（不是 `dvagentd`）。启动时会打印一行
+  `dvagentd 数据路径: env=… base=… dataRoot=… coreLog=…`，可据此确认其实际使用的环境与目录。
+- **CoreLib（DSCC-SDK）日志**：`<env>/logs/dscc-core.log`，root 即
+  `/root/.local/share/dv/<env>/logs/dscc-core.log`（如登录/同步/凭证解析失败的细节）。
+- `dv config use <env>` 切换环境后，常驻守护进程**实时跟随** `config.ini`，下一条命令即生效，
+  无需重启 `dvagent`（数据库/数据根/服务端地址在每次会话初始化时按当前环境解析）。同理，
+  若守护进程在 `config.ini` 可读之前就启动（如开机早期暂时落到 `prod`），也会在收到首条
+  命令时自愈切到正确环境。仅认证侧直连查询（如 `checkarrears`）仍按守护进程启动时的环境，
+  切换后于下次重启生效。

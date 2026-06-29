@@ -220,7 +220,7 @@ grpc::Status DvAgentServiceImpl::ListDomains(grpc::ServerContext*,
     if (!EnsureSession(reply->mutable_status())) {
       return grpc::Status::OK;
     }
-    bridge_.SyncData();
+    // 读本地缓存即可：CoreDaemon 每 10s 周期同步维护新鲜度，读路径不再阻塞同步。
     for (const auto& d : bridge_.ListDomains()) {
       Fill(reply->add_domains(), d);
     }
@@ -236,7 +236,7 @@ grpc::Status DvAgentServiceImpl::GetDomain(grpc::ServerContext*, const dvagent::
     if (!EnsureSession(reply->mutable_status())) {
       return grpc::Status::OK;
     }
-    bridge_.SyncData();
+    // 读本地缓存即可：CoreDaemon 每 10s 周期同步维护新鲜度，读路径不再阻塞同步。
     const auto domain = bridge_.FindDomainByIdentifier(QString::fromStdString(req->identifier()));
     if (!domain.has_value()) {
       reply->mutable_status()->set_code(5);
@@ -386,7 +386,7 @@ grpc::Status DvAgentServiceImpl::ListInstances(grpc::ServerContext*,
     if (!EnsureSession(reply->mutable_status())) {
       return grpc::Status::OK;
     }
-    bridge_.SyncData();
+    // 读本地缓存即可：CoreDaemon 每 10s 周期同步维护新鲜度，读路径不再阻塞同步。
     for (const auto& i : bridge_.ListInstances(QString::fromStdString(req->domain_code()))) {
       Fill(reply->add_instances(), i);
     }
@@ -524,7 +524,7 @@ grpc::Status DvAgentServiceImpl::ListAudits(grpc::ServerContext*,
     if (!EnsureSession(reply->mutable_status())) {
       return grpc::Status::OK;
     }
-    bridge_.SyncData();
+    // 读本地缓存即可：CoreDaemon 每 10s 周期同步维护新鲜度，读路径不再阻塞同步。
     for (const auto& a :
          bridge_.ListAudits(QString::fromStdString(req->domain_code()), req->apply_type())) {
       Fill(reply->add_audits(), a);
@@ -572,7 +572,7 @@ grpc::Status DvAgentServiceImpl::ListMessages(grpc::ServerContext*, const dvagen
     if (!EnsureSession(reply->mutable_status())) {
       return grpc::Status::OK;
     }
-    bridge_.SyncData();
+    // 读本地缓存即可：CoreDaemon 每 10s 周期同步维护新鲜度，读路径不再阻塞同步。
     for (const auto& m : bridge_.ListMessages()) {
       Fill(reply->add_messages(), m);
     }

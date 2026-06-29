@@ -2357,6 +2357,86 @@ def collect_macro_field_argument_positions(
     return positions
 
 
+def collect_designated_initializer_positions(
+    state: FileState,
+    known_types: Set[str],
+    field_types: Dict[str, Dict[str, TypeRef]],
+) -> Dict[int, Tuple[str, str]]:
+    """Map each C99 designated-initializer designator token (the "X" in "{ .X = ... }")
+    to (owner_key, field_name).
+
+    A designator has no preceding expression, so the "." / "->" member-access inference
+    in rewrite_final_state cannot resolve its owner; left alone the designator keeps the
+    original field name while the struct's member *declaration* is renamed, which is
+    exactly the mismatch that breaks compilation. The owner is taken from the type of the
+    object being initialized ("T v = { ... }") and propagated into nested
+    ".member = { ... }" initializers. Positional and array-index ("[i] =") initializers
+    are best-effort: when the owner cannot be determined the designator is left untouched,
+    which is safe (the lookup simply falls back to the original name)."""
+    positions: Dict[int, Tuple[str, str]] = {}
+    tokens = state.code_tokens
+    n = len(tokens)
+    owner_stack: List[TypeRef] = []  # owner TypeRef for each open initializer brace
+    stmt_start = 0  # index where the current declaration/element head begins
+    paren = bracket = 0
+    idx = 0
+
+    def head_type(head: List[Token]) -> TypeRef:
+        entries = extract_declared_entries(head + [Token("punct", ";")], known_types)
+        return entries[-1].type_ref if entries else TypeRef()
+
+    while idx < n:
+        text = tokens[idx].text
+        if text == "(":
+            paren += 1
+        elif text == ")":
+            paren -= 1
+        elif text == "[":
+            bracket += 1
+        elif text == "]":
+            bracket -= 1
+        elif text == "{":
+            owner = TypeRef()
+            if idx > 0 and tokens[idx - 1].text == "=":
+                head = list(tokens[stmt_start : idx - 1])
+                if head and head[-1].text == "]":
+                    owner = TypeRef()  # array element: element type unknown here
+                elif len(head) >= 2 and head[-2].text == ".":
+                    # nested struct member: "<parent owner> ... .member = {"
+                    parent = owner_from_type(owner_stack[-1], ".") if owner_stack else None
+                    if parent is not None:
+                        owner = field_types.get(parent, {}).get(head[-1].text, TypeRef())
+                else:
+                    owner = head_type(head)
+            owner_stack.append(owner)
+            stmt_start = idx + 1
+            idx += 1
+            continue
+        elif text == "}":
+            if owner_stack:
+                owner_stack.pop()
+            stmt_start = idx + 1
+            idx += 1
+            continue
+
+        if text == ";" and paren == 0 and bracket == 0:
+            stmt_start = idx + 1
+        elif text == "," and paren == 0 and bracket == 0 and owner_stack:
+            stmt_start = idx + 1  # initializer element separator
+        elif text == "." and idx + 1 < n and tokens[idx + 1].kind == "ident":
+            prev = tokens[idx - 1].text if idx > 0 else ""
+            if prev in {"{", ","} and owner_stack:
+                owner_key = owner_from_type(owner_stack[-1], ".")
+                if owner_key is not None:
+                    field_token = tokens[idx + 1]
+                    if field_token.text in field_types.get(owner_key, {}):
+                        positions[field_token.code_index] = (owner_key, field_token.text)
+            idx += 2  # skip the "." and the designator ident
+            continue
+        idx += 1
+    return positions
+
+
 def rewrite_final_state(
     state: FileState,
     field_mapping: Dict[str, str],
@@ -2377,6 +2457,11 @@ def rewrite_final_state(
     macro_field_positions = collect_macro_field_argument_positions(
         state,
         function_returns,
+        field_types,
+    )
+    designated_field_positions = collect_designated_initializer_positions(
+        state,
+        known_types,
         field_types,
     )
     alias_mapping = dict(api_aliases)
@@ -2441,6 +2526,9 @@ def rewrite_final_state(
             elif token.code_index in macro_field_positions:
                 owner = macro_field_positions[token.code_index]
                 text = translated_field_mapping.get(f"{owner}::{token.text}", text)
+            elif token.code_index in designated_field_positions:
+                owner, field_name = designated_field_positions[token.code_index]
+                text = translated_field_mapping.get(f"{owner}::{field_name}", text)
             elif prev_token_text in {".", "->"}:
                 owner_type = infer_expression_type_ending_at(
                     state,

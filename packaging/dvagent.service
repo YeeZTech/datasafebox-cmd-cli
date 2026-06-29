@@ -12,6 +12,11 @@ Type=simple
 # LUKS unlock/mount, and to own the restricted /run/dvagent socket directory.
 ExecStart=/opt/datasafebox-cmd-cli/bin/dvagentd
 Environment=LD_LIBRARY_PATH=/opt/datasafebox-cmd-cli/lib
+# systemd 默认不为系统服务注入 HOME，QStandardPaths 的数据根会解析到 "/.local/share"
+# 而非 "/root/.local/share"，与交互式 dv CLI 不一致，导致 daemon 读不到 dv 写的
+# config.ini/session.json、退化为 prod 环境。显式钉到 root 家目录，让 dv 与 dvagentd
+# 共享 config.ini / session.json / 域库（见 dvagentd_main.cpp 的「share session/db」注释）。
+Environment=HOME=/root
 # Resident: restart on crash so instance monitoring and the kernel event channel
 # recover automatically (the daemon rebuilds running-instance state on start).
 Restart=on-failure

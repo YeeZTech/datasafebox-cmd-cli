@@ -149,15 +149,15 @@ QString PayerText(int pay_type) {
   return pay_type == 2 ? QStringLiteral("使用者") : QStringLiteral("创建者");
 }
 
-DsccBridge::DsccBridge(const QString& meta_db_path, const QString& data_root,
-                       const QString& server_url)
-    : meta_db_path_(meta_db_path),
-      data_root_(QDir::cleanPath(data_root)),
-      server_url_(server_url.trimmed()) {
-  RegisterDsccMetaTypes();
-}
+DsccBridge::DsccBridge() { RegisterDsccMetaTypes(); }
 
 DsccBridge::~DsccBridge() { Shutdown(); }
+
+// 环境敏感地址/路径一律实时解析、不缓存。Ready() 额外校验 assets_ 初始化时的环境
+// 是否仍是当前 config.ini 选定的环境；不一致则视为未就绪，迫使按新环境重建会话。
+bool DsccBridge::Ready() const {
+  return assets_ != nullptr && loaded_env_ == cli_config::CurrentEnvId();
+}
 
 bool DsccBridge::InitializeApp(QString* error) {
   if (!app_paths::EnsureDataRoot(error)) {
@@ -169,8 +169,8 @@ bool DsccBridge::InitializeApp(QString* error) {
   dscc::SetServiceEndpoints(QLatin1String(profile.sso_url), QLatin1String(profile.openbao_url));
   dscc::SetLogFilePath(app_paths::CoreLogPath());
 
-  dscc::AppAssets app_assets(meta_db_path_);
-  app_assets.AddTrustedServer(server_url_, QStringLiteral("{}"));
+  dscc::AppAssets app_assets(app_paths::MetaDbPath());
+  app_assets.AddTrustedServer(QLatin1String(profile.api_base_url), QStringLiteral("{}"));
   return true;
 }
 
@@ -189,9 +189,10 @@ bool DsccBridge::StartUserSession(const Session& session, QString* error) {
   QDir().mkpath(QFileInfo(domain_db_path).absolutePath());
   const bool domain_db_existed = QFileInfo::exists(domain_db_path);
 
+  const QString server_url = QLatin1String(cli_config::CurrentProfile().api_base_url);
   assets_ = std::make_unique<dscc::UserAssets>(domain_db_path, QString());
-  assets_->SetMetaDbPath(meta_db_path_);
-  assets_->SetCurrentUser(session.user_id, session.user_name, server_url_, session.access_token,
+  assets_->SetMetaDbPath(app_paths::MetaDbPath());
+  assets_->SetCurrentUser(session.user_id, session.user_name, server_url, session.access_token,
                           session.refresh_token);
 
   // Initialize 过程中的 ErrorOccurred 即初始化失败（域库凭证解析、建库等）。
@@ -219,6 +220,8 @@ bool DsccBridge::StartUserSession(const Session& session, QString* error) {
     }
     return false;
   }
+  // 记录本次会话初始化所用环境，供 Ready() 检测后续的 `dv config use` 切换。
+  loaded_env_ = cli_config::CurrentEnvId();
   return true;
 }
 
@@ -227,6 +230,7 @@ void DsccBridge::Shutdown() {
     assets_->Shutdown();
     assets_.reset();
   }
+  loaded_env_.clear();
 }
 
 bool DsccBridge::SyncData(int timeout_ms) {

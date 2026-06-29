@@ -24,7 +24,10 @@ struct OpResult {
 // 的成功/失败信号（带超时）。
 class DsccBridge {
  public:
-  DsccBridge(const QString& meta_db_path, const QString& data_root, const QString& server_url);
+  // 不冻结环境：元数据库/数据根/服务端地址在使用时（InitializeApp /
+  // StartUserSession）实时从 app_paths / cli_config 解析，使守护进程跟随
+  // `dv config use` 写入的 config.ini 切换环境，无需重启。
+  DsccBridge();
   ~DsccBridge();
 
   DsccBridge(const DsccBridge&) = delete;
@@ -36,7 +39,9 @@ class DsccBridge {
   // 以当前登录用户初始化 UserAssets（解析域库凭证、启动执行引擎）。
   bool StartUserSession(const Session& session, QString* error = nullptr);
   void Shutdown();
-  bool Ready() const { return assets_ != nullptr; }
+  // 仅当已初始化、且其初始化时所用环境仍等于当前 config.ini 选定的环境时才算就绪。
+  // 环境一旦切换（loaded_env_ != 当前环境），返回 false，迫使调用方按新环境重建会话。
+  bool Ready() const;
 
   // 主动触发一轮数据同步并等待完成（尽力而为；超时返回 false，调用方可
   // 继续使用本地缓存数据）。
@@ -93,9 +98,8 @@ class DsccBridge {
 
  private:
   std::unique_ptr<dscc::UserAssets> assets_;
-  QString meta_db_path_;
-  QString data_root_;
-  QString server_url_;
+  // assets_ 初始化时所处的环境 id（test/prod）。用于 Ready() 检测环境切换。
+  QString loaded_env_;
 };
 
 // 与 dscc/core/db/table/domain_ops.h 中的取值保持一致（该头依赖 WCDB，

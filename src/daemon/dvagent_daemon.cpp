@@ -78,12 +78,16 @@ bool DvAgentDaemon::Start(const std::string& socket_path, std::string* error) {
 
   // Compose the CoreLib host on the dedicated bridge thread so UserAssets/WCDB
   // are created with that thread's affinity.
-  const cli_config::ServerProfile& profile = cli_config::CurrentProfile();
-  const QString meta_db = app_paths::MetaDbPath();
-  const QString data_root = app_paths::DataRoot();
-  const QString api_base = QLatin1String(profile.api_base_url);
+  // bridge_ no longer freezes the environment: it resolves meta-db / data-root /
+  // server URL live from app_paths / cli_config at use time, so the daemon follows
+  // `dv config use <env>` (config.ini) without a restart — and self-heals if it
+  // started before config.ini was readable (e.g. at boot, defaulting to prod).
+  const QString api_base = QLatin1String(cli_config::CurrentProfile().api_base_url);
   executor_.RunVoid([&]() {
-    bridge_ = std::make_unique<bridge::DsccBridge>(meta_db, data_root, api_base);
+    bridge_ = std::make_unique<bridge::DsccBridge>();
+    // backend_ (auth-side queries, e.g. CheckArrears) is constructed for the env
+    // resolved at start; it is not on the domain/data path. Env switches take
+    // effect for it on the next daemon restart.
     backend_ = std::make_unique<bridge::BackendClient>(api_base);
   });
 

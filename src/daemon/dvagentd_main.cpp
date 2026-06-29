@@ -5,6 +5,7 @@
 #include <string>
 #include <thread>
 
+#include "bridge/app_paths.h"
 #include "config/cli_config.h"
 #include "daemon/dvagent_daemon.h"
 
@@ -55,6 +56,14 @@ int main(int argc, char* argv[]) {
     return 1;
   }
   std::cout << "dvagentd 正在监听 unix://" << socket_path << std::endl;
+
+  // Surface the resolved data paths to stderr (-> journald, `journalctl -u dvagent`)
+  // so a HOME/env mismatch between dvagentd and the dv CLI is immediately visible
+  // instead of silently writing data/logs under the wrong base.
+  std::cerr << "dvagentd 数据路径: env=" << cli_config::CurrentEnvId().toStdString()
+            << " base=" << app_paths::BaseDir().toStdString()
+            << " dataRoot=" << app_paths::DataRoot().toStdString()
+            << " coreLog=" << app_paths::CoreLogPath().toStdString() << std::endl;
 
   std::thread signal_thread([&daemon, &sigset]() {
     int signo = 0;
