@@ -61,6 +61,13 @@ service DvAgent {
   // ---- realtime streams (kernel events / instance runtime state) ----
   rpc StreamEvents(StreamEventsRequest) returns (stream Event);
   rpc StreamInstanceStatus(InstanceRef) returns (stream InstanceStatus);
+
+  // ---- db (hidden maintenance: inspect the encrypted local domain DB) ----
+  // The per-user domain.db is WCDB-encrypted; only the daemon (which holds the
+  // CoreLib-resolved cipher credential and keeps the DB open) can read it. These
+  // dump the live handle's raw tables for `dv db`.
+  rpc ListDbTables(Empty) returns (DbTableListReply);
+  rpc ShowDbTable(DbTableRef) returns (DbTableReply);
 }
 
 message Empty {}
@@ -270,6 +277,19 @@ message MessageRef { string message_code = 1; }
 message MessageListReply {
   StatusReply status = 1;
   repeated MessageInfo messages = 2;
+}
+
+// ---- db (hidden maintenance) requests ----
+message DbTableRef { string table = 1; }
+message DbTableListReply {
+  StatusReply status = 1;
+  repeated string tables = 2;
+}
+message DbRow { repeated string values = 1; }
+message DbTableReply {
+  StatusReply status = 1;
+  repeated string columns = 2;
+  repeated DbRow rows = 3;
 }
 
 // ---- file transfer progress ----

@@ -8,13 +8,51 @@
 #include <QMetaType>
 #include <QTimer>
 
+#include <WCDBCpp.h>
+
 #include "bridge/app_paths.h"
 #include "config/cli_config.h"
+#include "dscc/core/db/domain_db.h"
 #include "dscc/core/interface/app_assets.h"
 #include "dscc/core/net/service_endpoints.h"
 
 namespace bridge {
 namespace {
+
+// 仅允许 [A-Za-z_][A-Za-z0-9_]* 作为表名，避免把外部输入拼进语句标识符。
+bool IsSafeIdentifier(const std::string& name) {
+  if (name.empty()) {
+    return false;
+  }
+  auto is_alpha = [](char c) { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z'); };
+  auto is_digit = [](char c) { return (c >= '0' && c <= '9'); };
+  if (!(is_alpha(name.front()) || name.front() == '_')) {
+    return false;
+  }
+  for (char c : name) {
+    if (!(is_alpha(c) || is_digit(c) || c == '_')) {
+      return false;
+    }
+  }
+  return true;
+}
+
+// 把当前行第 index 列的值转成可显示文本（NULL/整数/浮点/文本/BLOB）。
+QString ColumnValueAsString(WCDB::Handle& handle, int index) {
+  switch (handle.getType(index)) {
+    case WCDB::ColumnType::Null:
+      return QStringLiteral("NULL");
+    case WCDB::ColumnType::Integer:
+      return QString::number(static_cast<qlonglong>(handle.getInteger(index)));
+    case WCDB::ColumnType::Float:
+      return QString::number(handle.getDouble(index));
+    case WCDB::ColumnType::BLOB:
+      return QStringLiteral("<BLOB %1 bytes>").arg(handle.getBLOB(index).size());
+    case WCDB::ColumnType::Text:
+    default:
+      return QString::fromStdString(std::string(handle.getText(index)));
+  }
+}
 
 void RegisterDsccMetaTypes() {
   static const bool registered = [] {
@@ -311,6 +349,80 @@ std::optional<dscc::VisibleUserInfo> DsccBridge::DetailVisibleUser(
     return std::nullopt;
   }
   return assets_->DetailVisibleUserInfo(auth_user_id.trimmed());
+}
+
+QStringList DsccBridge::ListDbTables() {
+  QStringList tables;
+  if (!assets_) {
+    return tables;
+  }
+  // 复用 CoreLib 已解密并保持打开的域库句柄（经门面新增的 GetDomainDb 暴露）。
+  dscc::db::DomainDb* domain_db = assets_->GetDomainDb();
+  WCDB::Database* db = domain_db != nullptr ? domain_db->Database() : nullptr;
+  if (db == nullptr) {
+    return tables;
+  }
+
+  WCDB::Handle handle = db->getHandle();
+  WCDB::StatementSelect statement;
+  statement.select({WCDB::Column("name")})
+      .from(WCDB::TableOrSubquery::master())
+      .where((WCDB::Column("type") == WCDB::BindParameter(1)) &&
+             WCDB::Column("name").notLike(WCDB::BindParameter(2)))
+      .order(WCDB::Column("name").asAscOrder());
+  if (handle.prepare(statement)) {
+    handle.bindText("table", 1);
+    handle.bindText("sqlite_%", 2);
+    while (handle.step() && !handle.done()) {
+      tables.append(QString::fromStdString(std::string(handle.getText(0))));
+    }
+    handle.finalize();
+  }
+  handle.invalidate();
+  return tables;
+}
+
+bool DsccBridge::ShowDbTable(const QString& table, QStringList* columns, QList<QStringList>* rows) {
+  if (columns == nullptr || rows == nullptr) {
+    return false;
+  }
+  columns->clear();
+  rows->clear();
+
+  const std::string table_std = table.trimmed().toStdString();
+  if (!assets_ || !IsSafeIdentifier(table_std)) {
+    return false;
+  }
+  dscc::db::DomainDb* domain_db = assets_->GetDomainDb();
+  WCDB::Database* db = domain_db != nullptr ? domain_db->Database() : nullptr;
+  if (db == nullptr) {
+    return false;
+  }
+
+  WCDB::Handle handle = db->getHandle();
+  WCDB::StatementSelect statement;
+  statement.select({WCDB::Column::all()}).from(table_std);
+  // prepare 失败即表不存在/无法读取。
+  if (!handle.prepare(statement)) {
+    handle.invalidate();
+    return false;
+  }
+
+  const int column_count = handle.getNumberOfColumns();
+  for (int i = 0; i < column_count; ++i) {
+    columns->append(QString::fromStdString(std::string(handle.getColumnName(i))));
+  }
+  while (handle.step() && !handle.done()) {
+    QStringList row;
+    row.reserve(column_count);
+    for (int i = 0; i < column_count; ++i) {
+      row.append(ColumnValueAsString(handle, i));
+    }
+    rows->append(std::move(row));
+  }
+  handle.finalize();
+  handle.invalidate();
+  return true;
 }
 
 OpResult DsccBridge::CreateDomain(const dscc::DomainInfo& info, QString* domain_code_out) {

@@ -77,6 +77,23 @@ message(STATUS "DSCC SDK libraries: ${DSCC_CORE_LIBRARY};${DSCC_COMMON_LIBRARY}"
 set(CMAKE_BUILD_RPATH "${DSCC_LIBRARY_DIR}")
 set(CMAKE_INSTALL_RPATH "${DSCC_LIBRARY_DIR}")
 
+# WCDB：仅 dvagentd 需要。`dv db` 的表 dump 直接复用 CoreLib 已解密的活动域库
+# 句柄 (dscc::db::DomainDb::Database() -> WCDB::Database*)，而 libdscc_core 不
+# 再导出 WCDB 符号，因此 dvagentd 显式链接 libWCDB 并加入其头文件目录。瘦客户端
+# dv 不涉及，照旧不接触 WCDB。
+# The SDK headers include WCDB as <WCDBCpp.h> (no WCDB/ prefix), so the directory
+# that directly contains WCDBCpp.h must be on the include path. (Do not use
+# PATH_SUFFIXES here: find_path strips the suffix from the result.)
+find_path(WCDB_INCLUDE_DIR NAMES WCDBCpp.h
+    HINTS "${DSCC_DIR}/include/WCDB" /usr/local/include/WCDB /opt/datasafebox-cmd-cli/include/WCDB)
+find_library(WCDB_LIBRARY NAMES WCDB
+    HINTS "${DSCC_LIBRARY_DIR}" /usr/local/lib /opt/datasafebox-cmd-cli/lib)
+if(NOT WCDB_INCLUDE_DIR OR NOT WCDB_LIBRARY)
+    message(FATAL_ERROR "WCDB (WCDBCpp.h / libWCDB) not found; required by dvagentd for the `dv db` dump. Provide -DWCDB_INCLUDE_DIR=/path -DWCDB_LIBRARY=/path/libWCDB.so.")
+endif()
+message(STATUS "WCDB include: ${WCDB_INCLUDE_DIR}")
+message(STATUS "WCDB library: ${WCDB_LIBRARY}")
+
 find_package(Qt5 5.12 REQUIRED COMPONENTS Core Network)
 
 # ---- gRPC / protobuf (dv <-> dvagentd IPC) ----
@@ -124,6 +141,9 @@ set(CLI_CORE_SOURCES
     src/cli/config_commands.cpp
     src/cli/commands/config/show_command.cpp
     src/cli/commands/config/use_command.cpp
+    src/cli/db_commands.cpp
+    src/cli/commands/db/show_command.cpp
+    src/cli/commands/db/list_tables_command.cpp
     src/cli/auth_commands.cpp
     src/cli/commands/auth/common.cpp
     src/cli/commands/auth/login_command.cpp
@@ -230,11 +250,13 @@ target_include_directories(dvagentd PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/src
     ${CMAKE_CURRENT_SOURCE_DIR}        # for trammel_lkm/trammel_genl.h (shared protocol header)
     ${DSCC_INCLUDE_DIR}
+    ${WCDB_INCLUDE_DIR}               # for the `dv db` dump (DomainDb -> WCDB::Database)
     ${PROTO_GEN_DIR}
 )
 target_link_libraries(dvagentd PRIVATE
     ${DSCC_CORE_LIBRARY}
     ${DSCC_COMMON_LIBRARY}
+    ${WCDB_LIBRARY}
     Qt5::Core
     Qt5::Network
     PkgConfig::GRPCPP

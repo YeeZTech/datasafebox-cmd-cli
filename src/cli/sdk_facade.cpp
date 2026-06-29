@@ -307,6 +307,42 @@ std::optional<dscc::VisibleUserInfo> DsccBridge::DetailVisibleUser(
   return FromProto(reply.user());
 }
 
+QStringList DsccBridge::ListDbTables() const {
+  dvagent::v1::Empty req;
+  dvagent::v1::DbTableListReply reply;
+  auto ctx = Impl::Context(kSyncTimeoutMs);
+  QStringList out;
+  if (impl_->stub->ListDbTables(ctx.get(), req, &reply).ok() && reply.status().code() == 0) {
+    for (const auto& table : reply.tables()) {
+      out.append(Q(table));
+    }
+  }
+  return out;
+}
+
+std::optional<DbTableContent> DsccBridge::ShowDbTable(const QString& table) const {
+  dvagent::v1::DbTableRef req;
+  req.set_table(S(table));
+  dvagent::v1::DbTableReply reply;
+  auto ctx = Impl::Context(kSyncTimeoutMs);
+  const auto st = impl_->stub->ShowDbTable(ctx.get(), req, &reply);
+  if (!st.ok() || reply.status().code() != 0) {
+    return std::nullopt;
+  }
+  DbTableContent out;
+  for (const auto& column : reply.columns()) {
+    out.columns.append(Q(column));
+  }
+  for (const auto& row : reply.rows()) {
+    QStringList values;
+    for (const auto& value : row.values()) {
+      values.append(Q(value));
+    }
+    out.rows.append(std::move(values));
+  }
+  return out;
+}
+
 // ---- operations ----
 namespace {
 

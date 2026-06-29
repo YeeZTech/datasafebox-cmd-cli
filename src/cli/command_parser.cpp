@@ -9,6 +9,7 @@
 #include "command_support.h"
 #include "config/cli_config.h"
 #include "config_commands.h"
+#include "db_commands.h"
 #include "domain_commands.h"
 #include "events_commands.h"
 #include "instance_commands.h"
@@ -22,10 +23,15 @@
 namespace {
 
 const cli_support::CommandGroup kCommandGroups[] = {
-    {"auth", auth_commands::Execute},         {"domain", domain_commands::Execute},
-    {"instance", instance_commands::Execute}, {"audit", audit_commands::Execute},
-    {"message", message_commands::Execute},   {"config", config_commands::Execute},
+    {"auth", auth_commands::Execute},
+    {"domain", domain_commands::Execute},
+    {"instance", instance_commands::Execute},
+    {"audit", audit_commands::Execute},
+    {"message", message_commands::Execute},
+    {"config", config_commands::Execute},
     {"events", events_commands::Execute},
+    // 隐藏的维护命令组：可调度，但刻意不在 PrintHelp() 的子命令组列表中展示。
+    {"db", db_commands::Execute},
 };
 
 bool IsOptionToken(const std::string& arg) { return !arg.empty() && arg[0] == '-'; }
@@ -44,21 +50,6 @@ bool ParseGlobalOption(const std::vector<std::string>& args, size_t* arg_index,
   }
   if (arg == "-v" || arg == "--version") {
     options->version = true;
-    ++(*arg_index);
-    return true;
-  }
-  if (arg == "--no-color") {
-    options->no_color = true;
-    ++(*arg_index);
-    return true;
-  }
-  if (arg == "-q" || arg == "--quiet") {
-    options->quiet = true;
-    ++(*arg_index);
-    return true;
-  }
-  if (arg == "--debug") {
-    options->debug = true;
     ++(*arg_index);
     return true;
   }
@@ -284,9 +275,6 @@ void CommandParser::PrintHelp() const {
   std::cout << "  -v, --version   显示版本信息" << std::endl;
   std::cout << "  --env <环境>    本次命令使用的环境: test / prod (覆盖默认)" << std::endl;
   std::cout << "  --format <格式> 输出格式: table (默认), json" << std::endl;
-  std::cout << "  --no-color      禁用彩色输出" << std::endl;
-  std::cout << "  -q, --quiet     静默模式" << std::endl;
-  std::cout << "  --debug         调试模式" << std::endl;
   std::cout << std::endl;
   std::cout << "使用 'dv <子命令组> --help' 查看子命令详情" << std::endl;
   std::cout << std::endl;

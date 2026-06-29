@@ -106,6 +106,12 @@ class DvAgentServiceImpl final : public dvagent::v1::DvAgent::Service {
   grpc::Status StreamInstanceStatus(grpc::ServerContext*, const dvagent::v1::InstanceRef*,
                                     grpc::ServerWriter<dvagent::v1::InstanceStatus>*) override;
 
+  // db (hidden maintenance: dump the encrypted local domain DB)
+  grpc::Status ListDbTables(grpc::ServerContext*, const dvagent::v1::Empty*,
+                            dvagent::v1::DbTableListReply*) override;
+  grpc::Status ShowDbTable(grpc::ServerContext*, const dvagent::v1::DbTableRef*,
+                           dvagent::v1::DbTableReply*) override;
+
   // Restore a previously persisted session at daemon startup (best-effort).
   void RestoreSession();
 

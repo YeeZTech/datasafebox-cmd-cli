@@ -300,7 +300,13 @@ stage_cli_payload() {
 
 collect_deps() {
   local file="$1"
-  ldd "${file}" 2>/dev/null | awk '
+  # Resolve deps via the binary's own RUNPATH (e.g. /root/installed/lib), NOT the
+  # caller's LD_LIBRARY_PATH. An interactive shell that has sourced the runtime env
+  # carries LD_LIBRARY_PATH=/opt/datasafebox-cmd-cli/lib, which overrides RUNPATH and
+  # would make ldd resolve libdscc_* to the *already-installed* (possibly stale) copy
+  # under /opt — re-bundling the old lib into the new package and reintroducing the
+  # very crash we just rebuilt to fix. Strip it so packaging is self-consistent.
+  env -u LD_LIBRARY_PATH ldd "${file}" 2>/dev/null | awk '
     /=> \// {print $3}
     /^\// {print $1}
   ' | sort -u

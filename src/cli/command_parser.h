@@ -11,21 +11,11 @@ struct CommandOptions {
   std::vector<std::string> positional_args;
   std::string format;  // output format: table, json
   std::string env;     // 本次调用的环境覆盖（--env）：test / prod，空表示未指定
-  bool no_color;
-  bool quiet;
-  bool debug;
   bool force;
   bool help;
   bool version;
 
-  CommandOptions()
-      : format("table"),
-        no_color(false),
-        quiet(false),
-        debug(false),
-        force(false),
-        help(false),
-        version(false) {}
+  CommandOptions() : format("table"), force(false), help(false), version(false) {}
 
   bool HasOption(const std::string& key) const { return options.find(key) != options.end(); }
 

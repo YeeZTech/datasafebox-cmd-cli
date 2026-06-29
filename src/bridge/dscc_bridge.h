@@ -1,7 +1,9 @@
 #ifndef DATASAFEBOX_CMD_CLI_SRC_BRIDGE_DSCC_BRIDGE_H_
 #define DATASAFEBOX_CMD_CLI_SRC_BRIDGE_DSCC_BRIDGE_H_
 
+#include <QList>
 #include <QString>
+#include <QStringList>
 #include <functional>
 #include <memory>
 #include <optional>
@@ -92,6 +94,13 @@ class DsccBridge {
   // 导入文件（.sealed 自动解密）。带进度回调，仿 EncryptFile。
   OpResult ImportFileToInstance(const QString& instance_code, const QString& file_path,
                                 const ProgressFn& progress = nullptr);
+
+  // ---- 隐藏维护：读取加密的本地域数据库 (domain.db) ----
+  // domain.db 由 WCDB 加密，凭证仅由 CoreLib 在初始化时经 OpenBao 解出并保持
+  // DomainDb 打开。这里直接复用那条已解密的活动句柄 dump 原始表，供 `dv db` 排障，
+  // 无需重新解析凭证。会话未就绪时返回空/false。
+  QStringList ListDbTables();
+  bool ShowDbTable(const QString& table, QStringList* columns, QList<QStringList>* rows);
 
   static constexpr int kSyncTimeoutMs = 20 * 1000;
   static constexpr int kOpTimeoutMs = 120 * 1000;

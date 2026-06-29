@@ -1,6 +1,8 @@
 #include "daemon/dvagent_service.h"
 
 #include <QDateTime>
+#include <QList>
+#include <QStringList>
 #include <chrono>
 #include <thread>
 
@@ -615,6 +617,52 @@ grpc::Status DvAgentServiceImpl::DeleteMessage(grpc::ServerContext*,
       return grpc::Status::OK;
     }
     SetFromOp(reply, bridge_.DeleteMessage(QString::fromStdString(req->message_code())));
+    return grpc::Status::OK;
+  });
+}
+
+// ---- db (hidden maintenance: dump the encrypted local domain DB) ----
+
+grpc::Status DvAgentServiceImpl::ListDbTables(grpc::ServerContext*, const dvagent::v1::Empty*,
+                                              dvagent::v1::DbTableListReply* reply) {
+  std::lock_guard<std::mutex> lock(op_mutex_);
+  return executor_.Run([&]() -> grpc::Status {
+    if (!EnsureSession(reply->mutable_status())) {
+      return grpc::Status::OK;
+    }
+    for (const QString& table : bridge_.ListDbTables()) {
+      reply->add_tables(table.toStdString());
+    }
+    SetOk(reply->mutable_status());
+    return grpc::Status::OK;
+  });
+}
+
+grpc::Status DvAgentServiceImpl::ShowDbTable(grpc::ServerContext*,
+                                             const dvagent::v1::DbTableRef* req,
+                                             dvagent::v1::DbTableReply* reply) {
+  std::lock_guard<std::mutex> lock(op_mutex_);
+  return executor_.Run([&]() -> grpc::Status {
+    if (!EnsureSession(reply->mutable_status())) {
+      return grpc::Status::OK;
+    }
+    QStringList columns;
+    QList<QStringList> rows;
+    if (!bridge_.ShowDbTable(QString::fromStdString(req->table()), &columns, &rows)) {
+      reply->mutable_status()->set_code(5);  // not found / unreadable
+      reply->mutable_status()->set_message("表不存在或无法读取: " + req->table());
+      return grpc::Status::OK;
+    }
+    for (const QString& column : columns) {
+      reply->add_columns(column.toStdString());
+    }
+    for (const QStringList& row : rows) {
+      dvagent::v1::DbRow* out_row = reply->add_rows();
+      for (const QString& value : row) {
+        out_row->add_values(value.toStdString());
+      }
+    }
+    SetOk(reply->mutable_status());
     return grpc::Status::OK;
   });
 }

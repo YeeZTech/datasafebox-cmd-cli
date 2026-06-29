@@ -10,6 +10,7 @@
 
 #include <QList>
 #include <QString>
+#include <QStringList>
 #include <functional>
 #include <memory>
 #include <optional>
@@ -99,6 +100,12 @@ struct OpResult {
   QString error;
 };
 
+// Raw dump of one table from the encrypted local domain DB (for `dv db show`).
+struct DbTableContent {
+  QStringList columns;
+  QList<QStringList> rows;
+};
+
 // One kernel interception event delivered to `dv events` / `dv instance monitor`.
 struct EventInfo {
   int type = 0;  // 0 file-open-deny, 1 export-block, 2 net, 3 ipc, 4 ptrace
@@ -156,6 +163,12 @@ class DsccBridge {
   QList<dscc::AuditInfo> ListAudits(const QString& domain_code, uint32_t apply_type) const;
   QList<dscc::MessageInfo> ListMessages() const;
   std::optional<dscc::VisibleUserInfo> DetailVisibleUser(const QString& auth_user_id) const;
+
+  // ---- db (hidden maintenance: inspect the encrypted local domain DB) ----
+  // The daemon owns the cipher credential and the open DB; these proxy the dump
+  // over gRPC. ShowDbTable returns nullopt when the table is missing/unreadable.
+  QStringList ListDbTables() const;
+  std::optional<DbTableContent> ShowDbTable(const QString& table) const;
 
   // ---- operations ----
   OpResult CreateDomain(const dscc::DomainInfo& info, QString* domain_code_out = nullptr);
