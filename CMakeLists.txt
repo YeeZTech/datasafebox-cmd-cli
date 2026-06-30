@@ -85,9 +85,17 @@ set(CMAKE_INSTALL_RPATH "${DSCC_LIBRARY_DIR}")
 # that directly contains WCDBCpp.h must be on the include path. (Do not use
 # PATH_SUFFIXES here: find_path strips the suffix from the result.)
 find_path(WCDB_INCLUDE_DIR NAMES WCDBCpp.h
-    HINTS "${DSCC_DIR}/include/WCDB" /usr/local/include/WCDB /opt/datasafebox-cmd-cli/include/WCDB)
+    HINTS
+        "${DSCC_DIR}/deps/wcdb/include"
+        "${DSCC_DIR}/include/WCDB"
+        /usr/local/include/WCDB
+        /opt/datasafebox-cmd-cli/include/WCDB)
 find_library(WCDB_LIBRARY NAMES WCDB
-    HINTS "${DSCC_LIBRARY_DIR}" /usr/local/lib /opt/datasafebox-cmd-cli/lib)
+    HINTS
+        "${DSCC_DIR}/deps/wcdb/lib"
+        "${DSCC_LIBRARY_DIR}"
+        /usr/local/lib
+        /opt/datasafebox-cmd-cli/lib)
 if(NOT WCDB_INCLUDE_DIR OR NOT WCDB_LIBRARY)
     message(FATAL_ERROR "WCDB (WCDBCpp.h / libWCDB) not found; required by dvagentd for the `dv db` dump. Provide -DWCDB_INCLUDE_DIR=/path -DWCDB_LIBRARY=/path/libWCDB.so.")
 endif()
