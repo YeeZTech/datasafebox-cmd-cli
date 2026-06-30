@@ -14,7 +14,7 @@
 #include "config/cli_config.h"
 #include "dscc/core/db/domain_db.h"
 #include "dscc/core/interface/app_assets.h"
-#include "dscc/core/net/service_endpoints.h"
+#include "dscc/core/net/http/service_endpoints.h"
 
 namespace bridge {
 namespace {
