@@ -1,0 +1,193 @@
+name: Build & Release
+
+on:
+  push:
+    branches: [feature/build]
+    tags: ['release/v*']
+  workflow_dispatch:
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-linux:
+    name: Linux
+    runs-on: ubuntu-20.04
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Checkout trammel
+        uses: actions/checkout@v4
+        with:
+          repository: YeeZTech/trammel_lkm
+          ref: feature/build
+          token: ${{ secrets.TRAMMEL_TOKEN }}
+          path: trammel_lkm
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            cmake \
+            build-essential \
+            pkg-config \
+            qtbase5-dev \
+            protobuf-compiler \
+            protobuf-compiler-grpc \
+            libprotobuf-dev \
+            libgrpc++-dev \
+            libnl-genl-3-dev \
+            libcryptsetup-dev \
+            unzip \
+            python3
+
+      - name: Download DSCC SDK
+        env:
+          GH_TOKEN: ${{ secrets.DSCC_TOKEN }}
+        run: |
+          set -euo pipefail
+          asset="dscc-sdk-linux-x64.zip"
+          gh release download feature-build --repo YeeZTech/data-safebox-core \
+            --pattern "${asset}" --dir dscc-zip
+          mkdir -p dscc-sdk
+          unzip -q "dscc-zip/${asset}" -d dscc-sdk
+          header="$(find dscc-sdk -path '*/include/dscc/core/interface/user_assets.h' | head -n 1)"
+          if [ -z "${header}" ]; then
+            echo "::error::DSCC SDK header not found after extraction"
+            exit 1
+          fi
+          dscc_dir="${header%/include/dscc/core/interface/user_assets.h}"
+          dscc_dir="$(cd "${dscc_dir}" && pwd)"
+          echo "DSCC_DIR=${dscc_dir}" >> "${GITHUB_ENV}"
+          echo "DSCC_DIR=${dscc_dir}"
+
+      - name: Write build environment profiles
+        env:
+          PROD_DOMAIN_MGR_SERVICE_URL: ${{ secrets.PROD_DOMAIN_MGR_SERVICE_URL }}
+          PROD_DIANSHU_SSO_SERVICE_URL: ${{ secrets.PROD_DIANSHU_SSO_SERVICE_URL }}
+          PROD_OPENBAO_SERVICE_URL: ${{ secrets.PROD_OPENBAO_SERVICE_URL }}
+          PROD_CASDOOR_CLIENT_ID: ${{ secrets.PROD_CASDOOR_CLIENT_ID }}
+          PROD_CASDOOR_REDIRECT_URI: ${{ secrets.PROD_CASDOOR_REDIRECT_URI }}
+          PROD_CASDOOR_STATE_URL: ${{ secrets.PROD_CASDOOR_STATE_URL }}
+          TEST_DOMAIN_MGR_SERVICE_URL: ${{ secrets.TEST_DOMAIN_MGR_SERVICE_URL }}
+          TEST_DIANSHU_SSO_SERVICE_URL: ${{ secrets.TEST_DIANSHU_SSO_SERVICE_URL }}
+          TEST_OPENBAO_SERVICE_URL: ${{ secrets.TEST_OPENBAO_SERVICE_URL }}
+          TEST_CASDOOR_CLIENT_ID: ${{ secrets.TEST_CASDOOR_CLIENT_ID }}
+          TEST_CASDOOR_REDIRECT_URI: ${{ secrets.TEST_CASDOOR_REDIRECT_URI }}
+          TEST_CASDOOR_STATE_URL: ${{ secrets.TEST_CASDOOR_STATE_URL }}
+        run: |
+          set -euo pipefail
+          mkdir -p tools/build_env
+
+          write_profile() {
+            local file="$1"
+            local prefix="$2"
+            {
+              printf 'DOMAIN_MGR_SERVICE_URL=%q\n' "$(printenv "${prefix}_DOMAIN_MGR_SERVICE_URL")"
+              printf 'DIANSHU_SSO_SERVICE_URL=%q\n' "$(printenv "${prefix}_DIANSHU_SSO_SERVICE_URL")"
+              printf 'OPENBAO_SERVICE_URL=%q\n' "$(printenv "${prefix}_OPENBAO_SERVICE_URL")"
+              printf 'CASDOOR_CLIENT_ID=%q\n' "$(printenv "${prefix}_CASDOOR_CLIENT_ID")"
+              printf 'CASDOOR_REDIRECT_URI=%q\n' "$(printenv "${prefix}_CASDOOR_REDIRECT_URI")"
+              printf 'CASDOOR_STATE_URL=%q\n' "$(printenv "${prefix}_CASDOOR_STATE_URL")"
+            } > "${file}"
+          }
+
+          write_profile tools/build_env/prod.env PROD
+          write_profile tools/build_env/test.env TEST
+          echo "Wrote tools/build_env/prod.env and tools/build_env/test.env"
+
+      - name: Build deb package
+        run: |
+          set -euo pipefail
+          chmod +x tools/build_deb.sh tools/obfuscate_trammel.py
+          ./tools/build_deb.sh \
+            --dscc-dir "${DSCC_DIR}" \
+            --trammel-dir "${GITHUB_WORKSPACE}/trammel_lkm"
+
+      - name: Run tests
+        run: ctest --test-dir build --output-on-failure
+
+      - name: Verify package contents
+        run: |
+          set -euo pipefail
+          deb="$(find dist -maxdepth 1 -name 'datasafebox-cmd-cli_*.deb' | head -n 1)"
+          if [ -z "${deb}" ]; then
+            echo "::error::deb package not found under dist/"
+            exit 1
+          fi
+
+          dpkg-deb -I "${deb}"
+          dpkg-deb -c "${deb}" | tee package-contents.txt
+
+          require_path() {
+            local pattern="$1"
+            if ! grep -Eq "${pattern}" package-contents.txt; then
+              echo "::error::package is missing required path matching: ${pattern}"
+              exit 1
+            fi
+          }
+
+          require_path '\./opt/datasafebox-cmd-cli/bin/dv$'
+          require_path '\./opt/datasafebox-cmd-cli/bin/dvagentd$'
+          require_path '\./lib/systemd/system/dvagent\.service$'
+          require_path '\./usr/src/trammel-[^/]+/dkms\.conf$'
+          require_path '\./usr/src/trammel-[^/]+/trammel\.c$'
+          require_path '\./usr/src/trammel-[^/]+/dkms-make\.sh$'
+
+          rm -rf package-root
+          mkdir package-root
+          dpkg-deb -x "${deb}" package-root
+          export LD_LIBRARY_PATH="${PWD}/package-root/opt/datasafebox-cmd-cli/lib"
+          ldd package-root/opt/datasafebox-cmd-cli/bin/dv | tee ldd-dv.txt
+          ldd package-root/opt/datasafebox-cmd-cli/bin/dvagentd | tee ldd-dvagentd.txt
+          if grep -q 'not found' ldd-dv.txt ldd-dvagentd.txt; then
+            echo "::error::package contains binaries with unresolved shared libraries"
+            exit 1
+          fi
+
+      - name: Generate checksums
+        run: |
+          set -euo pipefail
+          cd dist
+          sha256sum datasafebox-cmd-cli_*.deb > SHA256SUMS
+          cat SHA256SUMS
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: datasafebox-cmd-cli-linux
+          path: |
+            dist/datasafebox-cmd-cli_*.deb
+            dist/SHA256SUMS
+            dist/trammel-obfuscation_*.json
+          if-no-files-found: error
+          retention-days: 30
+
+  release:
+    name: Create GitHub Release
+    needs: [build-linux]
+    runs-on: ubuntu-20.04
+    if: startsWith(github.ref, 'refs/tags/release/v')
+
+    permissions:
+      contents: write
+
+    steps:
+      - name: Download artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: datasafebox-cmd-cli-linux
+          path: artifacts/linux
+
+      - name: Create Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            artifacts/linux/datasafebox-cmd-cli_*.deb
+            artifacts/linux/SHA256SUMS
+          generate_release_notes: true
+          draft: false
+          prerelease: ${{ contains(github.ref, 'alpha') || contains(github.ref, 'beta') }}
