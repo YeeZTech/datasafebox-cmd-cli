@@ -182,12 +182,18 @@ jobs:
           # glibc baseline guard: fail if anything requires glibc newer than 2.31
           # (Ubuntu 20.04). Catches a dependency (e.g. the DSCC SDK zip) that was
           # built on a newer base and would break installs on 20.04.
+          # Run objdump per-file with `|| true` so a single non-ELF / non-dynamic
+          # file cannot trip `set -o pipefail` and abort the whole check.
           echo "Checking glibc symbol version baseline (must be <= 2.31)..."
           command -v objdump >/dev/null 2>&1 || apt-get install -y --no-install-recommends binutils
-          bad="$(find package-root -type f \( -name dv -o -name dvagentd -o -name '*.so*' \) \
-            -exec objdump -T {} + 2>/dev/null \
-            | grep -oE 'GLIBC_[0-9]+\.[0-9]+' | sort -uV \
-            | awk -F_ '{split($2, v, "."); if (v[1] > 2 || (v[1] == 2 && v[2] > 31)) print}')"
+          all_syms="$(mktemp)"
+          while IFS= read -r -d '' f; do
+            objdump -T "${f}" 2>/dev/null || true
+          done < <(find package-root -type f \( -name dv -o -name dvagentd -o -name '*.so*' \) -print0) \
+            > "${all_syms}"
+          bad="$(grep -oE 'GLIBC_[0-9]+\.[0-9]+' "${all_syms}" | sort -uV \
+            | awk -F_ '{split($2, v, "."); if (v[1] > 2 || (v[1] == 2 && v[2] > 31)) print}' || true)"
+          rm -f "${all_syms}"
           if [ -n "${bad}" ]; then
             echo "::error::package requires glibc newer than 2.31 (breaks Ubuntu 20.04):"
             echo "${bad}"
