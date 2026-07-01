@@ -15,7 +15,7 @@ bool EnsureDomainWritable(const dscc::DomainInfo& info, const std::string& actio
 bool EnsureCreator(const cli_support::CommandRuntime& runtime, const dscc::DomainInfo& info,
                    const std::string& action_text);
 
-// 把账号/用户名输入解析为可见用户（经后端 searchUserByName）。失败时填充 error。
+// 把账号/用户名输入解析为可见用户（经 casdoor /api/get-user）。失败时填充 error。
 bool ResolveVisibleUserInput(const cli_support::CommandRuntime& runtime, const std::string& input,
                              dscc::VisibleUserInfo* user, std::string* error);
 

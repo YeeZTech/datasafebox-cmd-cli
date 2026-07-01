@@ -34,10 +34,12 @@ struct RuntimeOptions {
 };
 
 struct CommandRuntime {
-  explicit CommandRuntime(const AppContext& ctx) : bridge(ctx.bridge), backend(ctx.backend) {}
+  explicit CommandRuntime(const AppContext& ctx)
+      : bridge(ctx.bridge), backend(ctx.backend), casdoor(ctx.casdoor) {}
 
   bridge::DsccBridge& bridge;
   bridge::BackendClient& backend;
+  bridge::CasdoorClient& casdoor;
   bridge::Session session;
 };
 

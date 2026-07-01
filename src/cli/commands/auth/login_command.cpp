@@ -27,7 +27,9 @@ class LoginCommand : public cli_support::Command {
 int LoginCommand::Run(const cli_support::AppContext& ctx, const CommandOptions& options) {
   (void)options;
   const auto existing = bridge::session_store::Load();
-  if (existing.has_value()) {
+  // owner 为空说明是缺少组织信息的旧会话——放行重新登录以补齐，避免"补不到
+  // owner 又无法重登"的死锁。owner 完整才视为已登录并短路。
+  if (existing.has_value() && !existing->owner.trimmed().isEmpty()) {
     const QString display =
         !existing->user_name.isEmpty() ? existing->user_name : existing->display_name;
     output::PrintInfo("已登录 " + ToStd(display) + " (" + ToStd(existing->user_id) +
@@ -70,7 +72,7 @@ int LoginCommand::Run(const cli_support::AppContext& ctx, const CommandOptions& 
     return cli_support::kGeneralErrorCode;
   }
 
-  const auto info_result = ctx.backend.UserInfo(login_result.token);
+  const auto info_result = ctx.casdoor.ResolveAccount(login_result.token);
   if (!info_result.ok) {
     output::PrintError("获取用户信息失败: " + ToStd(info_result.error));
     return cli_support::kGeneralErrorCode;
@@ -84,6 +86,7 @@ int LoginCommand::Run(const cli_support::AppContext& ctx, const CommandOptions& 
   session.user_id = info_result.auth_user_id;
   session.user_name = info_result.auth_user_name;
   session.display_name = info_result.display_name;
+  session.owner = info_result.owner;
   session.access_token = login_result.token;
   session.refresh_token = login_result.refresh_token;
   session.server_url = QLatin1String(profile.api_base_url);

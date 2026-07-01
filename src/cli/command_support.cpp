@@ -7,6 +7,25 @@ namespace {
 
 constexpr const char* kLoginRequiredMessage = "请先登录。使用 'dv auth login' 登录。";
 
+// owner(casdoor 组织)是后加进 Session 的字段——改动前的旧 session.json 没有它，
+// 导致 SearchUser 报"会话缺少组织信息"。owner 就在登录 token 的 JWT claims 里，
+// 这里就地解析补回并回写，让旧会话在同一条命令内自愈，无需被迫重新登录
+// (ResolveAccount 主路径纯本地解析 JWT，过期 token 也能取到 owner)。
+void RecoverSessionOwner(CommandRuntime* runtime) {
+  if (!runtime->session.owner.trimmed().isEmpty()) {
+    return;
+  }
+  if (runtime->session.access_token.trimmed().isEmpty() || !runtime->casdoor.Enabled()) {
+    return;
+  }
+  const auto account = runtime->casdoor.ResolveAccount(runtime->session.access_token);
+  if (!account.ok || account.owner.trimmed().isEmpty()) {
+    return;
+  }
+  runtime->session.owner = account.owner.trimmed();
+  bridge::session_store::Save(runtime->session);  // 尽力回写，失败也不影响本次
+}
+
 }  // namespace
 
 int PrepareRuntime(CommandRuntime* runtime, const RuntimeOptions& options) {
@@ -18,6 +37,7 @@ int PrepareRuntime(CommandRuntime* runtime, const RuntimeOptions& options) {
   const auto session = bridge::session_store::Load();
   if (session.has_value()) {
     runtime->session = *session;
+    RecoverSessionOwner(runtime);
   }
 
   if (options.require_login && !runtime->session.IsValid()) {

@@ -21,9 +21,16 @@ bridge::BackendClient& DefaultBackend() {
   return backend;
 }
 
+bridge::CasdoorClient& DefaultCasdoor() {
+  static bridge::CasdoorClient casdoor(QLatin1String(cli_config::CurrentProfile().sso_url));
+  return casdoor;
+}
+
 }  // namespace
 
-AppContext AppContext::Default() { return AppContext{DefaultBridge(), DefaultBackend()}; }
+AppContext AppContext::Default() {
+  return AppContext{DefaultBridge(), DefaultBackend(), DefaultCasdoor()};
+}
 
 void AppContext::ShutdownDefault() {
   if (g_default_bridge != nullptr) {

@@ -47,14 +47,16 @@ bool ResolveVisibleUserInput(const cli_support::CommandRuntime& runtime, const s
     return false;
   }
 
-  if (!runtime.backend.Enabled()) {
+  if (!runtime.casdoor.Enabled()) {
     if (error) {
-      *error = "后端接口未启用，无法解析用户: " + input;
+      *error = "Casdoor 服务未配置，无法解析用户: " + input;
     }
     return false;
   }
 
-  const auto search = runtime.backend.SearchUser(runtime.session.access_token, trimmed);
+  // 与桌面端一致：走 casdoor GET /api/get-user，按 组织/用户名 精确检索。
+  const auto search =
+      runtime.casdoor.SearchUser(runtime.session.owner, trimmed, runtime.session.access_token);
   if (!search.ok) {
     if (error) {
       *error = "用户搜索失败: " + ToStd(search.error);

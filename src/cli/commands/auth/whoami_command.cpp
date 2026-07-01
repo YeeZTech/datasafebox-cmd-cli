@@ -33,6 +33,9 @@ int WhoAmICommand::Run(const cli_support::AppContext& ctx, const CommandOptions&
   std::cout << std::endl;
   std::cout << "认证用户名: " << ToStd(display.isEmpty() ? session->user_id : display) << std::endl;
   std::cout << "认证用户ID: " << ToStd(session->user_id) << std::endl;
+  if (!session->owner.isEmpty()) {
+    std::cout << "所属组织: " << ToStd(session->owner) << std::endl;
+  }
   if (!session->login_time.isEmpty()) {
     std::cout << "登录时间: " << ToStd(session->login_time) << std::endl;
   }

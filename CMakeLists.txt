@@ -141,6 +141,7 @@ set(CLI_CORE_SOURCES
     src/bridge/app_paths.cpp
     src/bridge/session_store.cpp
     src/bridge/backend_client.cpp
+    src/bridge/casdoor_client.cpp
     src/cli/sdk_facade.cpp
     src/cli/app_context.cpp
     src/cli/command.cpp

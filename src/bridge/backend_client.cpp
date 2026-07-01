@@ -20,22 +20,6 @@ QString TrimTrailingSlashes(QString value) {
   return value;
 }
 
-QString FirstMeaningfulString(const QJsonObject& obj, std::initializer_list<const char*> keys) {
-  for (const char* key : keys) {
-    const QJsonValue value = obj.value(QLatin1String(key));
-    QString text;
-    if (value.isString()) {
-      text = value.toString().trimmed();
-    } else if (value.isDouble()) {
-      text = QString::number(value.toVariant().toLongLong());
-    }
-    if (!text.isEmpty() && text.compare(QStringLiteral("null"), Qt::CaseInsensitive) != 0) {
-      return text;
-    }
-  }
-  return QString();
-}
-
 }  // namespace
 
 BackendClient::BackendClient(const QString& api_base_url)
@@ -135,51 +119,6 @@ BackendClient::LoginResult BackendClient::Login(const QString& auth_code) const 
     result.error = QStringLiteral("后端未返回 token");
     return result;
   }
-  result.ok = true;
-  return result;
-}
-
-BackendClient::UserInfoResult BackendClient::UserInfo(const QString& token) const {
-  UserInfoResult result;
-  const Response resp = Post(QStringLiteral("/api/user/info"), QJsonObject(), token);
-  if (!resp.ok) {
-    result.error = resp.error;
-    return result;
-  }
-
-  result.auth_user_id = FirstMeaningfulString(resp.data, {"authUserId", "id", "casdoorId"});
-  result.auth_user_name = FirstMeaningfulString(resp.data, {"authUserName", "name", "casdoorName"});
-  result.display_name = FirstMeaningfulString(resp.data, {"displayName", "userDisplayName"});
-  result.phone = FirstMeaningfulString(resp.data, {"phone"});
-  result.email = FirstMeaningfulString(resp.data, {"email"});
-  result.last_signin_time = FirstMeaningfulString(resp.data, {"lastSigninTime"});
-  result.ok = true;
-  return result;
-}
-
-BackendClient::UserSearchResult BackendClient::SearchUser(const QString& token,
-                                                          const QString& user_name) const {
-  UserSearchResult result;
-  if (user_name.trimmed().isEmpty()) {
-    result.error = QStringLiteral("用户名不能为空");
-    return result;
-  }
-
-  QJsonObject payload;
-  payload.insert(QStringLiteral("userName"), user_name.trimmed());
-  const Response resp = Post(QStringLiteral("/api/user/searchUserByName"), payload, token);
-  if (!resp.ok) {
-    result.error = resp.error;
-    return result;
-  }
-
-  const QJsonValue exist = resp.data.value(QStringLiteral("exist"));
-  result.exist = exist.toBool() || exist.toInt() == 1 ||
-                 exist.toString().compare(QStringLiteral("true"), Qt::CaseInsensitive) == 0;
-  result.auth_user_id = FirstMeaningfulString(resp.data, {"authUserId", "casdoorId", "id"});
-  result.auth_user_name = FirstMeaningfulString(resp.data, {"authUserName", "casdoorName", "name"});
-  result.display_name =
-      FirstMeaningfulString(resp.data, {"userDisplayName", "displayName", "name"});
   result.ok = true;
   return result;
 }

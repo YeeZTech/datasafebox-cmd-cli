@@ -26,6 +26,7 @@ std::optional<Session> Load() {
   session.user_id = obj.value(QStringLiteral("userId")).toString();
   session.user_name = obj.value(QStringLiteral("userName")).toString();
   session.display_name = obj.value(QStringLiteral("displayName")).toString();
+  session.owner = obj.value(QStringLiteral("owner")).toString();
   session.access_token = obj.value(QStringLiteral("accessToken")).toString();
   session.refresh_token = obj.value(QStringLiteral("refreshToken")).toString();
   session.server_url = obj.value(QStringLiteral("serverUrl")).toString();
@@ -49,6 +50,7 @@ bool Save(const Session& session, QString* error) {
   obj.insert(QStringLiteral("userId"), session.user_id);
   obj.insert(QStringLiteral("userName"), session.user_name);
   obj.insert(QStringLiteral("displayName"), session.display_name);
+  obj.insert(QStringLiteral("owner"), session.owner);
   obj.insert(QStringLiteral("accessToken"), session.access_token);
   obj.insert(QStringLiteral("refreshToken"), session.refresh_token);
   obj.insert(QStringLiteral("serverUrl"), session.server_url);

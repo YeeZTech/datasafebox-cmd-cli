@@ -6,9 +6,9 @@
 
 namespace bridge {
 
-// 登录/用户检索等认证侧后端接口的同步封装。与桌面端 CasdoorHelper 的
-// 职责对应：登录回调换 token、获取用户信息、按用户名搜索用户、欠费检查。
-// 安全域/审核/消息等业务数据统一走 DSCC-SDK，不在此处。
+// 登录/欠费等认证侧后端接口的同步封装：登录回调换 token、欠费检查。
+// 用户信息与按用户名检索用户走 casdoor（见 CasdoorClient，与桌面端一致）；
+// 安全域/审核/消息等业务数据统一走 DSCC-SDK，均不在此处。
 class BackendClient {
  public:
   struct LoginResult {
@@ -16,26 +16,6 @@ class BackendClient {
     QString error;
     QString token;
     QString refresh_token;
-  };
-
-  struct UserInfoResult {
-    bool ok = false;
-    QString error;
-    QString auth_user_id;
-    QString auth_user_name;
-    QString display_name;
-    QString phone;
-    QString email;
-    QString last_signin_time;
-  };
-
-  struct UserSearchResult {
-    bool ok = false;
-    QString error;
-    bool exist = false;
-    QString auth_user_id;
-    QString auth_user_name;
-    QString display_name;
   };
 
   struct ArrearsResult {
@@ -51,8 +31,6 @@ class BackendClient {
   bool Enabled() const { return !api_base_url_.isEmpty(); }
 
   LoginResult Login(const QString& auth_code) const;
-  UserInfoResult UserInfo(const QString& token) const;
-  UserSearchResult SearchUser(const QString& token, const QString& user_name) const;
   ArrearsResult CheckArrears(const QString& token) const;
 
  private:
