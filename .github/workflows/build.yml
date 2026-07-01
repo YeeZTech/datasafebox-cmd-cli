@@ -24,6 +24,12 @@ jobs:
     env:
       DEBIAN_FRONTEND: noninteractive
       TZ: Etc/UTC
+    # The bare ubuntu:20.04 image makes Actions default the `run` shell to
+    # sh(dash), which rejects `set -o pipefail`, `printf %q` and bash arrays used
+    # below. bash ships in the base image, so force every run step to use it.
+    defaults:
+      run:
+        shell: bash
 
     steps:
       - name: Bootstrap container tooling
