@@ -29,7 +29,7 @@ int AddWhitelistCommand::Run(const cli_support::AppContext& ctx, const CommandOp
   const std::string reason = options.GetOption("reason", "");
 
   if (identifier.empty()) {
-    output::PrintError("请提供实例名称或编号");
+    output::PrintError("请提供实例编号");
     return cli_support::kUnknownActionErrorCode;
   }
   if (app_path.empty()) {
@@ -75,7 +75,7 @@ int AddWhitelistCommand::Run(const cli_support::AppContext& ctx, const CommandOp
 void AddWhitelistCommand::PrintHelp() const {
   std::cout << "添加应用白名单 (dv instance add-whitelist)" << std::endl;
   std::cout << std::endl;
-  std::cout << "用法: dv instance add-whitelist <实例名称或编号> -p <应用路径> [--reason <原因>]"
+  std::cout << "用法: dv instance add-whitelist <实例编号> -p <应用路径> [--reason <原因>]"
             << std::endl;
   std::cout << std::endl;
   std::cout << "选项:" << std::endl;

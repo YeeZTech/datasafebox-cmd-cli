@@ -157,6 +157,7 @@ class DsccBridge {
   // ---- queries ----
   QList<dscc::DomainInfo> ListDomains() const;
   std::optional<dscc::DomainInfo> DetailDomain(const QString& domain_code) const;
+  // 仅按安全域编号解析（名称可能重复、公钥不便输入，均不再支持）。
   std::optional<dscc::DomainInfo> FindDomainByIdentifier(const QString& identifier) const;
   QList<dscc::InstanceInfo> ListInstances(const QString& domain_code) const;
   std::optional<dscc::InstanceInfo> DetailInstance(const QString& instance_code) const;

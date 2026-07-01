@@ -131,7 +131,7 @@ void ListCommand::PrintHelp() const {
   std::cout << "说明: 默认只展示当前账号创建的安全域实例" << std::endl;
   std::cout << std::endl;
   std::cout << "选项:" << std::endl;
-  std::cout << "  -d, --domain <安全域>  筛选指定安全域" << std::endl;
+  std::cout << "  -d, --domain <安全域编号>  筛选指定安全域" << std::endl;
   std::cout << "  --status <状态>        按状态筛选: pending/authorized/rejected/running"
             << std::endl;
   std::cout << "  --format <格式>        输出格式: table/json" << std::endl;

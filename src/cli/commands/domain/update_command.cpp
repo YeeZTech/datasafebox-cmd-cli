@@ -28,7 +28,7 @@ int UpdateCommand::Run(const cli_support::AppContext& ctx, const CommandOptions&
   const std::string desc = options.GetOption("desc", options.GetOption("description", ""));
 
   if (identifier.empty()) {
-    output::PrintError("请提供安全域名称、安全域编号或公钥");
+    output::PrintError("请提供安全域编号");
     return cli_support::kUnknownActionErrorCode;
   }
   if (desc.empty()) {
@@ -73,14 +73,14 @@ int UpdateCommand::Run(const cli_support::AppContext& ctx, const CommandOptions&
 void UpdateCommand::PrintHelp() const {
   std::cout << "更新安全域描述 (dv domain update)" << std::endl;
   std::cout << std::endl;
-  std::cout << "用法: dv domain update <安全域名称|安全域编号|公钥> [选项]" << std::endl;
+  std::cout << "用法: dv domain update <安全域编号> [选项]" << std::endl;
   std::cout << std::endl;
   std::cout << "选项:" << std::endl;
   std::cout << "  --desc <描述>        安全域描述 (必填，最多500字符)" << std::endl;
   std::cout << "  --description <描述> --desc 的别名" << std::endl;
   std::cout << std::endl;
   std::cout << "示例:" << std::endl;
-  std::cout << "  dv domain update \"研发数据域\" --desc \"新的描述\"" << std::endl;
+  std::cout << "  dv domain update DOM_xxx --desc \"新的描述\"" << std::endl;
 }
 
 }  // namespace

@@ -307,19 +307,8 @@ std::optional<dscc::DomainInfo> DsccBridge::FindDomainByIdentifier(
     return std::nullopt;
   }
 
-  const auto by_code = assets_->DetailDomainInfo(trimmed);
-  if (by_code.has_value()) {
-    return by_code;
-  }
-  const QList<dscc::DomainInfo> domains = assets_->ListDomains();
-  for (const dscc::DomainInfo& domain : domains) {
-    if (domain.domain_name == trimmed || domain.domain_pub_key == trimmed) {
-      // 列表项可能缺少可见用户等明细，统一回到 Detail 取全量。
-      const auto detail = assets_->DetailDomainInfo(domain.domain_code);
-      return detail.has_value() ? detail : std::optional<dscc::DomainInfo>(domain);
-    }
-  }
-  return std::nullopt;
+  // 仅按安全域编号解析：名称可能重复、公钥不便输入，均不再作为查找依据。
+  return assets_->DetailDomainInfo(trimmed);
 }
 
 QList<dscc::InstanceInfo> DsccBridge::ListInstances(const QString& domain_code) const {

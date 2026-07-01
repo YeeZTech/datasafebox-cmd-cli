@@ -82,25 +82,27 @@ dv <子命令组> <操作> [参数] [选项]
 # 登录（输出三方登录链接，浏览器完成后粘贴授权码）
 dv auth login
 
-# 安全域
+# 安全域（create 之外的操作均按“安全域编号”DOM_xxx 定位；编号见 dv domain list。
+#           名称可能重复，故不再支持按名称/公钥定位。）
 dv domain create -n "研发数据域" --payer 创建者 --desc "研发敏感数据" --users alice,bob
 dv domain list
 dv domain list --archived
-dv domain show "研发数据域"
-dv domain update "研发数据域" --desc "新的描述"
-dv domain archive "研发数据域"
-dv domain encrypt "研发数据域" -f /path/to/file.docx -o /tmp/out
+dv domain show DOM_xxx
+dv domain update DOM_xxx --desc "新的描述"
+dv domain archive DOM_xxx
+dv domain encrypt DOM_xxx -f /path/to/file.docx -o /tmp/out
 
-# 安全域实例（实例数据存放于 LUKS 加密盘；解锁/挂载等特权操作由 root 守护进程执行）
-dv instance create -d "研发数据域" -n "开发实例1" --disk /dev/sdb1 --whitelist /usr/bin/ls
+# 安全域实例（实例数据存放于 LUKS 加密盘；解锁/挂载等特权操作由 root 守护进程执行。
+#             create 之外的操作均按“实例编号”INS_xxx 定位；编号见 dv instance list。）
+dv instance create -d DOM_xxx -n "开发实例1" --disk /dev/sdb1 --whitelist /usr/bin/ls
 dv instance list
-dv instance show "开发实例1"
-dv instance start "开发实例1"            # 解锁并挂载加密盘到 /mnt/<实例编号>
-dv instance add-whitelist "开发实例1" -p /usr/bin/python3 --reason "数据处理"
-dv instance import "开发实例1" -f /data/report.pdf.sealed   # .sealed 自动解密
-dv instance export "开发实例1" -f "/mnt/INS_xxx/result.csv" --reason "结果汇报"
-dv instance monitor "开发实例1"          # 实时打印实例运行态与最近一次内核事件 (Ctrl-C 退出)
-dv instance delete "开发实例1"
+dv instance show INS_xxx
+dv instance start INS_xxx            # 解锁并挂载加密盘到 /mnt/<实例编号>
+dv instance add-whitelist INS_xxx -p /usr/bin/python3 --reason "数据处理"
+dv instance import INS_xxx -f /data/report.pdf.sealed   # .sealed 自动解密
+dv instance export INS_xxx -f "/mnt/INS_xxx/result.csv" --reason "结果汇报"
+dv instance monitor INS_xxx          # 实时打印实例运行态与最近一次内核事件 (Ctrl-C 退出)
+dv instance delete INS_xxx
 
 # 实时内核拦截事件（订阅守护进程转发的 LSM 拦截事件，Ctrl-C 退出）
 dv events                    # 全部事件

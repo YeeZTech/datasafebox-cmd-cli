@@ -28,7 +28,7 @@ int RemoveUserCommand::Run(const cli_support::AppContext& ctx, const CommandOpti
   const std::string user = options.GetOption("u", options.GetOption("user"));
 
   if (identifier.empty()) {
-    output::PrintError("请提供安全域名称、安全域编号或公钥");
+    output::PrintError("请提供安全域编号");
     return cli_support::kUnknownActionErrorCode;
   }
   if (user.empty()) {
@@ -95,13 +95,13 @@ int RemoveUserCommand::Run(const cli_support::AppContext& ctx, const CommandOpti
 void RemoveUserCommand::PrintHelp() const {
   std::cout << "移除可见用户 (dv domain remove-user)" << std::endl;
   std::cout << std::endl;
-  std::cout << "用法: dv domain remove-user <安全域名称|安全域编号|公钥> [选项]" << std::endl;
+  std::cout << "用法: dv domain remove-user <安全域编号> [选项]" << std::endl;
   std::cout << std::endl;
   std::cout << "选项:" << std::endl;
   std::cout << "  -u, --user <账号>  要移除的用户账号或 auth_user_id (必填)" << std::endl;
   std::cout << std::endl;
   std::cout << "示例:" << std::endl;
-  std::cout << "  dv domain remove-user \"研发数据域\" -u user1" << std::endl;
+  std::cout << "  dv domain remove-user DOM_xxx -u user1" << std::endl;
 }
 
 }  // namespace

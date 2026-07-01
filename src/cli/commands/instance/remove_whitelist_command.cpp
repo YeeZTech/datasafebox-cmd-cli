@@ -28,7 +28,7 @@ int RemoveWhitelistCommand::Run(const cli_support::AppContext& ctx, const Comman
   const std::string app_path = options.GetOption("p", options.GetOption("path"));
 
   if (identifier.empty()) {
-    output::PrintError("请提供实例名称或编号");
+    output::PrintError("请提供实例编号");
     return cli_support::kUnknownActionErrorCode;
   }
   if (app_path.empty()) {
@@ -82,8 +82,7 @@ int RemoveWhitelistCommand::Run(const cli_support::AppContext& ctx, const Comman
 void RemoveWhitelistCommand::PrintHelp() const {
   std::cout << "移除应用白名单 (dv instance remove-whitelist)" << std::endl;
   std::cout << std::endl;
-  std::cout << "用法: dv instance remove-whitelist <实例名称或编号> -p <应用路径或名称>"
-            << std::endl;
+  std::cout << "用法: dv instance remove-whitelist <实例编号> -p <应用路径或名称>" << std::endl;
   std::cout << std::endl;
   std::cout << "选项:" << std::endl;
   std::cout << "  -p, --path <路径>  要移除的应用程序路径或名称 (必填)" << std::endl;

@@ -53,7 +53,7 @@ std::string GetCurrentUser();
 // 解析用户显示名：当前用户 -> 会话中的名字；其他用户 -> SDK 本地缓存。
 std::string ResolveDisplayName(const CommandRuntime& runtime, const QString& auth_user_id);
 
-// 按 安全域编号/名称/公钥 查找安全域；失败时打印错误并设置 rc。
+// 按 安全域编号 查找安全域；失败时打印错误并设置 rc。
 std::optional<dscc::DomainInfo> ResolveDomain(const CommandRuntime& runtime,
                                               const std::string& identifier, int& rc);
 

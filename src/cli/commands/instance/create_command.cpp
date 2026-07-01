@@ -95,7 +95,7 @@ void CreateCommand::PrintHelp() const {
   std::cout << "用法: dv instance create [选项]" << std::endl;
   std::cout << std::endl;
   std::cout << "选项:" << std::endl;
-  std::cout << "  -d, --domain <安全域>  所属安全域名称、安全域编号或公钥 (必填)" << std::endl;
+  std::cout << "  -d, --domain <安全域编号>  所属安全域编号 (必填)" << std::endl;
   std::cout << "  -n, --name <名称>      实例名称 (必填)" << std::endl;
   std::cout << "  --disk <设备路径>      独立磁盘分区块设备路径 (必填)" << std::endl;
   std::cout << "  --whitelist <路径>     应用白名单主程序路径" << std::endl;
@@ -106,9 +106,8 @@ void CreateCommand::PrintHelp() const {
   std::cout << "  设备将作为 LUKS 加密盘使用，空白盘会在首次启动实例时自动初始化。" << std::endl;
   std::cout << std::endl;
   std::cout << "示例:" << std::endl;
-  std::cout << "  dv instance create -d \"研发数据域\" -n \"开发实例1\" --disk /dev/sdb1"
-            << std::endl;
-  std::cout << "  dv instance create -d \"财务域\" -n \"财务实例\" --disk /dev/sdc1 "
+  std::cout << "  dv instance create -d DOM_xxx -n \"开发实例1\" --disk /dev/sdb1" << std::endl;
+  std::cout << "  dv instance create -d DOM_yyy -n \"财务实例\" --disk /dev/sdc1 "
                "--whitelist /usr/bin/ls"
             << std::endl;
 }

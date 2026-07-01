@@ -28,7 +28,7 @@ int ShowCommand::Run(const cli_support::AppContext& ctx, const CommandOptions& o
   const std::string section = options.GetOption("section", "all");
 
   if (identifier.empty()) {
-    output::PrintError("请提供安全域名称、安全域编号或公钥");
+    output::PrintError("请提供安全域编号");
     return cli_support::kUnknownActionErrorCode;
   }
 
@@ -162,15 +162,15 @@ int ShowCommand::Run(const cli_support::AppContext& ctx, const CommandOptions& o
 void ShowCommand::PrintHelp() const {
   std::cout << "查看安全域详情 (dv domain show)" << std::endl;
   std::cout << std::endl;
-  std::cout << "用法: dv domain show <安全域名称|安全域编号|公钥> [选项]" << std::endl;
+  std::cout << "用法: dv domain show <安全域编号> [选项]" << std::endl;
   std::cout << std::endl;
   std::cout << "选项:" << std::endl;
   std::cout << "  --section <部分>  显示部分: info/users/instances/whitelist/exports/all"
             << std::endl;
   std::cout << std::endl;
   std::cout << "示例:" << std::endl;
-  std::cout << "  dv domain show \"研发数据域\"" << std::endl;
-  std::cout << "  dv domain show \"研发数据域\" --section users" << std::endl;
+  std::cout << "  dv domain show DOM_xxx" << std::endl;
+  std::cout << "  dv domain show DOM_xxx --section users" << std::endl;
 }
 
 }  // namespace

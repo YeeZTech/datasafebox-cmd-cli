@@ -57,7 +57,7 @@ void PrintHelp() {
   std::cout << "list 选项:" << std::endl;
   std::cout << "  --type <类型>     审核类型: instance/whitelist/export/all (默认: all)"
             << std::endl;
-  std::cout << "  --domain <安全域> 筛选指定安全域" << std::endl;
+  std::cout << "  --domain <安全域编号> 筛选指定安全域" << std::endl;
   std::cout << std::endl;
   std::cout << "审核选项:" << std::endl;
   std::cout << "  --action <操作>  审核操作: approve/reject (必填)" << std::endl;

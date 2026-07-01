@@ -24,7 +24,7 @@ class DeleteInstanceCommand : public cli_support::Command {
 int DeleteInstanceCommand::Run(const cli_support::AppContext& ctx, const CommandOptions& options) {
   const std::string identifier = options.GetPositionalArg(0);
   if (identifier.empty()) {
-    output::PrintError("请提供实例名称或编号");
+    output::PrintError("请提供实例编号");
     return cli_support::kUnknownActionErrorCode;
   }
 
@@ -68,7 +68,7 @@ int DeleteInstanceCommand::Run(const cli_support::AppContext& ctx, const Command
 void DeleteInstanceCommand::PrintHelp() const {
   std::cout << "删除安全域实例 (dv instance delete)" << std::endl;
   std::cout << std::endl;
-  std::cout << "用法: dv instance delete <实例名称或编号> [选项]" << std::endl;
+  std::cout << "用法: dv instance delete <实例编号> [选项]" << std::endl;
   std::cout << std::endl;
   std::cout << "选项:" << std::endl;
   std::cout << "  --force  跳过确认提示" << std::endl;

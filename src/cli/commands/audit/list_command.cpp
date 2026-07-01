@@ -195,12 +195,12 @@ void ListCommand::PrintHelp() const {
   std::cout << "选项:" << std::endl;
   std::cout << "  --type <类型>     审核类型: instance/whitelist/export/all (默认: all)"
             << std::endl;
-  std::cout << "  --domain <安全域> 筛选指定安全域" << std::endl;
+  std::cout << "  --domain <安全域编号> 筛选指定安全域" << std::endl;
   std::cout << std::endl;
   std::cout << "示例:" << std::endl;
   std::cout << "  dv audit list" << std::endl;
   std::cout << "  dv audit list --type instance" << std::endl;
-  std::cout << "  dv audit list --domain \"研发数据域\"" << std::endl;
+  std::cout << "  dv audit list --domain DOM_xxx" << std::endl;
 }
 
 }  // namespace

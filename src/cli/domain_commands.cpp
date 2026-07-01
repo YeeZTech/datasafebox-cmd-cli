@@ -83,11 +83,11 @@ void PrintHelp() {
                "\"研发敏感数据\""
             << std::endl;
   std::cout << "  dv domain list" << std::endl;
-  std::cout << "  dv domain show \"研发数据域\"" << std::endl;
-  std::cout << "  dv domain update \"研发数据域\" --desc \"新的描述\"" << std::endl;
-  std::cout << "  dv domain archive \"研发数据域\"" << std::endl;
-  std::cout << "  dv domain add-user \"研发数据域\" -u user1" << std::endl;
-  std::cout << "  dv domain encrypt \"研发数据域\" -f /path/to/file.docx" << std::endl;
+  std::cout << "  dv domain show DOM_xxx" << std::endl;
+  std::cout << "  dv domain update DOM_xxx --desc \"新的描述\"" << std::endl;
+  std::cout << "  dv domain archive DOM_xxx" << std::endl;
+  std::cout << "  dv domain add-user DOM_xxx -u user1" << std::endl;
+  std::cout << "  dv domain encrypt DOM_xxx -f /path/to/file.docx" << std::endl;
 }
 
 void PrintActionHelp(const std::string& action) { Registry().PrintActionHelp(action, PrintHelp); }

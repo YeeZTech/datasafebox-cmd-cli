@@ -27,7 +27,7 @@ int ImportFileCommand::Run(const cli_support::AppContext& ctx, const CommandOpti
   const std::string file_path = options.GetOption("f", options.GetOption("file"));
 
   if (identifier.empty()) {
-    output::PrintError("请提供实例名称或编号");
+    output::PrintError("请提供实例编号");
     return cli_support::kUnknownActionErrorCode;
   }
   if (file_path.empty()) {
@@ -82,7 +82,7 @@ int ImportFileCommand::Run(const cli_support::AppContext& ctx, const CommandOpti
 void ImportFileCommand::PrintHelp() const {
   std::cout << "导入文件到实例 (dv instance import)" << std::endl;
   std::cout << std::endl;
-  std::cout << "用法: dv instance import <实例名称或编号> -f <文件路径>" << std::endl;
+  std::cout << "用法: dv instance import <实例编号> -f <文件路径>" << std::endl;
   std::cout << std::endl;
   std::cout << "选项:" << std::endl;
   std::cout << "  -f, --file <路径>  要导入的文件路径 (必填)" << std::endl;

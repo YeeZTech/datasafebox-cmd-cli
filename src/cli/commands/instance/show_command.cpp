@@ -28,7 +28,7 @@ int ShowCommand::Run(const cli_support::AppContext& ctx, const CommandOptions& o
   const std::string section = options.GetOption("section", "all");
 
   if (identifier.empty()) {
-    output::PrintError("请提供实例名称或编号");
+    output::PrintError("请提供实例编号");
     return cli_support::kUnknownActionErrorCode;
   }
 
@@ -126,7 +126,7 @@ int ShowCommand::Run(const cli_support::AppContext& ctx, const CommandOptions& o
 void ShowCommand::PrintHelp() const {
   std::cout << "查看实例详情 (dv instance show)" << std::endl;
   std::cout << std::endl;
-  std::cout << "用法: dv instance show <实例名称|实例编号> [选项]" << std::endl;
+  std::cout << "用法: dv instance show <实例编号> [选项]" << std::endl;
   std::cout << std::endl;
   std::cout << "选项:" << std::endl;
   std::cout << "  --section <部分>  显示部分: info/whitelist/exports/all" << std::endl;

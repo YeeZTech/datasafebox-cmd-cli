@@ -26,7 +26,7 @@ int AddUserCommand::Run(const cli_support::AppContext& ctx, const CommandOptions
   const std::string user = options.GetOption("u", options.GetOption("user"));
 
   if (identifier.empty()) {
-    output::PrintError("请提供安全域名称、安全域编号或公钥");
+    output::PrintError("请提供安全域编号");
     return cli_support::kUnknownActionErrorCode;
   }
   if (user.empty()) {
@@ -85,13 +85,13 @@ int AddUserCommand::Run(const cli_support::AppContext& ctx, const CommandOptions
 void AddUserCommand::PrintHelp() const {
   std::cout << "添加可见用户 (dv domain add-user)" << std::endl;
   std::cout << std::endl;
-  std::cout << "用法: dv domain add-user <安全域名称|安全域编号|公钥> [选项]" << std::endl;
+  std::cout << "用法: dv domain add-user <安全域编号> [选项]" << std::endl;
   std::cout << std::endl;
   std::cout << "选项:" << std::endl;
   std::cout << "  -u, --user <账号>  要添加的用户账号 (必填)" << std::endl;
   std::cout << std::endl;
   std::cout << "示例:" << std::endl;
-  std::cout << "  dv domain add-user \"研发数据域\" -u user1" << std::endl;
+  std::cout << "  dv domain add-user DOM_xxx -u user1" << std::endl;
 }
 
 }  // namespace

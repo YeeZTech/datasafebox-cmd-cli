@@ -24,7 +24,7 @@ class DeleteCommand : public cli_support::Command {
 int DeleteCommand::Run(const cli_support::AppContext& ctx, const CommandOptions& options) {
   const std::string identifier = options.GetPositionalArg(0);
   if (identifier.empty()) {
-    output::PrintError("请提供安全域名称、安全域编号或公钥");
+    output::PrintError("请提供安全域编号");
     return cli_support::kUnknownActionErrorCode;
   }
 
@@ -62,13 +62,13 @@ int DeleteCommand::Run(const cli_support::AppContext& ctx, const CommandOptions&
 void DeleteCommand::PrintHelp() const {
   std::cout << "删除安全域 (dv domain delete)" << std::endl;
   std::cout << std::endl;
-  std::cout << "用法: dv domain delete <安全域名称|安全域编号|公钥> [选项]" << std::endl;
+  std::cout << "用法: dv domain delete <安全域编号> [选项]" << std::endl;
   std::cout << std::endl;
   std::cout << "选项:" << std::endl;
   std::cout << "  --force  跳过确认提示" << std::endl;
   std::cout << std::endl;
   std::cout << "示例:" << std::endl;
-  std::cout << "  dv domain delete \"研发数据域\"" << std::endl;
+  std::cout << "  dv domain delete DOM_xxx" << std::endl;
 }
 
 }  // namespace

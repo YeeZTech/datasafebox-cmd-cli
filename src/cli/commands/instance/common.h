@@ -9,8 +9,8 @@
 // Helpers shared by the instance command implementations. Internal to this command group.
 namespace instance_commands {
 
-// 按 实例编号/实例名称 查找当前用户的安全域实例（遍历可见安全域）。
-// 失败时打印错误并设置 rc。
+// 按 实例编号 查找当前用户的安全域实例（遍历可见安全域）。
+// 名称可能重复，不再作为查找依据；失败时打印错误并设置 rc。
 std::optional<dscc::InstanceInfo> ResolveInstance(const cli_support::CommandRuntime& runtime,
                                                   const std::string& identifier, int& rc);
 

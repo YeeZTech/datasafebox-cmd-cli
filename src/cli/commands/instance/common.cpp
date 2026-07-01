@@ -13,7 +13,7 @@ std::optional<dscc::InstanceInfo> ResolveInstance(const cli_support::CommandRunt
   rc = 0;
   const QString id = ToQ(identifier).trimmed();
   if (id.isEmpty()) {
-    output::PrintError("请提供实例名称或编号");
+    output::PrintError("请提供实例编号");
     rc = cli_support::kUnknownActionErrorCode;
     return std::nullopt;
   }
@@ -24,12 +24,12 @@ std::optional<dscc::InstanceInfo> ResolveInstance(const cli_support::CommandRunt
     return direct;
   }
 
-  // 退化为遍历可见安全域，按编号或名称匹配。
+  // 退化为遍历可见安全域，仅按实例编号匹配（名称可能重复，不再作为查找依据）。
   const QList<dscc::DomainInfo> domains = runtime.bridge.ListDomains();
   for (const dscc::DomainInfo& domain : domains) {
     const QList<dscc::InstanceInfo> instances = runtime.bridge.ListInstances(domain.domain_code);
     for (const dscc::InstanceInfo& instance : instances) {
-      if (instance.instance_code == id || instance.instance_name == id) {
+      if (instance.instance_code == id) {
         std::optional<dscc::InstanceInfo> detail =
             runtime.bridge.DetailInstance(instance.instance_code);
         return detail.has_value() ? detail : std::optional<dscc::InstanceInfo>(instance);

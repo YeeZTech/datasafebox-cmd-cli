@@ -24,7 +24,7 @@ class ArchiveCommand : public cli_support::Command {
 int ArchiveCommand::Run(const cli_support::AppContext& ctx, const CommandOptions& options) {
   const std::string identifier = options.GetPositionalArg(0);
   if (identifier.empty()) {
-    output::PrintError("请提供安全域名称、安全域编号或公钥");
+    output::PrintError("请提供安全域编号");
     return cli_support::kUnknownActionErrorCode;
   }
 
@@ -59,12 +59,12 @@ int ArchiveCommand::Run(const cli_support::AppContext& ctx, const CommandOptions
 void ArchiveCommand::PrintHelp() const {
   std::cout << "归档安全域 (dv domain archive)" << std::endl;
   std::cout << std::endl;
-  std::cout << "用法: dv domain archive <安全域名称|安全域编号|公钥>" << std::endl;
+  std::cout << "用法: dv domain archive <安全域编号>" << std::endl;
   std::cout << std::endl;
   std::cout << "说明: 归档不改变安全域状态，仅从默认列表移入归档视图。" << std::endl;
   std::cout << std::endl;
   std::cout << "示例:" << std::endl;
-  std::cout << "  dv domain archive \"研发数据域\"" << std::endl;
+  std::cout << "  dv domain archive DOM_xxx" << std::endl;
 }
 
 }  // namespace

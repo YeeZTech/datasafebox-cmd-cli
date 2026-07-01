@@ -62,7 +62,7 @@ int EncryptCommand::Run(const cli_support::AppContext& ctx, const CommandOptions
   const std::string output_path = options.GetOption("o", options.GetOption("output", ""));
 
   if (identifier.empty()) {
-    output::PrintError("请提供目标安全域名称、安全域编号或公钥");
+    output::PrintError("请提供目标安全域编号");
     return cli_support::kUnknownActionErrorCode;
   }
   if (file_path.empty()) {
@@ -130,15 +130,15 @@ int EncryptCommand::Run(const cli_support::AppContext& ctx, const CommandOptions
 void EncryptCommand::PrintHelp() const {
   std::cout << "加密文件至安全域 (dv domain encrypt)" << std::endl;
   std::cout << std::endl;
-  std::cout << "用法: dv domain encrypt <安全域名称|安全域编号|公钥> [选项]" << std::endl;
+  std::cout << "用法: dv domain encrypt <安全域编号> [选项]" << std::endl;
   std::cout << std::endl;
   std::cout << "选项:" << std::endl;
   std::cout << "  -f, --file <路径>    要加密的文件 (必填)" << std::endl;
   std::cout << "  -o, --output <路径>  输出文件或目录 (默认: 源文件目录)" << std::endl;
   std::cout << std::endl;
   std::cout << "示例:" << std::endl;
-  std::cout << "  dv domain encrypt \"研发数据域\" -f /path/to/file.docx" << std::endl;
-  std::cout << "  dv domain encrypt \"研发数据域\" -f data.xlsx -o /tmp/out" << std::endl;
+  std::cout << "  dv domain encrypt DOM_xxx -f /path/to/file.docx" << std::endl;
+  std::cout << "  dv domain encrypt DOM_xxx -f data.xlsx -o /tmp/out" << std::endl;
 }
 
 }  // namespace

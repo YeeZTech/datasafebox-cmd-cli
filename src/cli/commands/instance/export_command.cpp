@@ -29,7 +29,7 @@ int ExportFileCommand::Run(const cli_support::AppContext& ctx, const CommandOpti
   const std::string reason = options.GetOption("reason", "");
 
   if (identifier.empty()) {
-    output::PrintError("请提供实例名称或编号");
+    output::PrintError("请提供实例编号");
     return cli_support::kUnknownActionErrorCode;
   }
   if (files_str.empty()) {
@@ -85,7 +85,7 @@ int ExportFileCommand::Run(const cli_support::AppContext& ctx, const CommandOpti
 void ExportFileCommand::PrintHelp() const {
   std::cout << "提交文件导出申请 (dv instance export)" << std::endl;
   std::cout << std::endl;
-  std::cout << "用法: dv instance export <实例名称或编号> -f <文件路径>[,<文件路径>...] "
+  std::cout << "用法: dv instance export <实例编号> -f <文件路径>[,<文件路径>...] "
                "[--reason <原因>]"
             << std::endl;
   std::cout << std::endl;

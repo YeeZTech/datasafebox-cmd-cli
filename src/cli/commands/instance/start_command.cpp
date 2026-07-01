@@ -24,7 +24,7 @@ class StartCommand : public cli_support::Command {
 int StartCommand::Run(const cli_support::AppContext& ctx, const CommandOptions& options) {
   const std::string identifier = options.GetPositionalArg(0);
   if (identifier.empty()) {
-    output::PrintError("请提供实例名称或编号");
+    output::PrintError("请提供实例编号");
     return cli_support::kUnknownActionErrorCode;
   }
 
@@ -82,7 +82,7 @@ int StartCommand::Run(const cli_support::AppContext& ctx, const CommandOptions& 
 void StartCommand::PrintHelp() const {
   std::cout << "启动安全域实例 (dv instance start)" << std::endl;
   std::cout << std::endl;
-  std::cout << "用法: dv instance start <实例名称或编号> [--force]" << std::endl;
+  std::cout << "用法: dv instance start <实例编号> [--force]" << std::endl;
   std::cout << std::endl;
   std::cout << "说明: 启动时会获取 encryptedDomainPriKey 并在内存中解密为安全域私钥，"
                "用于解锁实例 LUKS 加密盘并挂载到 /mnt/<实例编号>。"

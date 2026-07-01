@@ -24,7 +24,7 @@ class MonitorCommand : public cli_support::Command {
 int MonitorCommand::Run(const cli_support::AppContext& ctx, const CommandOptions& options) {
   const std::string identifier = options.GetPositionalArg(0);
   if (identifier.empty()) {
-    output::PrintError("请提供实例名称或编号");
+    output::PrintError("请提供实例编号");
     return cli_support::kUnknownActionErrorCode;
   }
 
@@ -66,7 +66,7 @@ int MonitorCommand::Run(const cli_support::AppContext& ctx, const CommandOptions
 void MonitorCommand::PrintHelp() const {
   std::cout << "实时监控实例运行态 (dv instance monitor)" << std::endl;
   std::cout << std::endl;
-  std::cout << "用法: dv instance monitor <实例名称|实例编号>" << std::endl;
+  std::cout << "用法: dv instance monitor <实例编号>" << std::endl;
   std::cout << std::endl;
   std::cout << "说明: 订阅守护进程的实例运行态流，实时打印状态与最近一次内核事件时间。"
             << std::endl;
