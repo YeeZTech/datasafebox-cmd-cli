@@ -263,9 +263,12 @@ grpc::Status DvAgentServiceImpl::CreateDomain(grpc::ServerContext*,
     info.domain_name = QString::fromStdString(req->domain_name());
     info.remarks = QString::fromStdString(req->remarks());
     info.pay_type = req->pay_type();
-    for (const auto& uid : req->visible_user_ids()) {
+    for (const auto& vu : req->visible_users()) {
       dscc::VisibleUserInfo u;
-      u.auth_user_id = QString::fromStdString(uid);
+      u.account = QString::fromStdString(vu.account());
+      u.auth_user_id = QString::fromStdString(vu.auth_user_id());
+      u.auth_user_name = QString::fromStdString(vu.auth_user_name());
+      u.display_name = QString::fromStdString(vu.display_name());
       info.visible_users.append(u);
     }
     QString domain_code;

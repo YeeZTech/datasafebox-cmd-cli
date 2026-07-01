@@ -367,7 +367,11 @@ OpResult DsccBridge::CreateDomain(const dscc::DomainInfo& info, QString* domain_
   req.set_remarks(S(info.remarks));
   req.set_pay_type(info.pay_type);
   for (const auto& u : info.visible_users) {
-    req.add_visible_user_ids(S(u.auth_user_id));
+    auto* vu = req.add_visible_users();
+    vu->set_account(S(u.account));
+    vu->set_auth_user_id(S(u.auth_user_id));
+    vu->set_auth_user_name(S(u.auth_user_name));
+    vu->set_display_name(S(u.display_name));
   }
   dvagent::v1::DomainReply reply;
   auto ctx = Impl::Context(kOpTimeoutMs);

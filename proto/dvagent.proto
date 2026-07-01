@@ -204,7 +204,9 @@ message CreateDomainRequest {
   string domain_name = 1;
   string remarks = 2;
   int32 pay_type = 3;
-  repeated string visible_user_ids = 4;
+  // Full visible-user records (not just ids): CoreLib CreateDomain requires a
+  // non-empty auth_user_name, so the CLI-resolved name must survive this hop.
+  repeated VisibleUserInfo visible_users = 4;
 }
 message UpdateDomainRequest {
   string domain_code = 1;
