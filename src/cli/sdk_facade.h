@@ -33,6 +33,8 @@ struct DomainInfo {
   QString domain_pri_key;
   QString remarks;
   int pay_type = 0;
+  // 安全域类型(1-用户安全域 2-典枢安全域)，与后端 domainType 一致；缺省 1。
+  uint32_t domain_type = 1;
   QList<VisibleUserInfo> visible_users;
   uint32_t domain_status = 0;
   uint32_t sync_status = 0;
@@ -227,6 +229,10 @@ constexpr uint32_t kInstanceStatusRejected = 2;
 constexpr uint32_t kInstanceStatusRunning = 3;
 constexpr uint32_t kApplyTypeWhitelist = 1;
 constexpr uint32_t kApplyTypeExport = 2;
+
+// 安全域类型，与后端 domainType 一致：1-用户安全域 2-典枢安全域。
+constexpr uint32_t kDomainTypeUser = 1;
+constexpr uint32_t kDomainTypeDianshu = 2;
 
 // ---- display helpers (operate on the mirror structs) ----
 QString FormatTimestamp(uint64_t timestamp);

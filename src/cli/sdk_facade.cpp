@@ -43,6 +43,7 @@ dscc::DomainInfo FromProto(const dvagent::v1::DomainInfo& p) {
   o.domain_pri_key = Q(p.domain_pri_key());
   o.remarks = Q(p.remarks());
   o.pay_type = p.pay_type();
+  o.domain_type = p.domain_type();
   for (const auto& u : p.visible_users()) {
     o.visible_users.append(FromProto(u));
   }

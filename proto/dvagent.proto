@@ -140,6 +140,7 @@ message DomainInfo {
   string creator_display_name = 13;
   uint64 created_at = 14;
   uint64 updated_at = 15;
+  uint32 domain_type = 16;  // 1-用户安全域 2-典枢安全域
 }
 
 message InstanceApplyFileInfo {

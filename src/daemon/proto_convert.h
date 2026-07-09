@@ -28,6 +28,7 @@ inline void Fill(dvagent::v1::DomainInfo* out, const dscc::DomainInfo& in) {
   out->set_domain_pri_key(S(in.domain_pri_key));
   out->set_remarks(S(in.remarks));
   out->set_pay_type(in.pay_type);
+  out->set_domain_type(in.domain_type);
   for (const auto& u : in.visible_users) {
     Fill(out->add_visible_users(), u);
   }
