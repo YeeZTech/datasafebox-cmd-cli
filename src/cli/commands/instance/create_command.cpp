@@ -1,8 +1,7 @@
+#include <QThread>
 #include <iostream>
 #include <memory>
 #include <optional>
-
-#include <QThread>
 
 #include "cli/command.h"
 #include "cli/command_support.h"
@@ -25,8 +24,7 @@ using cli_support::ToStd;
 // 依赖 dvagentd 既有的周期同步刷新本地实例状态（无需客户端强制同步）。等待约 120s；
 // 超时按"仍待审核"优雅返回 0，不视为失败。
 int WaitDianshuAuthorizeAndStart(const cli_support::CommandRuntime& runtime,
-                                 const QString& instance_code,
-                                 const dscc::DomainInfo& domain,
+                                 const QString& instance_code, const dscc::DomainInfo& domain,
                                  const std::string& name, const std::string& disk,
                                  const std::string& whitelist) {
   constexpr int kPollIntervalMs = 2000;
@@ -61,12 +59,10 @@ int WaitDianshuAuthorizeAndStart(const cli_support::CommandRuntime& runtime,
   while (waited < kMaxWaitMs) {
     QThread::msleep(kPollIntervalMs);
     waited += kPollIntervalMs;
-    const std::optional<dscc::InstanceInfo> inst =
-        runtime.bridge.DetailInstance(instance_code);
+    const std::optional<dscc::InstanceInfo> inst = runtime.bridge.DetailInstance(instance_code);
     if (inst.has_value()) {
       status = inst->instance_status;
-      if (status == bridge::kInstanceStatusApproved ||
-          status == bridge::kInstanceStatusRunning) {
+      if (status == bridge::kInstanceStatusApproved || status == bridge::kInstanceStatusRunning) {
         authorized = true;
         break;
       }
@@ -85,9 +81,10 @@ int WaitDianshuAuthorizeAndStart(const cli_support::CommandRuntime& runtime,
   }
   if (!authorized) {
     output::PrintWarning("等待后端自动授权超时（约 120 秒），实例当前仍为\"待审核\"。");
-    output::PrintInfo("后端完成授权后会由守护进程周期同步刷新，可稍后执行 "
-                      "dv instance start " +
-                      ToStd(instance_code) + " 启动，或用 dv instance show 查看状态。");
+    output::PrintInfo(
+        "后端完成授权后会由守护进程周期同步刷新，可稍后执行 "
+        "dv instance start " +
+        ToStd(instance_code) + " 启动，或用 dv instance show 查看状态。");
     output::PrintDetailBox("实例详情", make_box("待审核", false));
     return 0;
   }
@@ -167,8 +164,7 @@ int CreateCommand::Run(const cli_support::AppContext& ctx, const CommandOptions&
 
   // 典枢安全域(domainType=2)：后端自动授权 + 客户端自动启动，同步等待并输出进度。
   if (domain->domain_type == bridge::kDomainTypeDianshu) {
-    return WaitDianshuAuthorizeAndStart(runtime, instance_code, *domain, name, disk,
-                                        whitelist);
+    return WaitDianshuAuthorizeAndStart(runtime, instance_code, *domain, name, disk, whitelist);
   }
 
   // 普通安全域：创建后停在"待审核"，由安全域创建者手动审核、创建者手动 start。

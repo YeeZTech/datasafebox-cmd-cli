@@ -58,7 +58,7 @@ dv <子命令组> <操作> [参数] [选项]
 - `domain`：安全域管理（`create` / `list` / `show` / `update` / `close` / `delete` /
   `archive` / `unarchive` / `add-user` / `remove-user` / `encrypt`）
 - `instance`：安全域实例管理（`create` / `list` / `show` / `start` / `delete` /
-  `add-whitelist` / `remove-whitelist` / `import` / `export` / `monitor`）
+  `add-whitelist` / `remove-whitelist` / `import` / `resolve` / `export` / `monitor`）
 - `audit`：审核管理（`list` / `instance` / `instance-detail` / `whitelist` /
   `whitelist-detail` / `export` / `export-detail`）
 - `message`：消息中心（`list` / `show` / `read` / `read-all` / `delete`）
@@ -100,6 +100,8 @@ dv instance show INS_xxx
 dv instance start INS_xxx            # 解锁并挂载加密盘到 /mnt/<实例编号>
 dv instance add-whitelist INS_xxx -p /usr/bin/python3 --reason "数据处理"
 dv instance import INS_xxx -f /data/report.pdf.sealed   # .sealed 自动解密
+dv instance resolve /mnt/INS_xxx --format json  # 路径→实例/安全域解析（供典枢客户端等
+                                                #   做导入前校验；普通路径无需登录）
 dv instance export INS_xxx -f "/mnt/INS_xxx/result.csv" --reason "结果汇报"
 dv instance monitor INS_xxx          # 实时打印实例运行态与最近一次内核事件 (Ctrl-C 退出)
 dv instance delete INS_xxx
@@ -128,7 +130,15 @@ dv message read-all
 - `4` 权限不足（非安全域创建者）
 - `5` 目标不存在（安全域/实例/申请/消息）
 - `6` 名称已被占用（domain create）
-- `7` 状态不允许（已关闭/已审核等）
+- `7` 状态不允许（已关闭/已审核等；`instance resolve` 中表示实例未运行）
+- `8` 安全域类型不符（`instance resolve`：路径实例属于用户安全域而非典枢安全域）
+
+`instance resolve <路径> --format json` 的 stdout 最后一行为单行 JSON，
+`reason` 取值：`ok` / `not_instance_path`（退出码 5，普通路径，无需登录）/
+`unknown_instance_mount`（退出码 5，形似实例挂载点但本地无记录）/
+`instance_not_running`（退出码 7）/ `not_dianshu_domain`（退出码 8）。
+`domain list` 与 `instance list` 的 `--format json` 额外附带机器消费字段
+（`域类型`、`所属安全域编号`、`状态码`、`挂载点`），表格输出不变。
 
 ## 5. 本地数据
 

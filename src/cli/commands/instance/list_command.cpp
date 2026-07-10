@@ -99,24 +99,44 @@ int ListCommand::Run(const cli_support::AppContext& ctx, const CommandOptions& o
     return 0;
   }
 
+  const bool json = options.format == "json";
   TablePrinter table;
-  table.SetHeaders({"#", "安全域实例编号", "实例名称", "所属安全域", "状态", "创建时间"});
+  // 编号/状态码/域类型/挂载点等机器消费字段仅加在 JSON 输出，表格展示保持不变。
+  std::vector<std::string> headers = {"#",          "安全域实例编号", "实例名称",
+                                      "所属安全域", "状态",           "创建时间"};
+  if (json) {
+    headers.insert(headers.end(), {"所属安全域编号", "状态码", "域类型", "挂载点"});
+  }
+  table.SetHeaders(headers);
   int index = 1;
   for (const dscc::InstanceInfo& instance : instances) {
     QString domain_name = instance.domain_code;
+    uint32_t domain_type = 0;
     for (const dscc::DomainInfo& domain : domains) {
       if (domain.domain_code == instance.domain_code) {
         domain_name = domain.domain_name;
+        domain_type = domain.domain_type;
         break;
       }
     }
-    table.AddRow({std::to_string(index++), ToStd(instance.instance_code),
-                  ToStd(instance.instance_name), ToStd(domain_name),
-                  ToStd(bridge::InstanceStatusText(instance.instance_status)),
-                  ToStd(bridge::FormatTimestamp(instance.created_at))});
+    std::vector<std::string> row = {std::to_string(index++),
+                                    ToStd(instance.instance_code),
+                                    ToStd(instance.instance_name),
+                                    ToStd(domain_name),
+                                    ToStd(bridge::InstanceStatusText(instance.instance_status)),
+                                    ToStd(bridge::FormatTimestamp(instance.created_at))};
+    if (json) {
+      row.push_back(ToStd(instance.domain_code));
+      row.push_back(std::to_string(instance.instance_status));
+      row.push_back(std::to_string(domain_type));
+      row.push_back(instance.instance_status == bridge::kInstanceStatusRunning
+                        ? "/mnt/" + ToStd(instance.instance_code)
+                        : "");
+    }
+    table.AddRow(row);
   }
 
-  if (options.format == "json") {
+  if (json) {
     table.PrintJson();
   } else {
     table.Print();

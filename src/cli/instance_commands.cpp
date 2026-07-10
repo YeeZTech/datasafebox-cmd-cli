@@ -23,6 +23,7 @@ cli_support::CommandRegistry& Registry() {
     registry.Register(MakeAddWhitelistCommand());
     registry.Register(MakeRemoveWhitelistCommand());
     registry.Register(MakeImportFileCommand());
+    registry.Register(MakeResolveCommand());
     registry.Register(MakeExportFileCommand());
     registry.Register(MakeMonitorCommand());
     return registry;
@@ -43,9 +44,13 @@ int Execute(const std::string& action, const CommandOptions& options) {
     return 0;
   }
 
-  int login_rc = cli_support::RequireLoggedIn();
-  if (login_rc != 0) {
-    return login_rc;
+  // resolve 对普通路径（最常见情形）不需要会话，登录检查延后到命令内部，
+  // 仅在路径形似实例挂载点、确需查询本地数据时才要求登录。
+  if (action != "resolve") {
+    int login_rc = cli_support::RequireLoggedIn();
+    if (login_rc != 0) {
+      return login_rc;
+    }
   }
 
   return Registry().Dispatch(cli_support::AppContext::Default(), action, options, PrintHelp);
@@ -75,6 +80,7 @@ void PrintHelp() {
   std::cout << "  dv instance start INS_xxx" << std::endl;
   std::cout << "  dv instance add-whitelist INS_xxx -p /usr/bin/ls --reason \"调试\"" << std::endl;
   std::cout << "  dv instance import INS_xxx -f /data/report.pdf.sealed" << std::endl;
+  std::cout << "  dv instance resolve /mnt/INS_xxx --format json" << std::endl;
   std::cout << "  dv instance export INS_xxx -f \"/mnt/.../report.pdf\" --reason \"项目汇报\""
             << std::endl;
 }

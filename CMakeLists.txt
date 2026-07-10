@@ -181,6 +181,7 @@ set(CLI_CORE_SOURCES
     src/cli/commands/instance/add_whitelist_command.cpp
     src/cli/commands/instance/remove_whitelist_command.cpp
     src/cli/commands/instance/import_command.cpp
+    src/cli/commands/instance/resolve_command.cpp
     src/cli/commands/instance/export_command.cpp
     src/cli/commands/instance/monitor_command.cpp
     src/cli/events_commands.cpp

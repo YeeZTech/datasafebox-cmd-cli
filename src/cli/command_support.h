@@ -18,6 +18,8 @@ constexpr int kLoginRequiredErrorCode = 3;
 constexpr int kPermissionErrorCode = 4;
 constexpr int kNotFoundErrorCode = 5;
 constexpr int kInvalidStateErrorCode = 7;
+// 目标属于用户安全域而非典枢安全域（`dv instance resolve` 的域类型校验）。
+constexpr int kDomainTypeMismatchErrorCode = 8;
 
 // std::string(UTF-8) 与 QString 互转，命令层统一经此转换。
 inline QString ToQ(const std::string& value) { return QString::fromStdString(value); }

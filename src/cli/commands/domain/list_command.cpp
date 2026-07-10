@@ -68,17 +68,30 @@ int ListCommand::Run(const cli_support::AppContext& ctx, const CommandOptions& o
     return 0;
   }
 
+  const bool json = options.format == "json";
   TablePrinter table;
-  table.SetHeaders({"#", "安全域编号", "名称", "公钥", "状态", "创建时间"});
+  // 域类型等机器消费字段仅加在 JSON 输出，表格展示保持不变。
+  std::vector<std::string> headers = {"#", "安全域编号", "名称", "公钥", "状态", "创建时间"};
+  if (json) {
+    headers.push_back("域类型");
+  }
+  table.SetHeaders(headers);
 
   int index = 1;
   for (const dscc::DomainInfo& domain : filtered) {
-    table.AddRow({std::to_string(index++), ToStd(domain.domain_code), ToStd(domain.domain_name),
-                  ToStd(domain.domain_pub_key), ToStd(bridge::DomainStatusText(domain)),
-                  ToStd(bridge::FormatTimestamp(domain.created_at))});
+    std::vector<std::string> row = {std::to_string(index++),
+                                    ToStd(domain.domain_code),
+                                    ToStd(domain.domain_name),
+                                    ToStd(domain.domain_pub_key),
+                                    ToStd(bridge::DomainStatusText(domain)),
+                                    ToStd(bridge::FormatTimestamp(domain.created_at))};
+    if (json) {
+      row.push_back(std::to_string(domain.domain_type));
+    }
+    table.AddRow(row);
   }
 
-  if (options.format == "json") {
+  if (json) {
     table.PrintJson();
   } else {
     table.Print();

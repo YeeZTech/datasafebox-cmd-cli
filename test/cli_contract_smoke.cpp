@@ -3,6 +3,7 @@
 #include <QTemporaryDir>
 #include <cstdlib>
 #include <iostream>
+#include <sstream>
 #include <string>
 #include <vector>
 
@@ -96,6 +97,25 @@ int main(int argc, char* argv[]) {
     ArgvBuilder args({"instance", "list"});
     CommandParser parser(args.argc(), args.argv());
     CHECK_OR_FAIL(parser.Execute() == 3, "instance list without login should exit 3");
+  }
+  {
+    // resolve 不走组级登录门，参数检查先于登录。
+    ArgvBuilder args({"instance", "resolve"});
+    CommandParser parser(args.argc(), args.argv());
+    CHECK_OR_FAIL(parser.Execute() == 2, "instance resolve without path should exit 2");
+  }
+  {
+    // resolve 普通路径：未登录也能完成分类（典枢普通下载场景零开销），
+    // stdout 末行为 not_instance_path 的单行 JSON，退出码 5。
+    ArgvBuilder args({"instance", "resolve", "/nonexistent/plain/dir", "--format=json"});
+    CommandParser parser(args.argc(), args.argv());
+    std::stringstream captured;
+    std::streambuf* old_buf = std::cout.rdbuf(captured.rdbuf());
+    const int resolve_rc = parser.Execute();
+    std::cout.rdbuf(old_buf);
+    CHECK_OR_FAIL(resolve_rc == 5, "instance resolve plain dir should exit 5");
+    CHECK_OR_FAIL(captured.str().find("\"reason\":\"not_instance_path\"") != std::string::npos,
+                  "resolve json should carry not_instance_path reason");
   }
 
   {
