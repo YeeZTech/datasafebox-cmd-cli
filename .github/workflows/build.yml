@@ -14,8 +14,39 @@ jobs:
   build-linux:
     name: Linux
     runs-on: ubuntu-22.04
+    # Build inside an Ubuntu 20.04 container so all binaries/.so link against
+    # glibc 2.31. Artifacts then run on 20.04, 22.04 and 24.04 (glibc is only
+    # backward-compatible). 20.04 (glibc 2.31) is the oldest base on which
+    # GitHub's mounted node20 for actions/checkout still runs; 18.04 (2.27)
+    # would break the actions.
+    container:
+      image: ubuntu:20.04
+    env:
+      DEBIAN_FRONTEND: noninteractive
+      TZ: Etc/UTC
+    # The bare ubuntu:20.04 image makes Actions default the `run` shell to
+    # sh(dash), which rejects `set -o pipefail`, `printf %q` and bash arrays used
+    # below. bash ships in the base image, so force every run step to use it.
+    defaults:
+      run:
+        shell: bash
 
     steps:
+      - name: Bootstrap container tooling
+        run: |
+          set -eux
+          apt-get update
+          apt-get install -y --no-install-recommends \
+            ca-certificates curl gnupg git unzip python3 sudo
+          # GitHub CLI is not in the minimal image; the DSCC SDK download uses it.
+          curl -fsSL https://cli.github.com/packages/githubcli-archive-keyring.gpg \
+            | tee /usr/share/keyrings/githubcli-archive-keyring.gpg >/dev/null
+          chmod go+r /usr/share/keyrings/githubcli-archive-keyring.gpg
+          echo "deb [arch=$(dpkg --print-architecture) signed-by=/usr/share/keyrings/githubcli-archive-keyring.gpg] https://cli.github.com/packages stable main" \
+            > /etc/apt/sources.list.d/github-cli.list
+          apt-get update
+          apt-get install -y --no-install-recommends gh
+
       - name: Checkout
         uses: actions/checkout@v4
 
@@ -29,8 +60,8 @@ jobs:
 
       - name: Install build dependencies
         run: |
-          sudo apt-get update
-          sudo apt-get install -y \
+          apt-get update
+          apt-get install -y \
             cmake \
             build-essential \
             pkg-config \
@@ -147,6 +178,28 @@ jobs:
             echo "::error::package contains binaries with unresolved shared libraries"
             exit 1
           fi
+
+          # glibc baseline guard: fail if anything requires glibc newer than 2.31
+          # (Ubuntu 20.04). Catches a dependency (e.g. the DSCC SDK zip) that was
+          # built on a newer base and would break installs on 20.04.
+          # Run objdump per-file with `|| true` so a single non-ELF / non-dynamic
+          # file cannot trip `set -o pipefail` and abort the whole check.
+          echo "Checking glibc symbol version baseline (must be <= 2.31)..."
+          command -v objdump >/dev/null 2>&1 || apt-get install -y --no-install-recommends binutils
+          all_syms="$(mktemp)"
+          while IFS= read -r -d '' f; do
+            objdump -T "${f}" 2>/dev/null || true
+          done < <(find package-root -type f \( -name dv -o -name dvagentd -o -name '*.so*' \) -print0) \
+            > "${all_syms}"
+          bad="$(grep -oE 'GLIBC_[0-9]+\.[0-9]+' "${all_syms}" | sort -uV \
+            | awk -F_ '{split($2, v, "."); if (v[1] > 2 || (v[1] == 2 && v[2] > 31)) print}' || true)"
+          rm -f "${all_syms}"
+          if [ -n "${bad}" ]; then
+            echo "::error::package requires glibc newer than 2.31 (breaks Ubuntu 20.04):"
+            echo "${bad}"
+            exit 1
+          fi
+          echo "glibc baseline OK (all symbols <= GLIBC_2.31)"
 
       - name: Generate checksums
         run: |
