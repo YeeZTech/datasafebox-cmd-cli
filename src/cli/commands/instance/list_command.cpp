@@ -115,7 +115,7 @@ int ListCommand::Run(const cli_support::AppContext& ctx, const CommandOptions& o
   std::vector<std::string> headers = {"#",          "安全域实例编号", "实例名称",
                                       "所属安全域", "状态",           "创建时间"};
   if (json) {
-    headers.insert(headers.end(), {"所属安全域编号", "状态码", "域类型", "挂载点"});
+    headers.insert(headers.end(), {"所属安全域编号", "状态码", "域类型", "挂载点", "已挂载"});
   }
   table.SetHeaders(headers);
   int index = 1;
@@ -129,19 +129,20 @@ int ListCommand::Run(const cli_support::AppContext& ctx, const CommandOptions& o
         break;
       }
     }
+    // 状态列按实测挂载展示："运行中（未挂载）"= 重启后割裂，可 start 恢复。
     std::vector<std::string> row = {std::to_string(index++),
                                     ToStd(instance.instance_code),
                                     ToStd(instance.instance_name),
                                     ToStd(domain_name),
-                                    ToStd(bridge::InstanceStatusText(instance.instance_status)),
+                                    InstanceStatusDisplayText(instance),
                                     ToStd(bridge::FormatTimestamp(instance.created_at))};
     if (json) {
+      const bool running = instance.instance_status == bridge::kInstanceStatusRunning;
       row.push_back(ToStd(instance.domain_code));
       row.push_back(std::to_string(instance.instance_status));
       row.push_back(std::to_string(domain_type));
-      row.push_back(instance.instance_status == bridge::kInstanceStatusRunning
-                        ? "/mnt/" + ToStd(instance.instance_code)
-                        : "");
+      row.push_back(running ? "/mnt/" + ToStd(instance.instance_code) : "");
+      row.push_back(running && IsInstanceMounted(ToStd(instance.instance_code)) ? "true" : "false");
     }
     table.AddRow(row);
   }

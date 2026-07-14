@@ -122,12 +122,20 @@ class DvAgentServiceImpl final : public dvagent::v1::DvAgent::Service {
   // failure fills `reply` with code 3 (not logged in) / 1 and returns false.
   bool EnsureSession(dvagent::v1::StatusReply* reply);
 
+  // Re-establishes the on-machine state (LUKS mount + kernel domain) of the
+  // current user's still-"running" instances after it was lost to a machine
+  // reboot, and rebuilds their InstanceMonitor registration. Idempotent and
+  // guarded by reconciled_ (one pass per bridge session; reset it before
+  // calling to force a new pass). Must run on the bridge thread.
+  void ReconcileRunningInstances();
+
   BridgeExecutor& executor_;
   bridge::DsccBridge& bridge_;
   bridge::BackendClient& backend_;
   EventDispatcher& dispatcher_;
   InstanceMonitor& monitor_;
   std::mutex op_mutex_;
+  bool reconciled_ = false;
 };
 
 }  // namespace daemon_rt

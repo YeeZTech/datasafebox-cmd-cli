@@ -873,6 +873,35 @@ OpResult DsccBridge::StartInstance(const QString& instance_code) {
   return waiter.Exec();
 }
 
+OpResult DsccBridge::RecoverInstance(const QString& instance_code, int* domain_id_out) {
+  if (!assets_) {
+    return NotReady();
+  }
+
+  OpWaiter waiter(kOpTimeoutMs);
+  QObject::connect(assets_.get(), &dscc::UserAssets::InstanceRecovered, waiter.Context(),
+                   [&waiter, domain_id_out](uint32_t operation_id, QString, int trammel_domain_id) {
+                     if (!waiter.Matches(operation_id)) {
+                       return;
+                     }
+                     if (domain_id_out) {
+                       *domain_id_out = trammel_domain_id;
+                     }
+                     waiter.Finish(true);
+                   });
+  QObject::connect(
+      assets_.get(), &dscc::UserAssets::InstanceRecoverFailed, waiter.Context(),
+      [&waiter](uint32_t operation_id, QString, dscc::Notification notification) {
+        if (waiter.Matches(operation_id)) {
+          waiter.Finish(false, NotificationText(notification, QStringLiteral("恢复实例挂载失败")));
+        }
+      });
+  const dscc::Handle handle = assets_->RecoverInstance(instance_code.trimmed());
+  waiter.SetOperationId(handle.GetOperationId());
+  handle.Submit();
+  return waiter.Exec();
+}
+
 OpResult DsccBridge::DeleteInstance(const QString& instance_code) {
   if (!assets_) {
     return NotReady();

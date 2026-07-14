@@ -44,7 +44,31 @@ int StartCommand::Run(const cli_support::AppContext& ctx, const CommandOptions& 
   }
 
   if (instance->instance_status == bridge::kInstanceStatusRunning) {
-    output::PrintInfo("实例已经在运行中。");
+    const std::string code = ToStd(instance->instance_code);
+    if (IsInstanceMounted(code)) {
+      output::PrintInfo("实例已经在运行中。");
+      std::cout << "挂载点: /mnt/" << code << std::endl;
+      return 0;
+    }
+    // 运行中但挂载丢失（机器重启后）：start 幂等地恢复实机状态（重挂载 +
+    // 重注册内核域），不会重复计费/上报运行。
+    std::cout << std::endl;
+    output::PrintDetailBox("恢复确认", {{"实例名称", ToStd(instance->instance_name)},
+                                        {"路径", ToStd(instance->disk_partition)},
+                                        {"当前状态", "运行中（未挂载）"}});
+    if (!options.force &&
+        !output::Confirm("实例状态为运行中，但挂载未恢复（可能因机器重启），确认恢复挂载？")) {
+      output::PrintInfo("操作已取消。");
+      return 0;
+    }
+    std::cout << "正在恢复安全域实例挂载（解锁并挂载加密盘）..." << std::endl;
+    const bridge::OpResult result = runtime.bridge.StartInstance(instance->instance_code);
+    if (!result.ok) {
+      output::PrintError(ToStd(result.error));
+      return cli_support::kGeneralErrorCode;
+    }
+    output::PrintSuccess("安全域实例 \"" + ToStd(instance->instance_name) + "\" 挂载已恢复！");
+    std::cout << "挂载点: /mnt/" << code << std::endl;
     return 0;
   }
   if (instance->instance_status != bridge::kInstanceStatusApproved) {

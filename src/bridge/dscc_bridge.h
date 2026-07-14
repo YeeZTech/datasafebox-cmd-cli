@@ -85,6 +85,10 @@ class DsccBridge {
   OpResult CreateInstance(const dscc::InstanceInfo& info, const QString& whitelist_path,
                           QString* instance_code_out = nullptr);
   OpResult StartInstance(const QString& instance_code);
+  // 恢复"运行中"实例的实机状态（重挂载 LUKS + 重注册内核域），机器重启后
+  // 自愈用。幂等：挂载完好时不动任何东西。成功时 *domain_id_out 为当前生效
+  // 的内核域 id（重挂载后是新分配值，挂载完好时是 extra 里已存值）。
+  OpResult RecoverInstance(const QString& instance_code, int* domain_id_out = nullptr);
   OpResult DeleteInstance(const QString& instance_code);
   OpResult AddWhitelistToInstance(const QString& instance_code, const QString& file_path);
   OpResult RemoveWhitelistFromInstance(const QString& instance_code, const QString& file_code);

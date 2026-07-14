@@ -4,6 +4,7 @@
 #include <QList>
 #include <QStringList>
 #include <chrono>
+#include <iostream>
 #include <thread>
 
 #include "bridge/jwt_claims.h"
@@ -60,12 +61,12 @@ bool DvAgentServiceImpl::EnsureSession(StatusReply* reply) {
     return false;
   }
   if (bridge_.Ready()) {
+    ReconcileRunningInstances();
     return true;
   }
   QString error;
   bool auth_failed = false;
-  if (!bridge_.InitializeApp(&error) ||
-      !bridge_.StartUserSession(*session, &error, &auth_failed)) {
+  if (!bridge_.InitializeApp(&error) || !bridge_.StartUserSession(*session, &error, &auth_failed)) {
     if (auth_failed) {
       reply->set_code(3);
       reply->set_message(QStringLiteral("%1（%2）")
@@ -77,7 +78,45 @@ bool DvAgentServiceImpl::EnsureSession(StatusReply* reply) {
     }
     return false;
   }
+  // 惰性重建了会话（守护进程重启后首个命令、或 config use 切环境）：先尽力
+  // 同步一轮再做实例状态校准，避免按过期的本地状态恢复已在别处删除的实例。
+  bridge_.SyncData();
+  reconciled_ = false;
+  ReconcileRunningInstances();
   return true;
+}
+
+void DvAgentServiceImpl::ReconcileRunningInstances() {
+  if (reconciled_ || !bridge_.Ready()) {
+    return;
+  }
+  // 单趟完成即置位：失败的实例只记日志，不在后续每条命令上反复重试
+  // （用户可用 dv instance start 手动恢复，或重新登录触发新一趟）。
+  reconciled_ = true;
+  const auto session = bridge::session_store::Load();
+  if (!session.has_value()) {
+    return;
+  }
+  const QString user_id = session->user_id.trimmed();
+  for (const auto& domain : bridge_.ListDomains()) {
+    for (const auto& inst : bridge_.ListInstances(domain.domain_code)) {
+      if (inst.instance_status != bridge::kInstanceStatusRunning ||
+          inst.creator_user_id.trimmed() != user_id) {
+        continue;
+      }
+      int domain_id = 0;
+      const auto result = bridge_.RecoverInstance(inst.instance_code, &domain_id);
+      if (!result.ok) {
+        std::cerr << "dvagentd: 恢复实例 " << inst.instance_code.toStdString()
+                  << " 挂载失败: " << result.error.toStdString() << std::endl;
+        continue;
+      }
+      if (domain_id > 0) {
+        monitor_.Register(inst.instance_code.toStdString(), domain_id,
+                          QStringLiteral("/mnt/%1").arg(inst.instance_code).toStdString());
+      }
+    }
+  }
 }
 
 void DvAgentServiceImpl::RestoreSession() {
@@ -92,16 +131,12 @@ void DvAgentServiceImpl::RestoreSession() {
       return;  // best-effort: handlers retry lazily via EnsureSession
     }
     bridge_.SyncData();
-    // Rebuild InstanceMonitor for already-running instances so kernel events
-    // keep being attributed after a daemon restart (design "恢复" step).
-    for (const auto& domain : bridge_.ListDomains()) {
-      for (const auto& inst : bridge_.ListInstances(domain.domain_code)) {
-        if (inst.domain_id > 0) {
-          monitor_.Register(inst.instance_code.toStdString(), inst.domain_id,
-                            QStringLiteral("/mnt/%1").arg(inst.instance_code).toStdString());
-        }
-      }
-    }
+    // Design "恢复" step: after a machine reboot the LUKS mounts and kernel
+    // domains of still-"running" instances are gone - remount/re-register
+    // them (no-op when only the daemon restarted and the mounts survived)
+    // and rebuild InstanceMonitor so kernel events keep being attributed.
+    reconciled_ = false;
+    ReconcileRunningInstances();
   });
 }
 
@@ -144,6 +179,10 @@ grpc::Status DvAgentServiceImpl::Login(grpc::ServerContext*, const dvagent::v1::
       return grpc::Status::OK;
     }
     bridge_.SyncData();  // best-effort initial sync
+    // 显式登录后重跑一趟实例状态校准：覆盖"开机时 token 已过期、RestoreSession
+    // 未能恢复挂载，用户重新登录"的场景。
+    reconciled_ = false;
+    ReconcileRunningInstances();
 
     reply->mutable_user()->set_user_id(session.user_id.toStdString());
     reply->mutable_user()->set_user_name(session.user_name.toStdString());
@@ -484,11 +523,35 @@ grpc::Status DvAgentServiceImpl::StartInstance(grpc::ServerContext*,
     if (!EnsureSession(reply->mutable_status())) {
       return grpc::Status::OK;
     }
-    const auto result = bridge_.StartInstance(QString::fromStdString(req->instance_code()));
+    const QString instance_code = QString::fromStdString(req->instance_code());
+
+    // Already-"running" instance: the only thing start can still do is heal
+    // the on-machine state (remount after a reboot). Idempotent: succeeds
+    // without touching anything when the mount is intact, and never calls
+    // /api/instance/run again.
+    const auto existing = bridge_.DetailInstance(instance_code);
+    if (existing.has_value() && existing->instance_status == bridge::kInstanceStatusRunning) {
+      int domain_id = 0;
+      const auto result = bridge_.RecoverInstance(instance_code, &domain_id);
+      SetFromOp(reply->mutable_status(), result);
+      if (result.ok) {
+        if (domain_id > 0) {
+          monitor_.Register(instance_code.toStdString(), domain_id,
+                            QStringLiteral("/mnt/%1").arg(instance_code).toStdString());
+        }
+        const auto inst = bridge_.DetailInstance(instance_code);
+        if (inst.has_value()) {
+          Fill(reply->mutable_instance(), *inst);
+        }
+      }
+      return grpc::Status::OK;
+    }
+
+    const auto result = bridge_.StartInstance(instance_code);
     SetFromOp(reply->mutable_status(), result);
     if (result.ok) {
       bridge_.SyncData();
-      const auto inst = bridge_.DetailInstance(QString::fromStdString(req->instance_code()));
+      const auto inst = bridge_.DetailInstance(instance_code);
       if (inst.has_value()) {
         Fill(reply->mutable_instance(), *inst);
         // Register the running instance so kernel events (which carry the

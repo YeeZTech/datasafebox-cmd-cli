@@ -1,8 +1,6 @@
 #include "bridge/casdoor_client.h"
 
 #include <QByteArray>
-
-#include "bridge/jwt_claims.h"
 #include <QEventLoop>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -13,6 +11,8 @@
 #include <QTimer>
 #include <QUrl>
 #include <QUrlQuery>
+
+#include "bridge/jwt_claims.h"
 
 namespace bridge {
 namespace {

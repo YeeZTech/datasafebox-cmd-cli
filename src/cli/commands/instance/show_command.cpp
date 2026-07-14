@@ -55,10 +55,17 @@ int ShowCommand::Run(const cli_support::AppContext& ctx, const CommandOptions& o
         {"实例编号", ToStd(instance->instance_code)},
         {"实例名称", ToStd(instance->instance_name)},
         {"所属安全域", ToStd(domain_name)},
-        {"状态", ToStd(bridge::InstanceStatusText(instance->instance_status))},
+        {"状态", InstanceStatusDisplayText(*instance)},
         {"创建者", ResolveDisplayName(runtime, instance->creator_user_id)},
         {"磁盘分区", ToStd(instance->disk_partition)},
         {"创建时间", ToStd(bridge::FormatTimestamp(instance->created_at))}};
+    if (instance->instance_status == bridge::kInstanceStatusRunning) {
+      const std::string code = ToStd(instance->instance_code);
+      items.insert(items.begin() + 4,
+                   {"挂载点", IsInstanceMounted(code)
+                                  ? "/mnt/" + code
+                                  : "未挂载（可执行 dv instance start " + code + " 恢复）"});
+    }
     std::cout << std::endl;
     output::PrintDetailBox("基本信息", items);
   }
