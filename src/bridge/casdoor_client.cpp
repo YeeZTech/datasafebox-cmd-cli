@@ -1,6 +1,8 @@
 #include "bridge/casdoor_client.h"
 
 #include <QByteArray>
+
+#include "bridge/jwt_claims.h"
 #include <QEventLoop>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -23,19 +25,6 @@ QString TrimTrailingSlashes(QString value) {
     value.chop(1);
   }
   return value;
-}
-
-// 解析 token 里的 JWT payload（base64url），失败返回空对象。与桌面端
-// CasdoorHelper::parseJwtClaims 保持一致。
-QJsonObject ParseJwtClaims(const QString& token) {
-  const QStringList parts = token.split(QLatin1Char('.'));
-  if (parts.size() < 2) {
-    return QJsonObject();
-  }
-  const QByteArray payload = QByteArray::fromBase64(
-      parts.at(1).toLatin1(), QByteArray::Base64UrlEncoding | QByteArray::OmitTrailingEquals);
-  const QJsonDocument doc = QJsonDocument::fromJson(payload);
-  return doc.isObject() ? doc.object() : QJsonObject();
 }
 
 struct HttpGetResult {

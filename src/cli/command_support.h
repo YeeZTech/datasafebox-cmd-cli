@@ -48,6 +48,14 @@ struct CommandRuntime {
 // 加载会话并按需初始化 DSCC 用户会话。返回 0 表示就绪，否则为退出码。
 int PrepareRuntime(CommandRuntime* runtime, const RuntimeOptions& options = RuntimeOptions());
 
+// 守护进程 StatusReply.code -> 命令退出码（3 未登录/登录过期、4 权限、
+// 5 未找到、7 状态非法，其余归一般错误）。
+int ExitCodeForStatus(int status_code);
+
+// 查询类调用的统一错误出口：失败则打印错误并把映射后的退出码写入 rc，
+// 返回 false；成功返回 true。
+bool CheckQueryStatus(const bridge::OpResult& status, int* rc);
+
 int RequireLoggedIn();
 bool IsLoggedIn();
 std::string GetCurrentUser();

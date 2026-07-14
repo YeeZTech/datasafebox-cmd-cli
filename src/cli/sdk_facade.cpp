@@ -114,6 +114,7 @@ dscc::MessageInfo FromProto(const dvagent::v1::MessageInfo& p) {
 OpResult FromStatus(const dvagent::v1::StatusReply& s) {
   OpResult r;
   r.ok = s.code() == 0;
+  r.code = s.code();
   if (!r.ok) {
     r.error = Q(s.message());
   }
@@ -123,9 +124,11 @@ OpResult FromStatus(const dvagent::v1::StatusReply& s) {
 // Maps an unreachable / failed RPC to an OpResult error so the command layer
 // returns the general error exit code ("daemon unreachable" per the design).
 OpResult Unreachable(const grpc::Status& st) {
-  return OpResult{false, QStringLiteral("无法连接守护进程 dvagentd（%1）。请确认服务已启动："
-                                        "systemctl status dvagent")
-                             .arg(Q(st.error_message()))};
+  return OpResult{false,
+                  QStringLiteral("无法连接守护进程 dvagentd（%1）。请确认服务已启动："
+                                 "systemctl status dvagent")
+                      .arg(Q(st.error_message())),
+                  1};
 }
 
 }  // namespace
@@ -209,13 +212,29 @@ bool DsccBridge::Ping(QString* error) {
   return true;  // any code (incl. not-logged-in) means the daemon answered
 }
 
+OpResult DsccBridge::EnsureSession() const {
+  dvagent::v1::Empty req;
+  dvagent::v1::StatusReply reply;
+  // StartUserSession 内含 OpenBao 凭证解析（网络请求），给同步超时窗口。
+  auto ctx = Impl::Context(kSyncTimeoutMs);
+  const auto st = impl_->stub->EnsureSession(ctx.get(), req, &reply);
+  if (!st.ok()) {
+    return Unreachable(st);
+  }
+  return FromStatus(reply);
+}
+
 // ---- queries ----
-QList<dscc::DomainInfo> DsccBridge::ListDomains() const {
+QList<dscc::DomainInfo> DsccBridge::ListDomains(OpResult* status) const {
   dvagent::v1::ListDomainsRequest req;
   dvagent::v1::DomainListReply reply;
   auto ctx = Impl::Context(kSyncTimeoutMs);
   QList<dscc::DomainInfo> out;
-  if (impl_->stub->ListDomains(ctx.get(), req, &reply).ok()) {
+  const auto st = impl_->stub->ListDomains(ctx.get(), req, &reply);
+  if (status) {
+    *status = st.ok() ? FromStatus(reply.status()) : Unreachable(st);
+  }
+  if (st.ok()) {
     for (const auto& d : reply.domains()) {
       out.append(FromProto(d));
     }
@@ -240,13 +259,18 @@ std::optional<dscc::DomainInfo> DsccBridge::FindDomainByIdentifier(
   return FromProto(reply.domain());
 }
 
-QList<dscc::InstanceInfo> DsccBridge::ListInstances(const QString& domain_code) const {
+QList<dscc::InstanceInfo> DsccBridge::ListInstances(const QString& domain_code,
+                                                    OpResult* status) const {
   dvagent::v1::ListInstancesRequest req;
   req.set_domain_code(S(domain_code));
   dvagent::v1::InstanceListReply reply;
   auto ctx = Impl::Context(kSyncTimeoutMs);
   QList<dscc::InstanceInfo> out;
-  if (impl_->stub->ListInstances(ctx.get(), req, &reply).ok()) {
+  const auto st = impl_->stub->ListInstances(ctx.get(), req, &reply);
+  if (status) {
+    *status = st.ok() ? FromStatus(reply.status()) : Unreachable(st);
+  }
+  if (st.ok()) {
     for (const auto& i : reply.instances()) {
       out.append(FromProto(i));
     }
@@ -266,15 +290,19 @@ std::optional<dscc::InstanceInfo> DsccBridge::DetailInstance(const QString& inst
   return FromProto(reply.instance());
 }
 
-QList<dscc::AuditInfo> DsccBridge::ListAudits(const QString& domain_code,
-                                              uint32_t apply_type) const {
+QList<dscc::AuditInfo> DsccBridge::ListAudits(const QString& domain_code, uint32_t apply_type,
+                                              OpResult* status) const {
   dvagent::v1::ListAuditsRequest req;
   req.set_domain_code(S(domain_code));
   req.set_apply_type(apply_type);
   dvagent::v1::AuditListReply reply;
   auto ctx = Impl::Context(kSyncTimeoutMs);
   QList<dscc::AuditInfo> out;
-  if (impl_->stub->ListAudits(ctx.get(), req, &reply).ok()) {
+  const auto st = impl_->stub->ListAudits(ctx.get(), req, &reply);
+  if (status) {
+    *status = st.ok() ? FromStatus(reply.status()) : Unreachable(st);
+  }
+  if (st.ok()) {
     for (const auto& a : reply.audits()) {
       out.append(FromProto(a));
     }
@@ -282,12 +310,16 @@ QList<dscc::AuditInfo> DsccBridge::ListAudits(const QString& domain_code,
   return out;
 }
 
-QList<dscc::MessageInfo> DsccBridge::ListMessages() const {
+QList<dscc::MessageInfo> DsccBridge::ListMessages(OpResult* status) const {
   dvagent::v1::Empty req;
   dvagent::v1::MessageListReply reply;
   auto ctx = Impl::Context(kSyncTimeoutMs);
   QList<dscc::MessageInfo> out;
-  if (impl_->stub->ListMessages(ctx.get(), req, &reply).ok()) {
+  const auto st = impl_->stub->ListMessages(ctx.get(), req, &reply);
+  if (status) {
+    *status = st.ok() ? FromStatus(reply.status()) : Unreachable(st);
+  }
+  if (st.ok()) {
     for (const auto& m : reply.messages()) {
       out.append(FromProto(m));
     }
@@ -308,12 +340,16 @@ std::optional<dscc::VisibleUserInfo> DsccBridge::DetailVisibleUser(
   return FromProto(reply.user());
 }
 
-QStringList DsccBridge::ListDbTables() const {
+QStringList DsccBridge::ListDbTables(OpResult* status) const {
   dvagent::v1::Empty req;
   dvagent::v1::DbTableListReply reply;
   auto ctx = Impl::Context(kSyncTimeoutMs);
   QStringList out;
-  if (impl_->stub->ListDbTables(ctx.get(), req, &reply).ok() && reply.status().code() == 0) {
+  const auto st = impl_->stub->ListDbTables(ctx.get(), req, &reply);
+  if (status) {
+    *status = st.ok() ? FromStatus(reply.status()) : Unreachable(st);
+  }
+  if (st.ok() && reply.status().code() == 0) {
     for (const auto& table : reply.tables()) {
       out.append(Q(table));
     }

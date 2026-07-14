@@ -6,6 +6,7 @@
 #include <chrono>
 #include <thread>
 
+#include "bridge/jwt_claims.h"
 #include "bridge/session_store.h"
 #include "daemon/proto_convert.h"
 
@@ -29,6 +30,8 @@ void SetFromOp(StatusReply* s, const bridge::OpResult& r) {
   }
 }
 
+constexpr const char* kSessionExpiredMessage = "登录已过期，请使用 'dv auth login' 重新登录。";
+
 }  // namespace
 
 DvAgentServiceImpl::DvAgentServiceImpl(BridgeExecutor& executor, bridge::DsccBridge& bridge,
@@ -43,19 +46,35 @@ DvAgentServiceImpl::DvAgentServiceImpl(BridgeExecutor& executor, bridge::DsccBri
 // All EnsureSession/bridge access below runs inside executor_.Run, i.e. on the
 // dedicated bridge thread, so touching UserAssets/WCDB is thread-safe.
 bool DvAgentServiceImpl::EnsureSession(StatusReply* reply) {
-  if (bridge_.Ready()) {
-    return true;
-  }
   const auto session = bridge::session_store::Load();
   if (!session.has_value() || !session->IsValid()) {
     reply->set_code(3);
     reply->set_message("未登录");
     return false;
   }
+  // token 过期在 Ready() 短路之前本地判定（读 exp claim，无网络请求），
+  // 使会话中途过期也能被每条命令感知，而不是继续静默用本地缓存。
+  if (bridge::IsJwtExpired(session->access_token)) {
+    reply->set_code(3);
+    reply->set_message(kSessionExpiredMessage);
+    return false;
+  }
+  if (bridge_.Ready()) {
+    return true;
+  }
   QString error;
-  if (!bridge_.InitializeApp(&error) || !bridge_.StartUserSession(*session, &error)) {
-    reply->set_code(1);
-    reply->set_message(error.toStdString());
+  bool auth_failed = false;
+  if (!bridge_.InitializeApp(&error) ||
+      !bridge_.StartUserSession(*session, &error, &auth_failed)) {
+    if (auth_failed) {
+      reply->set_code(3);
+      reply->set_message(QStringLiteral("%1（%2）")
+                             .arg(QString::fromUtf8(kSessionExpiredMessage), error)
+                             .toStdString());
+    } else {
+      reply->set_code(1);
+      reply->set_message(error.toStdString());
+    }
     return false;
   }
   return true;
@@ -161,6 +180,17 @@ grpc::Status DvAgentServiceImpl::WhoAmI(grpc::ServerContext*, const dvagent::v1:
   reply->set_login_time(session->login_time.toStdString());
   SetOk(reply->mutable_status());
   return grpc::Status::OK;
+}
+
+grpc::Status DvAgentServiceImpl::EnsureSession(grpc::ServerContext*, const dvagent::v1::Empty*,
+                                               dvagent::v1::StatusReply* reply) {
+  std::lock_guard<std::mutex> lock(op_mutex_);
+  return executor_.Run([&]() -> grpc::Status {
+    if (EnsureSession(reply)) {
+      SetOk(reply);
+    }
+    return grpc::Status::OK;
+  });
 }
 
 grpc::Status DvAgentServiceImpl::CheckArrears(grpc::ServerContext*, const dvagent::v1::Empty*,

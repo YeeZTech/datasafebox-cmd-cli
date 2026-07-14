@@ -8,9 +8,10 @@ namespace audit_commands {
 using cli_support::ToQ;
 using cli_support::ToStd;
 
-QList<dscc::DomainInfo> CreatorDomains(const cli_support::CommandRuntime& runtime) {
+QList<dscc::DomainInfo> CreatorDomains(const cli_support::CommandRuntime& runtime,
+                                       bridge::OpResult* status) {
   QList<dscc::DomainInfo> result;
-  const QList<dscc::DomainInfo> domains = runtime.bridge.ListDomains();
+  const QList<dscc::DomainInfo> domains = runtime.bridge.ListDomains(status);
   for (const dscc::DomainInfo& domain : domains) {
     if (bridge::IsDomainCreateFailed(domain)) {
       continue;

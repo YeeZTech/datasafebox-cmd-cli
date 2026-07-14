@@ -20,6 +20,9 @@ service DvAgent {
   rpc Login(LoginRequest) returns (LoginReply);
   rpc Logout(Empty) returns (StatusReply);
   rpc WhoAmI(Empty) returns (WhoAmIReply);
+  // 校验并按需惰性启动用户会话；token 过期/无效返回 code=3，供命令层在
+  // 执行任何业务前统一提示重新登录。
+  rpc EnsureSession(Empty) returns (StatusReply);
   rpc CheckArrears(Empty) returns (StatusReply);
   rpc GetVisibleUser(UserRef) returns (VisibleUserReply);
 

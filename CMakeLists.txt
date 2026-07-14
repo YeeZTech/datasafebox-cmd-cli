@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.14)
-project(dv VERSION 1.0.6 LANGUAGES CXX)
+project(dv VERSION 1.0.7 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -140,6 +140,7 @@ set(CLI_CORE_SOURCES
     src/config/cli_config.cpp
     src/bridge/app_paths.cpp
     src/bridge/session_store.cpp
+    src/bridge/jwt_claims.cpp
     src/bridge/backend_client.cpp
     src/bridge/casdoor_client.cpp
     src/cli/sdk_facade.cpp
@@ -244,6 +245,7 @@ set(DAEMON_SOURCES
     src/config/cli_config.cpp
     src/bridge/app_paths.cpp
     src/bridge/session_store.cpp
+    src/bridge/jwt_claims.cpp
     src/bridge/backend_client.cpp
     src/bridge/dscc_bridge.cpp
     src/daemon/dvagent_daemon.cpp

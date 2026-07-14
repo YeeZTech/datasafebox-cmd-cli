@@ -49,22 +49,21 @@ int PrepareRuntime(CommandRuntime* runtime, const RuntimeOptions& options) {
     return 0;
   }
 
+  // Fail fast if the daemon is unreachable so commands return the general error
+  // exit code rather than silently empty query results (design: exit 1 also
+  // covers "守护进程不可达").
   QString error;
-  if (!runtime->bridge.InitializeApp(&error)) {
-    output::PrintError(ToStd(error));
-    return kGeneralErrorCode;
-  }
-  if (!runtime->bridge.Ready() && !runtime->bridge.StartUserSession(runtime->session, &error)) {
+  if (!runtime->bridge.Ping(&error)) {
     output::PrintError(ToStd(error));
     return kGeneralErrorCode;
   }
 
-  // Fail fast if the daemon is unreachable so commands return the general error
-  // exit code rather than silently empty query results (design: exit 1 also
-  // covers "守护进程不可达").
-  if (!runtime->bridge.Ping(&error)) {
-    output::PrintError(ToStd(error));
-    return kGeneralErrorCode;
+  // 让守护进程校验并按需启动用户会话：token 过期/无效（code=3）在执行任何
+  // 业务 RPC 之前就报"登录已过期"，而不是各命令各自拿到空结果。
+  const bridge::OpResult session_status = runtime->bridge.EnsureSession();
+  if (!session_status.ok) {
+    output::PrintError(ToStd(session_status.error));
+    return ExitCodeForStatus(session_status.code);
   }
 
   if (options.sync_data && !runtime->bridge.SyncData()) {
@@ -72,6 +71,32 @@ int PrepareRuntime(CommandRuntime* runtime, const RuntimeOptions& options) {
   }
 
   return 0;
+}
+
+int ExitCodeForStatus(int status_code) {
+  switch (status_code) {
+    case 3:
+      return kLoginRequiredErrorCode;
+    case 4:
+      return kPermissionErrorCode;
+    case 5:
+      return kNotFoundErrorCode;
+    case 7:
+      return kInvalidStateErrorCode;
+    default:
+      return kGeneralErrorCode;
+  }
+}
+
+bool CheckQueryStatus(const bridge::OpResult& status, int* rc) {
+  if (status.ok) {
+    return true;
+  }
+  output::PrintError(ToStd(status.error));
+  if (rc) {
+    *rc = ExitCodeForStatus(status.code);
+  }
+  return false;
 }
 
 int RequireLoggedIn() {

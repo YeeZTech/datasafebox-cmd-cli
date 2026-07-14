@@ -212,7 +212,32 @@ bool DsccBridge::InitializeApp(QString* error) {
   return true;
 }
 
-bool DsccBridge::StartUserSession(const Session& session, QString* error) {
+namespace {
+
+// 初始化失败是否属于登录凭证被拒（token 过期/无效）。域库凭证解析走
+// OpenBao JWT 登录（/v1/auth/jwt/login），过期 token 返回 HTTP 400；
+// 401/403 一并按认证失败处理。
+bool IsAuthCredentialError(const dscc::Notification& notification) {
+  switch (notification.code) {
+    case dscc::Notification::kOpenBaoJwtRequired:
+    case dscc::Notification::kOpenBaoJwtInvalid:
+      return true;
+    case dscc::Notification::kOpenBaoHttpError:
+    case dscc::Notification::kOpenBaoHttpErrorWithReason: {
+      const int status = notification.params.value(QStringLiteral("status_code")).toInt();
+      return status == 400 || status == 401 || status == 403;
+    }
+    default:
+      return false;
+  }
+}
+
+}  // namespace
+
+bool DsccBridge::StartUserSession(const Session& session, QString* error, bool* auth_failed) {
+  if (auth_failed) {
+    *auth_failed = false;
+  }
   if (!session.IsValid()) {
     if (error) {
       *error = QStringLiteral("登录会话无效，请重新登录");
@@ -253,6 +278,9 @@ bool DsccBridge::StartUserSession(const Session& session, QString* error) {
   if (!init_error.IsEmpty()) {
     assets_->Shutdown();
     assets_.reset();
+    if (auth_failed) {
+      *auth_failed = IsAuthCredentialError(init_error);
+    }
     if (error) {
       *error = NotificationText(init_error, QStringLiteral("初始化用户数据失败"));
     }

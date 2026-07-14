@@ -12,7 +12,9 @@
 namespace audit_commands {
 
 // 我创建的安全域（审核权限的范围），过滤创建失败的占位记录。
-QList<dscc::DomainInfo> CreatorDomains(const cli_support::CommandRuntime& runtime);
+// status（可选）带出底层查询错误，供调用方与"确实为空"区分。
+QList<dscc::DomainInfo> CreatorDomains(const cli_support::CommandRuntime& runtime,
+                                       bridge::OpResult* status = nullptr);
 
 // 在我创建的安全域中按实例编号查找实例。
 std::optional<std::pair<dscc::InstanceInfo, dscc::DomainInfo>> FindInstanceByCode(

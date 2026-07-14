@@ -5,6 +5,7 @@
 
 #include "audit_commands.h"
 #include "auth_commands.h"
+#include "bridge/jwt_claims.h"
 #include "bridge/session_store.h"
 #include "command_support.h"
 #include "config/cli_config.h"
@@ -233,6 +234,12 @@ int CommandParser::EnsureCommandAllowedByArrears() const {
   const auto session = bridge::session_store::Load();
   if (!session.has_value()) {
     output::PrintError("当前登录态无效，请重新登录。");
+    return cli_support::kLoginRequiredErrorCode;
+  }
+  // token 已过期时后端会拒绝欠费查询，报出的"欠费检查失败"会掩盖真实原因，
+  // 这里先本地判定并按统一文案提示重新登录。
+  if (bridge::IsJwtExpired(session->access_token)) {
+    output::PrintError("登录已过期，请使用 'dv auth login' 重新登录。");
     return cli_support::kLoginRequiredErrorCode;
   }
 

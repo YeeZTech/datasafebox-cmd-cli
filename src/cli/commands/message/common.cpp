@@ -10,8 +10,9 @@ uint64_t MessageTimestamp(const dscc::MessageInfo& message) {
   return message.created_at > 0 ? message.created_at : message.time;
 }
 
-QList<dscc::MessageInfo> SortedMessages(const cli_support::CommandRuntime& runtime) {
-  QList<dscc::MessageInfo> messages = runtime.bridge.ListMessages();
+QList<dscc::MessageInfo> SortedMessages(const cli_support::CommandRuntime& runtime,
+                                        bridge::OpResult* status) {
+  QList<dscc::MessageInfo> messages = runtime.bridge.ListMessages(status);
   std::sort(messages.begin(), messages.end(),
             [](const dscc::MessageInfo& a, const dscc::MessageInfo& b) {
               return MessageTimestamp(a) > MessageTimestamp(b);

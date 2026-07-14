@@ -27,7 +27,12 @@ int ListTablesCommand::Run(const cli_support::AppContext& ctx, const CommandOpti
     return runtime_rc;
   }
 
-  const QStringList tables = runtime.bridge.ListDbTables();
+  bridge::OpResult query_status;
+  const QStringList tables = runtime.bridge.ListDbTables(&query_status);
+  int query_rc = 0;
+  if (!cli_support::CheckQueryStatus(query_status, &query_rc)) {
+    return query_rc;
+  }
 
   TablePrinter printer;
   printer.SetHeaders({"table"});

@@ -100,6 +100,9 @@ namespace bridge {
 struct OpResult {
   bool ok = false;
   QString error;
+  // 守护进程 StatusReply.code（0 ok；1 一般错误；2 参数；3 未登录/登录过期；
+  // 4 权限；5 未找到；6 重名；7 状态非法），命令层据此映射退出码。
+  int code = 0;
 };
 
 // Raw dump of one table from the encrypted local domain DB (for `dv db show`).
@@ -155,22 +158,31 @@ class DsccBridge {
   // True if the daemon answers (a cheap WhoAmI). Lets the command layer fail
   // fast with "daemon unreachable" instead of silently empty query results.
   bool Ping(QString* error = nullptr);
+  // Asks the daemon to validate/lazily start the user session (EnsureSession
+  // RPC). code=3 means the token is missing or expired -> the command layer
+  // prompts a re-login before running any business RPC.
+  OpResult EnsureSession() const;
 
   // ---- queries ----
-  QList<dscc::DomainInfo> ListDomains() const;
+  // `status` (optional) receives the daemon's StatusReply / transport error so
+  // callers can distinguish "really empty" from "query failed" instead of
+  // silently rendering an empty list.
+  QList<dscc::DomainInfo> ListDomains(OpResult* status = nullptr) const;
   std::optional<dscc::DomainInfo> DetailDomain(const QString& domain_code) const;
   // 仅按安全域编号解析（名称可能重复、公钥不便输入，均不再支持）。
   std::optional<dscc::DomainInfo> FindDomainByIdentifier(const QString& identifier) const;
-  QList<dscc::InstanceInfo> ListInstances(const QString& domain_code) const;
+  QList<dscc::InstanceInfo> ListInstances(const QString& domain_code,
+                                          OpResult* status = nullptr) const;
   std::optional<dscc::InstanceInfo> DetailInstance(const QString& instance_code) const;
-  QList<dscc::AuditInfo> ListAudits(const QString& domain_code, uint32_t apply_type) const;
-  QList<dscc::MessageInfo> ListMessages() const;
+  QList<dscc::AuditInfo> ListAudits(const QString& domain_code, uint32_t apply_type,
+                                    OpResult* status = nullptr) const;
+  QList<dscc::MessageInfo> ListMessages(OpResult* status = nullptr) const;
   std::optional<dscc::VisibleUserInfo> DetailVisibleUser(const QString& auth_user_id) const;
 
   // ---- db (hidden maintenance: inspect the encrypted local domain DB) ----
   // The daemon owns the cipher credential and the open DB; these proxy the dump
   // over gRPC. ShowDbTable returns nullopt when the table is missing/unreadable.
-  QStringList ListDbTables() const;
+  QStringList ListDbTables(OpResult* status = nullptr) const;
   std::optional<DbTableContent> ShowDbTable(const QString& table) const;
 
   // ---- operations ----

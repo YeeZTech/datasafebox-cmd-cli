@@ -39,7 +39,12 @@ int ListCommand::Run(const cli_support::AppContext& ctx, const CommandOptions& o
     return runtime_rc;
   }
 
-  QList<dscc::DomainInfo> domains = CreatorDomains(runtime);
+  bridge::OpResult query_status;
+  int query_rc = 0;
+  QList<dscc::DomainInfo> domains = CreatorDomains(runtime, &query_status);
+  if (!cli_support::CheckQueryStatus(query_status, &query_rc)) {
+    return query_rc;
+  }
   if (!domain_filter.empty()) {
     int rc = 0;
     const auto target = cli_support::ResolveDomain(runtime, domain_filter, rc);
@@ -66,7 +71,11 @@ int ListCommand::Run(const cli_support::AppContext& ctx, const CommandOptions& o
     };
     std::vector<PendingInstance> pending;
     for (const dscc::DomainInfo& domain : domains) {
-      const QList<dscc::InstanceInfo> instances = runtime.bridge.ListInstances(domain.domain_code);
+      const QList<dscc::InstanceInfo> instances =
+          runtime.bridge.ListInstances(domain.domain_code, &query_status);
+      if (!cli_support::CheckQueryStatus(query_status, &query_rc)) {
+        return query_rc;
+      }
       for (const dscc::InstanceInfo& instance : instances) {
         if (instance.instance_status == bridge::kInstanceStatusPending) {
           pending.push_back(PendingInstance{instance, domain.domain_code});
@@ -104,7 +113,10 @@ int ListCommand::Run(const cli_support::AppContext& ctx, const CommandOptions& o
     std::vector<PendingWhitelist> pending;
     for (const dscc::DomainInfo& domain : domains) {
       const QList<dscc::AuditInfo> audits =
-          runtime.bridge.ListAudits(domain.domain_code, bridge::kApplyTypeWhitelist);
+          runtime.bridge.ListAudits(domain.domain_code, bridge::kApplyTypeWhitelist, &query_status);
+      if (!cli_support::CheckQueryStatus(query_status, &query_rc)) {
+        return query_rc;
+      }
       for (const dscc::AuditInfo& audit : audits) {
         if (audit.status != 0) {
           continue;
@@ -151,7 +163,10 @@ int ListCommand::Run(const cli_support::AppContext& ctx, const CommandOptions& o
     std::vector<PendingExport> pending;
     for (const dscc::DomainInfo& domain : domains) {
       const QList<dscc::AuditInfo> audits =
-          runtime.bridge.ListAudits(domain.domain_code, bridge::kApplyTypeExport);
+          runtime.bridge.ListAudits(domain.domain_code, bridge::kApplyTypeExport, &query_status);
+      if (!cli_support::CheckQueryStatus(query_status, &query_rc)) {
+        return query_rc;
+      }
       for (const dscc::AuditInfo& audit : audits) {
         if (audit.status == 0) {
           pending.push_back(PendingExport{audit, domain.domain_code});

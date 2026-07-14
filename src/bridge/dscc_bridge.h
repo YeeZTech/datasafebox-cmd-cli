@@ -39,7 +39,10 @@ class DsccBridge {
   bool InitializeApp(QString* error = nullptr);
 
   // 以当前登录用户初始化 UserAssets（解析域库凭证、启动执行引擎）。
-  bool StartUserSession(const Session& session, QString* error = nullptr);
+  // auth_failed：失败原因是登录凭证被服务端拒绝（token 过期/无效），
+  // 调用方据此提示重新登录而非报一般错误。
+  bool StartUserSession(const Session& session, QString* error = nullptr,
+                        bool* auth_failed = nullptr);
   void Shutdown();
   // 仅当已初始化、且其初始化时所用环境仍等于当前 config.ini 选定的环境时才算就绪。
   // 环境一旦切换（loaded_env_ != 当前环境），返回 false，迫使调用方按新环境重建会话。

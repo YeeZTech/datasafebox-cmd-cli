@@ -31,6 +31,8 @@ class DvAgentServiceImpl final : public dvagent::v1::DvAgent::Service {
                       dvagent::v1::StatusReply*) override;
   grpc::Status WhoAmI(grpc::ServerContext*, const dvagent::v1::Empty*,
                       dvagent::v1::WhoAmIReply*) override;
+  grpc::Status EnsureSession(grpc::ServerContext*, const dvagent::v1::Empty*,
+                             dvagent::v1::StatusReply*) override;
   grpc::Status CheckArrears(grpc::ServerContext*, const dvagent::v1::Empty*,
                             dvagent::v1::StatusReply*) override;
   grpc::Status GetVisibleUser(grpc::ServerContext*, const dvagent::v1::UserRef*,

@@ -50,7 +50,12 @@ int ListCommand::Run(const cli_support::AppContext& ctx, const CommandOptions& o
     return runtime_rc;
   }
 
-  QList<dscc::MessageInfo> messages = SortedMessages(runtime);
+  bridge::OpResult query_status;
+  QList<dscc::MessageInfo> messages = SortedMessages(runtime, &query_status);
+  int query_rc = 0;
+  if (!cli_support::CheckQueryStatus(query_status, &query_rc)) {
+    return query_rc;
+  }
   if (filter == "unread") {
     QList<dscc::MessageInfo> unread;
     for (const dscc::MessageInfo& message : messages) {

@@ -37,7 +37,12 @@ int ListCommand::Run(const cli_support::AppContext& ctx, const CommandOptions& o
     return runtime_rc;
   }
 
-  QList<dscc::DomainInfo> domains = runtime.bridge.ListDomains();
+  bridge::OpResult query_status;
+  QList<dscc::DomainInfo> domains = runtime.bridge.ListDomains(&query_status);
+  int query_rc = 0;
+  if (!cli_support::CheckQueryStatus(query_status, &query_rc)) {
+    return query_rc;
+  }
   std::sort(domains.begin(), domains.end(),
             [](const dscc::DomainInfo& a, const dscc::DomainInfo& b) {
               return a.created_at > b.created_at;

@@ -59,7 +59,12 @@ int ListCommand::Run(const cli_support::AppContext& ctx, const CommandOptions& o
     return runtime_rc;
   }
 
-  QList<dscc::DomainInfo> domains = runtime.bridge.ListDomains();
+  bridge::OpResult query_status;
+  QList<dscc::DomainInfo> domains = runtime.bridge.ListDomains(&query_status);
+  int query_rc = 0;
+  if (!cli_support::CheckQueryStatus(query_status, &query_rc)) {
+    return query_rc;
+  }
   QString domain_filter;
   if (!domain_id.empty()) {
     int rc = 0;
@@ -75,7 +80,12 @@ int ListCommand::Run(const cli_support::AppContext& ctx, const CommandOptions& o
     if (!domain_filter.isEmpty() && domain.domain_code != domain_filter) {
       continue;
     }
-    for (const dscc::InstanceInfo& instance : runtime.bridge.ListInstances(domain.domain_code)) {
+    const QList<dscc::InstanceInfo> domain_instances =
+        runtime.bridge.ListInstances(domain.domain_code, &query_status);
+    if (!cli_support::CheckQueryStatus(query_status, &query_rc)) {
+      return query_rc;
+    }
+    for (const dscc::InstanceInfo& instance : domain_instances) {
       // 默认只展示当前账号创建的实例。
       if (instance.creator_user_id.trimmed() != runtime.session.user_id.trimmed()) {
         continue;
