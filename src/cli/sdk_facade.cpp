@@ -768,7 +768,14 @@ QString AuditStatusText(uint32_t status) {
 }
 
 QString PayerText(int pay_type) {
-  return pay_type == 2 ? QStringLiteral("使用者") : QStringLiteral("创建者");
+  switch (pay_type) {
+    case 0:
+      return QStringLiteral("无需支付");
+    case 2:
+      return QStringLiteral("使用者");
+    default:
+      return QStringLiteral("创建者");
+  }
 }
 
 }  // namespace bridge
