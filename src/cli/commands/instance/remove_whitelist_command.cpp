@@ -55,10 +55,14 @@ int RemoveWhitelistCommand::Run(const cli_support::AppContext& ctx, const Comman
   }
 
   // 把应用路径/名称解析为后端 fileCode（取自本地 acl 申请文件）。
+  // 兼容三种输入：规范化真实路径（命中新条目，如 /usr/bin/python3.8）、原始符号链接路径
+  //（命中历史遗留条目，如 /usr/bin/python3）、以及应用名（如 python3.8）。
   const QString target = ToQ(app_path);
+  const QString canonical_target = ToQ(CanonicalizePath(app_path));
   QString file_code;
   for (const dscc::InstanceApplyFileInfo& file : instance->instance_apply_files) {
-    if (file.file_path == target || QFileInfo(file.file_path).fileName() == target) {
+    if (file.file_path == canonical_target || file.file_path == target ||
+        QFileInfo(file.file_path).fileName() == target) {
       file_code = file.file_code;
       break;
     }

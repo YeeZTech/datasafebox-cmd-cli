@@ -1,3 +1,4 @@
+#include <QFileInfo>
 #include <iostream>
 #include <memory>
 
@@ -42,6 +43,16 @@ int AddWhitelistCommand::Run(const cli_support::AppContext& ctx, const CommandOp
     return cli_support::kUnknownActionErrorCode;
   }
 
+  // 规范化可执行文件路径：解开符号链接（如 /usr/bin/python3 -> /usr/bin/python3.8），
+  // 使提交/审批/内核白名单里的路径与内核运行时 d_path(exe_file) 一致，否则符号链接程序
+  // 会因 strcmp 不等而不被识别为白名单免疫进程。
+  const std::string canonical_app_path = CanonicalizePath(app_path);
+  const QFileInfo app_info(ToQ(canonical_app_path));
+  if (!app_info.exists() || !app_info.isFile()) {
+    output::PrintError("应用程序不存在或不是普通文件: " + canonical_app_path);
+    return cli_support::kUnknownActionErrorCode;
+  }
+
   cli_support::CommandRuntime runtime(ctx);
   int runtime_rc = cli_support::PrepareRuntime(&runtime);
   if (runtime_rc != 0) {
@@ -61,13 +72,16 @@ int AddWhitelistCommand::Run(const cli_support::AppContext& ctx, const CommandOp
   }
 
   const bridge::OpResult result =
-      runtime.bridge.AddWhitelistToInstance(instance->instance_code, ToQ(app_path));
+      runtime.bridge.AddWhitelistToInstance(instance->instance_code, ToQ(canonical_app_path));
   if (!result.ok) {
     output::PrintError(ToStd(result.error));
     return cli_support::kGeneralErrorCode;
   }
 
-  output::PrintSuccess("已提交应用白名单申请: " + app_path);
+  output::PrintSuccess("已提交应用白名单申请: " + canonical_app_path);
+  if (canonical_app_path != app_path) {
+    output::PrintInfo("已将 \"" + app_path + "\" 解析为真实程序路径: " + canonical_app_path);
+  }
   output::PrintInfo("申请需等待安全域创建者审核。");
   return 0;
 }
