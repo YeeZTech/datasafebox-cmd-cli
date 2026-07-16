@@ -29,6 +29,7 @@ const cli_support::CommandGroup kCommandGroups[] = {
     {"instance", instance_commands::Execute},
     {"audit", audit_commands::Execute},
     {"message", message_commands::Execute},
+    // 隐藏命令组：仍可调度，但刻意不在 PrintHelp() 中展示（--env 全局选项同样隐藏）。
     {"config", config_commands::Execute},
     {"events", events_commands::Execute},
     // 隐藏的维护命令组：可调度，但刻意不在 PrintHelp() 的子命令组列表中展示。
@@ -275,12 +276,10 @@ void CommandParser::PrintHelp() const {
   std::cout << "  audit     审核相关" << std::endl;
   std::cout << "  message   消息中心" << std::endl;
   std::cout << "  events    实时内核拦截事件流" << std::endl;
-  std::cout << "  config    环境配置 (test/prod 切换)" << std::endl;
   std::cout << std::endl;
   std::cout << "全局选项:" << std::endl;
   std::cout << "  -h, --help      显示帮助信息" << std::endl;
   std::cout << "  -v, --version   显示版本信息" << std::endl;
-  std::cout << "  --env <环境>    本次命令使用的环境: test / prod (覆盖默认)" << std::endl;
   std::cout << "  --format <格式> 输出格式: table (默认), json" << std::endl;
   std::cout << std::endl;
   std::cout << "使用 'dv <子命令组> --help' 查看子命令详情" << std::endl;
