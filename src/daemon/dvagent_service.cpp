@@ -1,6 +1,7 @@
 #include "daemon/dvagent_service.h"
 
 #include <QDateTime>
+#include <QDir>
 #include <QList>
 #include <QStringList>
 #include <chrono>
@@ -32,6 +33,15 @@ void SetFromOp(StatusReply* s, const bridge::OpResult& r) {
 }
 
 constexpr const char* kSessionExpiredMessage = "登录已过期，请使用 'dv auth login' 重新登录。";
+
+// 删除实例成功后，SDK 已卸载加密分区，但挂载点目录 /mnt/<实例编号> 仍残留。
+// 尽力清理：rmdir 仅删除空目录，若仍挂载或非空则原样保留，绝不误删数据。
+void RemoveMountPointDir(const std::string& instance_code) {
+  if (instance_code.empty()) {
+    return;
+  }
+  QDir().rmdir(QStringLiteral("/mnt/%1").arg(QString::fromStdString(instance_code)));
+}
 
 }  // namespace
 
@@ -578,6 +588,7 @@ grpc::Status DvAgentServiceImpl::DeleteInstance(grpc::ServerContext*,
     SetFromOp(reply, result);
     if (result.ok) {
       monitor_.Unregister(req->instance_code());
+      RemoveMountPointDir(req->instance_code());
     }
     return grpc::Status::OK;
   });
