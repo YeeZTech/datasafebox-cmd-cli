@@ -111,6 +111,11 @@ message WhoAmIReply {
   StatusReply status = 1;
   UserInfo user = 2;
   string login_time = 3;
+  // 守护进程当前生效的环境("test"/"prod")。可视化网关 dvwebd 有自己的数据根，
+  // 因而有独立的 config.ini；它在启动时读取此字段并跟随守护进程，避免出现
+  // "网关按 prod 拼登录端点、守护进程却跑在 test" 的分叉。
+  // 未登录时也必须填充：网关首次启动时通常尚无会话。
+  string env = 4;
 }
 
 message UserRef { string auth_user_id = 1; }

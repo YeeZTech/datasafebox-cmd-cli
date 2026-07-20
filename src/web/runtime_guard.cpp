@@ -1,0 +1,78 @@
+#include "web/runtime_guard.h"
+
+#include "web/json_mapper.h"
+
+namespace web {
+namespace {
+
+GuardOutcome Fail(int code, const QString& message) {
+  GuardOutcome outcome;
+  outcome.ok = false;
+  outcome.code = code;
+  outcome.http_status = HttpStatusForCode(code);
+  outcome.message = message;
+  return outcome;
+}
+
+}  // namespace
+
+GuardOutcome RuntimeGuard::Probe(const cli_support::AppContext& ctx,
+                                 bridge::DaemonIdentity* identity_out) {
+  QString error;
+  const auto identity = ctx.bridge.WhoAmI(&error);
+  if (!identity.has_value()) {
+    // 守护进程不可达：显式失败，而不是让后续查询返回空列表被误读成"没有数据"。
+    return Fail(1, error);
+  }
+  if (identity_out != nullptr) {
+    *identity_out = *identity;
+  }
+  GuardOutcome outcome;
+  outcome.ok = true;
+  return outcome;
+}
+
+GuardOutcome RuntimeGuard::Prepare(const cli_support::AppContext& ctx,
+                                   const std::optional<CookieIdentity>& cookie) {
+  if (!cookie.has_value()) {
+    return Fail(3, QStringLiteral("请先登录。"));
+  }
+
+  const auto session = bridge::session_store::Load();
+  if (!session.has_value() || !session->IsValid()) {
+    return Fail(3, QStringLiteral("本地会话已失效，请重新登录。"));
+  }
+
+  bridge::DaemonIdentity daemon_identity;
+  const GuardOutcome probe = Probe(ctx, &daemon_identity);
+  if (!probe.ok) {
+    return probe;
+  }
+
+  if (daemon_identity.user_id.trimmed().isEmpty()) {
+    return Fail(3, QStringLiteral("守护进程尚无登录会话，请重新登录。"));
+  }
+
+  // 身份一致性校验：守护进程的会话可能已被另一次登录顶替。此时必须明确报错，
+  // 绝不能拿着 A 的 cookie 去执行实际归属 B 的操作。
+  if (daemon_identity.user_id.trimmed() != cookie->user_id.trimmed()) {
+    return Fail(3, QStringLiteral("当前会话已被其他用户接管，请重新登录。"));
+  }
+  // 本地 session.json 同样要对得上：它是网关执行业务时实际使用的凭据来源。
+  if (session->user_id.trimmed() != cookie->user_id.trimmed()) {
+    return Fail(3, QStringLiteral("本地会话与当前登录身份不一致，请重新登录。"));
+  }
+
+  // 交给守护进程校验并按需惰性启动用户会话；token 过期时返回 code=3。
+  const bridge::OpResult status = ctx.bridge.EnsureSession();
+  if (!status.ok) {
+    return Fail(status.code, status.error);
+  }
+
+  GuardOutcome outcome;
+  outcome.ok = true;
+  outcome.session = *session;
+  return outcome;
+}
+
+}  // namespace web

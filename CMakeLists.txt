@@ -136,7 +136,10 @@ add_custom_command(
 add_custom_target(dvagent_proto DEPENDS ${PROTO_SRCS} ${PROTO_HDRS})
 
 # Source files
-set(CLI_CORE_SOURCES
+# 与终端无关的共享层：gRPC 客户端桩、认证侧 HTTP 客户端、会话/路径/环境配置。
+# 瘦客户端 dv 与可视化网关 dvwebd 共用这一层（复用边界见设计文档「可视化命令行
+# 客户端」一章）。这些文件不依赖 utils/table_printer 或命令层，可被无终端的进程链接。
+set(DV_SHARED_SOURCES
     src/config/cli_config.cpp
     src/bridge/app_paths.cpp
     src/bridge/session_store.cpp
@@ -145,6 +148,15 @@ set(CLI_CORE_SOURCES
     src/bridge/casdoor_client.cpp
     src/cli/sdk_facade.cpp
     src/cli/app_context.cpp
+    # Casdoor 授权 URL 的拼接helper。放进共享层是为了让 dv 与 dvwebd 生成
+    # 逐字节一致的登录链接——URL 编码规则一旦分叉，Casdoor 会直接拒绝授权。
+    src/cli/commands/auth/common.cpp
+    ${PROTO_SRCS}
+)
+
+# dv 专属的命令解析与终端渲染层（dvwebd 不使用：Web 端直接以 JSON 承载数据）。
+set(CLI_CORE_SOURCES
+    ${DV_SHARED_SOURCES}
     src/cli/command.cpp
     src/cli/command_support.cpp
     src/cli/command_parser.cpp
@@ -155,7 +167,6 @@ set(CLI_CORE_SOURCES
     src/cli/commands/db/show_command.cpp
     src/cli/commands/db/list_tables_command.cpp
     src/cli/auth_commands.cpp
-    src/cli/commands/auth/common.cpp
     src/cli/commands/auth/login_command.cpp
     src/cli/commands/auth/logout_command.cpp
     src/cli/commands/auth/whoami_command.cpp
@@ -204,7 +215,6 @@ set(CLI_CORE_SOURCES
     src/cli/commands/message/delete_command.cpp
     src/utils/table_printer.cpp
     src/utils/utils.cpp
-    ${PROTO_SRCS}
 )
 
 set(BACKEND_COMPILE_DEFINITIONS DV_VERSION="${PROJECT_VERSION}")
@@ -236,6 +246,28 @@ endfunction()
 # Create executable
 add_executable(${PROJECT_NAME} src/main.cpp ${CLI_CORE_SOURCES})
 dv_configure_target(${PROJECT_NAME})
+
+# ---- dvwebd (可视化命令行客户端的本机网关) ----
+# 与 dv 同属瘦客户端层：复用 DV_SHARED_SOURCES（gRPC 桩 + 认证侧 HTTP 客户端 +
+# 会话/配置），把浏览器的 HTTP/SSE 请求翻译为对 dvagentd 的一次 gRPC 调用。
+# 同样不链接 CoreLib/WCDB——业务与内核交互全部由守护进程完成；本进程以非 root 运行。
+pkg_check_modules(OPENSSL REQUIRED IMPORTED_TARGET openssl)
+
+set(WEB_SOURCES
+    src/web/auth_routes.cpp
+    src/web/web_server.cpp
+    src/web/web_session.cpp
+    src/web/runtime_guard.cpp
+    src/web/json_mapper.cpp
+)
+add_executable(dvwebd src/web/dvwebd_main.cpp ${WEB_SOURCES} ${DV_SHARED_SOURCES})
+dv_configure_target(dvwebd)
+# cpp-httplib 为单文件头，vendor 在 third_party/ 以免新增系统包依赖。
+target_include_directories(dvwebd PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/third_party)
+# OpenSSL 同时用于 TLS 监听与会话 cookie 的 HMAC 签名。
+target_compile_definitions(dvwebd PRIVATE CPPHTTPLIB_OPENSSL_SUPPORT)
+target_link_libraries(dvwebd PRIVATE PkgConfig::OPENSSL)
+install(TARGETS dvwebd RUNTIME DESTINATION bin)
 
 # ---- dvagentd (resident daemon hosting CoreLib) ----
 # Reuses the CoreLib-linking Bridge/session/backend/config layer and exposes it
@@ -296,6 +328,28 @@ add_executable(cli_contract_smoke
 )
 dv_configure_target(cli_contract_smoke)
 add_test(NAME cli_contract_smoke COMMAND cli_contract_smoke)
+
+# 网关会话 cookie 的签名/校验契约（认证边界，需覆盖伪造与篡改路径）。
+add_executable(web_session_contract
+    test/web_session_contract.cpp
+    src/web/web_session.cpp
+    src/bridge/app_paths.cpp
+    src/config/cli_config.cpp
+)
+add_dependencies(web_session_contract dvagent_proto)
+target_compile_definitions(web_session_contract PRIVATE ${BACKEND_COMPILE_DEFINITIONS})
+target_include_directories(web_session_contract PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/src
+    ${CMAKE_CURRENT_SOURCE_DIR}/third_party
+    ${PROTO_GEN_DIR}
+)
+target_link_libraries(web_session_contract PRIVATE
+    Qt5::Core
+    Qt5::Network
+    PkgConfig::OPENSSL
+    pthread
+)
+add_test(NAME web_session_contract COMMAND web_session_contract)
 
 # Install target
 install(TARGETS ${PROJECT_NAME}

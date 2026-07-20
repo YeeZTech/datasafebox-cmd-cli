@@ -9,6 +9,7 @@
 #include <iostream>
 
 #include <fcntl.h>
+#include <grp.h>
 #include <sys/file.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -17,6 +18,20 @@
 #include "config/cli_config.h"
 
 namespace daemon_rt {
+namespace {
+
+// 可视化网关 dvwebd 以非 root 身份运行，需要能连接本守护进程的套接字。为此在系统
+// 存在 dvweb 组时，把套接字目录/套接字授予该组（0750/0660）而非仅属主可用。
+// 组不存在时保持原有的 0700/0600 —— 未安装 WebUI 的部署不因此放宽任何权限。
+constexpr const char* kWebGroupName = "dvweb";
+
+// 返回 dvweb 组的 gid；不存在返回 static_cast<gid_t>(-1)。
+gid_t LookupWebGroup() {
+  const struct group* entry = ::getgrnam(kWebGroupName);
+  return entry != nullptr ? entry->gr_gid : static_cast<gid_t>(-1);
+}
+
+}  // namespace
 
 DvAgentDaemon::DvAgentDaemon() = default;
 
@@ -61,7 +76,21 @@ bool DvAgentDaemon::Start(const std::string& socket_path, std::string* error) {
     if (error) *error = "无法创建套接字目录: " + socket_dir.toStdString();
     return false;
   }
-  ::chmod(socket_dir.toStdString().c_str(), 0700);
+  // 目录权限：默认仅属主(root)可进入；存在 dvweb 组时放行该组，供 dvwebd 连接。
+  const gid_t web_gid = LookupWebGroup();
+  const std::string socket_dir_path = socket_dir.toStdString();
+  if (web_gid != static_cast<gid_t>(-1)) {
+    if (::chown(socket_dir_path.c_str(), static_cast<uid_t>(-1), web_gid) == 0) {
+      ::chmod(socket_dir_path.c_str(), 0750);
+    } else {
+      // 改组失败就退回最严格的权限，绝不留下"组可进入但组不对"的中间态。
+      std::cerr << "dvagentd: 无法将套接字目录授予 " << kWebGroupName
+                << " 组，回退为仅 root 可访问: " << std::strerror(errno) << std::endl;
+      ::chmod(socket_dir_path.c_str(), 0700);
+    }
+  } else {
+    ::chmod(socket_dir_path.c_str(), 0700);
+  }
 
   const std::string lock_path = socket_dir.toStdString() + "/dvagentd.lock";
   lock_fd_ = ::open(lock_path.c_str(), O_CREAT | O_RDWR, 0600);
@@ -130,7 +159,14 @@ bool DvAgentDaemon::Start(const std::string& socket_path, std::string* error) {
     if (error) *error = "无法在 " + socket_path + " 上启动 gRPC 服务";
     return false;
   }
-  ::chmod(socket_path.c_str(), 0600);  // belt-and-suspenders
+  // 套接字权限与目录同策略：默认 0600 仅 root；存在 dvweb 组时 0660 放行该组。
+  // 这是 WebUI 形态下唯一需要放宽的权限点，且仍不对 other 开放。
+  if (web_gid != static_cast<gid_t>(-1) &&
+      ::chown(socket_path.c_str(), static_cast<uid_t>(-1), web_gid) == 0) {
+    ::chmod(socket_path.c_str(), 0660);
+  } else {
+    ::chmod(socket_path.c_str(), 0600);  // belt-and-suspenders
+  }
   return true;
 }
 

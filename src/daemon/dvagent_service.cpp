@@ -10,6 +10,7 @@
 
 #include "bridge/jwt_claims.h"
 #include "bridge/session_store.h"
+#include "config/cli_config.h"
 #include "daemon/proto_convert.h"
 
 namespace daemon_rt {
@@ -215,6 +216,10 @@ grpc::Status DvAgentServiceImpl::Logout(grpc::ServerContext*, const dvagent::v1:
 
 grpc::Status DvAgentServiceImpl::WhoAmI(grpc::ServerContext*, const dvagent::v1::Empty*,
                                         dvagent::v1::WhoAmIReply* reply) {
+  // 环境要先于任何提前返回填好：dvwebd 靠它对齐环境，而网关首次启动时往往还
+  // 没有登录会话，若只在已登录分支填充就永远拿不到。
+  reply->set_env(cli_config::CurrentEnvId().toStdString());
+
   // session.json is the shared source of truth for "logged in"; reading it does
   // not require the bridge, so this stays off the bridge thread.
   const auto session = bridge::session_store::Load();

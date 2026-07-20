@@ -1,0 +1,164 @@
+#include "web/web_server.h"
+
+#define CPPHTTPLIB_OPENSSL_SUPPORT
+#include <QFileInfo>
+#include <QJsonObject>
+#include <fstream>
+#include <iterator>
+
+#include <httplib.h>
+
+#include "web/auth_routes.h"
+#include "web/json_mapper.h"
+#include "web/runtime_guard.h"
+#include "web/web_session.h"
+
+namespace web {
+namespace {
+
+// 只有明确的回环地址才算"不出本机"。0.0.0.0/:: 会把服务暴露到所有网卡，
+// 必须按可网络访问处理。
+bool IsLoopbackAddress(const std::string& address) {
+  return address == "127.0.0.1" || address == "::1" || address == "localhost";
+}
+
+void SetJsonBody(httplib::Response* res, int http_status, const std::string& body) {
+  res->status = http_status;
+  res->set_content(body, "application/json; charset=utf-8");
+}
+
+void SetGuardFailure(httplib::Response* res, const GuardOutcome& outcome) {
+  SetJsonBody(res, outcome.http_status, ErrorBody(outcome.code, outcome.message));
+}
+
+}  // namespace
+
+bool ServerConfig::IsLoopbackOnly() const { return IsLoopbackAddress(listen_address); }
+
+WebServer::WebServer(ServerConfig config) : config_(std::move(config)) {}
+
+WebServer::~WebServer() {
+  Stop();
+  Wait();
+}
+
+bool WebServer::Start(QString* error) {
+  const auto fail = [error](const QString& message) {
+    if (error != nullptr) {
+      *error = message;
+    }
+    return false;
+  };
+
+  // 安全约束：一旦监听非回环地址，会话 cookie 就会走网络传输，明文 HTTP 下等同
+  // 于把凭据交给同网段任何人。此处直接拒绝启动，而不是打一条警告了事。
+  if (!config_.IsLoopbackOnly() && !config_.TlsEnabled()) {
+    return fail(QStringLiteral("拒绝在非回环地址 %1 上以明文 HTTP 启动：请提供 "
+                               "--tls-cert/--tls-key，或改为监听 127.0.0.1 并用 SSH "
+                               "端口转发访问。")
+                    .arg(QString::fromStdString(config_.listen_address)));
+  }
+
+  if (config_.TlsEnabled()) {
+    if (!QFileInfo::exists(QString::fromStdString(config_.tls_cert_file))) {
+      return fail(QStringLiteral("TLS 证书不存在: ") +
+                  QString::fromStdString(config_.tls_cert_file));
+    }
+    if (!QFileInfo::exists(QString::fromStdString(config_.tls_key_file))) {
+      return fail(QStringLiteral("TLS 私钥不存在: ") +
+                  QString::fromStdString(config_.tls_key_file));
+    }
+    auto ssl_server = std::make_unique<httplib::SSLServer>(config_.tls_cert_file.c_str(),
+                                                           config_.tls_key_file.c_str());
+    if (!ssl_server->is_valid()) {
+      return fail(QStringLiteral("TLS 证书/私钥无法加载，请检查文件格式与匹配关系。"));
+    }
+    server_ = std::move(ssl_server);
+  } else {
+    server_ = std::make_unique<httplib::Server>();
+  }
+
+  if (!config_.static_root.empty()) {
+    if (!server_->set_mount_point("/", config_.static_root)) {
+      return fail(QStringLiteral("静态资源目录不可用: ") +
+                  QString::fromStdString(config_.static_root));
+    }
+  }
+
+  RegisterRoutes();
+
+  if (!server_->bind_to_port(config_.listen_address, config_.port)) {
+    return fail(QStringLiteral("无法绑定 %1:%2（端口被占用或地址不可用）")
+                    .arg(QString::fromStdString(config_.listen_address))
+                    .arg(config_.port));
+  }
+
+  serve_thread_ = std::thread([this]() { server_->listen_after_bind(); });
+  return true;
+}
+
+void WebServer::Stop() {
+  if (server_ != nullptr) {
+    server_->stop();
+  }
+}
+
+void WebServer::Wait() {
+  if (serve_thread_.joinable()) {
+    serve_thread_.join();
+  }
+}
+
+void WebServer::RegisterRoutes() {
+  const cli_support::AppContext ctx = cli_support::AppContext::Default();
+
+  // 存活探测：代理一次 WhoAmI，用于确认"网关 -> 守护进程"这一跳是通的。
+  // 不要求浏览器已登录，因此可用于部署后的连通性冒烟。
+  server_->Get("/api/healthz", [ctx](const httplib::Request&, httplib::Response& res) {
+    bridge::DaemonIdentity identity;
+    const GuardOutcome outcome = RuntimeGuard::Probe(ctx, &identity);
+    if (!outcome.ok) {
+      SetGuardFailure(&res, outcome);
+      return;
+    }
+    QJsonObject body;
+    body.insert(QStringLiteral("ok"), true);
+    body.insert(QStringLiteral("daemon"), QStringLiteral("reachable"));
+    // 守护进程当前身份（未登录时为空），便于排查会话归属问题。
+    body.insert(QStringLiteral("daemonUserId"), identity.user_id);
+    body.insert(QStringLiteral("daemonUserName"), identity.user_name);
+    body.insert(QStringLiteral("loginTime"), identity.login_time);
+    SetJsonBody(&res, 200, Dump(body));
+  });
+
+  RegisterAuthRoutes(server_.get(), ctx, config_);
+
+  // 错误兜底。注意不能挂在 set_file_request_handler 上——那个钩子只在静态文件
+  // 命中时触发，未命中的路径根本不会走到，404 会以空响应体返回。
+  const std::string static_root = config_.static_root;
+  server_->set_error_handler([static_root](const httplib::Request& req, httplib::Response& res) {
+    // API 一律回 JSON 错误体，否则前端拿到空响应无从判断失败原因。
+    if (req.path.rfind("/api/", 0) == 0) {
+      if (res.body.empty()) {
+        const bool not_found = res.status == 404;
+        res.set_content(ErrorBody(not_found ? 5 : 1, not_found ? QStringLiteral("接口不存在")
+                                                               : QStringLiteral("请求处理失败")),
+                        "application/json; charset=utf-8");
+      }
+      return;
+    }
+    // 单页应用的 history 回退：未知路径交还 index.html 由前端路由接管，
+    // 否则直接刷新子路由页（如 /domains/DOM_xxx）会 404。
+    if (res.status == 404 && !static_root.empty()) {
+      std::ifstream stream(static_root + "/index.html", std::ios::binary);
+      if (stream) {
+        const std::string html((std::istreambuf_iterator<char>(stream)),
+                               std::istreambuf_iterator<char>());
+        res.status = 200;
+        res.set_content(html, "text/html; charset=utf-8");
+      }
+    }
+  });
+}
+
+}  // namespace web

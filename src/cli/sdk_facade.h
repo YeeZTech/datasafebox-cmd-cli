@@ -131,6 +131,19 @@ struct InstanceStatusInfo {
   uint64_t last_event_ts = 0;
 };
 
+// 守护进程当前持有的登录身份（WhoAmI RPC 的非敏感部分，不含 token）。
+// 守护进程是单一全局会话：任何一次 Login 都会顶替它当前的身份。可视化网关据此
+// 校验"浏览器 cookie 声称的身份"与"守护进程实际身份"是否一致，避免会话被顶替
+// 后仍以他人身份执行操作。user_id 为空表示守护进程可达但尚无登录会话。
+struct DaemonIdentity {
+  QString user_id;
+  QString user_name;
+  QString display_name;
+  QString login_time;
+  // 守护进程当前生效的环境（"test"/"prod"）。未登录时同样有效。
+  QString env;
+};
+
 // gRPC client for dvagentd. Mirrors the former in-process DsccBridge API so the
 // command layer is unchanged. Lifecycle methods are benign (the daemon owns the
 // session and periodic sync); login is pushed to the daemon via Login().
@@ -158,6 +171,9 @@ class DsccBridge {
   // True if the daemon answers (a cheap WhoAmI). Lets the command layer fail
   // fast with "daemon unreachable" instead of silently empty query results.
   bool Ping(QString* error = nullptr);
+  // 守护进程当前的登录身份。nullopt 表示守护进程不可达；返回值 user_id 为空表示
+  // 守护进程可达但未登录。供网关做身份一致性校验（见 DaemonIdentity 注释）。
+  std::optional<DaemonIdentity> WhoAmI(QString* error = nullptr) const;
   // Asks the daemon to validate/lazily start the user session (EnsureSession
   // RPC). code=3 means the token is missing or expired -> the command layer
   // prompts a re-login before running any business RPC.

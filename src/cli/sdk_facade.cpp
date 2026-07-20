@@ -212,6 +212,25 @@ bool DsccBridge::Ping(QString* error) {
   return true;  // any code (incl. not-logged-in) means the daemon answered
 }
 
+std::optional<DaemonIdentity> DsccBridge::WhoAmI(QString* error) const {
+  dvagent::v1::Empty req;
+  dvagent::v1::WhoAmIReply reply;
+  auto ctx = Impl::Context(5000);
+  const auto st = impl_->stub->WhoAmI(ctx.get(), req, &reply);
+  if (!st.ok()) {  // transport failure = daemon unreachable
+    if (error) *error = Unreachable(st).error;
+    return std::nullopt;
+  }
+  // 守护进程可达但未登录时 user_id 为空——由调用方区分，不视为错误。
+  DaemonIdentity identity;
+  identity.user_id = Q(reply.user().user_id());
+  identity.user_name = Q(reply.user().user_name());
+  identity.display_name = Q(reply.user().display_name());
+  identity.login_time = Q(reply.login_time());
+  identity.env = Q(reply.env());
+  return identity;
+}
+
 OpResult DsccBridge::EnsureSession() const {
   dvagent::v1::Empty req;
   dvagent::v1::StatusReply reply;

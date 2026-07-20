@@ -21,9 +21,12 @@ Environment=HOME=/root
 # recover automatically (the daemon rebuilds running-instance state on start).
 Restart=on-failure
 RestartSec=2
-# Creates /run/dvagent (0700) for the Unix domain socket.
+# Creates /run/dvagent for the Unix domain socket. 0750 而非 0700：当系统存在
+# dvweb 组时，dvagentd 启动时会把该目录与套接字改组为 dvweb（0750/0660），让非
+# root 的可视化网关 dvwebd 能够连接；dvweb 组不存在时 dvagentd 会自行收紧回
+# 0700/0600，未安装 WebUI 的部署不因此放宽权限。对 other 始终不开放。
 RuntimeDirectory=dvagent
-RuntimeDirectoryMode=0700
+RuntimeDirectoryMode=0750
 
 [Install]
 WantedBy=multi-user.target

@@ -1,0 +1,51 @@
+[Unit]
+Description=DataSafebox visual client gateway (dvwebd)
+Documentation=man:dvwebd(8)
+# 网关只是守护进程的一个 gRPC 客户端：dvagentd 不在就无事可做，故强依赖它。
+After=network-online.target dvagent.service
+Requires=dvagent.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+# 非 root 运行：网关处理来自浏览器的不受信输入，不应具备守护进程那样的
+# root/CAP_SYS_ADMIN 权限。它只需属于 dvweb 组即可连接 /run/dvagent/dvagent.sock
+# （由 dvagentd 在该组存在时把套接字授予 0660 root:dvweb）。
+User=dvweb
+Group=dvweb
+# 默认仅监听回环地址。要暴露到网络必须同时提供 TLS 证书，否则 dvwebd 拒绝启动；
+# 远程访问推荐 SSH 端口转发：ssh -L 8080:127.0.0.1:8080 <host>
+ExecStart=/opt/datasafebox-cmd-cli/bin/dvwebd \
+    --listen 127.0.0.1 --port 8080 \
+    --static-root /opt/datasafebox-cmd-cli/web
+Environment=LD_LIBRARY_PATH=/opt/datasafebox-cmd-cli/lib
+# 数据根。注意：dvagentd 与 dv 都钉在 HOME=/root，其数据根为
+# /root/.local/share/dv；本单元让 dvwebd 使用独立数据根，因此它有**自己的**
+# config.ini(环境选择) 与 session.json，不与 dv/dvagentd 共享。
+#
+# 待定（阶段 2 登录闭环前需确认）：独立数据根意味着
+#   (1) Web 端与 CLI 端各自登录，互不复用会话；
+#   (2) 环境(test/prod)可能与守护进程不一致——dvwebd 按自己的 config.ini 解析
+#       Casdoor 端点，而守护进程按 /root 下的 config.ini 运行业务。
+# 若要求两端共享会话与环境，需改为共享数据根（root:dvweb 0770）并相应调整
+# dv/dvagentd 的数据根，而不是各自为政。当前先以独立数据根保证非 root 运行。
+Environment=HOME=/var/lib/dvweb
+# 环境需与守护进程保持一致，避免网关按 prod 拼登录端点而守护进程跑在 test。
+# 部署时应显式对齐（见上方待定项）。
+Environment=DV_ENV=prod
+Restart=on-failure
+RestartSec=2
+
+# 网关不需要触碰内核、磁盘或提权，按最小权限收紧。
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/dvweb
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+
+[Install]
+WantedBy=multi-user.target
