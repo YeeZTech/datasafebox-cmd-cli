@@ -1,14 +1,15 @@
 [Unit]
-Description=Poll feature/dvweb every couple of minutes for new commits
+Description=Poll feature/dvweb every 10 seconds for new commits
 # timer 与 service 同名配对，systemd 自动关联 dvweb-autodeploy.service。
 
 [Timer]
-# 开机后 2 分钟起跑，之后每 2 分钟一轮：产品经理推完代码最多等两分钟就能看到效果。
-# 无新提交时一轮只有一次 git fetch，开销可以忽略。
-OnBootSec=2min
-OnUnitActiveSec=2min
-# 允许 systemd 在 30s 窗口内合并唤醒，避免精确定时把机器一直吵醒。
-AccuracySec=30s
+# 开机后 10 秒起跑，之后每 10 秒一轮：产品经理推完代码几乎立刻能看到效果。
+# 无新提交时一轮只有一次 git fetch，开销可以忽略；正在构建时新的触发会被
+# 脚本自己的 flock 挡掉（见 dvweb_autodeploy.sh），不会重叠执行。
+OnBootSec=10s
+OnUnitActiveSec=10s
+# 精度收紧到 1s，否则 systemd 默认的合并窗口会让 10s 周期名不副实。
+AccuracySec=1s
 # 关机期间错过的触发在开机后补一次，而不是干等到下一个周期。
 Persistent=true
 
