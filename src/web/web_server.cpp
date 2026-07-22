@@ -3,11 +3,13 @@
 #define CPPHTTPLIB_OPENSSL_SUPPORT
 #include <QFileInfo>
 #include <QJsonObject>
+#include <QSettings>
 #include <fstream>
 #include <iterator>
 
 #include <httplib.h>
 
+#include "bridge/app_paths.h"
 #include "web/api_routes.h"
 #include "web/auth_routes.h"
 #include "web/json_mapper.h"
@@ -36,6 +38,48 @@ void SetGuardFailure(httplib::Response* res, const GuardOutcome& outcome) {
 }  // namespace
 
 bool ServerConfig::IsLoopbackOnly() const { return IsLoopbackAddress(listen_address); }
+
+bool LoadServerConfigFromFile(ServerConfig* config, QString* error) {
+  const QString path = app_paths::ConfigFilePath();
+  if (!QFileInfo::exists(path)) {
+    return true;
+  }
+
+  QSettings settings(path, QSettings::IniFormat);
+  settings.beginGroup(QStringLiteral("web"));
+
+  if (settings.contains(QStringLiteral("listen"))) {
+    config->listen_address = settings.value(QStringLiteral("listen")).toString().toStdString();
+  }
+  if (settings.contains(QStringLiteral("port"))) {
+    const QString raw = settings.value(QStringLiteral("port")).toString();
+    bool ok = false;
+    const int port = raw.toInt(&ok);
+    if (!ok || port <= 0 || port > 65535) {
+      settings.endGroup();
+      if (error != nullptr) {
+        *error = QStringLiteral("config.ini 中 web/port 非法: %1").arg(raw);
+      }
+      return false;
+    }
+    config->port = port;
+  }
+  if (settings.contains(QStringLiteral("static_root"))) {
+    config->static_root = settings.value(QStringLiteral("static_root")).toString().toStdString();
+  }
+  if (settings.contains(QStringLiteral("tls_cert"))) {
+    config->tls_cert_file = settings.value(QStringLiteral("tls_cert")).toString().toStdString();
+  }
+  if (settings.contains(QStringLiteral("tls_key"))) {
+    config->tls_key_file = settings.value(QStringLiteral("tls_key")).toString().toStdString();
+  }
+  if (settings.contains(QStringLiteral("redirect_uri"))) {
+    config->redirect_uri = settings.value(QStringLiteral("redirect_uri")).toString().toStdString();
+  }
+
+  settings.endGroup();
+  return true;
+}
 
 WebServer::WebServer(ServerConfig config) : config_(std::move(config)) {}
 

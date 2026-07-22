@@ -13,10 +13,12 @@ Type=simple
 # （由 dvagentd 在该组存在时把套接字授予 0660 root:dvweb）。
 User=dvweb
 Group=dvweb
-# 默认仅监听回环地址。要暴露到网络必须同时提供 TLS 证书，否则 dvwebd 拒绝启动；
-# 远程访问推荐 SSH 端口转发：ssh -L 8080:127.0.0.1:8080 <host>
+# 监听地址/端口不写在这里：dvwebd 内置默认值是 127.0.0.1:8080，要改的话在
+# HOME(下方 /var/lib/dvweb) 下的 config.ini 里加 [web] listen=/port= 即可，
+# 不需要碰这个单元文件（升级包会重装它，改这里的参数不持久）。要暴露到网络
+# 必须同时在 config.ini 提供 tls_cert/tls_key，否则 dvwebd 拒绝以明文启动；
+# 远程访问也可以继续用 SSH 端口转发：ssh -L 8080:127.0.0.1:8080 <host>
 ExecStart=/opt/datasafebox-cmd-cli/bin/dvwebd \
-    --listen 127.0.0.1 --port 8080 \
     --static-root /opt/datasafebox-cmd-cli/web
 Environment=LD_LIBRARY_PATH=/opt/datasafebox-cmd-cli/lib
 # 数据根。注意：dvagentd 与 dv 都钉在 HOME=/root，其数据根为
