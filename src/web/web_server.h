@@ -33,6 +33,14 @@ struct ServerConfig {
   bool IsLoopbackOnly() const;
 };
 
+// 从 config.ini（app_paths::ConfigFilePath()）的 [web] 节加载配置，只覆盖文件中
+// 出现的字段，其余保留调用方传入的值不变；文件不存在时视为无覆盖，直接返回
+// true。调用方应在此之后再解析命令行参数并覆盖同名字段，以保证
+// "命令行 > config.ini > 内置默认值" 的优先级。
+// 支持的键: listen / port / static_root / tls_cert / tls_key / redirect_uri。
+// 仅当文件中的值本身不合法（如 port 非数字）时返回 false 并写 error。
+bool LoadServerConfigFromFile(ServerConfig* config, QString* error = nullptr);
+
 class WebServer {
  public:
   explicit WebServer(ServerConfig config);

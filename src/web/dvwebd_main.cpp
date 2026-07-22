@@ -26,6 +26,17 @@ void PrintHelp() {
             << "                       Casdoor 应用配置中注册。省略则使用粘贴授权码登录\n"
             << "  --env <test|prod>    覆盖本次运行的环境\n"
             << "  -h, --help           显示本帮助\n\n"
+            << "配置文件:\n"
+            << "  以上除 --env 外均可写入 config.ini 的 [web] 节（键名去掉前导 --、\n"
+            << "  连字符换下划线，如 tls-cert -> tls_cert），路径与环境选择共用同一个\n"
+            << "  文件（DV_DATA_DIR 下的 config.ini，未设置 DV_DATA_DIR 时为\n"
+            << "  ~/.local/share/dv/config.ini）。优先级: 命令行参数 > config.ini >\n"
+            << "  内置默认值。示例:\n"
+            << "    [web]\n"
+            << "    listen=0.0.0.0\n"
+            << "    port=9090\n"
+            << "    tls_cert=/etc/dvwebd/cert.pem\n"
+            << "    tls_key=/etc/dvwebd/key.pem\n\n"
             << "说明:\n"
             << "  dvwebd 以非 root 身份运行，仅需能连接守护进程的 Unix 域套接字\n"
             << "  （DV_AGENT_SOCKET，默认 /run/dvagent/dvagent.sock）。业务逻辑全部\n"
@@ -53,6 +64,16 @@ int main(int argc, char* argv[]) {
 
   web::ServerConfig config;
   std::string env_override;
+
+  // 先用 config.ini 的 [web] 节覆盖内置默认值，命令行参数随后在下面的循环里
+  // 再覆盖一遍，从而得到 "命令行 > config.ini > 内置默认值" 的优先级。
+  {
+    QString config_error;
+    if (!web::LoadServerConfigFromFile(&config, &config_error)) {
+      std::cerr << "dvwebd 启动失败: " << config_error.toStdString() << std::endl;
+      return 2;
+    }
+  }
 
   cli_config::SetEnvOverride(QString());
   for (int i = 1; i < argc; ++i) {
