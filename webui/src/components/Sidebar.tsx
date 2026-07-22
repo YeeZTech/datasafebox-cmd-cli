@@ -29,7 +29,7 @@ export default function Sidebar({ domains, session, unread, onLogout }: {
     }}>
       <div style={{
         color: "var(--color-primary)", fontWeight: 700,
-        fontSize: "var(--font-h3)", marginBottom: 20,
+        fontSize: "var(--font-h3)", marginBottom: 20, textAlign: "center",
       }}>
         数据安全柜
       </div>
