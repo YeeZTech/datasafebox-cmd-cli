@@ -105,17 +105,22 @@ int main(int argc, char* argv[]) {
     bridge::DsccBridge probe;
     QString probe_error;
     const auto identity = probe.WhoAmI(&probe_error);
-    if (identity.has_value() && !identity->env.trimmed().isEmpty()) {
-      cli_config::SetEnvOverride(identity->env.trimmed());
-      std::cout << "dvwebd 跟随守护进程环境: " << identity->env.trimmed().toStdString()
-                << std::endl;
-    } else {
+    if (!identity.has_value()) {
       // 守护进程不可达时不猜环境：此时网关也做不了任何业务，直接失败更好排查。
-      std::cerr << "dvwebd 启动失败: 无法从守护进程获取当前环境(" << probe_error.toStdString()
-                << ")。请确认 dvagent 服务已启动，"
-                << "或用 --env 显式指定。" << std::endl;
+      std::cerr << "dvwebd 启动失败: 无法连接守护进程(" << probe_error.toStdString()
+                << ")。请确认 dvagent 服务已启动，或用 --env 显式指定环境以跳过探测。" << std::endl;
       return 1;
     }
+    if (identity->env.trimmed().isEmpty()) {
+      // 可达但没报告环境 = 守护进程版本早于本特性。必须与"不可达"区分开，否则
+      // 滚动升级（新 dvwebd + 旧 dvagentd）时只会看到一条空括号的错误，无从下手。
+      std::cerr << "dvwebd 启动失败: 守护进程版本过旧，未报告当前环境。"
+                << "请先升级并重启 dvagentd（WebUI 也需要其套接字分组授权），"
+                << "或用 --env <test|prod> 显式指定以先行启动。" << std::endl;
+      return 1;
+    }
+    cli_config::SetEnvOverride(identity->env.trimmed());
+    std::cout << "dvwebd 跟随守护进程环境: " << identity->env.trimmed().toStdString() << std::endl;
   }
 
   // cookie 签名密钥必须在开始服务前就绪，否则无法签发/校验任何会话。

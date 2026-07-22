@@ -254,6 +254,9 @@ dv_configure_target(${PROJECT_NAME})
 pkg_check_modules(OPENSSL REQUIRED IMPORTED_TARGET openssl)
 
 set(WEB_SOURCES
+    src/web/api_routes.cpp
+    src/web/stream_routes.cpp
+    src/web/job_registry.cpp
     src/web/auth_routes.cpp
     src/web/web_server.cpp
     src/web/web_session.cpp

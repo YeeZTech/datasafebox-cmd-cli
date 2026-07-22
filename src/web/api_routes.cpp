@@ -1,0 +1,465 @@
+#include "web/api_routes.h"
+
+#define CPPHTTPLIB_OPENSSL_SUPPORT
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QString>
+#include <functional>
+
+#include <httplib.h>
+
+#include "web/json_mapper.h"
+#include "web/runtime_guard.h"
+#include "web/web_session.h"
+
+namespace web {
+namespace {
+
+QString Q(const std::string& value) { return QString::fromStdString(value); }
+
+void SetJson(httplib::Response* res, int status, const std::string& body) {
+  res->status = status;
+  res->set_content(body, "application/json; charset=utf-8");
+}
+
+void SetError(httplib::Response* res, int code, const QString& message) {
+  SetJson(res, HttpStatusForCode(code), ErrorBody(code, message));
+}
+
+// OpResult -> HTTP。成功时回 200 与给定的 body。
+void SetOpResult(httplib::Response* res, const bridge::OpResult& result,
+                 const QJsonObject& body = QJsonObject()) {
+  if (!result.ok) {
+    SetError(res, result.code == 0 ? 1 : result.code, result.error);
+    return;
+  }
+  QJsonObject payload = body;
+  payload.insert(QStringLiteral("ok"), true);
+  SetJson(res, 200, Dump(payload));
+}
+
+bool ParseJsonObject(const std::string& raw, QJsonObject* out, QString* error) {
+  QJsonParseError parse_error{};
+  const QJsonDocument document =
+      QJsonDocument::fromJson(QByteArray::fromStdString(raw), &parse_error);
+  if (parse_error.error != QJsonParseError::NoError || !document.isObject()) {
+    *error = QStringLiteral("请求体不是合法 JSON");
+    return false;
+  }
+  *out = document.object();
+  return true;
+}
+
+// 所有业务端点的统一入口：先过守卫，再执行。守卫失败即返回，绝不带着可疑身份
+// 执行任何业务调用。
+using Handler = std::function<void(const GuardOutcome&, httplib::Response&)>;
+
+void Guarded(const cli_support::AppContext& ctx, const httplib::Request& req,
+             httplib::Response& res, const Handler& handler) {
+  const auto cookie =
+      SessionSigner::Verify(SessionSigner::ExtractFromHeader(req.get_header_value("Cookie")));
+  const GuardOutcome outcome = RuntimeGuard::Prepare(ctx, cookie);
+  if (!outcome.ok) {
+    SetError(&res, outcome.code, outcome.message);
+    return;
+  }
+  handler(outcome, res);
+}
+
+// 查询类结果的统一出口：区分"确实为空"与"查询失败"，后者必须报错而不是回空列表。
+void SetQueryResult(httplib::Response* res, const bridge::OpResult& status, const QJsonArray& items,
+                    const char* key) {
+  if (!status.ok) {
+    SetError(res, status.code == 0 ? 1 : status.code, status.error);
+    return;
+  }
+  QJsonObject body;
+  body.insert(QLatin1String(key), items);
+  SetJson(res, 200, Dump(body));
+}
+
+// 把用户名解析为可见用户记录。CoreLib 的 CreateDomain 要求 auth_user_name 非空，
+// 只传 id 会失败，故必须经 casdoor 检索补全（与 dv domain add-user 同一条接口）。
+bool ResolveVisibleUser(const cli_support::AppContext& ctx, const bridge::Session& session,
+                        const QString& input, dscc::VisibleUserInfo* user, QString* error) {
+  const QString trimmed = input.trimmed();
+  if (trimmed.isEmpty()) {
+    *error = QStringLiteral("用户标识不能为空");
+    return false;
+  }
+  if (!ctx.casdoor.Enabled()) {
+    *error = QStringLiteral("Casdoor 服务未配置，无法解析用户: ") + trimmed;
+    return false;
+  }
+  const auto search = ctx.casdoor.SearchUser(session.owner, trimmed, session.access_token);
+  if (!search.ok) {
+    *error = QStringLiteral("用户搜索失败: ") + search.error;
+    return false;
+  }
+  if (!search.exist || search.auth_user_id.isEmpty()) {
+    *error = QStringLiteral("未找到用户: ") + trimmed;
+    return false;
+  }
+  user->account = trimmed;
+  user->auth_user_id = search.auth_user_id;
+  user->auth_user_name = !search.auth_user_name.isEmpty() ? search.auth_user_name : trimmed;
+  user->display_name = !search.display_name.isEmpty() ? search.display_name : user->auth_user_name;
+  return true;
+}
+
+// ---- 安全域 ----
+
+void RegisterDomainRoutes(httplib::Server* server, const cli_support::AppContext& ctx) {
+  server->Get("/api/domains", [ctx](const httplib::Request& req, httplib::Response& res) {
+    Guarded(ctx, req, res, [&ctx, &req](const GuardOutcome&, httplib::Response& r) {
+      bridge::OpResult status;
+      QList<dscc::DomainInfo> domains = ctx.bridge.ListDomains(&status);
+      // 归档域默认不展示，与 dv domain list 的 --archived 语义一致。
+      const bool include_archived = req.get_param_value("archived") == "true";
+      QJsonArray items;
+      for (const auto& domain : domains) {
+        if (!include_archived && domain.is_archived != 0) {
+          continue;
+        }
+        items.append(ToJson(domain));
+      }
+      SetQueryResult(&r, status, items, "domains");
+    });
+  });
+
+  server->Post("/api/domains", [ctx](const httplib::Request& req, httplib::Response& res) {
+    Guarded(ctx, req, res, [&ctx, &req](const GuardOutcome& guard, httplib::Response& r) {
+      QJsonObject body;
+      QString error;
+      if (!ParseJsonObject(req.body, &body, &error)) {
+        SetError(&r, 2, error);
+        return;
+      }
+      dscc::DomainInfo info;
+      info.domain_name = body.value(QStringLiteral("name")).toString().trimmed();
+      info.remarks = body.value(QStringLiteral("remarks")).toString();
+      info.pay_type = body.value(QStringLiteral("payType")).toInt();
+      if (info.domain_name.isEmpty()) {
+        SetError(&r, 2, QStringLiteral("安全域名称不能为空"));
+        return;
+      }
+      for (const auto value : body.value(QStringLiteral("users")).toArray()) {
+        dscc::VisibleUserInfo user;
+        if (!ResolveVisibleUser(ctx, guard.session, value.toString(), &user, &error)) {
+          SetError(&r, 2, error);
+          return;
+        }
+        info.visible_users.append(user);
+      }
+
+      QString domain_code;
+      const bridge::OpResult result = ctx.bridge.CreateDomain(info, &domain_code);
+      QJsonObject created;
+      created.insert(QStringLiteral("domainCode"), domain_code);
+      SetOpResult(&r, result, created);
+    });
+  });
+
+  server->Get(R"(/api/domains/([^/]+))",
+              [ctx](const httplib::Request& req, httplib::Response& res) {
+                Guarded(ctx, req, res, [&ctx, &req](const GuardOutcome&, httplib::Response& r) {
+                  const auto domain = ctx.bridge.DetailDomain(Q(req.matches[1]));
+                  if (!domain.has_value()) {
+                    SetError(&r, 5, QStringLiteral("未找到安全域: ") + Q(req.matches[1]));
+                    return;
+                  }
+                  SetJson(&r, 200, Dump(ToJson(*domain)));
+                });
+              });
+
+  server->Patch(
+      R"(/api/domains/([^/]+))", [ctx](const httplib::Request& req, httplib::Response& res) {
+        Guarded(ctx, req, res, [&ctx, &req](const GuardOutcome&, httplib::Response& r) {
+          QJsonObject body;
+          QString error;
+          if (!ParseJsonObject(req.body, &body, &error)) {
+            SetError(&r, 2, error);
+            return;
+          }
+          SetOpResult(&r, ctx.bridge.UpdateDomainDesc(
+                              Q(req.matches[1]), body.value(QStringLiteral("remarks")).toString()));
+        });
+      });
+
+  server->Delete(R"(/api/domains/([^/]+))",
+                 [ctx](const httplib::Request& req, httplib::Response& res) {
+                   Guarded(ctx, req, res, [&ctx, &req](const GuardOutcome&, httplib::Response& r) {
+                     SetOpResult(&r, ctx.bridge.DeleteDomain(Q(req.matches[1])));
+                   });
+                 });
+
+  server->Post(R"(/api/domains/([^/]+)/close)",
+               [ctx](const httplib::Request& req, httplib::Response& res) {
+                 Guarded(ctx, req, res, [&ctx, &req](const GuardOutcome&, httplib::Response& r) {
+                   SetOpResult(&r, ctx.bridge.CloseDomain(Q(req.matches[1])));
+                 });
+               });
+
+  server->Post(R"(/api/domains/([^/]+)/archive)",
+               [ctx](const httplib::Request& req, httplib::Response& res) {
+                 Guarded(ctx, req, res, [&ctx, &req](const GuardOutcome&, httplib::Response& r) {
+                   SetOpResult(&r, ctx.bridge.ArchiveDomain(Q(req.matches[1])));
+                 });
+               });
+
+  server->Post(R"(/api/domains/([^/]+)/unarchive)",
+               [ctx](const httplib::Request& req, httplib::Response& res) {
+                 Guarded(ctx, req, res, [&ctx, &req](const GuardOutcome&, httplib::Response& r) {
+                   SetOpResult(&r, ctx.bridge.UnarchiveDomain(Q(req.matches[1])));
+                 });
+               });
+
+  server->Post(
+      R"(/api/domains/([^/]+)/users)", [ctx](const httplib::Request& req, httplib::Response& res) {
+        Guarded(ctx, req, res, [&ctx, &req](const GuardOutcome& guard, httplib::Response& r) {
+          QJsonObject body;
+          QString error;
+          if (!ParseJsonObject(req.body, &body, &error)) {
+            SetError(&r, 2, error);
+            return;
+          }
+          // 前端传的是用户名；先解析成 auth_user_id 再交给守护进程。
+          dscc::VisibleUserInfo user;
+          if (!ResolveVisibleUser(ctx, guard.session, body.value(QStringLiteral("user")).toString(),
+                                  &user, &error)) {
+            SetError(&r, 2, error);
+            return;
+          }
+          SetOpResult(&r, ctx.bridge.AddUserToDomain(Q(req.matches[1]), user.auth_user_id));
+        });
+      });
+
+  server->Delete(R"(/api/domains/([^/]+)/users/([^/]+))", [ctx](const httplib::Request& req,
+                                                                httplib::Response& res) {
+    Guarded(ctx, req, res, [&ctx, &req](const GuardOutcome&, httplib::Response& r) {
+      SetOpResult(&r, ctx.bridge.RemoveUserFromDomain(Q(req.matches[1]), Q(req.matches[2])));
+    });
+  });
+}
+
+// ---- 实例 ----
+
+void RegisterInstanceRoutes(httplib::Server* server, const cli_support::AppContext& ctx) {
+  server->Get("/api/instances", [ctx](const httplib::Request& req, httplib::Response& res) {
+    Guarded(ctx, req, res, [&ctx, &req](const GuardOutcome&, httplib::Response& r) {
+      bridge::OpResult status;
+      const auto instances = ctx.bridge.ListInstances(Q(req.get_param_value("domain")), &status);
+      SetQueryResult(&r, status, ToJsonArray(instances), "instances");
+    });
+  });
+
+  server->Post("/api/instances", [ctx](const httplib::Request& req, httplib::Response& res) {
+    Guarded(ctx, req, res, [&ctx, &req](const GuardOutcome&, httplib::Response& r) {
+      QJsonObject body;
+      QString error;
+      if (!ParseJsonObject(req.body, &body, &error)) {
+        SetError(&r, 2, error);
+        return;
+      }
+      dscc::InstanceInfo info;
+      info.domain_code = body.value(QStringLiteral("domainCode")).toString().trimmed();
+      info.instance_name = body.value(QStringLiteral("instanceName")).toString().trimmed();
+      info.disk_partition = body.value(QStringLiteral("diskPartition")).toString().trimmed();
+      if (info.domain_code.isEmpty() || info.instance_name.isEmpty() ||
+          info.disk_partition.isEmpty()) {
+        SetError(&r, 2, QStringLiteral("domainCode / instanceName / diskPartition 均为必填"));
+        return;
+      }
+      const QString whitelist = body.value(QStringLiteral("whitelistPath")).toString().trimmed();
+
+      QString instance_code;
+      const bridge::OpResult result = ctx.bridge.CreateInstance(info, whitelist, &instance_code);
+      QJsonObject created;
+      created.insert(QStringLiteral("instanceCode"), instance_code);
+      SetOpResult(&r, result, created);
+    });
+  });
+
+  server->Get(R"(/api/instances/([^/]+))",
+              [ctx](const httplib::Request& req, httplib::Response& res) {
+                Guarded(ctx, req, res, [&ctx, &req](const GuardOutcome&, httplib::Response& r) {
+                  const auto instance = ctx.bridge.DetailInstance(Q(req.matches[1]));
+                  if (!instance.has_value()) {
+                    SetError(&r, 5, QStringLiteral("未找到实例: ") + Q(req.matches[1]));
+                    return;
+                  }
+                  SetJson(&r, 200, Dump(ToJson(*instance)));
+                });
+              });
+
+  server->Post(R"(/api/instances/([^/]+)/start)",
+               [ctx](const httplib::Request& req, httplib::Response& res) {
+                 Guarded(ctx, req, res, [&ctx, &req](const GuardOutcome&, httplib::Response& r) {
+                   SetOpResult(&r, ctx.bridge.StartInstance(Q(req.matches[1])));
+                 });
+               });
+
+  server->Delete(R"(/api/instances/([^/]+))",
+                 [ctx](const httplib::Request& req, httplib::Response& res) {
+                   Guarded(ctx, req, res, [&ctx, &req](const GuardOutcome&, httplib::Response& r) {
+                     SetOpResult(&r, ctx.bridge.DeleteInstance(Q(req.matches[1])));
+                   });
+                 });
+
+  server->Post(R"(/api/instances/([^/]+)/whitelist)",
+               [ctx](const httplib::Request& req, httplib::Response& res) {
+                 Guarded(ctx, req, res, [&ctx, &req](const GuardOutcome&, httplib::Response& r) {
+                   QJsonObject body;
+                   QString error;
+                   if (!ParseJsonObject(req.body, &body, &error)) {
+                     SetError(&r, 2, error);
+                     return;
+                   }
+                   const QString path = body.value(QStringLiteral("path")).toString().trimmed();
+                   if (path.isEmpty()) {
+                     SetError(&r, 2, QStringLiteral("path 不能为空"));
+                     return;
+                   }
+                   SetOpResult(&r, ctx.bridge.AddWhitelistToInstance(Q(req.matches[1]), path));
+                 });
+               });
+
+  server->Delete(R"(/api/instances/([^/]+)/whitelist/([^/]+))", [ctx](const httplib::Request& req,
+                                                                      httplib::Response& res) {
+    Guarded(ctx, req, res, [&ctx, &req](const GuardOutcome&, httplib::Response& r) {
+      SetOpResult(&r, ctx.bridge.RemoveWhitelistFromInstance(Q(req.matches[1]), Q(req.matches[2])));
+    });
+  });
+
+  server->Post(R"(/api/instances/([^/]+)/export)",
+               [ctx](const httplib::Request& req, httplib::Response& res) {
+                 Guarded(ctx, req, res, [&ctx, &req](const GuardOutcome&, httplib::Response& r) {
+                   QJsonObject body;
+                   QString error;
+                   if (!ParseJsonObject(req.body, &body, &error)) {
+                     SetError(&r, 2, error);
+                     return;
+                   }
+                   const QString path = body.value(QStringLiteral("path")).toString().trimmed();
+                   if (path.isEmpty()) {
+                     SetError(&r, 2, QStringLiteral("path 不能为空"));
+                     return;
+                   }
+                   SetOpResult(&r, ctx.bridge.ExportFileFromInstance(Q(req.matches[1]), path));
+                 });
+               });
+}
+
+// ---- 审核 ----
+
+void RegisterAuditRoutes(httplib::Server* server, const cli_support::AppContext& ctx) {
+  server->Get("/api/audits", [ctx](const httplib::Request& req, httplib::Response& res) {
+    Guarded(ctx, req, res, [&ctx, &req](const GuardOutcome&, httplib::Response& r) {
+      const QString type = Q(req.get_param_value("type"));
+      // 与 dv audit list --type 一致：whitelist=1、export=2。
+      const uint32_t apply_type =
+          type == QStringLiteral("export") ? bridge::kApplyTypeExport : bridge::kApplyTypeWhitelist;
+      bridge::OpResult status;
+      const auto audits =
+          ctx.bridge.ListAudits(Q(req.get_param_value("domain")), apply_type, &status);
+      SetQueryResult(&r, status, ToJsonArray(audits), "audits");
+    });
+  });
+
+  server->Post(
+      R"(/api/audits/([^/]+))", [ctx](const httplib::Request& req, httplib::Response& res) {
+        Guarded(ctx, req, res, [&ctx, &req](const GuardOutcome&, httplib::Response& r) {
+          QJsonObject body;
+          QString error;
+          if (!ParseJsonObject(req.body, &body, &error)) {
+            SetError(&r, 2, error);
+            return;
+          }
+          // approved 必须显式给出：审批是不可逆动作，缺省成"通过"极其危险。
+          if (!body.contains(QStringLiteral("approved"))) {
+            SetError(&r, 2, QStringLiteral("必须显式提供 approved"));
+            return;
+          }
+          SetOpResult(&r, ctx.bridge.AuditRequest(Q(req.matches[1]),
+                                                  body.value(QStringLiteral("fileCode")).toString(),
+                                                  body.value(QStringLiteral("approved")).toBool(),
+                                                  body.value(QStringLiteral("reason")).toString()));
+        });
+      });
+
+  server->Post(R"(/api/audits/instance/([^/]+))", [ctx](const httplib::Request& req,
+                                                        httplib::Response& res) {
+    Guarded(ctx, req, res, [&ctx, &req](const GuardOutcome&, httplib::Response& r) {
+      QJsonObject body;
+      QString error;
+      if (!ParseJsonObject(req.body, &body, &error)) {
+        SetError(&r, 2, error);
+        return;
+      }
+      if (!body.contains(QStringLiteral("approved"))) {
+        SetError(&r, 2, QStringLiteral("必须显式提供 approved"));
+        return;
+      }
+      SetOpResult(&r, ctx.bridge.AuditInstanceRequest(
+                          Q(req.matches[1]), body.value(QStringLiteral("approved")).toBool()));
+    });
+  });
+}
+
+// ---- 消息 / 用户 ----
+
+void RegisterMessageRoutes(httplib::Server* server, const cli_support::AppContext& ctx) {
+  server->Get("/api/messages", [ctx](const httplib::Request& req, httplib::Response& res) {
+    Guarded(ctx, req, res, [&ctx](const GuardOutcome&, httplib::Response& r) {
+      bridge::OpResult status;
+      const auto messages = ctx.bridge.ListMessages(&status);
+      SetQueryResult(&r, status, ToJsonArray(messages), "messages");
+    });
+  });
+
+  server->Post("/api/messages/read-all",
+               [ctx](const httplib::Request& req, httplib::Response& res) {
+                 Guarded(ctx, req, res, [&ctx](const GuardOutcome&, httplib::Response& r) {
+                   SetOpResult(&r, ctx.bridge.ReadAllMessages());
+                 });
+               });
+
+  server->Post(R"(/api/messages/([^/]+)/read)",
+               [ctx](const httplib::Request& req, httplib::Response& res) {
+                 Guarded(ctx, req, res, [&ctx, &req](const GuardOutcome&, httplib::Response& r) {
+                   SetOpResult(&r, ctx.bridge.ReadMessage(Q(req.matches[1])));
+                 });
+               });
+
+  server->Delete(R"(/api/messages/([^/]+))",
+                 [ctx](const httplib::Request& req, httplib::Response& res) {
+                   Guarded(ctx, req, res, [&ctx, &req](const GuardOutcome&, httplib::Response& r) {
+                     SetOpResult(&r, ctx.bridge.DeleteMessage(Q(req.matches[1])));
+                   });
+                 });
+
+  server->Get(R"(/api/users/([^/]+))", [ctx](const httplib::Request& req, httplib::Response& res) {
+    Guarded(ctx, req, res, [&ctx, &req](const GuardOutcome&, httplib::Response& r) {
+      const auto user = ctx.bridge.DetailVisibleUser(Q(req.matches[1]));
+      if (!user.has_value()) {
+        SetError(&r, 5, QStringLiteral("未找到用户: ") + Q(req.matches[1]));
+        return;
+      }
+      SetJson(&r, 200, Dump(ToJson(*user)));
+    });
+  });
+}
+
+}  // namespace
+
+void RegisterApiRoutes(httplib::Server* server, const cli_support::AppContext& ctx) {
+  // 注意注册顺序：cpp-httplib 按注册先后匹配，静态路径必须先于同前缀的正则路径，
+  // 否则 /api/messages/read-all 会被 /api/messages/([^/]+) 抢先吃掉。
+  RegisterDomainRoutes(server, ctx);
+  RegisterInstanceRoutes(server, ctx);
+  RegisterAuditRoutes(server, ctx);
+  RegisterMessageRoutes(server, ctx);
+}
+
+}  // namespace web

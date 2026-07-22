@@ -8,9 +8,11 @@
 
 #include <httplib.h>
 
+#include "web/api_routes.h"
 #include "web/auth_routes.h"
 #include "web/json_mapper.h"
 #include "web/runtime_guard.h"
+#include "web/stream_routes.h"
 #include "web/web_session.h"
 
 namespace web {
@@ -132,6 +134,8 @@ void WebServer::RegisterRoutes() {
   });
 
   RegisterAuthRoutes(server_.get(), ctx, config_);
+  RegisterApiRoutes(server_.get(), ctx);
+  RegisterStreamRoutes(server_.get(), ctx);
 
   // 错误兜底。注意不能挂在 set_file_request_handler 上——那个钩子只在静态文件
   // 命中时触发，未命中的路径根本不会走到，404 会以空响应体返回。

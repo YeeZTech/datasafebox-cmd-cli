@@ -226,6 +226,20 @@ resolve_dvagentd_binary() {
   fail "dvagentd binary not found in ${ROOT_DIR}/bin or ${BUILD_DIR}"
 }
 
+# 可视化网关。它是可选组件：未构建时打包照常进行，只是不含 WebUI，
+# 避免既有的纯 CLI 发布流程被新特性卡住。
+resolve_dvwebd_binary() {
+  if [[ -f "${ROOT_DIR}/bin/dvwebd" ]]; then
+    printf '%s\n' "${ROOT_DIR}/bin/dvwebd"
+    return 0
+  fi
+  if [[ -f "${BUILD_DIR}/dvwebd" ]]; then
+    printf '%s\n' "${BUILD_DIR}/dvwebd"
+    return 0
+  fi
+  printf '%s\n' ""
+}
+
 init_paths() {
   DEB_FINAL="${DIST_DIR}/${PKG_NAME}_${VERSION}_${ARCH}.deb"
   DISPLAY_DEB_FINAL="./dist/${PKG_NAME}_${VERSION}_${ARCH}.deb"
@@ -371,6 +385,33 @@ install_systemd_unit() {
   fi
   mkdir -p "${STAGE_DIR}/lib/systemd/system"
   install -m 0644 "${unit_source}" "${STAGE_DIR}/lib/systemd/system/dvagent.service"
+
+  # 可视化网关的单元只在实际打包了 dvwebd 时安装，否则会留下一个必然启动失败的服务。
+  if [[ -n "${DVWEBD_BIN_SOURCE:-}" ]]; then
+    local web_unit="${ROOT_DIR}/packaging/dvweb.service"
+    if [[ ! -f "${web_unit}" ]]; then
+      fail "missing systemd unit: ${web_unit}"
+    fi
+    install -m 0644 "${web_unit}" "${STAGE_DIR}/lib/systemd/system/dvweb.service"
+  fi
+}
+
+# 网关二进制 + 前端构建产物。前端产物缺失时视为未启用 WebUI：宁可不装，
+# 也不要装一个只有后端、打开是空白页的服务。
+stage_webui_payload() {
+  if [[ -z "${DVWEBD_BIN_SOURCE:-}" ]]; then
+    echo "  (skip) dvwebd 未构建，跳过 WebUI 打包"
+    return 0
+  fi
+  local web_dist="${ROOT_DIR}/webui/dist"
+  if [[ ! -f "${web_dist}/index.html" ]]; then
+    fail "dvwebd 已构建但缺少前端产物 ${web_dist}/index.html；请先在 webui/ 执行 npm ci && npm run build"
+  fi
+  install -m 0755 "${DVWEBD_BIN_SOURCE}" "${STAGE_DIR}${APP_DIR}/bin/dvwebd"
+  mkdir -p "${STAGE_DIR}${APP_DIR}/web"
+  cp -a "${web_dist}/." "${STAGE_DIR}${APP_DIR}/web/"
+  find "${STAGE_DIR}${APP_DIR}/web" -type f -exec chmod 0644 {} +
+  find "${STAGE_DIR}${APP_DIR}/web" -type d -exec chmod 0755 {} +
 }
 
 render_dkms_conf() {
@@ -733,10 +774,31 @@ case "\${1:-}" in
     fi
     # Enable and (re)start the resident DVAgent daemon. It is the kernel-allowed
     # DVAgent and must be running for the dv client and instance monitoring.
+    # WebUI 网关以非 root 运行，需要 dvweb 用户/组：dvagentd 启动时若发现该组存在，
+    # 会把套接字授予 root:dvweb 0660，网关才连得上。**必须先于 dvagentd 重启创建**，
+    # 否则守护进程建 socket 时组尚不存在，会退回 0600，网关一直连接被拒。
+    if [ -x '${APP_DIR}/bin/dvwebd' ]; then
+      if ! getent group dvweb >/dev/null 2>&1; then
+        groupadd --system dvweb || true
+      fi
+      if ! id dvweb >/dev/null 2>&1; then
+        useradd --system --gid dvweb --home-dir /var/lib/dvweb --create-home \
+                --shell /usr/sbin/nologin dvweb || true
+      fi
+      mkdir -p /var/lib/dvweb
+      chown dvweb:dvweb /var/lib/dvweb
+      chmod 0750 /var/lib/dvweb
+    fi
+
     if command -v systemctl >/dev/null 2>&1; then
       systemctl daemon-reload || true
       systemctl enable dvagent.service || true
       systemctl restart dvagent.service || true
+      # 网关依赖 dvagent，放在其后启动。
+      if [ -x '${APP_DIR}/bin/dvwebd' ]; then
+        systemctl enable dvweb.service || true
+        systemctl restart dvweb.service || true
+      fi
     fi
     ;;
 esac
@@ -803,9 +865,15 @@ stop_dvagent_service() {
   # Stop the resident daemon before swapping binaries / removing. Never fails the
   # prerm (Route A: the kernel module itself is left resident until reboot).
   if command -v systemctl >/dev/null 2>&1; then
+    # 网关先于守护进程停止：它是 dvagentd 的客户端，反序会在停机窗口内刷一批
+    # "守护进程不可达"的失败请求。
+    systemctl stop dvweb.service || true
     systemctl stop dvagent.service || true
     case "\${1:-}" in
-      remove) systemctl disable dvagent.service || true ;;
+      remove)
+        systemctl disable dvweb.service || true
+        systemctl disable dvagent.service || true
+        ;;
     esac
   fi
 }
@@ -918,6 +986,7 @@ cmake --build "${BUILD_DIR}" -j"$(nproc)"
 
 DV_BIN_SOURCE="$(resolve_dv_binary)"
 DVAGENT_BIN_SOURCE="$(resolve_dvagentd_binary)"
+DVWEBD_BIN_SOURCE="$(resolve_dvwebd_binary)"
 
 echo "[2/5] Prepare staging tree"
 mkdir -p "${DIST_DIR}"
@@ -926,6 +995,7 @@ prepare_stage_tree
 
 echo "[3/5] Stage CLI, daemon and DKMS payloads"
 stage_cli_payload "${DV_BIN_SOURCE}" "${DVAGENT_BIN_SOURCE}"
+stage_webui_payload
 stage_runtime_dependencies
 write_cli_wrapper
 install_systemd_unit
