@@ -145,7 +145,9 @@ classify_changes() {
         ;;
       # 对部署产物没有任何影响的路径。单独列出来是为了不让一次顺手的 README
       # 改动把整个 UI 部署卡住 —— 那种拒绝对产品经理来说完全无从理解。
-      docs/*|*.md|.gitignore|*/.gitignore|.github/*|LICENSE)
+      # 本脚本自身与配套 systemd 单元也归在这里：改它们不该阻塞 webui 部署，
+      # 且工作区仍会走下面的 git reset --hard 同步到最新内容（见 run_once）。
+      docs/*|*.md|.gitignore|*/.gitignore|.github/*|LICENSE|tools/dvweb_autodeploy.sh|packaging/dvweb-autodeploy.service|packaging/dvweb-autodeploy.timer)
         ;;
       # src/bridge、src/config 等虽然也编进 dvwebd，但同时编进 dv/dvagentd，
       # 只换 dvwebd 会造成版本分叉，故一律归入拒绝档。
@@ -345,12 +347,6 @@ run_once() {
 ${REJECTED_PATHS}这些改动涉及 dvagentd / 内核模块 / CLI，请人工执行 tools/reinstall_dv.sh。"
   fi
 
-  if (( ! NEED_WEBUI )) && (( ! NEED_DVWEBD )); then
-    log "改动不涉及任何需部署的产物，仅记录 SHA"
-    (( DRY_RUN )) || write_last_deployed_sha "${remote_sha}"
-    return 0
-  fi
-
   log "计划: webui=$(( NEED_WEBUI )) dvwebd=$(( NEED_DVWEBD )) npm_ci=$(( NEED_NPM_CI ))"
   if (( DRY_RUN )); then
     log "--dry-run: 到此为止，未修改任何内容"
@@ -367,8 +363,17 @@ ${REJECTED_PATHS}这些改动涉及 dvagentd / 内核模块 / CLI，请人工执
   git diff --quiet HEAD \
     || fail "工作区有未提交的改动，拒绝 reset --hard（避免抄掉本地代码）。请先提交或清理。"
 
+  # 即使本次改动不需要构建任何东西（比如只碰了 docs/ 或本脚本自己），也要把
+  # 工作区同步到最新 —— 否则那类"被忽略"的路径永远不会真正落到磁盘上，
+  # 下次改动 webui 时它们仍会出现在 diff 里、需要重新判断一遍。
   log "重置到 origin/${BRANCH}"
   git reset --hard --quiet "${remote_sha}" || fail "git reset 失败"
+
+  if (( ! NEED_WEBUI )) && (( ! NEED_DVWEBD )); then
+    log "改动不涉及任何需部署的产物，工作区已同步，不触发构建"
+    write_last_deployed_sha "${remote_sha}"
+    return 0
+  fi
 
   if (( NEED_WEBUI )); then
     build_webui
