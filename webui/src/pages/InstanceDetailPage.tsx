@@ -1,25 +1,27 @@
 import { useEffect, useState } from "react";
 import { useParams } from "react-router-dom";
 
-import { ApiError, instanceApi, type InstanceInfo } from "../api/client";
-import { Card, ErrorNotice } from "../components/ui";
+import { instanceApi, type InstanceInfo } from "../api/client";
+import { Card } from "../components/ui";
 
 const MOCK_INSTANCE_DETAIL: InstanceInfo = {
   instanceCode: "121913213132",
+  domainCode: "domain-003",
   instanceName: "公共数据集共享",
-  domainCreatorName: "熠智科技",
-  mountPath: "本地磁盘D",
-  createdAtText: "2025-5-7 14:38",
+  volumnSize: 0,
+  diskPartition: "本地磁盘D",
+  creatorUserId: "熠智科技",
   instanceStatus: 2,
+  statusText: "待审核",
+  domainId: 0,
+  createdAtText: "2025-5-7 14:38",
 };
 
 export default function InstanceDetailPage({ instances }: { instances: InstanceInfo[] }) {
   const { instanceCode = "" } = useParams();
   const [instance, setInstance] = useState<InstanceInfo | null>(null);
-  const [error, setError] = useState("");
 
   useEffect(() => {
-    setError("");
     const localInstance = instances.find(i => i.instanceCode === instanceCode);
     if (localInstance) {
       setInstance(localInstance);
@@ -27,7 +29,7 @@ export default function InstanceDetailPage({ instances }: { instances: InstanceI
     }
     instanceApi.detail(instanceCode)
       .then(setInstance)
-      .catch((e: ApiError) => {
+      .catch(() => {
         setInstance(MOCK_INSTANCE_DETAIL);
       });
   }, [instanceCode, instances]);
@@ -82,13 +84,13 @@ export default function InstanceDetailPage({ instances }: { instances: InstanceI
             <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
               <span style={{ fontSize: "12px", color: "var(--text-caption)" }}>路径</span>
               <span style={{ fontSize: "16px", color: "#2563EB", cursor: "pointer", textDecoration: "underline" }}>
-                {instance.mountPath || "本地磁盘D"}
+                {instance.diskPartition || "本地磁盘D"}
               </span>
             </div>
             <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
               <span style={{ fontSize: "12px", color: "var(--text-caption)" }}>安全域创建方</span>
               <span style={{ fontSize: "16px", color: "var(--text-label)", fontWeight: 500 }}>
-                {instance.domainCreatorName || "熠智科技"}
+                {instance.creatorUserId || "熠智科技"}
               </span>
             </div>
           </div>

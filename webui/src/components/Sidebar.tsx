@@ -68,12 +68,12 @@ export default function Sidebar({
   domains,
   instances,
   session,
-  unread,
   onLogout,
 }: {
   domains: DomainInfo[];
   instances: InstanceInfo[];
   session: SessionInfo | null;
+  // App 仍会传入未读数，供后续在侧栏加消息角标使用；当前未渲染，故不解构。
   unread: number;
   onLogout: () => void;
 }) {
