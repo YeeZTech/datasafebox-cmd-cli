@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { Navigate, Route, Routes, useNavigate } from "react-router-dom";
 
-import { ApiError, authApi, domainApi, messageApi, type DomainInfo, type SessionInfo }
+import { ApiError, authApi, domainApi, instanceApi, messageApi, type DomainInfo, type InstanceInfo, type SessionInfo }
   from "./api/client";
 import Sidebar from "./components/Sidebar";
 import { ErrorNotice } from "./components/ui";
@@ -9,20 +9,279 @@ import AuditsPage from "./pages/AuditsPage";
 import DomainDetailPage from "./pages/DomainDetailPage";
 import DomainsPage from "./pages/DomainsPage";
 import EventsPage from "./pages/EventsPage";
+import InstanceCreatePage from "./pages/InstanceCreatePage";
+import InstanceDetailPage from "./pages/InstanceDetailPage";
 import InstancesPage from "./pages/InstancesPage";
 import LoginPage from "./pages/LoginPage";
 import MessagesPage from "./pages/MessagesPage";
 
+const MOCK_DOMAINS: DomainInfo[] = [
+  {
+    domainCode: "domain-001",
+    domainName: "公共数据研究安全域",
+    remarks: "用于公共数据研究的安全域",
+    payType: 1,
+    payerText: "使用方",
+    domainType: 1,
+    domainStatus: 1,
+    statusText: "运行中",
+    syncStatus: 0,
+    isArchived: false,
+    creatorUserId: "user-001",
+    creatorUserName: "admin",
+    creatorDisplayName: "上海数据科技有限公司",
+    visibleUsers: [],
+    createdAt: Date.now(),
+    createdAtText: "2025-1-15 10:30",
+    updatedAtText: "2025-1-15 10:30",
+    domainPubKey: "-----BEGIN PUBLIC KEY-----...",
+  },
+  {
+    domainCode: "domain-002",
+    domainName: "金融数据分析安全域",
+    remarks: "金融数据安全分析",
+    payType: 2,
+    payerText: "提供方",
+    domainType: 1,
+    domainStatus: 0,
+    statusText: "已关闭",
+    syncStatus: 0,
+    isArchived: false,
+    creatorUserId: "user-001",
+    creatorUserName: "admin",
+    creatorDisplayName: "上海数据科技有限公司",
+    visibleUsers: [],
+    createdAt: Date.now(),
+    createdAtText: "2025-2-20 14:00",
+    updatedAtText: "2025-2-20 14:00",
+    domainPubKey: "-----BEGIN PUBLIC KEY-----...",
+  },
+  {
+    domainCode: "domain-003",
+    domainName: "医疗数据共享平台",
+    remarks: "医疗机构之间共享数据的安全域，遵守HIPAA等医疗数据保护标准",
+    payType: 1,
+    payerText: "使用方",
+    domainType: 1,
+    domainStatus: 1,
+    statusText: "运行中",
+    syncStatus: 0,
+    isArchived: false,
+    creatorUserId: "user-001",
+    creatorUserName: "admin",
+    creatorDisplayName: "上海医疗数据科技有限公司",
+    visibleUsers: [],
+    createdAt: Date.now(),
+    createdAtText: "2025-3-20 14:20",
+    updatedAtText: "2025-3-20 14:20",
+    domainPubKey: "-----BEGIN PUBLIC KEY-----...",
+  },
+  {
+    domainCode: "domain-004",
+    domainName: "这是一个非常长的安全域名称用于测试显示效果",
+    remarks: "长名称测试",
+    payType: 1,
+    payerText: "使用方",
+    domainType: 1,
+    domainStatus: 1,
+    statusText: "运行中",
+    syncStatus: 0,
+    isArchived: false,
+    creatorUserId: "user-001",
+    creatorUserName: "admin",
+    creatorDisplayName: "上海数据科技有限公司",
+    visibleUsers: [],
+    createdAt: Date.now(),
+    createdAtText: "2025-4-10 09:00",
+    updatedAtText: "2025-4-10 09:00",
+    domainPubKey: "-----BEGIN PUBLIC KEY-----...",
+  },
+  {
+    domainCode: "domain-005",
+    domainName: "企业协作数据域",
+    remarks: "企业内部协作数据",
+    payType: 2,
+    payerText: "提供方",
+    domainType: 1,
+    domainStatus: 1,
+    statusText: "运行中",
+    syncStatus: 0,
+    isArchived: false,
+    creatorUserId: "user-001",
+    creatorUserName: "admin",
+    creatorDisplayName: "上海数据科技有限公司",
+    visibleUsers: [],
+    createdAt: Date.now(),
+    createdAtText: "2025-5-5 16:30",
+    updatedAtText: "2025-5-5 16:30",
+    domainPubKey: "-----BEGIN PUBLIC KEY-----...",
+  },
+  {
+    domainCode: "domain-006",
+    domainName: "测试环境安全域",
+    remarks: "测试用安全域",
+    payType: 1,
+    payerText: "使用方",
+    domainType: 1,
+    domainStatus: 1,
+    statusText: "运行中",
+    syncStatus: 0,
+    isArchived: false,
+    creatorUserId: "user-001",
+    creatorUserName: "admin",
+    creatorDisplayName: "上海数据科技有限公司",
+    visibleUsers: [],
+    createdAt: Date.now(),
+    createdAtText: "2025-6-1 11:00",
+    updatedAtText: "2025-6-1 11:00",
+    domainPubKey: "-----BEGIN PUBLIC KEY-----...",
+  },
+  {
+    domainCode: "domain-007",
+    domainName: "历史数据归档域",
+    remarks: "历史数据归档",
+    payType: 2,
+    payerText: "提供方",
+    domainType: 1,
+    domainStatus: 0,
+    statusText: "已结束",
+    syncStatus: 0,
+    isArchived: true,
+    creatorUserId: "user-001",
+    creatorUserName: "admin",
+    creatorDisplayName: "上海数据科技有限公司",
+    visibleUsers: [],
+    createdAt: Date.now(),
+    createdAtText: "2025-7-15 08:00",
+    updatedAtText: "2025-7-15 08:00",
+    domainPubKey: "-----BEGIN PUBLIC KEY-----...",
+  },
+  {
+    domainCode: "domain-008",
+    domainName: "AI模型训练数据域",
+    remarks: "AI模型训练数据",
+    payType: 1,
+    payerText: "使用方",
+    domainType: 1,
+    domainStatus: 1,
+    statusText: "运行中",
+    syncStatus: 0,
+    isArchived: false,
+    creatorUserId: "user-001",
+    creatorUserName: "admin",
+    creatorDisplayName: "上海数据科技有限公司",
+    visibleUsers: [],
+    createdAt: Date.now(),
+    createdAtText: "2025-8-20 13:45",
+    updatedAtText: "2025-8-20 13:45",
+    domainPubKey: "-----BEGIN PUBLIC KEY-----...",
+  },
+  {
+    domainCode: "domain-009",
+    domainName: "数据分析研究域",
+    remarks: "数据分析研究",
+    payType: 1,
+    payerText: "使用方",
+    domainType: 1,
+    domainStatus: 1,
+    statusText: "运行中",
+    syncStatus: 0,
+    isArchived: false,
+    creatorUserId: "user-001",
+    creatorUserName: "admin",
+    creatorDisplayName: "上海数据科技有限公司",
+    visibleUsers: [],
+    createdAt: Date.now(),
+    createdAtText: "2025-9-10 10:00",
+    updatedAtText: "2025-9-10 10:00",
+    domainPubKey: "-----BEGIN PUBLIC KEY-----...",
+  },
+];
+
+const MOCK_INSTANCES: InstanceInfo[] = [
+  {
+    instanceCode: "instance-001",
+    domainCode: "domain-001",
+    instanceName: "公共数据集共享",
+    volumnSize: 100,
+    diskPartition: "/dev/sda1",
+    creatorUserId: "user-002",
+    instanceStatus: 1,
+    statusText: "运行中",
+    domainId: 1,
+    createdAtText: "2025-1-20 11:00",
+  },
+  {
+    instanceCode: "instance-002",
+    domainCode: "domain-003",
+    instanceName: "用户行为分析实例",
+    volumnSize: 50,
+    diskPartition: "/dev/sda2",
+    creatorUserId: "user-002",
+    instanceStatus: 0,
+    statusText: "待审核",
+    domainId: 3,
+    createdAtText: "2025-3-25 15:30",
+  },
+  {
+    instanceCode: "instance-003",
+    domainCode: "domain-002",
+    instanceName: "这是一个非常长的安全域实例名称",
+    volumnSize: 200,
+    diskPartition: "/dev/sda3",
+    creatorUserId: "user-002",
+    instanceStatus: 0,
+    statusText: "已结束",
+    domainId: 2,
+    createdAtText: "2025-2-25 09:00",
+  },
+  {
+    instanceCode: "instance-004",
+    domainCode: "domain-008",
+    instanceName: "图像识别模型训练",
+    volumnSize: 500,
+    diskPartition: "/dev/sda4",
+    creatorUserId: "user-002",
+    instanceStatus: 0,
+    statusText: "已关闭",
+    domainId: 8,
+    createdAtText: "2025-8-25 14:00",
+  },
+  {
+    instanceCode: "instance-005",
+    domainCode: "domain-003",
+    instanceName: "敏感数据处理实例",
+    volumnSize: 100,
+    diskPartition: "/dev/sda5",
+    creatorUserId: "user-002",
+    instanceStatus: 0,
+    statusText: "已拒绝",
+    domainId: 3,
+    createdAtText: "2025-4-1 10:30",
+  },
+  {
+    instanceCode: "instance-006",
+    domainCode: "domain-009",
+    instanceName: "自然语言处理研究",
+    volumnSize: 300,
+    diskPartition: "/dev/sda6",
+    creatorUserId: "user-002",
+    instanceStatus: 1,
+    statusText: "运行中",
+    domainId: 9,
+    createdAtText: "2025-9-15 16:00",
+  },
+];
+
 export default function App() {
   const [session, setSession] = useState<SessionInfo | null>(null);
   const [ready, setReady] = useState(false);
-  const [domains, setDomains] = useState<DomainInfo[]>([]);
+  const [domains, setDomains] = useState<DomainInfo[]>(MOCK_DOMAINS);
+  const [instances, setInstances] = useState<InstanceInfo[]>(MOCK_INSTANCES);
   const [unread, setUnread] = useState(0);
   const [fatal, setFatal] = useState("");
   const navigate = useNavigate();
 
-  // 启动时确认登录态。code=3 覆盖"未登录 / 已过期 / 会话被其他用户接管"，
-  // 三者都应回到登录页——尤其是被接管：继续留在页面上会以他人身份操作。
   useEffect(() => {
     authApi.session()
       .then(setSession)
@@ -32,7 +291,8 @@ export default function App() {
 
   const refreshShell = useCallback(() => {
     if (!session) return;
-    domainApi.list().then((r) => setDomains(r.domains)).catch(() => undefined);
+    domainApi.list().then((r) => setDomains(r.domains.length > 0 ? r.domains : MOCK_DOMAINS)).catch(() => undefined);
+    instanceApi.list().then((r) => setInstances(r.instances.length > 0 ? r.instances : MOCK_INSTANCES)).catch(() => undefined);
     messageApi.list()
       .then((r) => setUnread(r.messages.filter((m) => m.unread).length))
       .catch(() => undefined);
@@ -48,18 +308,20 @@ export default function App() {
 
   if (!ready) return null;
   if (!session) {
-    return <LoginPage onLoggedIn={(s) => { setSession(s); navigate("/domains"); }} />;
+    return <LoginPage onLoggedIn={(s) => { setSession(s); navigate("/domains/domain-003"); }} />;
   }
 
   return (
     <div style={{ display: "flex", minHeight: "100vh" }}>
-      <Sidebar domains={domains} session={session} unread={unread} onLogout={logout} />
-      <main style={{ flex: 1, padding: 32, maxWidth: "var(--content-max-width)" }}>
+      <Sidebar domains={domains} instances={instances} session={session} unread={unread} onLogout={logout} />
+      <main style={{ flex: 1, padding: 32 }}>
         {fatal && <ErrorNotice message={fatal} />}
         <Routes>
-          <Route path="/" element={<Navigate to="/domains" replace />} />
+          <Route path="/" element={<Navigate to="/domains/domain-003" replace />} />
           <Route path="/domains" element={<DomainsPage />} />
-          <Route path="/domains/:code" element={<DomainDetailPage />} />
+          <Route path="/domains/:code" element={<DomainDetailPage domains={domains} />} />
+          <Route path="/domains/:code/instances/create" element={<InstanceCreatePage domains={domains} onSubmit={(inst) => setInstances(prev => [...prev, inst])} />} />
+          <Route path="/instances/:instanceCode" element={<InstanceDetailPage instances={instances} />} />
           <Route path="/instances" element={<InstancesPage />} />
           <Route path="/audits" element={<AuditsPage />} />
           <Route path="/messages" element={<MessagesPage />} />

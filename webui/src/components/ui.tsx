@@ -84,7 +84,7 @@ export function StatusBadge({ status }: { status: string }) {
       className="badge"
       data-status={status}
       style={{
-        display: "inline-flex", alignItems: "center", gap: 6, height: 24, padding: "0 10px",
+        display: "inline-flex", alignItems: "center", gap: 6, height: 24, paddingLeft: 8, paddingRight: 8, paddingTop: 0, paddingBottom: 0,
         borderRadius: "var(--radius-badge)", fontSize: "var(--font-small)",
         background: "var(--badge-bg, #f1f5f9)",
         border: "1px solid var(--badge-border, #e2e8f0)",

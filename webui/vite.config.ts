@@ -10,10 +10,13 @@ export default defineConfig({
   base: "/",
   build: { outDir: "dist", emptyOutDir: true },
   server: {
+    port: 5176,
+    host: "0.0.0.0",
     proxy: {
       "/api": {
-        target: process.env.DVWEBD_ORIGIN ?? "http://127.0.0.1:8080",
+        target: process.env.DVWEBD_ORIGIN ?? "https://10.10.10.36:9090",
         changeOrigin: false,
+        secure: false,
       },
     },
   },

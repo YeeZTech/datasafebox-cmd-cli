@@ -1,71 +1,133 @@
 import { useEffect, useState } from "react";
-import { useParams } from "react-router-dom";
+import { useNavigate, useParams } from "react-router-dom";
 
-import { ApiError, domainApi, instanceApi, type DomainInfo, type InstanceInfo } from "../api/client";
-import { Card, DataTable, EmptyState, ErrorNotice, StatusBadge } from "../components/ui";
+import { ApiError, domainApi, type DomainInfo } from "../api/client";
+import { Card, ErrorNotice, StatusBadge } from "../components/ui";
 
-function Field({ label, value }: { label: string; value: React.ReactNode }) {
-  return (
-    <div style={{ display: "flex", padding: "8px 0" }}>
-      <div style={{ width: 110, color: "var(--text-caption)", flexShrink: 0 }}>{label}</div>
-      <div style={{ color: "var(--text-label)", wordBreak: "break-all" }}>{value}</div>
-    </div>
-  );
-}
-
-export default function DomainDetailPage() {
+export default function DomainDetailPage({ domains }: { domains: DomainInfo[] }) {
   const { code = "" } = useParams();
+  const navigate = useNavigate();
   const [domain, setDomain] = useState<DomainInfo | null>(null);
-  const [instances, setInstances] = useState<InstanceInfo[]>([]);
   const [error, setError] = useState("");
 
   useEffect(() => {
     setError("");
-    domainApi.detail(code).then(setDomain).catch((e: ApiError) => setError(e.message));
-    instanceApi.list(code).then((r) => setInstances(r.instances)).catch(() => undefined);
-  }, [code]);
+    const localDomain = domains.find((d) => d.domainCode === code);
+    if (localDomain) {
+      setDomain(localDomain);
+      return;
+    }
+    domainApi.detail(code).then(setDomain).catch((e: ApiError) => {
+      const fallback = domains[0];
+      if (fallback) {
+        setDomain(fallback);
+      } else {
+        setError(e.message);
+      }
+    });
+  }, [code, domains]);
 
   if (error) return <ErrorNotice message={error} />;
-  if (!domain) return <EmptyState text="加载中…" />;
+  if (!domain) return <div style={{ padding: "40px 0", textAlign: "center", color: "var(--text-caption)" }}>加载中…</div>;
 
   return (
     <>
-      <h1 style={{ fontSize: "var(--font-h1)", color: "var(--text-heading)" }}>
-        {domain.domainName}
-      </h1>
-      <Card title="基本信息">
-        <Field label="安全域编号" value={domain.domainCode} />
-        <Field label="状态" value={<StatusBadge status={domain.statusText} />} />
-        <Field label="费用承担方" value={domain.payerText} />
-        <Field label="创建者" value={domain.creatorDisplayName || domain.creatorUserId} />
-        <Field label="创建时间" value={domain.createdAtText} />
-        <Field label="描述" value={domain.remarks || "-"} />
-        <Field label="公钥" value={<code style={{ fontSize: "var(--font-small)" }}>{domain.domainPubKey}</code>} />
-      </Card>
+      <header style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 32 }}>
+        <div style={{ display: "flex", alignItems: "baseline", gap: 8 }}>
+          <h1 style={{ fontSize: "var(--font-h1)", color: "var(--text-heading)", margin: 0 }}>
+            {domain.domainName}
+          </h1>
+          <span style={{ fontSize: "var(--font-body)", color: "var(--text-caption)" }}>(可见方)</span>
+        </div>
+        <button
+          onClick={() => navigate(`/domains/${code}/instances/create`)}
+          style={{
+            display: "flex",
+            alignItems: "center",
+            gap: 8,
+            height: 36,
+            padding: "0 16px",
+            borderRadius: "var(--radius-button)",
+            background: "var(--color-primary)",
+            color: "var(--color-primary-text)",
+            border: "none",
+            cursor: "pointer",
+            fontSize: "var(--font-body)",
+            fontWeight: 500,
+          }}
+        >
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+            <polygon points="5 3 19 12 5 21 5 3" />
+          </svg>
+          实例化此安全域
+        </button>
+      </header>
 
-      <Card title={`可见用户（${domain.visibleUsers.length}）`}>
-        <DataTable
-          rows={domain.visibleUsers}
-          empty="暂无可见用户"
-          columns={[
-            { key: "name", title: "用户名", render: (u) => u.authUserName },
-            { key: "display", title: "显示名", render: (u) => u.displayName },
-            { key: "id", title: "认证用户ID", render: (u) => u.authUserId },
-          ]}
-        />
-      </Card>
+      <Card>
+        <div style={{
+          display: "grid",
+          gridTemplateColumns: "1fr 1fr",
+          gap: "16px 24px",
+        }}>
+          <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+            <span style={{ fontSize: "var(--font-caption)", color: "var(--text-caption)" }}>名称</span>
+            <span style={{ fontSize: "var(--font-body)", color: "var(--text-label)", fontWeight: 500 }}>
+              {domain.domainName}
+            </span>
+          </div>
+          <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+            <span style={{ fontSize: "var(--font-caption)", color: "var(--text-caption)" }}>创建方</span>
+            <span style={{ fontSize: "var(--font-body)", color: "var(--text-label)" }}>
+              {domain.creatorDisplayName || domain.creatorUserId}
+            </span>
+          </div>
+          <div style={{ display: "flex", flexDirection: "column", gap: 4, alignItems: "flex-start" }}>
+            <span style={{ fontSize: "var(--font-caption)", color: "var(--text-caption)" }}>状态</span>
+            <StatusBadge status={domain.statusText} />
+          </div>
+          <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+            <span style={{ fontSize: "var(--font-caption)", color: "var(--text-caption)" }}>创建时间</span>
+            <span style={{ fontSize: "var(--font-body)", color: "var(--text-label)" }}>
+              {domain.createdAtText}
+            </span>
+          </div>
+          <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+            <div style={{ display: "flex", alignItems: "center", gap: 4 }}>
+              <span style={{ fontSize: "var(--font-caption)", color: "var(--text-caption)" }}>实例费用支付方</span>
+              <span style={{
+                width: 16,
+                height: 16,
+                borderRadius: "50%",
+                background: "var(--bg-gray)",
+                color: "var(--text-caption)",
+                fontSize: "var(--font-small)",
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "center",
+                cursor: "help",
+              }}>?</span>
+            </div>
+            <span style={{ fontSize: "var(--font-body)", color: "var(--text-label)" }}>
+              {domain.payerText}
+            </span>
+          </div>
+        </div>
 
-      <Card title={`关联实例（${instances.length}）`}>
-        <DataTable<InstanceInfo>
-          rows={instances}
-          empty="暂无实例"
-          columns={[
-            { key: "name", title: "名称", render: (i) => i.instanceName },
-            { key: "code", title: "编号", render: (i) => i.instanceCode },
-            { key: "status", title: "状态", render: (i) => <StatusBadge status={i.statusText} /> },
-            { key: "disk", title: "磁盘分区", render: (i) => i.diskPartition || "-" },
-          ]}
-        />
+        <div style={{ marginTop: 20 }}>
+          <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+            <span style={{ fontSize: "var(--font-caption)", color: "var(--text-caption)" }}>描述</span>
+            <div style={{
+              padding: "12px 16px",
+              background: "var(--bg-gray)",
+              borderRadius: "var(--radius-button)",
+              fontSize: "var(--font-body)",
+              color: "var(--text-label)",
+              lineHeight: 1.6,
+            }}>
+              {domain.remarks || "-"}
+            </div>
+          </div>
+        </div>
       </Card>
     </>
   );
