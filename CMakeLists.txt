@@ -28,13 +28,16 @@ set(CASDOOR_REDIRECT_URI "" CACHE STRING "Legacy single-env Casdoor redirect URI
 set(CASDOOR_STATE_URL "" CACHE STRING "Legacy single-env Casdoor state URL (fallback)")
 set(OPENBAO_SERVICE_URL "" CACHE STRING "Legacy single-env OpenBao base URL (fallback)")
 
+set(TRANSFER_SIGNAL_URL "" CACHE STRING "Legacy single-env file transfer signaling base URL (fallback)")
+
 set(DV_ENV_KEYS
     DOMAIN_MGR_SERVICE_URL
     DIANSHU_SSO_SERVICE_URL
     OPENBAO_SERVICE_URL
     CASDOOR_CLIENT_ID
     CASDOOR_REDIRECT_URI
-    CASDOOR_STATE_URL)
+    CASDOOR_STATE_URL
+    TRANSFER_SIGNAL_URL)
 
 foreach(env PROD TEST)
     foreach(key ${DV_ENV_KEYS})
@@ -73,9 +76,26 @@ get_filename_component(DSCC_LIBRARY_DIR "${DSCC_CORE_LIBRARY}" DIRECTORY)
 message(STATUS "DSCC SDK include: ${DSCC_INCLUDE_DIR}")
 message(STATUS "DSCC SDK libraries: ${DSCC_CORE_LIBRARY};${DSCC_COMMON_LIBRARY}")
 
-# 运行期通过 RPATH 找到 SDK 动态库。
-set(CMAKE_BUILD_RPATH "${DSCC_LIBRARY_DIR}")
-set(CMAKE_INSTALL_RPATH "${DSCC_LIBRARY_DIR}")
+# libdscc_transfer：加密文件的 WebRTC 点对点传输（`dv transfer recv`）。
+# 只有瘦客户端 dv 链接它——取件在 dv 进程内完成，文件因此属于调用用户而不是
+# 以 root 运行的 dvagentd。libdatachannel 及其 usrsctp/juice 已静态链进该 .so，
+# 这里不需要再找它们。
+find_library(DSCC_TRANSFER_LIBRARY dscc_transfer
+    HINTS "${DSCC_DIR}/build_debug/lib" "${DSCC_DIR}/build/lib" "${DSCC_DIR}/lib"
+    NO_DEFAULT_PATH)
+if(NOT DSCC_TRANSFER_LIBRARY)
+    message(FATAL_ERROR "DSCC SDK library libdscc_transfer not found under '${DSCC_DIR}'. "
+                        "Build the SDK with -DDSCC_ENABLE_TRANSFER=ON first.")
+endif()
+get_filename_component(DSCC_TRANSFER_LIBRARY_DIR "${DSCC_TRANSFER_LIBRARY}" DIRECTORY)
+message(STATUS "DSCC transfer library: ${DSCC_TRANSFER_LIBRARY}")
+
+# 运行期通过 RPATH 找到 SDK 动态库。core 与 transfer 可能分处不同构建目录，
+# 两个目录都要进 RPATH，否则 dv 起不来。
+set(DSCC_RPATH_DIRS "${DSCC_LIBRARY_DIR}" "${DSCC_TRANSFER_LIBRARY_DIR}")
+list(REMOVE_DUPLICATES DSCC_RPATH_DIRS)
+set(CMAKE_BUILD_RPATH "${DSCC_RPATH_DIRS}")
+set(CMAKE_INSTALL_RPATH "${DSCC_RPATH_DIRS}")
 
 # WCDB：仅 dvagentd 需要。`dv db` 的表 dump 直接复用 CoreLib 已解密的活动域库
 # 句柄 (dscc::db::DomainDb::Database() -> WCDB::Database*)，而 libdscc_core 不
@@ -196,6 +216,8 @@ set(CLI_CORE_SOURCES
     src/cli/commands/instance/resolve_command.cpp
     src/cli/commands/instance/export_command.cpp
     src/cli/commands/instance/monitor_command.cpp
+    src/cli/transfer_commands.cpp
+    src/cli/commands/transfer/recv_command.cpp
     src/cli/events_commands.cpp
     src/cli/audit_commands.cpp
     src/cli/commands/audit/common.cpp
@@ -246,6 +268,10 @@ endfunction()
 # Create executable
 add_executable(${PROJECT_NAME} src/main.cpp ${CLI_CORE_SOURCES})
 dv_configure_target(${PROJECT_NAME})
+# `dv transfer recv` 直接在瘦客户端进程内跑 WebRTC 传输，因此只有 dv（不含
+# dvwebd/dvagentd）需要 SDK 的 transfer 模块与其头文件。
+target_include_directories(${PROJECT_NAME} PRIVATE ${DSCC_INCLUDE_DIR})
+target_link_libraries(${PROJECT_NAME} PRIVATE ${DSCC_TRANSFER_LIBRARY})
 
 # ---- dvwebd (可视化命令行客户端的本机网关) ----
 # 与 dv 同属瘦客户端层：复用 DV_SHARED_SOURCES（gRPC 桩 + 认证侧 HTTP 客户端 +
@@ -330,7 +356,25 @@ add_executable(cli_contract_smoke
     ${CLI_CORE_SOURCES}
 )
 dv_configure_target(cli_contract_smoke)
+target_include_directories(cli_contract_smoke PRIVATE ${DSCC_INCLUDE_DIR})
+target_link_libraries(cli_contract_smoke PRIVATE ${DSCC_TRANSFER_LIBRARY})
 add_test(NAME cli_contract_smoke COMMAND cli_contract_smoke)
+
+# 传输发送端。--selftest 常驻 ctest（校验与 file-transfer-go 前端互通的协议
+# 常量与 CRC-32）；不带参数时作为发送端，用于 CLI <-> CLI 的端到端联调。
+# 刻意不 install：生产环境的发送端是数据安全柜控制台。
+add_executable(transfer_e2e test/transfer_e2e.cpp)
+target_include_directories(transfer_e2e PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/src
+    ${DSCC_INCLUDE_DIR}
+)
+target_link_libraries(transfer_e2e PRIVATE
+    ${DSCC_TRANSFER_LIBRARY}
+    Qt5::Core
+    Qt5::Network
+    pthread
+)
+add_test(NAME transfer_contract COMMAND transfer_e2e --selftest)
 
 # 网关会话 cookie 的签名/校验契约（认证边界，需覆盖伪造与篡改路径）。
 add_executable(web_session_contract

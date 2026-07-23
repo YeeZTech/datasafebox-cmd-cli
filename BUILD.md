@@ -72,6 +72,7 @@ sudo apt-get install -y dkms linux-headers-$(uname -r)
 | `<ENV>_CASDOOR_CLIENT_ID` | Casdoor 客户端 ID |
 | `<ENV>_CASDOOR_REDIRECT_URI` | CLI 登录的 OAuth 回调地址 |
 | `<ENV>_CASDOOR_STATE_URL` | CLI 登录的 OAuth state 地址 |
+| `<ENV>_TRANSFER_SIGNAL_URL` | 加密文件传输的信令服务地址（`file-transfer-go`），供 `dv transfer recv`。留空则该环境下必须用 `--server` 显式指定 |
 
 > 说明：所有端点均无默认值，缺省即注入空串。空端点仍可编译（便于纯编译验证），
 > 但运行期相关命令会因端点为空而失败。正式包由 `tools/build_deb.sh` 从
@@ -83,7 +84,19 @@ sudo apt-get install -y dkms linux-headers-$(uname -r)
 
 ```bash
 cd /path/to/data-safebox-core
-cmake -S . -B build_debug && cmake --build build_debug -j$(nproc) --target dscc_core
+cmake -S . -B build_debug && cmake --build build_debug -j$(nproc)
+```
+
+SDK 会产出三个库：`libdscc_common` / `libdscc_core`（`dvagentd` 链接）与
+`libdscc_transfer`（`dv transfer recv` 链接，见 `docs/file-transfer.md`）。
+`libdscc_transfer` 需要 **libdatachannel**，SDK 默认用 CMake `FetchContent` 从 GitHub
+按 tag 拉取并**静态**链进该 `.so`，因此本项目侧不新增任何运行时依赖。构建机无外网时：
+
+```bash
+# 事先在有网机器上 clone（务必带 --recurse-submodules），再指过去
+cmake -S . -B build_debug -DLIBDATACHANNEL_SOURCE_DIR=/path/to/libdatachannel
+# 或者干脆关掉传输模块（此时本项目无法编译，dv transfer 不可用）
+cmake -S . -B build_debug -DDSCC_ENABLE_TRANSFER=OFF
 ```
 
 再构建本项目（开发期可只给 `DSCC_DIR`，端点留空即可编译；需要联调时按环境注入）：

@@ -15,6 +15,7 @@
 #include "events_commands.h"
 #include "instance_commands.h"
 #include "message_commands.h"
+#include "transfer_commands.h"
 #include "utils/table_printer.h"
 
 #ifndef DV_VERSION
@@ -27,6 +28,7 @@ const cli_support::CommandGroup kCommandGroups[] = {
     {"auth", auth_commands::Execute},
     {"domain", domain_commands::Execute},
     {"instance", instance_commands::Execute},
+    {"transfer", transfer_commands::Execute},
     {"audit", audit_commands::Execute},
     {"message", message_commands::Execute},
     // 隐藏命令组：仍可调度，但刻意不在 PrintHelp() 中展示（--env 全局选项同样隐藏）。
@@ -273,6 +275,7 @@ void CommandParser::PrintHelp() const {
   std::cout << "  auth      用户认证相关" << std::endl;
   std::cout << "  domain    安全域管理" << std::endl;
   std::cout << "  instance  安全域实例管理" << std::endl;
+  std::cout << "  transfer  加密文件传输 (凭取件码从控制台取回)" << std::endl;
   std::cout << "  audit     审核相关" << std::endl;
   std::cout << "  message   消息中心" << std::endl;
   std::cout << "  events    实时内核拦截事件流" << std::endl;
