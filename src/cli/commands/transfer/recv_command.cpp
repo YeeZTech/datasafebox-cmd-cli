@@ -69,8 +69,14 @@ int ReceiveCommand::Run(const cli_support::AppContext& ctx, const CommandOptions
   }
 
   const std::string instance_id = options.GetOption("import");
+  // Anchor the output dir to the caller's cwd. With --import the received file's
+  // path is handed to dvagentd, whose cwd is "/"; a relative -o would otherwise
+  // become unresolvable there and fail the import as "invalid file".
   const std::string output_dir =
-      options.GetOption("o", options.GetOption("output", QDir::currentPath().toStdString()));
+      QDir(ToQ(options.GetOption("o",
+                                 options.GetOption("output", QDir::currentPath().toStdString()))))
+          .absolutePath()
+          .toStdString();
 
   // --import 需要落到实例上，先把实例解出来并确认可用，免得文件收完了才发现
   // 实例没启动，白等一场传输。

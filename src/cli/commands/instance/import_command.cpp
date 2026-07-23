@@ -35,6 +35,12 @@ int ImportFileCommand::Run(const cli_support::AppContext& ctx, const CommandOpti
     return cli_support::kUnknownActionErrorCode;
   }
 
+  // The import runs inside dvagentd, whose working directory is "/" (a systemd
+  // daemon), not the user's shell cwd. Resolve the path to an absolute one here
+  // — while we still have the caller's cwd — so a relative "-f file.sealed"
+  // does not turn into "/file.sealed" and fail as "invalid file" in dvagentd.
+  const std::string absolute_file_path = CanonicalizePath(file_path);
+
   cli_support::CommandRuntime runtime(ctx);
   int runtime_rc = cli_support::PrepareRuntime(&runtime);
   if (runtime_rc != 0) {
@@ -51,13 +57,14 @@ int ImportFileCommand::Run(const cli_support::AppContext& ctx, const CommandOpti
   }
 
   std::cout << std::endl;
-  const bool sealed = ToStd(ToQ(file_path)).size() >= 7 &&
-                      file_path.compare(file_path.size() - 7, 7, ".sealed") == 0;
+  const bool sealed = absolute_file_path.size() >= 7 &&
+                      absolute_file_path.compare(absolute_file_path.size() - 7, 7, ".sealed") == 0;
   std::cout << (sealed ? "正在解密并导入文件..." : "正在导入文件...") << std::endl;
 
   int last_percent = -1;
   const bridge::OpResult result = runtime.bridge.ImportFileToInstance(
-      instance->instance_code, ToQ(file_path), [&last_percent](quint64 processed, quint64 total) {
+      instance->instance_code, ToQ(absolute_file_path),
+      [&last_percent](quint64 processed, quint64 total) {
         if (total == 0) {
           return;
         }
