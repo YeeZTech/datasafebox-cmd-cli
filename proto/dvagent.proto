@@ -186,6 +186,7 @@ message AuditInfo {
   uint32 status = 7;
   uint64 created_at = 8;
   string instance_code = 9;
+  uint64 expire_at = 10;  // epoch ms on the server clock, 0 = permanent
 }
 
 message MessageInfo {
@@ -245,10 +246,14 @@ message InstanceReply {
 message CreateInstanceRequest {
   InstanceInfo info = 1;          // instance_name / domain_code / disk_partition
   string whitelist_path = 2;      // executable to ldd for the proc whitelist
+  uint32 whitelist_ttl_seconds = 3;  // 0 = permanent
 }
 message WhitelistRequest {
   string instance_code = 1;
   string file_path = 2;
+  // Requested lifetime in seconds, 0 = permanent. Recorded by the backend and
+  // anchored to an absolute deadline at approval; the client stores nothing.
+  uint32 ttl_seconds = 3;
 }
 message WhitelistRef {
   string instance_code = 1;
@@ -261,6 +266,7 @@ message ImportRequest {
 message ExportRequest {
   string instance_code = 1;
   string file_path = 2;
+  uint32 ttl_seconds = 3;  // 0 = permanent
 }
 
 // ---- audit requests ----

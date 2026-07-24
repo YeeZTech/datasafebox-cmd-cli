@@ -83,16 +83,20 @@ class DsccBridge {
   // info.disk_partition 传入 --disk 块设备路径；SDK 内部解析为 volume/磁盘并按需
   // 用 whitelist_path 跑 ldd 生成应用白名单申请文件。成功时回填 instance_code。
   OpResult CreateInstance(const dscc::InstanceInfo& info, const QString& whitelist_path,
-                          QString* instance_code_out = nullptr);
+                          uint32_t whitelist_ttl_seconds, QString* instance_code_out = nullptr);
   OpResult StartInstance(const QString& instance_code);
   // 恢复"运行中"实例的实机状态（重挂载 LUKS + 重注册内核域），机器重启后
   // 自愈用。幂等：挂载完好时不动任何东西。成功时 *domain_id_out 为当前生效
   // 的内核域 id（重挂载后是新分配值，挂载完好时是 extra 里已存值）。
   OpResult RecoverInstance(const QString& instance_code, int* domain_id_out = nullptr);
   OpResult DeleteInstance(const QString& instance_code);
-  OpResult AddWhitelistToInstance(const QString& instance_code, const QString& file_path);
+  // ttl_seconds：申请的有效期（秒），0 = 永久。后端记录并在审批时锚定为绝对
+  // 到期时刻；本地不保存任何时限状态。
+  OpResult AddWhitelistToInstance(const QString& instance_code, const QString& file_path,
+                                  uint32_t ttl_seconds);
   OpResult RemoveWhitelistFromInstance(const QString& instance_code, const QString& file_code);
-  OpResult ExportFileFromInstance(const QString& instance_code, const QString& file_path);
+  OpResult ExportFileFromInstance(const QString& instance_code, const QString& file_path,
+                                  uint32_t ttl_seconds);
 
   // progress(processed_bytes, total_bytes)，total 为 0 时未知。
   using ProgressFn = std::function<void(quint64, quint64)>;

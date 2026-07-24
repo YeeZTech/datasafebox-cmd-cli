@@ -11,7 +11,7 @@
 
 ## 现状与动机
 
-内核模块 `trammel_lkm`（[trammel_dev.h](../../dev/trammel_lkm/trammel_dev.h) 等）的白名单只存活于内核
+内核模块 `trammel_lkm`（[trammel_dev.h](../trammel_lkm/trammel_dev.h) 等）的白名单只存活于内核
 内存链表，重启清空。用户态 `datasafebox-cmd-cli` 在机器重启后会自动恢复"运行中"实例并把其进程/文件
 白名单重新下发进新加载的内核模块。引入 TTL 后有两条约束必须同时满足：
 
@@ -37,10 +37,11 @@
 
 ## 核心设计原则
 
-1. **后端权威剩余时间。** 每条限时白名单的到期由后端用**自己的时钟**裁决；后端提供一个鉴权接口，直接返回
-   该白名单当前的**剩余秒数**（服务端算好，客户端不做任何墙钟减法）。本机墙钟不进入任何环节。
+1. **后端权威剩余时间。** 每条限时白名单的到期由后端用**自己的时钟**裁决：后端下发绝对到期时刻
+   `expireTime`，同一次响应的信封里带着后端的"此刻" `serverTime`，剩余 = 两者相减。本机墙钟不进入
+   任何环节 —— 减法的两个操作数都来自后端。
 2. **内核只收相对秒数，用单调时钟自治倒计时。** 提交给内核的仍是相对 `ttl_seconds`
-   （[common.h](../../dev/trammel_lkm/common.h) `ktime_get_seconds()`）。两次提交之间，内核**自主**按单调时钟
+   （[common.h](../trammel_lkm/common.h) `ktime_get_seconds()`）。两次提交之间，内核**自主**按单调时钟
    到期、惰性回收，不需要持续联网。
 3. **本地不保存时限，fail-closed。** 本地只有"哪些白名单该提交"（来自已同步的 ACL，本就存在），**不保存
    任何 TTL/剩余时间**。提交前现取；后端不可达或返回错误时**拒绝提交**（绝不回退到默认/完整 TTL）。
@@ -50,11 +51,11 @@
 | 层 | 职责 / 改动 | 状态 |
 |---|---|---|
 | 内核 `trammel_lkm` | ioctl 带相对 `ttl_seconds`；`ktime_get_seconds()` 单调计到期；到期惰性回收 | **已实现** |
-| 后端服务 | 记录每条白名单的时限；提供鉴权接口返回**服务端算好的剩余秒数**（含"永久"标志） | 待实现，后端团队 |
-| 提交前取数（CoreLib / dvagentd） | 每次下发白名单前调后端取剩余秒数；fail-closed；相对秒数交内核 | 待实现，闭源 CoreLib |
-| 重启恢复 | 恢复实例时对其每条白名单现取剩余秒数并自动重提交（永久=0，已过期=跳过） | 待实现，闭源 CoreLib |
-| CLI `dv instance add-whitelist` | 新增 `--ttl <秒>`（申请人提交时填，0/不填=永久） | 待实现 |
-| gRPC `WhitelistRequest`（`proto/*.proto:249`） | 新增 `ttl_seconds` 字段，随申请上送后端 | 待实现 |
+| 后端服务 | 记录每条白名单的时限（`ttlSeconds`）；审批时锚定并按文件返回绝对到期时刻 `expireTime` | **待实现，后端团队** |
+| 提交前取数（CoreLib） | 每次下发前重拉 `/api/instanceApply/files`，用同一响应的 `expireTime` 与信封 `serverTime` 算剩余；fail-closed | **已实现** |
+| 重启恢复 | `RecoverInstance` 对该实例每条申请重拉后端后重提交（永久=0，已过期=跳过） | **已实现** |
+| CLI `dv instance add-whitelist` / `export` / `create` | `--ttl` / `--whitelist-ttl`（0/不填=永久，支持 `30m`/`2h`/`7d`） | **已实现** |
+| gRPC `WhitelistRequest` / `ExportRequest` / `CreateInstanceRequest` | 新增 `ttl_seconds`，随申请上送后端 | **已实现** |
 
 ## 数据与时间模型
 
@@ -62,62 +63,103 @@
 - **后端锚定截止时刻**：后端在自己的时钟上把 `D` 锚定成绝对到期时刻（推荐锚点 = 审批通过时刻，
   即 `expire_at = approved_at + D`，纯服务端可算、无需客户端上报激活；"从首次激活起算"为可选变体，需客户端
   额外上报一次激活，见[开放问题](#开放问题)）。`D=0` 记为永久。
-- **本地无状态**：本地/内核都**不保存**这个截止时刻。客户端要提交某条白名单时，向后端**现取剩余秒数**；
-  内核只持有相对倒计时。因此本机没有任何"时限"数据可被篡改。
+- **下发路径无本地状态**：客户端要提交某条白名单时，向后端**现取** `expireTime` + `serverTime`；
+  内核只持有相对倒计时。本地库里那份 `expire_time` 只喂给 `dv instance show` 之类的展示，
+  下发时一律不读 —— 它不在 `approve_sign` 覆盖范围内，读它等于把续期开关交给本机 root。
 
-后端返回值语义（三态，避免用 0 兼表"永久"与"已到期"）：
+客户端的五态判定（`ResolveWhitelistTtlForFile`）：
 
 ```
-{ permanent: true }              -> 提交 ttl_seconds = 0（永久）
-{ permanent: false, remaining: R>0 } -> 提交 ttl_seconds = R
-{ permanent: false, remaining: R<=0 } -> 已到期，跳过、不提交（内核端也不会再命中）
+响应里有该 fileCode，但无 expireTime / == 0  -> 提交 ttl_seconds = 0（永久）
+expireTime - serverTime >= 1000ms            -> 提交 ttl_seconds = ceil(差值/1000)
+expireTime - serverTime <  1000ms            -> 已到期，跳过、不提交
+有 expireTime 但响应没有 serverTime          -> fail-closed，跳过（绝不当作永久）
+响应里根本没有该 fileCode                    -> fail-closed，跳过（绝不当作永久）
 ```
+
+最后一条是"本地不可续期"性质的关键：**"后端没提这个文件"必须与"后端说它是永久的"严格区分**。
+两者若合并，任何让某行不出现在响应里的手段（`data` 为空数组、把本地 `file_code` 改成对不上）
+都能把限时条目复活成永久条目。
+
+"响应里有该 fileCode 但无 `expireTime`" 同时是后端字段上线前的兼容路径：那时所有条目都按永久
+处理，与改动前行为一致。
 
 ## 下发流程（审批 / 启动 / 重启恢复 统一一条）
 
 无论触发点是"审批通过首次下发"、"实例启动"，还是"机器重启后自动恢复"，走的是**同一条**逻辑：
 
 ```
-对某条待下发白名单 W（domain/path/hash 来自已同步 ACL）：
-  resp = Backend.GetWhitelistRemaining(token, W)      # 鉴权 + TLS，服务端算剩余
-  if resp 失败/不可达:      拒绝提交该 W（fail-closed），记审计/日志，稍后重试
-  elif resp.permanent:      ioctl 提交 W, ttl_seconds = 0
-  elif resp.remaining > 0:  ioctl 提交 W, ttl_seconds = resp.remaining
-  else:                     跳过（已到期）
+对某个待下发的申请 A（applyCode 来自本地 audit，只用来知道"有哪些申请"）：
+  resp = POST /api/instanceApply/files { applyCode: A }   # 鉴权 + TLS
+  if resp 失败/不可达:  整个申请都不提交（fail-closed），记日志，下一轮重试
+  对 resp 里每个已审批通过、且 approveSign 验签通过的文件 F：
+      ttl = ResolveWhitelistTtl(F.expireTime, resp.serverTime)   # 上一节的四态
+      永久     -> ioctl 提交 F, ttl_seconds = 0
+      限时     -> ioctl 提交 F, ttl_seconds = 剩余秒数
+      已过期   -> 跳过
+      无时钟   -> 跳过（fail-closed）
 ```
 
 要点：
-- **重启后自动重提交**：机器重启→内核清空→恢复实例时对其每条白名单跑上面这条→携带的是后端此刻算出的
-  剩余秒数，已把"关机+运行"经过的真实时间扣掉。于是**白名单不丢**，且到期时刻严格跟随后端截止时刻。
-- **改本地时间无效**：`remaining` 完全由后端时钟得出，本地时间无论怎么改都不参与。
-- **不会因重放而续期**：每次提交取到的 `remaining` 只会随真实时间单调变小；反复停止/启动/重启只会让它更小，
+- **重启后自动重提交**：机器重启→内核清空→`RecoverInstance` 对该实例每条申请跑上面这条→携带的是后端此刻
+  算出的剩余秒数，已把"关机+运行"经过的真实时间扣掉。于是**白名单不丢**，且到期时刻严格跟随后端截止时刻。
+- **改本地时间无效**：剩余秒数由 `expireTime - serverTime` 得出，两个操作数都来自后端，本地时间无论怎么改
+  都不参与。
+- **不会因重放而续期**：每次提交现取的剩余只会随真实时间单调变小；反复停止/启动/重启只会让它更小，
   永远逼近后端截止时刻，不可能拉长。
-- **两次提交之间**：不需要持续联网，内核用单调时钟按上次拿到的 `remaining` 自主到期。
+- **两次提交之间**：不需要持续联网，内核用单调时钟按上次拿到的剩余自主到期。
+- **守护进程单独重启**（挂载完好）走 `RecoverInstance` 的快速返回分支，不重放 —— 内核未清空，倒计时自然延续。
 
 ## 后端接口契约（需后端团队实现）
 
-沿用现有 `{ "resultCode": 200, "resultDesc": "...", "data": ... }` 信封与 `token` 请求头鉴权（与
-`CheckArrears` 等一致，见 [backend_client.h](../src/bridge/backend_client.h)）。**必须走 TLS 且客户端校验/固定
-证书**（威胁模型：本机 root 可改 DNS/hosts/iptables、可能向系统信任库注入 CA）。
+**不需要新增"取服务器时间戳"接口**：后端 `Result` / `ResultList` 信封本来就带
+`serverTime`（`System.currentTimeMillis()`，毫秒），而提交内核前必调的
+`/api/instanceApply/files` 正是权威接口 —— 权威时间与权威到期时刻**同一次往返拿到**，
+客户端无需外推时钟、也无需判断样本是否新鲜。
+
+沿用现有 `{ "resultCode": 200, "serverTime": ..., "resultDesc": "...", "data": ... }` 信封与
+`token` 请求头鉴权。**必须走 TLS 且客户端校验/固定证书**（威胁模型：本机 root 可改
+DNS/hosts/iptables、可能向系统信任库注入 CA）。
+
+### 请求侧（新增字段，申请级）
 
 ```
-GET /api/instance/whitelist/remaining        # 单条或批量二选一，建议批量
-Header: token: <会话 token>
-Query:  instanceCode=<实例编号>               # 批量：返回该实例全部白名单剩余
-        （或 whitelistId / fileCode 精确到条）
+POST /api/instanceApply/create
+{
+  "applyType": 1,                 # 1 进程白名单 / 2 文件导出
+  "applyReason": "...",
+  "instanceCode": "I_xxx",
+  "ttlSeconds": 3600,             # 新增：申请的有效期（秒），0 = 永久
+  "instanceApplyFileList": [...]
+}
 
-响应 data（批量为数组）：
+POST /api/instance/create         # 建实例时随附的主程序白名单，同名字段
+{ ..., "ttlSeconds": 0, "instanceApplyFileList": [...] }
+```
+
+### 响应侧（新增字段，每个文件）
+
+```
+POST /api/instanceApply/files
+响应：{ "resultCode": 200, "serverTime": 1753369200000, "data": [ ... ] }
+data[i]:
   {
-    "whitelistId": "WL_xxx",     # 或 fileCode，用于与本地 ACL 对齐
-    "permanent":   false,
-    "remaining":   3540           # 服务端用自身时钟算好的剩余秒数；permanent=true 时忽略
+    "fileCode":    "F_xxx",
+    "isApproved":  1,
+    "approveSign": "...",
+    "expireTime":  1753372800000   # 新增：绝对到期时刻，epoch 毫秒；0 或缺省 = 永久
   }
 ```
 
-- 剩余秒数**由服务端计算**（`expire_at - server_now`），客户端不做减法、不读本地时钟。
-- 服务端应对**已到期**返回 `remaining<=0`（或直接不返回该条），客户端据此跳过。
-- 该接口可与现有 ACL 同步合并（在 ACL 条目上直接附带 `permanent/remaining`），减少一次往返；分列于此
-  是为说明契约。
+- 锚点 = **审批通过时刻**：`expireTime = approveTime + ttlSeconds * 1000`；`ttlSeconds = 0`
+  时 `expireTime = 0`。纯服务端可算，无需客户端上报激活。
+- `expireTime` 与 `serverTime` 必须**同源同单位**（都走 `System.currentTimeMillis()`）。
+  客户端不解析 `approveTime` 那种本地时区字符串 —— 现有 `ParseDateTimeString` 按 UTC 解析
+  会产生 8 小时偏差。
+- 建议 `instanceApply/listAudit`、`instanceApply/syncChanges` 的 file 行也带上 `expireTime`，
+  客户端用于 `dv instance show` / `dv audit whitelist-detail` 的展示（**仅展示**，见下节）。
+- 剩余秒数由客户端用 `expireTime - serverTime` 得出，两个值都来自同一次响应，本机时钟
+  不参与任何环节。
 
 ## 攻击向量覆盖分析
 
@@ -137,11 +179,20 @@ Query:  instanceCode=<实例编号>               # 批量：返回该实例全�
 
 | 位置 | 改动前 | 改动后 |
 |---|---|---|
-| ioctl struct（`trammel_dev.h`） | 无 ttl | 末尾 `__u32 ttl_seconds`（相对秒；**已实现**） |
-| CLI `dv instance add-whitelist` | `<实例> -p <路径> [--reason]` | 新增 `[--ttl <秒>]` |
-| gRPC `WhitelistRequest`（`proto/*.proto:249`） | `instance_code` / `file_path` | 新增 `ttl_seconds`，上送后端记录 |
-| 后端 | 无到期概念 | 记录时限并锚定 `expire_at`；新增"剩余秒数"鉴权接口 |
-| 本地持久层 | —— | **不新增任何 TTL 字段**（本地对时限完全无状态） |
+| ioctl struct（`trammel_dev.h`） | 无 ttl | 末尾 `__u32 ttl_seconds`（相对秒） |
+| `TrammelClient::AddProcWhitelist` / `AddFileWhitelist` | 无 ttl | 新增 `uint32_t ttl_seconds`，**刻意不给默认值**：逼每个下发点显式决策，防新增路径静默退回永久 |
+| CLI `dv instance add-whitelist` / `export` | `<实例> -p/-f <路径> [--reason]` | 新增 `[--ttl <有效期>]`，支持 `3600` / `30m` / `2h` / `7d` |
+| CLI `dv instance create` | `--whitelist <路径>` | 新增 `[--whitelist-ttl <有效期>]` |
+| CLI `dv instance show` / `dv audit whitelist-detail` | 无到期展示 | 新增"有效期至"列/行 |
+| gRPC `WhitelistRequest` / `ExportRequest` / `CreateInstanceRequest` | 无 ttl | 新增 `ttl_seconds` / `whitelist_ttl_seconds` |
+| gRPC `AuditInfo` | 无到期 | 新增 `expire_at`（epoch 毫秒，0=永久），仅供展示 |
+| 后端 | 无到期概念 | 请求收 `ttlSeconds`；`/files` 每文件回 `expireTime` |
+| 本地持久层 | —— | audit 文件对象新增 `expire_time`，**仅供展示**；下发路径一律现取后端，不读它 |
+
+**为什么下发不读本地 `expire_time`**：`approve_sign` 只覆盖 `file_hash`，不覆盖到期时刻。
+若下发时从本地 `domain.db` 读到期时刻，本机 root 改库即可续期 —— 正是本需求要挡的。
+因此 `AuditApprovalSubmitter` 把 `expireTime` / `serverTime` **直接从响应体传进提交函数**
+（`ExpireTimeByFileCode`），不经数据库中转；落库那份只喂给 `dv instance show`。
 
 **ABI 提示**：ioctl 结构体变大导致 `_IOW` 编码的 ioctl 号改变，内核模块与调它的 CoreLib 必须一起重编重部署；
 旧调用方发旧号命中内核 `default: -ENOTTY`，属安全失败。
@@ -161,40 +212,53 @@ Query:  instanceCode=<实例编号>               # 批量：返回该实例全�
 - **自钉住与重启**：模块 `disable rmmod` + 自钉住，清空内核 trammel 状态只能靠真正重启，无 rmmod→reload
   重置旁路；重启后由后端权威剩余时间重建，语义闭合。
 
-## 需在闭源 CoreLib 核实 / 改动的集成点
+## CoreLib（`data-safebox-core`）落地位置
 
-以下位于预编译 `lib/libdv_cli_core.a`（`instance_whitelist_utils.cpp.o` 等），需 SDK 源码后落地：
+| 文件 | 作用 |
+|---|---|
+| `dscc/core/daemon/whitelist_ttl.h/.cpp` | 纯函数：`ParseServerTimeMs`（信封 `serverTime`）、`ParseExpireTimesByFileCode`（响应行 `expireTime`）、`ResolveWhitelistTtl`（四态：永久 / 限时 / 已过期 / 无服务器时间→fail-closed） |
+| `dscc/core/daemon/audit_approval_submitter.cpp` | `RefreshScope` 拉 `/files` 后把 `serverTime` + `expireTime` 直接传给 `SubmitApprovedForScope`；已过期跳过、无服务器时间 fail-closed，两者都不置 `kernel_submitted`，下一轮可重来 |
+| 同上 `ReplayInstance` / `ReplayScope` | 重启恢复与移除回滚共用的重放入口：本地库只回答"有哪些申请"，逐 applyCode 重拉后端，忽略 `kernel_submitted`（内核已空），完成后 `ReplayFinished` 自毁 |
+| `dscc/core/ops/op_task_instance.cpp` | `FinishRecoverInstance` 调 `ReapplyInstanceWhitelistToKernel`（异步 best-effort，不阻塞 `InstanceRecovered`）；`RemoveWhitelistFromInstance` 的失败回滚改走 `ReapplyApplyWhitelistToKernel`，不再本地直接 re-add（那会把限时条目变永久） |
+| `dscc/core/kernel/trammel_client.*` | `AddProcWhitelist` / `AddFileWhitelist` 带 `ttl_seconds` 写进 ioctl |
+| `dscc/core/net/updater/audit/audit_record_merge.cpp` | `expireTime` → 本地 `expire_time`，**仅供展示** |
 
-1. `AddFileWhitelistByIoctl` / `AddProcWhitelistByIoctl` 的调用者：提交前插入"向后端取剩余秒数"，按
-   [下发流程](#下发流程审批--启动--重启恢复-统一一条)决定 `ttl_seconds`（0/remaining/跳过），并实现 fail-closed。
-2. `UpdateWhitelistFromAcl(DomainInstance&, vector<ApplyFile>)`：ACL→内核同步入口，是"审批/启动/恢复"三条路径
-   汇合处，改为统一走上述取数逻辑。
-3. 恢复路径 `RecoverInstance`（[dvagent_service.cpp:119](../src/daemon/dvagent_service.cpp#L119)、
-   [:550](../src/daemon/dvagent_service.cpp#L550)）：机器重启后应对实例的**每条**白名单重提交（现取 remaining）；
-   守护进程单独重启（挂载完好、幂等空操作）时不需要重提交，内核倒计时自然延续。
-4. 后端剩余秒数接口的客户端封装：优先复用 `BackendClient`（[backend_client.h](../src/bridge/backend_client.h)），
-   与 `CheckArrears` 同信封同鉴权；或并入现有 ACL 同步响应。
+**启动路径说明**：`dv instance start` 只注册内核域、不重放白名单（既有行为，本次未改）；
+白名单在审批消息到达时由 `AuditApprovalSubmitter` 下发，重启后由 `RecoverInstance` 重放。
 
 ## 开放问题
 
-- **后端接口与时限记录待后端团队实现**：截止时刻锚点（审批时刻 vs 首次激活）、剩余秒数接口是否并入 ACL 同步、
-  已到期条目的返回约定，需与后端敲定。
-- **锚点选择**：默认"审批通过时刻起算"（纯服务端、无需客户端上报）；若产品要求"从首次激活起算"，需客户端在
-  首次成功下发后回报一次激活时间给后端。
-- **是否需要全局 TTL 上限**：如需封顶（如最长 30 天），在后端审批/锚定处钳制。
-- **撤销的实时性**：是否引入低频重同步以更快把后端撤销传播到内核中正在倒计时的条目。
-- **`--ttl` 输入格式**：默认按秒（与内核 ioctl 粒度一致）；是否在 CLI 支持 `1h`/`7d` 本地转秒，纯体验决策。
+- **后端字段待实现**：`ttlSeconds`（请求）与 `expireTime`（响应）落地前，客户端把"没有到期时刻"
+  一律当作**永久**（与改动前行为一致），不会 fail-closed 把现有白名单打挂。
+- **是否需要全局 TTL 上限**：CLI 侧已硬性拒绝超过 `3650d` 的输入；如需产品级封顶（如最长 30 天），
+  在后端审批/锚定处钳制。
+- **撤销的实时性**：后端改小/清零 `expireTime` 会在下次提交或重启时生效；若要更快传播到"已在内核里、
+  正在倒计时"的条目，需加一个低频重同步（可选，未实现）。
 
 ## 验证清单
 
-1. 内核部分（**已完成**）：4.15–7.0 内核头下编译通过；`dummy_dvagent add-whitelist <f> <hash> 5` 验证 5 秒
-   后失效、`ttl=0` 永久。
-2. `dv instance add-whitelist <实例> -p <路径> --ttl 3600` → 审批通过 → 后端记录时限并可经接口返回递减的
-   `remaining`。
-3. **正常运行**：核实提交内核用的 `ttl_seconds` = 后端返回的 `remaining`，且随时间推移逐次变小。
-4. **改本地时间**（`date -s` 大幅前后调）：核实 `remaining` 与到期判定不受影响。
-5. **机器重启**：核实恢复流程对每条白名单现取 `remaining` 并自动重提交；限时白名单**不丢**、到期时刻跟随后端；
-   永久白名单以 `ttl=0` 恢复。
-6. **重启 + 改时间 / 反复停止启动**：核实提交到内核的 `ttl_seconds` 只单调变小，无法拉长。
-7. **断网/后端不可达**：核实提交前取数失败时 fail-closed（不提交、不放行），并有重试与审计。
-8. **后端撤销/续期**：改后端时限后，核实下次提交/重启按新 `remaining` 生效。
+### 已完成（自动化）
+
+1. **内核**：4.15–7.0 内核头下编译通过；`dummy_dvagent add-whitelist <f> <hash> 5` 验证 5 秒后失效、
+   `ttl=0` 永久。
+2. **CoreLib 单测**（`gtest_whitelist_ttl.cpp`）：无到期→永久；有到期无 `serverTime`→fail-closed；
+   剩余 <1s→已过期；秒数向上取整；超 `__u32` 钳位。
+3. **CoreLib 集成测试**（`gtest_audit_approval_submitter.cpp`）：`/files` 返回 `serverTime`+`expireTime`
+   → 内核收到的 `ttl_seconds` 正确；已过期不下发且不置 `kernel_submitted`；缺 `serverTime` 不下发。
+4. **恢复重放**（`gtest_op_task_recover_instance.cpp`）：重启恢复逐申请重拉 `/files`，限时条目带剩余秒数、
+   无到期条目 `ttl=0`；伪造签名仍被拒。
+5. **移除回滚**（`gtest_op_task_remove_whitelist.cpp`）：服务端拒绝移除后，条目按重拉到的剩余秒数恢复，
+   而非变成永久。
+6. **CLI 合约**（`cli_contract_smoke.cpp`）：`--ttl` 的秒/`s`/`m`/`h`/`d` 解析与非法输入拒绝。
+
+### 待真机验证（依赖后端字段上线）
+
+7. `dv instance add-whitelist <实例> -p /usr/bin/head --ttl 5m` → 审批通过 → `dmesg` 核实内核收到的 ttl；
+   到点后该进程写入重新被拦。
+8. **改本地时间**（`date -s` 大幅前后调）后重复第 7 步：下发的 ttl 不受影响。
+9. **机器重启**：日志出现 `recover: replaying whitelist to kernel`，每条申请一次 `/api/instanceApply/files`，
+   下发 ttl 比上次更小；永久条目以 `ttl=0` 恢复。
+10. **重启 + 改时间 / 反复停止启动**：提交到内核的 `ttl_seconds` 只单调变小，无法拉长。
+11. **断网/后端 502**：恢复时 fail-closed 不下发，日志有 `whitelist TTL: no server time` 告警。
+12. **后端撤销/续期**：改后端 `expireTime` 后，下次提交/重启按新值生效。
+13. `dv instance show --section whitelist` / `dv audit whitelist-detail` 正确显示"有效期至"与"永久"。

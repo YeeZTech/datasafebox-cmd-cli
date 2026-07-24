@@ -5,6 +5,7 @@
 #include "cli/command_support.h"
 #include "cli/commands/audit/actions.h"
 #include "cli/commands/audit/common.h"
+#include "cli/commands/instance/common.h"
 #include "cli/sdk_facade.h"
 #include "utils/table_printer.h"
 
@@ -50,6 +51,7 @@ int WhitelistDetailCommand::Run(const cli_support::AppContext& ctx, const Comman
       {"安全域实例名称",
        ResolveInstanceName(runtime, first.domain.domain_code, first.audit.instance_code)},
       {"状态", ToStd(bridge::AuditStatusText(first.audit.status))},
+      {"有效期至", instance_commands::FormatExpireAt(first.audit.expire_at)},
       {"申请时间", ToStd(bridge::FormatTimestamp(first.audit.created_at))}};
   std::cout << std::endl;
   output::PrintDetailBox("申请详情", items);

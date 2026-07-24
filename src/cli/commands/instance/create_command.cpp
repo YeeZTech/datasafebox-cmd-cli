@@ -26,7 +26,7 @@ using cli_support::ToStd;
 int WaitDianshuAuthorizeAndStart(const cli_support::CommandRuntime& runtime,
                                  const QString& instance_code, const dscc::DomainInfo& domain,
                                  const std::string& name, const std::string& disk,
-                                 const std::string& whitelist) {
+                                 const std::string& whitelist, uint32_t whitelist_ttl_seconds) {
   constexpr int kPollIntervalMs = 2000;
   constexpr int kMaxWaitMs = 120 * 1000;
 
@@ -34,6 +34,8 @@ int WaitDianshuAuthorizeAndStart(const cli_support::CommandRuntime& runtime,
   output::PrintSuccess("安全域实例创建成功！典枢安全域由后端自动授权，无需手动审核。");
   if (!whitelist.empty()) {
     output::PrintInfo("已提交应用白名单申请: " + whitelist);
+    output::PrintInfo("白名单有效期: " + FormatTtlSeconds(whitelist_ttl_seconds) +
+                      (whitelist_ttl_seconds == 0 ? "" : "（自审核通过时刻起算）"));
   }
 
   const auto make_box = [&](const char* status_text,
@@ -118,6 +120,7 @@ int CreateCommand::Run(const cli_support::AppContext& ctx, const CommandOptions&
   const std::string name = options.GetOption("n", options.GetOption("name"));
   const std::string disk = options.GetOption("disk");
   const std::string whitelist = options.GetOption("whitelist", "");
+  const std::string whitelist_ttl_option = options.GetOption("whitelist-ttl", "");
 
   if (domain_id.empty()) {
     output::PrintError("请提供所属安全域 (-d 或 --domain)");
@@ -129,6 +132,16 @@ int CreateCommand::Run(const cli_support::AppContext& ctx, const CommandOptions&
   }
   if (disk.empty()) {
     output::PrintError("请提供磁盘分区块设备路径 (--disk)");
+    return cli_support::kUnknownActionErrorCode;
+  }
+  uint32_t whitelist_ttl_seconds = 0;
+  std::string validation_error;
+  if (!ParseTtlOption(whitelist_ttl_option, &whitelist_ttl_seconds, &validation_error)) {
+    output::PrintError(validation_error);
+    return cli_support::kUnknownActionErrorCode;
+  }
+  if (whitelist.empty() && whitelist_ttl_seconds != 0) {
+    output::PrintError("--whitelist-ttl 需要配合 --whitelist 使用");
     return cli_support::kUnknownActionErrorCode;
   }
 
@@ -156,7 +169,7 @@ int CreateCommand::Run(const cli_support::AppContext& ctx, const CommandOptions&
 
   QString instance_code;
   const bridge::OpResult result =
-      runtime.bridge.CreateInstance(info, ToQ(whitelist), &instance_code);
+      runtime.bridge.CreateInstance(info, ToQ(whitelist), whitelist_ttl_seconds, &instance_code);
   if (!result.ok) {
     output::PrintError(ToStd(result.error));
     return cli_support::kGeneralErrorCode;
@@ -164,7 +177,8 @@ int CreateCommand::Run(const cli_support::AppContext& ctx, const CommandOptions&
 
   // 典枢安全域(domainType=2)：后端自动授权 + 客户端自动启动，同步等待并输出进度。
   if (domain->domain_type == bridge::kDomainTypeDianshu) {
-    return WaitDianshuAuthorizeAndStart(runtime, instance_code, *domain, name, disk, whitelist);
+    return WaitDianshuAuthorizeAndStart(runtime, instance_code, *domain, name, disk, whitelist,
+                                        whitelist_ttl_seconds);
   }
 
   // 普通安全域：创建后停在"待审核"，由安全域创建者手动审核、创建者手动 start。
@@ -181,6 +195,8 @@ int CreateCommand::Run(const cli_support::AppContext& ctx, const CommandOptions&
   output::PrintDetailBox("实例详情", items);
   if (!whitelist.empty()) {
     output::PrintInfo("已提交应用白名单申请: " + whitelist);
+    output::PrintInfo("白名单有效期: " + FormatTtlSeconds(whitelist_ttl_seconds) +
+                      (whitelist_ttl_seconds == 0 ? "" : "（自审核通过时刻起算）"));
   }
   return 0;
 }
@@ -195,6 +211,9 @@ void CreateCommand::PrintHelp() const {
   std::cout << "  -n, --name <名称>      实例名称 (必填)" << std::endl;
   std::cout << "  --disk <设备路径>      独立磁盘分区块设备路径 (必填)" << std::endl;
   std::cout << "  --whitelist <路径>     应用白名单主程序路径" << std::endl;
+  std::cout << "  --whitelist-ttl <有效期>  白名单有效期，不填为永久。纯数字按秒，也可用"
+            << std::endl;
+  std::cout << "                         s/m/h/d 后缀，如 30m、2h、7d" << std::endl;
   std::cout << std::endl;
   std::cout << "说明:" << std::endl;
   std::cout << "  --disk 必须是磁盘分区的块设备路径（如 /dev/sdb1），且当前未被挂载或占用。"

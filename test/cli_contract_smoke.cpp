@@ -9,6 +9,7 @@
 
 #include "bridge/app_paths.h"
 #include "cli/command_parser.h"
+#include "cli/commands/instance/common.h"
 #include "config/cli_config.h"
 
 namespace {
@@ -209,6 +210,48 @@ int main(int argc, char* argv[]) {
     CHECK_OR_FAIL(app_paths::DataRoot().endsWith(QStringLiteral("/prod")),
                   "override isolates data root to prod");
     cli_config::SetEnvOverride(QString());
+  }
+
+  {
+    // --ttl 解析：空 = 永久；纯数字按秒；s/m/h/d 后缀本地换算成秒。
+    using instance_commands::ParseTtlOption;
+    uint32_t ttl = 12345;
+    std::string error;
+    CHECK_OR_FAIL(ParseTtlOption("", &ttl, &error) && ttl == 0, "empty ttl means permanent");
+    CHECK_OR_FAIL(ParseTtlOption("  ", &ttl, &error) && ttl == 0, "blank ttl means permanent");
+    CHECK_OR_FAIL(ParseTtlOption("0", &ttl, &error) && ttl == 0, "explicit 0 means permanent");
+    CHECK_OR_FAIL(ParseTtlOption("3600", &ttl, &error) && ttl == 3600, "bare number is seconds");
+    CHECK_OR_FAIL(ParseTtlOption("45s", &ttl, &error) && ttl == 45, "s suffix is seconds");
+    CHECK_OR_FAIL(ParseTtlOption("30m", &ttl, &error) && ttl == 1800, "m suffix is minutes");
+    CHECK_OR_FAIL(ParseTtlOption("2h", &ttl, &error) && ttl == 7200, "h suffix is hours");
+    CHECK_OR_FAIL(ParseTtlOption("7d", &ttl, &error) && ttl == 604800, "d suffix is days");
+
+    // 非法输入必须报错而不是静默变成永久 —— 那会把限时白名单变成永久白名单。
+    CHECK_OR_FAIL(!ParseTtlOption("-1", &ttl, &error), "negative ttl rejected");
+    CHECK_OR_FAIL(!ParseTtlOption("1w", &ttl, &error), "unknown suffix rejected");
+    CHECK_OR_FAIL(!ParseTtlOption("abc", &ttl, &error), "non-numeric ttl rejected");
+    CHECK_OR_FAIL(!ParseTtlOption("1.5h", &ttl, &error), "fractional ttl rejected");
+    CHECK_OR_FAIL(!ParseTtlOption("m", &ttl, &error), "suffix without a number rejected");
+    CHECK_OR_FAIL(!ParseTtlOption("99999d", &ttl, &error), "ttl beyond the 3650d cap rejected");
+    CHECK_OR_FAIL(!ParseTtlOption("99999999999999999999", &ttl, &error),
+                  "overflowing ttl rejected");
+    // Multiplying before the cap check wraps in u64: 144115188075855873d lands
+    // on exactly 86400 and would sail through as a legitimate 1-day TTL.
+    CHECK_OR_FAIL(!ParseTtlOption("144115188075855873d", &ttl, &error),
+                  "ttl that wraps u64 into a plausible value rejected");
+    CHECK_OR_FAIL(!ParseTtlOption("307445734561825861h", &ttl, &error),
+                  "wrapping hour ttl rejected");
+    CHECK_OR_FAIL(ParseTtlOption("3650d", &ttl, &error) && ttl == 315360000,
+                  "exactly the cap accepted");
+  }
+  {
+    // 到期时刻展示：0 = 永久，其余按本地时间格式化。
+    CHECK_OR_FAIL(instance_commands::FormatExpireAt(0) == "永久", "expire 0 shows as permanent");
+    CHECK_OR_FAIL(instance_commands::FormatExpireAt(1753369200000ULL) != "永久",
+                  "a real deadline shows a timestamp");
+    CHECK_OR_FAIL(instance_commands::FormatTtlSeconds(0) == "永久", "ttl 0 shows as permanent");
+    CHECK_OR_FAIL(instance_commands::FormatTtlSeconds(3600) == "1 小时", "3600s reads as 1 hour");
+    CHECK_OR_FAIL(instance_commands::FormatTtlSeconds(90) == "1 分钟30 秒", "90s reads as 1m30s");
   }
 
   std::cout << "cli_contract_smoke passed" << std::endl;

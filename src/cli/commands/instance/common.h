@@ -1,6 +1,7 @@
 #ifndef DATASAFEBOX_CMD_CLI_SRC_CLI_COMMANDS_INSTANCE_COMMON_H_
 #define DATASAFEBOX_CMD_CLI_SRC_CLI_COMMANDS_INSTANCE_COMMON_H_
 
+#include <cstdint>
 #include <optional>
 #include <string>
 
@@ -42,6 +43,20 @@ bool IsInstanceMounted(const std::string& instance_code);
 
 // 实例状态展示文本；运行中但未挂载时标注"（未挂载）"。
 std::string InstanceStatusDisplayText(const dscc::InstanceInfo& info);
+
+// ---- 白名单/导出有效期（--ttl）----
+
+// 解析 --ttl 取值为秒数。空串 = 0（永久）；纯数字按秒；支持 s/m/h/d 后缀
+// （如 30m、2h、7d）。非法输入返回 false 并写入 *error。
+// 上限 3650d：内核 ioctl 字段是 __u32，且比这更长的"限时"没有实际意义。
+bool ParseTtlOption(const std::string& raw, uint32_t* out, std::string* error);
+
+// 有效期的中文展示，如"永久"/"1 小时"/"30 分钟"；用于命令回显。
+std::string FormatTtlSeconds(uint32_t ttl_seconds);
+
+// 到期时刻（epoch 毫秒，0 = 永久）的中文展示。只展示后端给的时刻本身，不在本地
+// 判定"是否已过期"——本机时间可被任意修改，到期与否一律由内核按单调时钟裁决。
+std::string FormatExpireAt(uint64_t expire_at_ms);
 
 }  // namespace instance_commands
 

@@ -5,6 +5,7 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QString>
+#include <cmath>
 #include <functional>
 
 #include <httplib.h>
@@ -105,6 +106,29 @@ bool ResolveVisibleUser(const cli_support::AppContext& ctx, const bridge::Sessio
   user->auth_user_id = search.auth_user_id;
   user->auth_user_name = !search.auth_user_name.isEmpty() ? search.auth_user_name : trimmed;
   user->display_name = !search.display_name.isEmpty() ? search.display_name : user->auth_user_name;
+  return true;
+}
+
+// 可选 ttlSeconds：秒，0/缺省 = 永久，上限与 CLI 的 --ttl 一致（3650d）。
+// 不能用 toInt() 兜底 —— 它对超范围/非整数一律返回默认值 0，等于把"要求限时"
+// 悄悄变成"永久"，正是这个特性要挡的方向。
+bool ParseTtlSecondsField(const QJsonObject& body, uint32_t* out, QString* error) {
+  *out = 0;
+  const QJsonValue value = body.value(QStringLiteral("ttlSeconds"));
+  if (value.isUndefined() || value.isNull()) {
+    return true;
+  }
+  if (!value.isDouble()) {
+    *error = QStringLiteral("ttlSeconds 必须是整数秒");
+    return false;
+  }
+  const double seconds = value.toDouble();
+  constexpr double kMaxTtlSeconds = 3650.0 * 24 * 60 * 60;
+  if (seconds < 0 || seconds > kMaxTtlSeconds || seconds != std::floor(seconds)) {
+    *error = QStringLiteral("ttlSeconds 必须是 0 到 315360000 之间的整数秒");
+    return false;
+  }
+  *out = static_cast<uint32_t>(seconds);
   return true;
 }
 
@@ -272,9 +296,18 @@ void RegisterInstanceRoutes(httplib::Server* server, const cli_support::AppConte
         return;
       }
       const QString whitelist = body.value(QStringLiteral("whitelistPath")).toString().trimmed();
+      QJsonObject ttl_body;
+      ttl_body.insert(QStringLiteral("ttlSeconds"),
+                      body.value(QStringLiteral("whitelistTtlSeconds")));
+      uint32_t whitelist_ttl_seconds = 0;
+      if (!ParseTtlSecondsField(ttl_body, &whitelist_ttl_seconds, &error)) {
+        SetError(&r, 2, error);
+        return;
+      }
 
       QString instance_code;
-      const bridge::OpResult result = ctx.bridge.CreateInstance(info, whitelist, &instance_code);
+      const bridge::OpResult result =
+          ctx.bridge.CreateInstance(info, whitelist, whitelist_ttl_seconds, &instance_code);
       QJsonObject created;
       created.insert(QStringLiteral("instanceCode"), instance_code);
       SetOpResult(&r, result, created);
@@ -307,23 +340,28 @@ void RegisterInstanceRoutes(httplib::Server* server, const cli_support::AppConte
                    });
                  });
 
-  server->Post(R"(/api/instances/([^/]+)/whitelist)",
-               [ctx](const httplib::Request& req, httplib::Response& res) {
-                 Guarded(ctx, req, res, [&ctx, &req](const GuardOutcome&, httplib::Response& r) {
-                   QJsonObject body;
-                   QString error;
-                   if (!ParseJsonObject(req.body, &body, &error)) {
-                     SetError(&r, 2, error);
-                     return;
-                   }
-                   const QString path = body.value(QStringLiteral("path")).toString().trimmed();
-                   if (path.isEmpty()) {
-                     SetError(&r, 2, QStringLiteral("path 不能为空"));
-                     return;
-                   }
-                   SetOpResult(&r, ctx.bridge.AddWhitelistToInstance(Q(req.matches[1]), path));
-                 });
-               });
+  server->Post(R"(/api/instances/([^/]+)/whitelist)", [ctx](const httplib::Request& req,
+                                                            httplib::Response& res) {
+    Guarded(ctx, req, res, [&ctx, &req](const GuardOutcome&, httplib::Response& r) {
+      QJsonObject body;
+      QString error;
+      if (!ParseJsonObject(req.body, &body, &error)) {
+        SetError(&r, 2, error);
+        return;
+      }
+      const QString path = body.value(QStringLiteral("path")).toString().trimmed();
+      if (path.isEmpty()) {
+        SetError(&r, 2, QStringLiteral("path 不能为空"));
+        return;
+      }
+      uint32_t ttl_seconds = 0;
+      if (!ParseTtlSecondsField(body, &ttl_seconds, &error)) {
+        SetError(&r, 2, error);
+        return;
+      }
+      SetOpResult(&r, ctx.bridge.AddWhitelistToInstance(Q(req.matches[1]), path, ttl_seconds));
+    });
+  });
 
   server->Delete(R"(/api/instances/([^/]+)/whitelist/([^/]+))", [ctx](const httplib::Request& req,
                                                                       httplib::Response& res) {
@@ -332,23 +370,28 @@ void RegisterInstanceRoutes(httplib::Server* server, const cli_support::AppConte
     });
   });
 
-  server->Post(R"(/api/instances/([^/]+)/export)",
-               [ctx](const httplib::Request& req, httplib::Response& res) {
-                 Guarded(ctx, req, res, [&ctx, &req](const GuardOutcome&, httplib::Response& r) {
-                   QJsonObject body;
-                   QString error;
-                   if (!ParseJsonObject(req.body, &body, &error)) {
-                     SetError(&r, 2, error);
-                     return;
-                   }
-                   const QString path = body.value(QStringLiteral("path")).toString().trimmed();
-                   if (path.isEmpty()) {
-                     SetError(&r, 2, QStringLiteral("path 不能为空"));
-                     return;
-                   }
-                   SetOpResult(&r, ctx.bridge.ExportFileFromInstance(Q(req.matches[1]), path));
-                 });
-               });
+  server->Post(R"(/api/instances/([^/]+)/export)", [ctx](const httplib::Request& req,
+                                                         httplib::Response& res) {
+    Guarded(ctx, req, res, [&ctx, &req](const GuardOutcome&, httplib::Response& r) {
+      QJsonObject body;
+      QString error;
+      if (!ParseJsonObject(req.body, &body, &error)) {
+        SetError(&r, 2, error);
+        return;
+      }
+      const QString path = body.value(QStringLiteral("path")).toString().trimmed();
+      if (path.isEmpty()) {
+        SetError(&r, 2, QStringLiteral("path 不能为空"));
+        return;
+      }
+      uint32_t ttl_seconds = 0;
+      if (!ParseTtlSecondsField(body, &ttl_seconds, &error)) {
+        SetError(&r, 2, error);
+        return;
+      }
+      SetOpResult(&r, ctx.bridge.ExportFileFromInstance(Q(req.matches[1]), path, ttl_seconds));
+    });
+  });
 }
 
 // ---- 审核 ----

@@ -826,7 +826,7 @@ OpResult DsccBridge::EncryptFile(const QString& src_file, const QString& dst_fil
 }
 
 OpResult DsccBridge::CreateInstance(const dscc::InstanceInfo& info, const QString& whitelist_path,
-                                    QString* instance_code_out) {
+                                    uint32_t whitelist_ttl_seconds, QString* instance_code_out) {
   if (!assets_) {
     return NotReady();
   }
@@ -849,7 +849,8 @@ OpResult DsccBridge::CreateInstance(const dscc::InstanceInfo& info, const QStrin
                            false, NotificationText(notification, QStringLiteral("创建实例失败")));
                      }
                    });
-  const dscc::Handle handle = assets_->CreateInstance(info, whitelist_path.trimmed());
+  const dscc::Handle handle =
+      assets_->CreateInstance(info, whitelist_path.trimmed(), whitelist_ttl_seconds);
   waiter.SetOperationId(handle.GetOperationId());
   handle.Submit();
   return waiter.Exec();
@@ -934,8 +935,8 @@ OpResult DsccBridge::DeleteInstance(const QString& instance_code) {
   return waiter.Exec();
 }
 
-OpResult DsccBridge::AddWhitelistToInstance(const QString& instance_code,
-                                            const QString& file_path) {
+OpResult DsccBridge::AddWhitelistToInstance(const QString& instance_code, const QString& file_path,
+                                            uint32_t ttl_seconds) {
   if (!assets_) {
     return NotReady();
   }
@@ -956,7 +957,7 @@ OpResult DsccBridge::AddWhitelistToInstance(const QString& instance_code,
         }
       });
   const dscc::Handle handle =
-      assets_->AddWhitelistToInstance(instance_code.trimmed(), file_path.trimmed());
+      assets_->AddWhitelistToInstance(instance_code.trimmed(), file_path.trimmed(), ttl_seconds);
   waiter.SetOperationId(handle.GetOperationId());
   handle.Submit();
   return waiter.Exec();
@@ -990,8 +991,8 @@ OpResult DsccBridge::RemoveWhitelistFromInstance(const QString& instance_code,
   return waiter.Exec();
 }
 
-OpResult DsccBridge::ExportFileFromInstance(const QString& instance_code,
-                                            const QString& file_path) {
+OpResult DsccBridge::ExportFileFromInstance(const QString& instance_code, const QString& file_path,
+                                            uint32_t ttl_seconds) {
   if (!assets_) {
     return NotReady();
   }
@@ -1011,7 +1012,7 @@ OpResult DsccBridge::ExportFileFromInstance(const QString& instance_code,
         }
       });
   const dscc::Handle handle =
-      assets_->ExportFileFromInstance(instance_code.trimmed(), file_path.trimmed());
+      assets_->ExportFileFromInstance(instance_code.trimmed(), file_path.trimmed(), ttl_seconds);
   waiter.SetOperationId(handle.GetOperationId());
   handle.Submit();
   return waiter.Exec();

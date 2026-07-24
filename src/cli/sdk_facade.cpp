@@ -96,6 +96,7 @@ dscc::AuditInfo FromProto(const dvagent::v1::AuditInfo& p) {
   o.status = p.status();
   o.created_at = p.created_at();
   o.instance_code = Q(p.instance_code());
+  o.expire_at = p.expire_at();
   return o;
 }
 
@@ -552,13 +553,14 @@ OpResult DsccBridge::DeleteMessage(const QString& message_code) {
 }
 
 OpResult DsccBridge::CreateInstance(const dscc::InstanceInfo& info, const QString& whitelist_path,
-                                    QString* instance_code_out) {
+                                    uint32_t whitelist_ttl_seconds, QString* instance_code_out) {
   dvagent::v1::CreateInstanceRequest req;
   auto* pi = req.mutable_info();
   pi->set_instance_name(S(info.instance_name));
   pi->set_domain_code(S(info.domain_code));
   pi->set_disk_partition(S(info.disk_partition));
   req.set_whitelist_path(S(whitelist_path));
+  req.set_whitelist_ttl_seconds(whitelist_ttl_seconds);
   dvagent::v1::InstanceReply reply;
   auto ctx = Impl::Context(kOpTimeoutMs);
   const auto st = impl_->stub->CreateInstance(ctx.get(), req, &reply);
@@ -591,11 +593,12 @@ OpResult DsccBridge::DeleteInstance(const QString& instance_code) {
       [](auto* s, auto* c, const auto& r, auto* rep) { return s->DeleteInstance(c, r, rep); });
 }
 
-OpResult DsccBridge::AddWhitelistToInstance(const QString& instance_code,
-                                            const QString& file_path) {
+OpResult DsccBridge::AddWhitelistToInstance(const QString& instance_code, const QString& file_path,
+                                            uint32_t ttl_seconds) {
   dvagent::v1::WhitelistRequest req;
   req.set_instance_code(S(instance_code));
   req.set_file_path(S(file_path));
+  req.set_ttl_seconds(ttl_seconds);
   return RunStatus<dvagent::v1::DvAgent::Stub, dvagent::v1::WhitelistRequest,
                    dvagent::v1::StatusReply>(
       impl_->stub.get(), req,
@@ -636,11 +639,12 @@ OpResult DriveProgress(grpc::ClientReader<dvagent::v1::Progress>* reader,
 
 }  // namespace
 
-OpResult DsccBridge::ExportFileFromInstance(const QString& instance_code,
-                                            const QString& file_path) {
+OpResult DsccBridge::ExportFileFromInstance(const QString& instance_code, const QString& file_path,
+                                            uint32_t ttl_seconds) {
   dvagent::v1::ExportRequest req;
   req.set_instance_code(S(instance_code));
   req.set_file_path(S(file_path));
+  req.set_ttl_seconds(ttl_seconds);
   grpc::ClientContext ctx;
   ctx.set_deadline(std::chrono::system_clock::now() + std::chrono::milliseconds(kOpTimeoutMs));
   auto reader = impl_->stub->ExportFile(&ctx, req);

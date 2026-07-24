@@ -96,17 +96,22 @@ dv <子命令组> <操作> [参数] [选项]
 
 | 操作 | 说明 | 主要参数 |
 | --- | --- | --- |
-| `create` | 创建安全域实例 | `-d, --domain <DOM_xxx>`（必填）、`-n, --name`（必填）、`--disk <块设备>`（必填，需未挂载/未占用）、`--whitelist <主程序路径>`。典枢安全域实例由后端自动授权并自动启动，命令会同步等待至运行中 |
+| `create` | 创建安全域实例 | `-d, --domain <DOM_xxx>`（必填）、`-n, --name`（必填）、`--disk <块设备>`（必填，需未挂载/未占用）、`--whitelist <主程序路径>`、`--whitelist-ttl <有效期>`（默认永久）。典枢安全域实例由后端自动授权并自动启动，命令会同步等待至运行中 |
 | `list` | 查看实例列表 | `-d, --domain`、`--status pending\|authorized\|rejected\|running`、`--format table\|json`。默认仅展示当前账号创建的实例 |
 | `show` | 查看实例详情 | `--section info\|whitelist\|exports\|all`（默认 all）。非 `info` 视图会把已授权申请自动提交到内核 |
 | `start` | 启动安全域实例 | `--force`（跳过确认）。仅创建者、仅「已授权」实例可启动；解锁 LUKS 盘并挂载到 `/mnt/<实例编号>` |
 | `delete` | 删除安全域实例 | `--force`（跳过确认）。运行中实例会卸载并格式化加密盘，数据不可恢复 |
-| `add-whitelist` | 添加应用白名单 | `-p, --path`（必填，自动解析动态依赖）、`--reason`（≤500）。实例需运行中，提交后需审核 |
+| `add-whitelist` | 添加应用白名单 | `-p, --path`（必填，自动解析动态依赖）、`--ttl <有效期>`（默认永久）、`--reason`（≤500）。实例需运行中，提交后需审核 |
 | `remove-whitelist` | 移除应用白名单 | `-p, --path <路径或名称>`（必填）。同步移除内核白名单，需实例运行中 |
 | `import` | 导入文件到实例 | `-f, --file`（必填）。`.sealed` 文件用安全域私钥自动解密后写入挂载目录；实例需运行中 |
 | `resolve` | 解析路径所属实例 | `<路径> [--format json]`。判断路径是否为实例挂载路径；普通路径无需登录，供典枢客户端做导入前校验 |
-| `export` | 提交文件导出申请 | `-f, --files <路径,路径...>`（必填，逗号分隔）、`--reason`（≤500）。文件须位于实例挂载目录内，提交后需创建者审核 |
+| `export` | 提交文件导出申请 | `-f, --files <路径,路径...>`（必填，逗号分隔）、`--ttl <有效期>`（默认永久）、`--reason`（≤500）。文件须位于实例挂载目录内，提交后需创建者审核 |
 | `monitor` | 实时监控实例运行态 | 无。订阅运行态流，实时打印状态与最近一次内核事件（Ctrl-C 退出） |
+**白名单有效期（`--ttl` / `--whitelist-ttl`）**：不填为永久；纯数字按秒，也可用 `s`/`m`/`h`/`d`
+后缀（`30m`、`2h`、`7d`），上限 `3650d`。自**审核通过时刻**起算，到期后内核不再放行。
+到期与否由服务端时钟裁决 —— 客户端每次把白名单下发内核前都向后端现取剩余时间，改本机时间
+或重启都不会延长；后端不可达时拒绝下发（fail-closed），不会退回永久。`dv instance show` 与
+`dv audit whitelist-detail` 可查看"有效期至"。
 
 ### 1.4 `dv audit` — 审核管理
 
@@ -198,8 +203,10 @@ dv instance create -d DOM_xxx -n "开发实例1" --disk /dev/sdb1 --whitelist /u
 dv instance list              # 取 INS_xxx 编号；默认仅当前账号创建的实例
 dv instance start INS_xxx     # 仅「已授权」可启动：解锁并挂载加密盘到 /mnt/<实例编号>
 dv instance add-whitelist INS_xxx -p /usr/bin/python3 --reason "数据处理"   # 需审核
+dv instance add-whitelist INS_xxx -p /usr/bin/head --ttl 2h    # 限时白名单：审核通过后 2 小时失效
 dv instance import INS_xxx -f /data/report.xlsx.sealed     # .sealed 自动解密后导入
 dv instance export INS_xxx -f "/mnt/INS_xxx/result.csv" --reason "结果汇报"  # 需审核
+dv instance export INS_xxx -f "/mnt/INS_xxx/tmp.csv" --ttl 30m   # 限时导出白名单
 dv instance show INS_xxx --section exports    # 查看导出申请，并自动提交已授权项到内核
 dv instance monitor INS_xxx   # 实时运行态与最近一次内核事件（Ctrl-C 退出）
 dv instance delete INS_xxx    # 运行中实例会卸载并格式化加密盘，数据不可恢复

@@ -81,6 +81,8 @@ struct AuditInfo {
   uint32_t status = 0;
   uint64_t created_at = 0;
   QString instance_code;
+  // 白名单/导出条目的到期时刻（服务端时钟，epoch 毫秒），0 = 永久。仅用于展示。
+  uint64_t expire_at = 0;
 };
 
 struct MessageInfo {
@@ -218,12 +220,16 @@ class DsccBridge {
   OpResult DeleteMessage(const QString& message_code);
 
   OpResult CreateInstance(const dscc::InstanceInfo& info, const QString& whitelist_path,
-                          QString* instance_code_out = nullptr);
+                          uint32_t whitelist_ttl_seconds, QString* instance_code_out = nullptr);
   OpResult StartInstance(const QString& instance_code);
   OpResult DeleteInstance(const QString& instance_code);
-  OpResult AddWhitelistToInstance(const QString& instance_code, const QString& file_path);
+  // ttl_seconds：申请的有效期（秒），0 = 永久。后端记录并在审批时锚定为绝对
+  // 到期时刻；本地不保存任何时限状态。
+  OpResult AddWhitelistToInstance(const QString& instance_code, const QString& file_path,
+                                  uint32_t ttl_seconds);
   OpResult RemoveWhitelistFromInstance(const QString& instance_code, const QString& file_code);
-  OpResult ExportFileFromInstance(const QString& instance_code, const QString& file_path);
+  OpResult ExportFileFromInstance(const QString& instance_code, const QString& file_path,
+                                  uint32_t ttl_seconds);
 
   using ProgressFn = std::function<void(quint64, quint64)>;
   OpResult EncryptFile(const QString& src_file, const QString& dst_file, const QString& public_key,

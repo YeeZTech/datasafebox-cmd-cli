@@ -79,7 +79,7 @@ int ShowCommand::Run(const cli_support::AppContext& ctx, const CommandOptions& o
     output::PrintSectionHeader("应用白名单申请");
     bool any = false;
     TablePrinter table;
-    table.SetHeaders({"#", "申请编号", "应用名称", "状态", "申请时间"});
+    table.SetHeaders({"#", "申请编号", "应用名称", "状态", "有效期至", "申请时间"});
     int index = 1;
     for (const dscc::AuditInfo& audit : audits) {
       if (audit.instance_code != instance->instance_code) {
@@ -88,7 +88,7 @@ int ShowCommand::Run(const cli_support::AppContext& ctx, const CommandOptions& o
       any = true;
       table.AddRow({std::to_string(index++), ToStd(audit.apply_code),
                     audit.file_name.isEmpty() ? "-" : ToStd(audit.file_name),
-                    ToStd(bridge::AuditStatusText(audit.status)),
+                    ToStd(bridge::AuditStatusText(audit.status)), FormatExpireAt(audit.expire_at),
                     ToStd(bridge::FormatTimestamp(audit.created_at))});
     }
     if (any) {
@@ -107,7 +107,7 @@ int ShowCommand::Run(const cli_support::AppContext& ctx, const CommandOptions& o
     output::PrintSectionHeader("文件导出申请");
     bool any = false;
     TablePrinter table;
-    table.SetHeaders({"#", "申请编号", "文件名称", "文件大小", "状态", "申请时间"});
+    table.SetHeaders({"#", "申请编号", "文件名称", "文件大小", "状态", "有效期至", "申请时间"});
     int index = 1;
     for (const dscc::AuditInfo& audit : audits) {
       if (audit.instance_code != instance->instance_code) {
@@ -117,7 +117,7 @@ int ShowCommand::Run(const cli_support::AppContext& ctx, const CommandOptions& o
       table.AddRow({std::to_string(index++), ToStd(audit.apply_code),
                     audit.file_name.isEmpty() ? "-" : ToStd(audit.file_name),
                     output::FormatFileSize(static_cast<long long>(audit.file_size)),
-                    ToStd(bridge::AuditStatusText(audit.status)),
+                    ToStd(bridge::AuditStatusText(audit.status)), FormatExpireAt(audit.expire_at),
                     ToStd(bridge::FormatTimestamp(audit.created_at))});
     }
     if (any) {
