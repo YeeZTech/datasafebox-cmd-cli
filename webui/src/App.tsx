@@ -14,6 +14,8 @@ import InstanceDetailPage from "./pages/InstanceDetailPage";
 import InstancesPage from "./pages/InstancesPage";
 import LoginPage from "./pages/LoginPage";
 import MessagesPage from "./pages/MessagesPage";
+import FileTransferPage from "./pages/FileTransferPage";
+import TransferHistoryPage from "./pages/TransferHistoryPage";
 
 const MOCK_DOMAINS: DomainInfo[] = [
   {
@@ -226,14 +228,14 @@ const MOCK_INSTANCES: InstanceInfo[] = [
   {
     instanceCode: "instance-003",
     domainCode: "domain-002",
-    instanceName: "这是一个非常长的安全域实例名称",
+    instanceName: "公共数据集共享",
     volumnSize: 200,
-    diskPartition: "/dev/sda3",
-    creatorUserId: "user-002",
+    diskPartition: "本地磁盘D",
+    creatorUserId: "熠智科技",
     instanceStatus: 0,
     statusText: "已结束",
     domainId: 2,
-    createdAtText: "2025-2-25 09:00",
+    createdAtText: "2025-3-7 14:38",
   },
   {
     instanceCode: "instance-004",
@@ -243,21 +245,45 @@ const MOCK_INSTANCES: InstanceInfo[] = [
     diskPartition: "/dev/sda4",
     creatorUserId: "user-002",
     instanceStatus: 0,
-    statusText: "已关闭",
+    statusText: "已结束",
     domainId: 8,
     createdAtText: "2025-8-25 14:00",
   },
   {
-    instanceCode: "instance-005",
-    domainCode: "domain-003",
-    instanceName: "敏感数据处理实例",
-    volumnSize: 100,
-    diskPartition: "/dev/sda5",
+    instanceCode: "instance-007",
+    domainCode: "domain-005",
+    instanceName: "企业数据协作实例",
+    volumnSize: 150,
+    diskPartition: "/dev/sda7",
     creatorUserId: "user-002",
+    instanceStatus: 2,
+    statusText: "待审核",
+    domainId: 5,
+    createdAtText: "2025-5-10 11:30",
+  },
+  {
+    instanceCode: "instance-008",
+    domainCode: "domain-006",
+    instanceName: "测试数据导出实例",
+    volumnSize: 80,
+    diskPartition: "/dev/sda8",
+    creatorUserId: "user-002",
+    instanceStatus: 1,
+    statusText: "已授权",
+    domainId: 6,
+    createdAtText: "2025-6-5 09:00",
+  },
+  {
+    instanceCode: "121913213132",
+    domainCode: "domain-001",
+    instanceName: "公共数据集共享",
+    volumnSize: 100,
+    diskPartition: "本地磁盘D",
+    creatorUserId: "熠智科技",
     instanceStatus: 0,
     statusText: "已拒绝",
-    domainId: 3,
-    createdAtText: "2025-4-1 10:30",
+    domainId: 1,
+    createdAtText: "2025-5-7 14:38",
   },
   {
     instanceCode: "instance-006",
@@ -292,7 +318,6 @@ export default function App() {
   const refreshShell = useCallback(() => {
     if (!session) return;
     domainApi.list().then((r) => setDomains(r.domains.length > 0 ? r.domains : MOCK_DOMAINS)).catch(() => undefined);
-    instanceApi.list().then((r) => setInstances(r.instances.length > 0 ? r.instances : MOCK_INSTANCES)).catch(() => undefined);
     messageApi.list()
       .then((r) => setUnread(r.messages.filter((m) => m.unread).length))
       .catch(() => undefined);
@@ -312,20 +337,24 @@ export default function App() {
   }
 
   return (
-    <div style={{ display: "flex", minHeight: "100vh" }}>
+    <div style={{ display: "flex", height: "100vh", overflow: "hidden" }}>
       <Sidebar domains={domains} instances={instances} session={session} unread={unread} onLogout={logout} />
-      <main style={{ flex: 1, padding: 32 }}>
+      <main style={{ flex: 1, padding: 32, overflowY: "auto", overflowX: "hidden" }}>
         {fatal && <ErrorNotice message={fatal} />}
         <Routes>
           <Route path="/" element={<Navigate to="/domains/domain-003" replace />} />
           <Route path="/domains" element={<DomainsPage />} />
           <Route path="/domains/:code" element={<DomainDetailPage domains={domains} />} />
           <Route path="/domains/:code/instances/create" element={<InstanceCreatePage domains={domains} onSubmit={(inst) => setInstances(prev => [...prev, inst])} />} />
-          <Route path="/instances/:instanceCode" element={<InstanceDetailPage instances={instances} />} />
+          <Route path="/instances/:instanceCode" element={<InstanceDetailPage instances={instances} onUpdateInstance={(updated) => {
+            setInstances(prev => prev.map(i => i.instanceCode === updated.instanceCode ? updated : i));
+          }} />} />
           <Route path="/instances" element={<InstancesPage />} />
           <Route path="/audits" element={<AuditsPage />} />
           <Route path="/messages" element={<MessagesPage />} />
           <Route path="/events" element={<EventsPage />} />
+          <Route path="/file-transfer" element={<FileTransferPage />} />
+          <Route path="/transfer-history" element={<TransferHistoryPage />} />
         </Routes>
       </main>
     </div>

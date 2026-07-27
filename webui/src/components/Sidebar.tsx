@@ -7,7 +7,7 @@ const STATUS_COLORS: Record<string, string> = {
   "运行中": "#00c950",
   "正常": "#00c950",
   "待审核": "#f0b100",
-  "已授权": "#00c950",
+  "已授权": "#0f4c81",
   "已拒绝": "#d4183d",
   "已关闭": "#90a1b9",
   "已结束": "#90a1b9",
@@ -58,7 +58,7 @@ function CollapsibleGroup({
         {title}
       </button>
       {isOpen && (
-        <div style={{ paddingLeft: 24 }}>{children}</div>
+        <div style={{ paddingLeft: 24, maxHeight: 288, overflowY: "auto" }}>{children}</div>
       )}
     </div>
   );
@@ -83,7 +83,7 @@ export default function Sidebar({
     <aside style={{
       width: "var(--sidebar-width)",
       flexShrink: 0,
-      minHeight: "100vh",
+      height: "100vh",
       background: "var(--bg-sidebar)",
       borderRight: "1px solid var(--border)",
       padding: 16,
@@ -195,14 +195,61 @@ export default function Sidebar({
             </NavLink>
           ))}
         </CollapsibleGroup>
+
+        <CollapsibleGroup title="文件传输">
+          <NavLink
+            to="/file-transfer"
+            style={({ isActive }) => ({
+              display: "flex",
+              alignItems: "center",
+              gap: 8,
+              height: 32,
+              padding: "0 10px",
+              borderRadius: 4,
+              color: isActive ? "var(--color-primary)" : "var(--text-menu)",
+              background: isActive ? "var(--color-secondary)" : "transparent",
+              fontSize: "var(--font-body)",
+              textDecoration: "none",
+              fontWeight: isActive ? 600 : 400,
+              overflow: "hidden",
+              textOverflow: "ellipsis",
+              whiteSpace: "nowrap",
+            })}
+          >
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+              <polyline points="7 10 12 15 17 10" />
+              <line x1="12" y1="15" x2="12" y2="3" />
+            </svg>
+            文件传输
+          </NavLink>
+        </CollapsibleGroup>
       </nav>
 
       <div style={{ borderTop: "1px solid var(--border)", paddingTop: 12, marginTop: 12 }}>
-        <div style={{ fontSize: "var(--font-body)", color: "var(--text-label)" }}>
-          {session?.displayName || session?.userName || "-"}
-        </div>
-        <div style={{ fontSize: "var(--font-small)", color: "var(--text-caption)", marginBottom: 8 }}>
-          环境：{session?.env ?? "-"}
+        <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 8 }}>
+          <div style={{
+            width: 36,
+            height: 36,
+            borderRadius: "50%",
+            background: "#e6f4ff",
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+          }}>
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#1890ff" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2" />
+              <circle cx="12" cy="7" r="4" />
+            </svg>
+          </div>
+          <div style={{ flex: 1 }}>
+            <div style={{ fontSize: "var(--font-body)", color: "var(--text-label)", fontWeight: 500 }}>
+              leons zhao
+            </div>
+          </div>
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#999999" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+            <polyline points="6 9 12 15 18 9" />
+          </svg>
         </div>
         <button
           onClick={onLogout}
