@@ -175,23 +175,6 @@ function AuthorizedStatusBadge({ status }: { status: string }) {
   );
 }
 
-function renderBadge(status: string) {
-  switch (status) {
-    case "运行中":
-      return <RunningStatusBadge status={status} />;
-    case "待审核":
-      return <PendingStatusBadge status={status} />;
-    case "已结束":
-      return <EndedStatusBadge status={status} />;
-    case "已拒绝":
-      return <RejectedStatusBadge status={status} />;
-    case "已授权":
-      return <AuthorizedStatusBadge status={status} />;
-    default:
-      return <EndedStatusBadge status={status} />;
-  }
-}
-
 function PendingPage({ instance }: { instance: InstanceInfo }) {
   return (
     <>
@@ -641,7 +624,6 @@ function RejectedPage({ instance }: { instance: InstanceInfo }) {
 }
 
 function AuthorizedPage({ instance, onUpdateInstance }: { instance: InstanceInfo; onUpdateInstance?: (updated: InstanceInfo) => void }) {
-  const navigate = useNavigate();
   const [showDurationModal, setShowDurationModal] = useState(false);
   const [showPaymentModal, setShowPaymentModal] = useState(false);
   const [showSuccessModal, setShowSuccessModal] = useState(false);

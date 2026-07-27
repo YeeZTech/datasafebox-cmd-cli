@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { Navigate, Route, Routes, useNavigate } from "react-router-dom";
 
-import { ApiError, authApi, domainApi, instanceApi, messageApi, type DomainInfo, type InstanceInfo, type SessionInfo }
+import { ApiError, authApi, domainApi, messageApi, type DomainInfo, type InstanceInfo, type SessionInfo }
   from "./api/client";
 import Sidebar from "./components/Sidebar";
 import { ErrorNotice } from "./components/ui";

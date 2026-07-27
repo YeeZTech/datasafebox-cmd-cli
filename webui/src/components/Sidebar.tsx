@@ -67,13 +67,12 @@ function CollapsibleGroup({
 export default function Sidebar({
   domains,
   instances,
-  session,
   onLogout,
 }: {
   domains: DomainInfo[];
   instances: InstanceInfo[];
+  // App 仍会传入 session/未读数，供后续在侧栏加用户信息/消息角标使用；当前未渲染，故不解构。
   session: SessionInfo | null;
-  // App 仍会传入未读数，供后续在侧栏加消息角标使用；当前未渲染，故不解构。
   unread: number;
   onLogout: () => void;
 }) {
