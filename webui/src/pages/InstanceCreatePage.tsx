@@ -130,7 +130,7 @@ export default function InstanceCreatePage({ domains, onSubmit }: { domains: Dom
               color: "#45556C",
               lineHeight: 1.6,
               marginLeft: 140,
-              border: "0.65px solid #BEDBFF",
+              border: "0.65px solid var(--color-primary)",
             }}>
               仅有已添加的程序可进入，开始探索加密盘并进行读写操作，若进加入文件各不生效的情形。
             </div>

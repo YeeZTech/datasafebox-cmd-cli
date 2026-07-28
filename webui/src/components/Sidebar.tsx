@@ -11,7 +11,7 @@ const STATUS_COLORS: Record<string, string> = {
   "已拒绝": "#d4183d",
   "已关闭": "#90a1b9",
   "已结束": "#90a1b9",
-  "已停用": "#d4183d",
+  "已停用": "#90a1b9",
   "创建失败": "#d4183d",
   "停用": "#d4183d",
 };
@@ -100,7 +100,7 @@ export default function Sidebar({
       </div>
 
       <button
-        onClick={() => navigate("/domains")}
+        onClick={() => navigate("/domains/create")}
         style={{
           width: "100%",
           height: 36,
@@ -113,6 +113,18 @@ export default function Sidebar({
           fontWeight: 500,
           marginBottom: 16,
           transition: "background-color 120ms",
+        }}
+        onMouseEnter={(e) => {
+          e.currentTarget.style.backgroundColor = "#2A6A9A";
+        }}
+        onMouseLeave={(e) => {
+          e.currentTarget.style.backgroundColor = "var(--color-primary)";
+        }}
+        onMouseDown={(e) => {
+          e.currentTarget.style.backgroundColor = "#063367";
+        }}
+        onMouseUp={(e) => {
+          e.currentTarget.style.backgroundColor = "var(--color-primary)";
         }}
       >
         创建安全域
@@ -231,12 +243,12 @@ export default function Sidebar({
             width: 36,
             height: 36,
             borderRadius: "50%",
-            background: "#e6f4ff",
+            background: "#E8F0FE",
             display: "flex",
             alignItems: "center",
             justifyContent: "center",
           }}>
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#1890ff" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="var(--color-primary)" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
               <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2" />
               <circle cx="12" cy="7" r="4" />
             </svg>

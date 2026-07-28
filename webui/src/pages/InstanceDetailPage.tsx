@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { Upload, ExternalLink, Download, Trash2 } from "lucide-react";
 
@@ -209,7 +209,7 @@ function PendingPage({ instance }: { instance: InstanceInfo }) {
             </div>
             <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
               <span style={{ fontSize: "14px", color: "var(--text-caption)" }}>路径</span>
-              <span style={{ fontSize: "16px", color: "#2563EB", cursor: "pointer", textDecoration: "underline" }}>
+              <span style={{ fontSize: "16px", color: "var(--color-primary)", cursor: "pointer", textDecoration: "underline" }}>
                 {instance.diskPartition || "本地磁盘D"}
               </span>
             </div>
@@ -224,7 +224,7 @@ function PendingPage({ instance }: { instance: InstanceInfo }) {
 
         <div style={{
           padding: "16px 24px",
-          background: "#f0f5ff",
+          background: "#E8F0FE",
           borderRadius: "var(--radius-button)",
           display: "flex",
           alignItems: "center",
@@ -254,7 +254,12 @@ function PendingPage({ instance }: { instance: InstanceInfo }) {
   );
 }
 
-function RunningPage({ instance }: { instance: InstanceInfo }) {
+function RunningPage({ instance, showEmptyExports }: { instance: InstanceInfo; showEmptyExports?: boolean }) {
+  const [showImportModal, setShowImportModal] = useState(false);
+  const [selectedImportFile, setSelectedImportFile] = useState("");
+  const hiddenFileInputRef = useRef<HTMLInputElement>(null);
+  const [exportApplications, setExportApplications] = useState(EXPORT_APPLICATIONS);
+
   return (
     <div style={{ display: "flex", flexDirection: "column", minHeight: "calc(100vh - 64px)" }}>
       <header style={{ marginBottom: 32, display: "flex", justifyContent: "space-between", alignItems: "center" }}>
@@ -262,7 +267,7 @@ function RunningPage({ instance }: { instance: InstanceInfo }) {
           {instance.instanceName || "公共数据集共享"}
         </h1>
         <button
-          onClick={() => {}}
+          onClick={() => setShowImportModal(true)}
           style={{
             height: 36,
             padding: "0 20px",
@@ -314,7 +319,7 @@ function RunningPage({ instance }: { instance: InstanceInfo }) {
             </div>
             <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
               <span style={{ fontSize: "14px", color: "var(--text-caption)" }}>路径</span>
-              <span style={{ fontSize: "16px", color: "#2563EB", cursor: "pointer", display: "flex", alignItems: "center", gap: 4 }}>
+              <span style={{ fontSize: "16px", color: "var(--color-primary)", cursor: "pointer", display: "flex", alignItems: "center", gap: 4 }}>
                 {instance.diskPartition || "本地磁盘D"}
                 <ExternalLink size={14} />
               </span>
@@ -398,14 +403,14 @@ function RunningPage({ instance }: { instance: InstanceInfo }) {
               </tr>
             </thead>
             <tbody>
-              {EXPORT_APPLICATIONS.map((item, index) => (
+              {exportApplications.map((item, index) => (
                 <tr key={index} style={{ borderBottom: "1px solid var(--border)" }}>
                   <td style={{ padding: "12px", fontSize: "var(--font-body)", color: "var(--text-label)" }}>{item.id}</td>
                   <td style={{ padding: "12px", fontSize: "var(--font-body)", color: "var(--text-label)" }}>{item.count}</td>
                   <td style={{ padding: "12px", fontSize: "var(--font-body)", color: "var(--text-label)" }}>{item.size}</td>
                   <td style={{ padding: "12px" }}><StatusBadge status={item.status} /></td>
                   <td style={{ padding: "12px", fontSize: "var(--font-body)", color: "var(--text-label)" }}>{item.time}</td>
-                  <td style={{ padding: "12px", fontSize: "var(--font-body)", color: "#2563EB", cursor: "pointer" }}>查看详情</td>
+                  <td style={{ padding: "12px", fontSize: "var(--font-body)", color: "var(--color-primary)", cursor: "pointer" }}>查看详情</td>
                 </tr>
               ))}
             </tbody>
@@ -435,6 +440,190 @@ function RunningPage({ instance }: { instance: InstanceInfo }) {
           删除安全域实例
         </button>
       </div>
+
+      {showImportModal && (
+        <div
+          style={{
+            position: "fixed",
+            top: 0,
+            left: 0,
+            right: 0,
+            bottom: 0,
+            background: "rgba(0, 0, 0, 0.5)",
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+            zIndex: 1000,
+          }}
+          onClick={() => setShowImportModal(false)}
+        >
+          <div
+            style={{
+              width: 550,
+              background: "#FFFFFF",
+              borderRadius: 8,
+              boxShadow: "0 4px 20px rgba(0, 0, 0, 0.15)",
+              padding: "32px",
+              position: "relative",
+            }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            {/* Header */}
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 28 }}>
+              <h2 style={{ fontSize: "22px", fontWeight: 700, color: "#1a1a2e", margin: 0 }}>导入文件</h2>
+              <button
+                onClick={() => setShowImportModal(false)}
+                style={{
+                  background: "none",
+                  border: "none",
+                  cursor: "pointer",
+                  fontSize: "20px",
+                  color: "#999999",
+                  padding: 4,
+                  lineHeight: 1,
+                }}
+                onMouseEnter={(e) => { e.currentTarget.style.color = "#333"; }}
+                onMouseLeave={(e) => { e.currentTarget.style.color = "#999999"; }}
+              >
+                ×
+              </button>
+            </div>
+
+            {/* Body */}
+            <div style={{ marginBottom: 24 }}>
+              <div style={{ fontSize: "16px", color: "#1a1a2e", marginBottom: 8 }}>选择文件：</div>
+              <div style={{ display: "flex", gap: 0 }}>
+                <div
+                  style={{
+                    flex: 1,
+                    height: 40,
+                    padding: "0 12px",
+                    background: "#f5f7fa",
+                    border: "1px solid #a0c4e8",
+                    borderRight: "none",
+                    borderRadius: "4px 0 0 4px",
+                    display: "flex",
+                    alignItems: "center",
+                    fontSize: "14px",
+                    color: selectedImportFile ? "var(--text-label)" : "#999999",
+                    cursor: "default",
+                    boxSizing: "border-box",
+                  }}
+                >
+                  {selectedImportFile || "未选择文件"}
+                </div>
+                <button
+                  onClick={() => hiddenFileInputRef.current?.click()}
+                  style={{
+                    height: 40,
+                    padding: "0 16px",
+                    background: "#FFFFFF",
+                    border: "1px solid #a0c4e8",
+                    borderLeft: "none",
+                    borderRadius: "0 4px 4px 0",
+                    color: "#1e3a8a",
+                    fontSize: "14px",
+                    cursor: "pointer",
+                    fontWeight: 500,
+                    boxSizing: "border-box",
+                    whiteSpace: "nowrap",
+                  }}
+                >
+                  浏览
+                </button>
+              </div>
+              <input
+                ref={hiddenFileInputRef}
+                type="file"
+                style={{ display: "none" }}
+                onChange={(e) => {
+                  const file = e.target.files?.[0];
+                  if (file) {
+                    setSelectedImportFile(file.name);
+                  }
+                }}
+              />
+
+              <div
+                style={{
+                  marginTop: 16,
+                  padding: "12px 16px",
+                  background: "#f0f5ff",
+                  borderRadius: 4,
+                  border: "1px solid #d6e4ff",
+                  display: "flex",
+                  alignItems: "center",
+                  gap: 8,
+                }}
+              >
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#1e3a8a" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                  <circle cx="12" cy="12" r="10" />
+                  <line x1="12" y1="16" x2="12" y2="12" />
+                  <line x1="12" y1="8" x2="12.01" y2="8" />
+                </svg>
+                <span style={{ fontSize: "14px", color: "#333333" }}>
+                  提示：选择要导入到此安全域实例的文件
+                </span>
+              </div>
+            </div>
+
+            {/* Footer */}
+            <div style={{ display: "flex", justifyContent: "flex-end", gap: 16 }}>
+              <button
+                onClick={() => {
+                  setShowImportModal(false);
+                  setSelectedImportFile("");
+                }}
+                style={{
+                  width: 120,
+                  height: 40,
+                  borderRadius: "var(--radius-button)",
+                  background: "#FFFFFF",
+                  color: "#333333",
+                  border: "1px solid #d9d9d9",
+                  cursor: "pointer",
+                  fontSize: "14px",
+                  fontWeight: 500,
+                }}
+              >
+                取消
+              </button>
+              <button
+                disabled={!selectedImportFile}
+                onClick={() => {
+                  if (selectedImportFile) {
+                    const now = new Date();
+                    const timeStr = `${now.getFullYear()}-${now.getMonth() + 1}-${now.getDate()} ${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
+                    const newExport = {
+                      id: `Exp${String(Date.now()).slice(-7)}`,
+                      count: 1,
+                      size: selectedImportFile.includes(".") ? selectedImportFile.split(".").pop()!.toUpperCase() : "",
+                      status: "待审核",
+                      time: timeStr,
+                    };
+                    setExportApplications(prev => [newExport, ...prev]);
+                    setShowImportModal(false);
+                    setSelectedImportFile("");
+                  }
+                }}
+                style={{
+                  width: 120,
+                  height: 40,
+                  borderRadius: "var(--radius-button)",
+                  background: selectedImportFile ? "var(--color-primary)" : "#a0aec0",
+                  color: "#FFFFFF",
+                  border: "none",
+                  cursor: selectedImportFile ? "pointer" : "not-allowed",
+                  fontSize: "14px",
+                  fontWeight: 500,
+                }}
+              >
+                导入
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
@@ -473,7 +662,7 @@ function EndedPage({ instance }: { instance: InstanceInfo }) {
             </div>
             <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
               <span style={{ fontSize: "14px", color: "var(--text-caption)" }}>路径</span>
-              <span style={{ fontSize: "16px", color: "#2563EB", cursor: "pointer", display: "flex", alignItems: "center", gap: 4 }}>
+              <span style={{ fontSize: "16px", color: "var(--color-primary)", cursor: "pointer", display: "flex", alignItems: "center", gap: 4 }}>
                 {instance.diskPartition || "本地磁盘D"}
                 <ExternalLink size={14} />
               </span>
@@ -572,7 +761,7 @@ function RejectedPage({ instance }: { instance: InstanceInfo }) {
             </div>
             <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
               <span style={{ fontSize: "14px", color: "var(--text-caption)" }}>路径</span>
-              <span style={{ fontSize: "16px", color: "#2563EB", cursor: "pointer", display: "flex", alignItems: "center", gap: 4 }}>
+              <span style={{ fontSize: "16px", color: "var(--color-primary)", cursor: "pointer", display: "flex", alignItems: "center", gap: 4 }}>
                 {instance.diskPartition || "本地磁盘D"}
                 <ExternalLink size={14} />
               </span>
@@ -752,7 +941,7 @@ function AuthorizedPage({ instance, onUpdateInstance }: { instance: InstanceInfo
           </div>
           <span style={{ fontSize: "18px", color: "var(--text-heading)", marginTop: 16, fontWeight: 600 }}>安全域实例化失败</span>
           <span style={{ fontSize: "14px", color: "var(--text-label)", marginTop: 8 }}>
-            错误码 <span style={{ color: "#1890ff" }}>202</span>，请重试或联系技术支持团队获取帮助
+            错误码 <span style={{ color: "var(--color-primary)" }}>202</span>，请重试或联系技术支持团队获取帮助
           </span>
           <button
             onClick={handleReInstantiate}
@@ -823,7 +1012,7 @@ function AuthorizedPage({ instance, onUpdateInstance }: { instance: InstanceInfo
               </div>
               <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
                 <span style={{ fontSize: "14px", color: "var(--text-caption)" }}>路径</span>
-                <span style={{ fontSize: "16px", color: "#2563EB", cursor: "pointer" }}>
+                <span style={{ fontSize: "16px", color: "var(--color-primary)", cursor: "pointer" }}>
                   {instance.diskPartition || "本地磁盘D"}
                 </span>
               </div>
@@ -927,7 +1116,7 @@ function AuthorizedPage({ instance, onUpdateInstance }: { instance: InstanceInfo
             </div>
             <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
               <span style={{ fontSize: "14px", color: "var(--text-caption)" }}>路径</span>
-              <span style={{ fontSize: "16px", color: "#2563EB", cursor: "pointer" }}>
+              <span style={{ fontSize: "16px", color: "var(--color-primary)", cursor: "pointer" }}>
                 {instance.diskPartition || "本地磁盘D"}
               </span>
             </div>
@@ -936,14 +1125,14 @@ function AuthorizedPage({ instance, onUpdateInstance }: { instance: InstanceInfo
 
         <div style={{
           padding: "24px",
-          background: "#f0f5ff",
+          background: "#E8F0FE",
           borderRadius: 8,
-          border: "1px solid #BEDBFF",
+          border: "1px solid var(--color-primary)",
           display: "flex",
           alignItems: "center",
           gap: 12,
         }}>
-          <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#1890ff" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+          <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="var(--color-primary)" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
             <circle cx="12" cy="12" r="10" />
             <line x1="12" y1="16" x2="12" y2="12" />
             <line x1="12" y1="8" x2="12.01" y2="8" />

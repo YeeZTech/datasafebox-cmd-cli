@@ -6,6 +6,7 @@ import { ApiError, authApi, domainApi, messageApi, type DomainInfo, type Instanc
 import Sidebar from "./components/Sidebar";
 import { ErrorNotice } from "./components/ui";
 import AuditsPage from "./pages/AuditsPage";
+import DomainCreatePage from "./pages/DomainCreatePage";
 import DomainDetailPage from "./pages/DomainDetailPage";
 import DomainsPage from "./pages/DomainsPage";
 import EventsPage from "./pages/EventsPage";
@@ -344,7 +345,15 @@ export default function App() {
         <Routes>
           <Route path="/" element={<Navigate to="/domains/domain-003" replace />} />
           <Route path="/domains" element={<DomainsPage />} />
-          <Route path="/domains/:code" element={<DomainDetailPage domains={domains} />} />
+          <Route path="/domains/create" element={<DomainCreatePage onDomainCreated={(d) => {
+            setDomains(prev => [...prev, d]);
+          }} />} />
+          {/* @ts-ignore */}
+          <Route path="/domains/:code" element={<DomainDetailPage domains={domains} instances={instances} onUpdateDomain={(d: DomainInfo) => {
+            setDomains(prev => prev.map(item => item.domainCode === d.domainCode ? d : item));
+          }} onUpdateInstance={(updated: InstanceInfo) => {
+            setInstances(prev => prev.map(i => i.instanceCode === updated.instanceCode ? updated : i));
+          }} />} />
           <Route path="/domains/:code/instances/create" element={<InstanceCreatePage domains={domains} onSubmit={(inst) => setInstances(prev => [...prev, inst])} />} />
           <Route path="/instances/:instanceCode" element={<InstanceDetailPage instances={instances} onUpdateInstance={(updated) => {
             setInstances(prev => prev.map(i => i.instanceCode === updated.instanceCode ? updated : i));

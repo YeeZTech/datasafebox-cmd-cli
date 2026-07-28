@@ -30,7 +30,7 @@ const STATUS_COLORS: Record<string, { bg: string; color: string; border: string 
 };
 
 const DIRECTION_COLORS: Record<string, string> = {
-  "发送": "#1890ff",
+  "发送": "var(--color-primary)",
   "接收": "#00c950",
 };
 
@@ -242,7 +242,7 @@ export default function TransferHistoryPage() {
                           fontSize: "var(--font-caption)",
                           color: DIRECTION_COLORS[record.direction],
                           padding: "2px 8px",
-                          background: record.direction === "发送" ? "#e6f4ff" : "#f6ffed",
+                          background: record.direction === "发送" ? "#E8F0FE" : "#f6ffed",
                           borderRadius: 4,
                         }}>
                           {record.direction}
