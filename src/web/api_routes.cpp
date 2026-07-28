@@ -10,6 +10,7 @@
 
 #include <httplib.h>
 
+#include "utils/expire_date.h"
 #include "web/json_mapper.h"
 #include "web/runtime_guard.h"
 #include "web/web_session.h"
@@ -109,26 +110,29 @@ bool ResolveVisibleUser(const cli_support::AppContext& ctx, const bridge::Sessio
   return true;
 }
 
-// 可选 ttlSeconds：秒，0/缺省 = 永久，上限与 CLI 的 --ttl 一致（3650d）。
-// 不能用 toInt() 兜底 —— 它对超范围/非整数一律返回默认值 0，等于把"要求限时"
-// 悄悄变成"永久"，正是这个特性要挡的方向。
-bool ParseTtlSecondsField(const QJsonObject& body, uint32_t* out, QString* error) {
+// 可选 expireDate：日期字符串，与 CLI 的 --expire-date 同一格式与语义（当日
+// 23:59:59 前有效），缺省/null = 永久。
+//
+// 复用 utils::ParseExpireDateToMs 而不是让调用方自己传 epoch 毫秒：网关与 CLI 是
+// 同一套授权语义的两个入口，格式一旦分叉，"2026-07-30 是不是包含当天"这种问题就
+// 会在两边给出不同答案。
+bool ParseExpireDateField(const QJsonObject& body, qint64* out, QString* error) {
   *out = 0;
-  const QJsonValue value = body.value(QStringLiteral("ttlSeconds"));
+  const QJsonValue value = body.value(QStringLiteral("expireDate"));
   if (value.isUndefined() || value.isNull()) {
     return true;
   }
-  if (!value.isDouble()) {
-    *error = QStringLiteral("ttlSeconds 必须是整数秒");
+  if (!value.isString()) {
+    *error = QStringLiteral("expireDate 必须是日期字符串，如 2026-07-30");
     return false;
   }
-  const double seconds = value.toDouble();
-  constexpr double kMaxTtlSeconds = 3650.0 * 24 * 60 * 60;
-  if (seconds < 0 || seconds > kMaxTtlSeconds || seconds != std::floor(seconds)) {
-    *error = QStringLiteral("ttlSeconds 必须是 0 到 315360000 之间的整数秒");
+  int64_t expire_ms = 0;
+  std::string parse_error;
+  if (!utils::ParseExpireDateToMs(value.toString().toStdString(), &expire_ms, &parse_error)) {
+    *error = QString::fromStdString(parse_error);
     return false;
   }
-  *out = static_cast<uint32_t>(seconds);
+  *out = expire_ms;
   return true;
 }
 
@@ -296,18 +300,22 @@ void RegisterInstanceRoutes(httplib::Server* server, const cli_support::AppConte
         return;
       }
       const QString whitelist = body.value(QStringLiteral("whitelistPath")).toString().trimmed();
-      QJsonObject ttl_body;
-      ttl_body.insert(QStringLiteral("ttlSeconds"),
-                      body.value(QStringLiteral("whitelistTtlSeconds")));
-      uint32_t whitelist_ttl_seconds = 0;
-      if (!ParseTtlSecondsField(ttl_body, &whitelist_ttl_seconds, &error)) {
+      // 与 CLI 的非交互分支同一条规矩：网关没法弹确认框，就不替调用方默默接受一个
+      // 它没看到的默认期限，而是要求显式给出。
+      if (!body.contains(QStringLiteral("expireDate")) ||
+          body.value(QStringLiteral("expireDate")).isNull()) {
+        SetError(&r, 2, QStringLiteral("expireDate 为必填，如 2026-07-30"));
+        return;
+      }
+      qint64 expire_date_ms = 0;
+      if (!ParseExpireDateField(body, &expire_date_ms, &error)) {
         SetError(&r, 2, error);
         return;
       }
 
       QString instance_code;
       const bridge::OpResult result =
-          ctx.bridge.CreateInstance(info, whitelist, whitelist_ttl_seconds, &instance_code);
+          ctx.bridge.CreateInstance(info, whitelist, expire_date_ms, &instance_code);
       QJsonObject created;
       created.insert(QStringLiteral("instanceCode"), instance_code);
       SetOpResult(&r, result, created);
@@ -354,12 +362,12 @@ void RegisterInstanceRoutes(httplib::Server* server, const cli_support::AppConte
         SetError(&r, 2, QStringLiteral("path 不能为空"));
         return;
       }
-      uint32_t ttl_seconds = 0;
-      if (!ParseTtlSecondsField(body, &ttl_seconds, &error)) {
+      qint64 expire_date_ms = 0;
+      if (!ParseExpireDateField(body, &expire_date_ms, &error)) {
         SetError(&r, 2, error);
         return;
       }
-      SetOpResult(&r, ctx.bridge.AddWhitelistToInstance(Q(req.matches[1]), path, ttl_seconds));
+      SetOpResult(&r, ctx.bridge.AddWhitelistToInstance(Q(req.matches[1]), path, expire_date_ms));
     });
   });
 
@@ -384,12 +392,14 @@ void RegisterInstanceRoutes(httplib::Server* server, const cli_support::AppConte
         SetError(&r, 2, QStringLiteral("path 不能为空"));
         return;
       }
-      uint32_t ttl_seconds = 0;
-      if (!ParseTtlSecondsField(body, &ttl_seconds, &error)) {
-        SetError(&r, 2, error);
+      // 导出申请没有时限概念（后端对 applyType=2 不存截止时刻），显式拒绝而不是静默
+      // 忽略，免得调用方以为拿到的是一份限时导出权限。
+      if (body.contains(QStringLiteral("expireDate")) ||
+          body.contains(QStringLiteral("ttlSeconds"))) {
+        SetError(&r, 2, QStringLiteral("导出申请没有时限，审核通过后永久有效，请移除 expireDate"));
         return;
       }
-      SetOpResult(&r, ctx.bridge.ExportFileFromInstance(Q(req.matches[1]), path, ttl_seconds));
+      SetOpResult(&r, ctx.bridge.ExportFileFromInstance(Q(req.matches[1]), path));
     });
   });
 }

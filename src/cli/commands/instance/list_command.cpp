@@ -112,8 +112,8 @@ int ListCommand::Run(const cli_support::AppContext& ctx, const CommandOptions& o
   const bool json = options.format == "json";
   TablePrinter table;
   // 编号/状态码/域类型/挂载点等机器消费字段仅加在 JSON 输出，表格展示保持不变。
-  std::vector<std::string> headers = {"#",          "安全域实例编号", "实例名称",
-                                      "所属安全域", "状态",           "创建时间"};
+  std::vector<std::string> headers = {"#",    "安全域实例编号", "实例名称", "所属安全域",
+                                      "状态", "授权期限",       "创建时间"};
   if (json) {
     headers.insert(headers.end(), {"所属安全域编号", "状态码", "域类型", "挂载点", "已挂载"});
   }
@@ -135,6 +135,7 @@ int ListCommand::Run(const cli_support::AppContext& ctx, const CommandOptions& o
                                     ToStd(instance.instance_name),
                                     ToStd(domain_name),
                                     InstanceStatusDisplayText(instance),
+                                    FormatExpireAt(instance.expire_at),
                                     ToStd(bridge::FormatTimestamp(instance.created_at))};
     if (json) {
       const bool running = instance.instance_status == bridge::kInstanceStatusRunning;

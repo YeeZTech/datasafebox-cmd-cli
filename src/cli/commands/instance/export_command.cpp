@@ -27,7 +27,6 @@ int ExportFileCommand::Run(const cli_support::AppContext& ctx, const CommandOpti
   const std::string identifier = options.GetPositionalArg(0);
   const std::string files_str = options.GetOption("f", options.GetOption("files"));
   const std::string reason = options.GetOption("reason", "");
-  const std::string ttl_option = options.GetOption("ttl", "");
 
   if (identifier.empty()) {
     output::PrintError("请提供实例编号");
@@ -42,9 +41,10 @@ int ExportFileCommand::Run(const cli_support::AppContext& ctx, const CommandOpti
     output::PrintError(validation_error);
     return cli_support::kUnknownActionErrorCode;
   }
-  uint32_t ttl_seconds = 0;
-  if (!ParseTtlOption(ttl_option, &ttl_seconds, &validation_error)) {
-    output::PrintError(validation_error);
+  // 导出申请在后端(applyType=2)没有授权期限这一概念——传过去的截止时刻会被直接丢弃。
+  // 与其静默忽略，不如明确拒绝，免得使用者以为自己申请到的是一份限时导出权限。
+  if (!options.GetOption("ttl", "").empty() || !options.GetOption("expire-date", "").empty()) {
+    output::PrintError("文件导出申请没有时限，审核通过后永久有效，请移除 --ttl / --expire-date");
     return cli_support::kUnknownActionErrorCode;
   }
 
@@ -76,7 +76,7 @@ int ExportFileCommand::Run(const cli_support::AppContext& ctx, const CommandOpti
       continue;
     }
     const bridge::OpResult result =
-        runtime.bridge.ExportFileFromInstance(instance->instance_code, ToQ(trimmed), ttl_seconds);
+        runtime.bridge.ExportFileFromInstance(instance->instance_code, ToQ(trimmed));
     if (!result.ok) {
       output::PrintError(ToStd(result.error) + " (" + trimmed + ")");
       return cli_support::kGeneralErrorCode;
@@ -85,8 +85,7 @@ int ExportFileCommand::Run(const cli_support::AppContext& ctx, const CommandOpti
   }
 
   output::PrintSuccess("已提交 " + std::to_string(submitted) + " 个文件的导出申请，等待审核。");
-  output::PrintInfo("有效期: " + FormatTtlSeconds(ttl_seconds) +
-                    (ttl_seconds == 0 ? "" : "（自审核通过时刻起算）"));
+  output::PrintInfo("导出申请审核通过后永久有效。");
   return 0;
 }
 
@@ -94,19 +93,15 @@ void ExportFileCommand::PrintHelp() const {
   std::cout << "提交文件导出申请 (dv instance export)" << std::endl;
   std::cout << std::endl;
   std::cout << "用法: dv instance export <实例编号> -f <文件路径>[,<文件路径>...] "
-               "[--ttl <有效期>] [--reason <原因>]"
+               "[--reason <原因>]"
             << std::endl;
   std::cout << std::endl;
   std::cout << "选项:" << std::endl;
   std::cout << "  -f, --files <路径>  要导出的文件路径，逗号分隔 (必填)" << std::endl;
-  std::cout << "  --ttl <有效期>      导出白名单有效期，不填为永久。纯数字按秒，也可用"
-            << std::endl;
-  std::cout << "                      s/m/h/d 后缀，如 30m、2h、7d；对本次全部文件生效"
-            << std::endl;
   std::cout << "  --reason <原因>     申请原因 (最多500字符)" << std::endl;
   std::cout << std::endl;
   std::cout << "说明: 文件必须位于实例挂载目录内；需实例处于运行中。" << std::endl;
-  std::cout << "      有效期由服务端时钟裁决，修改本机时间或重启都不会延长。" << std::endl;
+  std::cout << "      导出申请没有时限，审核通过后永久有效。" << std::endl;
 }
 
 }  // namespace

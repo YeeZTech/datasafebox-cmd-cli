@@ -171,6 +171,9 @@ set(DV_SHARED_SOURCES
     # Casdoor 授权 URL 的拼接helper。放进共享层是为了让 dv 与 dvwebd 生成
     # 逐字节一致的登录链接——URL 编码规则一旦分叉，Casdoor 会直接拒绝授权。
     src/cli/commands/auth/common.cpp
+    # 授权截止日期的解析/展示。共享层而非命令层：dv 与 dvwebd 必须对"2026-07-30
+    # 覆盖到当天几点"给出同一个答案，否则两个入口申请出来的期限会不一致。
+    src/utils/expire_date.cpp
     ${PROTO_SRCS}
 )
 

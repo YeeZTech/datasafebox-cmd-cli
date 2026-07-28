@@ -7,6 +7,7 @@
 #include "cli/commands/instance/actions.h"
 #include "cli/commands/instance/common.h"
 #include "cli/sdk_facade.h"
+#include "utils/expire_date.h"
 #include "utils/table_printer.h"
 #include "utils/utils.h"
 
@@ -28,7 +29,7 @@ int AddWhitelistCommand::Run(const cli_support::AppContext& ctx, const CommandOp
   const std::string identifier = options.GetPositionalArg(0);
   const std::string app_path = options.GetOption("p", options.GetOption("path"));
   const std::string reason = options.GetOption("reason", "");
-  const std::string ttl_option = options.GetOption("ttl", "");
+  const std::string expire_date_option = options.GetOption("expire-date", "");
 
   if (identifier.empty()) {
     output::PrintError("请提供实例编号");
@@ -43,8 +44,12 @@ int AddWhitelistCommand::Run(const cli_support::AppContext& ctx, const CommandOp
     output::PrintError(validation_error);
     return cli_support::kUnknownActionErrorCode;
   }
-  uint32_t ttl_seconds = 0;
-  if (!ParseTtlOption(ttl_option, &ttl_seconds, &validation_error)) {
+  if (!options.GetOption("ttl", "").empty()) {
+    output::PrintError("--ttl 已废弃，请改用 --expire-date <日期>，如 --expire-date 2026-07-30");
+    return cli_support::kUnknownActionErrorCode;
+  }
+  int64_t expire_date_ms = 0;
+  if (!utils::ParseExpireDateToMs(expire_date_option, &expire_date_ms, &validation_error)) {
     output::PrintError(validation_error);
     return cli_support::kUnknownActionErrorCode;
   }
@@ -78,7 +83,7 @@ int AddWhitelistCommand::Run(const cli_support::AppContext& ctx, const CommandOp
   }
 
   const bridge::OpResult result = runtime.bridge.AddWhitelistToInstance(
-      instance->instance_code, ToQ(canonical_app_path), ttl_seconds);
+      instance->instance_code, ToQ(canonical_app_path), expire_date_ms);
   if (!result.ok) {
     output::PrintError(ToStd(result.error));
     return cli_support::kGeneralErrorCode;
@@ -88,8 +93,7 @@ int AddWhitelistCommand::Run(const cli_support::AppContext& ctx, const CommandOp
   if (canonical_app_path != app_path) {
     output::PrintInfo("已将 \"" + app_path + "\" 解析为真实程序路径: " + canonical_app_path);
   }
-  output::PrintInfo("有效期: " + FormatTtlSeconds(ttl_seconds) +
-                    (ttl_seconds == 0 ? "" : "（自审核通过时刻起算）"));
+  output::PrintInfo("授权期限: " + utils::FormatExpireDate(expire_date_ms));
   output::PrintInfo("申请需等待安全域创建者审核。");
   return 0;
 }
@@ -97,17 +101,17 @@ int AddWhitelistCommand::Run(const cli_support::AppContext& ctx, const CommandOp
 void AddWhitelistCommand::PrintHelp() const {
   std::cout << "添加应用白名单 (dv instance add-whitelist)" << std::endl;
   std::cout << std::endl;
-  std::cout << "用法: dv instance add-whitelist <实例编号> -p <应用路径> [--ttl <有效期>] "
-               "[--reason <原因>]"
+  std::cout << "用法: dv instance add-whitelist <实例编号> -p <应用路径> "
+               "[--expire-date <日期>] [--reason <原因>]"
             << std::endl;
   std::cout << std::endl;
   std::cout << "选项:" << std::endl;
-  std::cout << "  -p, --path <路径>  应用程序主程序路径 (必填，自动解析动态依赖)" << std::endl;
-  std::cout << "  --ttl <有效期>     白名单有效期，不填为永久。纯数字按秒，也可用" << std::endl;
-  std::cout << "                     s/m/h/d 后缀，如 30m、2h、7d；自审核通过时刻起算" << std::endl;
-  std::cout << "  --reason <原因>    申请原因 (最多500字符)" << std::endl;
+  std::cout << "  -p, --path <路径>     应用程序主程序路径 (必填，自动解析动态依赖)" << std::endl;
+  std::cout << "  --expire-date <日期>  授权截止日期，不填为永久。支持 2026-07-30 与" << std::endl;
+  std::cout << "                        2026/07/30 两种写法，当日 23:59:59 前有效" << std::endl;
+  std::cout << "  --reason <原因>       申请原因 (最多500字符)" << std::endl;
   std::cout << std::endl;
-  std::cout << "说明: 有效期由服务端时钟裁决，修改本机时间或重启都不会延长。" << std::endl;
+  std::cout << "说明: 是否到期由服务端时钟裁决，修改本机时间或重启都不会延长。" << std::endl;
 }
 
 }  // namespace

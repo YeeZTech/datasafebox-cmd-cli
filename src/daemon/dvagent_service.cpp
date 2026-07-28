@@ -515,7 +515,7 @@ grpc::Status DvAgentServiceImpl::CreateInstance(grpc::ServerContext*,
     dscc::InstanceInfo info = daemon_convert::ToInstanceInfo(req->info());
     QString instance_code;
     const auto result = bridge_.CreateInstance(info, QString::fromStdString(req->whitelist_path()),
-                                               req->whitelist_ttl_seconds(), &instance_code);
+                                               req->expire_date_ms(), &instance_code);
     SetFromOp(reply->mutable_status(), result);
     if (result.ok) {
       bridge_.SyncData();
@@ -609,7 +609,7 @@ grpc::Status DvAgentServiceImpl::AddWhitelist(grpc::ServerContext*,
     }
     SetFromOp(reply, bridge_.AddWhitelistToInstance(QString::fromStdString(req->instance_code()),
                                                     QString::fromStdString(req->file_path()),
-                                                    req->ttl_seconds()));
+                                                    req->expire_date_ms()));
     return grpc::Status::OK;
   });
 }
@@ -859,8 +859,7 @@ grpc::Status DvAgentServiceImpl::ExportFile(grpc::ServerContext*,
     }
     // The bridge export op has no progress callback; emit a single final frame.
     const auto result = bridge_.ExportFileFromInstance(QString::fromStdString(req->instance_code()),
-                                                       QString::fromStdString(req->file_path()),
-                                                       req->ttl_seconds());
+                                                       QString::fromStdString(req->file_path()));
     dvagent::v1::Progress fin;
     fin.set_finished(true);
     SetFromOp(fin.mutable_status(), result);

@@ -69,6 +69,8 @@ struct InstanceInfo {
   uint64_t created_at = 0;
   QList<InstanceApplyFileInfo> instance_apply_files;
   int domain_id = 0;
+  // 实例授权截止时刻（服务端时钟，epoch 毫秒），0 = 永久。仅用于展示。
+  uint64_t expire_at = 0;
 };
 
 struct AuditInfo {
@@ -220,16 +222,16 @@ class DsccBridge {
   OpResult DeleteMessage(const QString& message_code);
 
   OpResult CreateInstance(const dscc::InstanceInfo& info, const QString& whitelist_path,
-                          uint32_t whitelist_ttl_seconds, QString* instance_code_out = nullptr);
+                          qint64 expire_date_ms, QString* instance_code_out = nullptr);
   OpResult StartInstance(const QString& instance_code);
   OpResult DeleteInstance(const QString& instance_code);
-  // ttl_seconds：申请的有效期（秒），0 = 永久。后端记录并在审批时锚定为绝对
-  // 到期时刻；本地不保存任何时限状态。
+  // expire_date_ms：申请的授权截止时刻（epoch 毫秒），0 = 永久。后端记录，提交内核
+  // 时再从后端取回；本地不保存任何用于判定的时限状态。
   OpResult AddWhitelistToInstance(const QString& instance_code, const QString& file_path,
-                                  uint32_t ttl_seconds);
+                                  qint64 expire_date_ms);
   OpResult RemoveWhitelistFromInstance(const QString& instance_code, const QString& file_code);
-  OpResult ExportFileFromInstance(const QString& instance_code, const QString& file_path,
-                                  uint32_t ttl_seconds);
+  // 导出申请没有时限：后端对 applyType=2 不存任何截止时刻，审核通过即永久有效。
+  OpResult ExportFileFromInstance(const QString& instance_code, const QString& file_path);
 
   using ProgressFn = std::function<void(quint64, quint64)>;
   OpResult EncryptFile(const QString& src_file, const QString& dst_file, const QString& public_key,

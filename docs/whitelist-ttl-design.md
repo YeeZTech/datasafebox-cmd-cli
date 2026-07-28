@@ -1,6 +1,9 @@
-# 白名单有效期（TTL）设计：后端权威时间 + 内核相对倒计时
+# 授权期限设计：后端权威时间 + 内核相对倒计时
 
-给进程白名单、文件白名单增加**有效期**（`ttl=0` 永久；`ttl>0` 到期自动失效，最小粒度为秒）。
+给**安全域实例**与**应用白名单**增加**授权期限**：申请方给出一个绝对的截止日期
+（`--expire-date 2026-07-30`，当日 23:59:59 前有效；不填 = 永久），到期后自动失效。
+**文件导出申请没有期限**——后端对 `applyType=2` 不记录任何截止时刻，审核通过即永久有效。
+
 核心约定一句话：
 
 > **有效期的"还剩多少秒"由后端用它自己的可信时钟计算并下发；本地不保存任何时限状态；
@@ -51,18 +54,26 @@
 | 层 | 职责 / 改动 | 状态 |
 |---|---|---|
 | 内核 `trammel_lkm` | ioctl 带相对 `ttl_seconds`；`ktime_get_seconds()` 单调计到期；到期惰性回收 | **已实现** |
-| 后端服务 | 记录每条白名单的时限（`ttlSeconds`）；审批时锚定并按文件返回绝对到期时刻 `expireTime` | **待实现，后端团队** |
+| 后端服务 | 记录每条申请/实例的截止日期（`expireDate`）；按文件返回绝对到期时刻 `expireTime` | **已实现**（后端 `9287f37`） |
 | 提交前取数（CoreLib） | 每次下发前重拉 `/api/instanceApply/files`，用同一响应的 `expireTime` 与信封 `serverTime` 算剩余；fail-closed | **已实现** |
 | 重启恢复 | `RecoverInstance` 对该实例每条申请重拉后端后重提交（永久=0，已过期=跳过） | **已实现** |
-| CLI `dv instance add-whitelist` / `export` / `create` | `--ttl` / `--whitelist-ttl`（0/不填=永久，支持 `30m`/`2h`/`7d`） | **已实现** |
-| gRPC `WhitelistRequest` / `ExportRequest` / `CreateInstanceRequest` | 新增 `ttl_seconds`，随申请上送后端 | **已实现** |
+| CLI `dv instance add-whitelist` / `create` | `--expire-date <日期>`（不填=永久；`create` 不填则默认 30 天并交互确认） | **已实现** |
+| CLI `dv instance export` | 无期限参数，传 `--ttl`/`--expire-date` 直接报错 | **已实现** |
+| gRPC `WhitelistRequest` / `CreateInstanceRequest` | `expire_date_ms`（绝对 epoch 毫秒），随申请上送后端 | **已实现** |
 
 ## 数据与时间模型
 
-- **申请时**：申请人经 `dv instance add-whitelist --ttl D` 提交，`D` 随审批流上送后端并**记录在后端**。
-- **后端锚定截止时刻**：后端在自己的时钟上把 `D` 锚定成绝对到期时刻（推荐锚点 = 审批通过时刻，
-  即 `expire_at = approved_at + D`，纯服务端可算、无需客户端上报激活；"从首次激活起算"为可选变体，需客户端
-  额外上报一次激活，见[开放问题](#开放问题)）。`D=0` 记为永久。
+- **申请时**：申请人经 `dv instance add-whitelist --expire-date 2026-07-30` 提交一个**绝对截止日期**。
+  客户端把它按本地时区解析成当日 23:59:59 的 epoch 毫秒（`utils::ParseExpireDateToMs`），作为
+  `expireDate` 上送并**记录在后端**；不填则不带该字段，后端读作永久。
+- **无需"锚定"**：截止时刻由申请方直接给出，后端原样落库（`instance_apply.expire_date` /
+  `domain_instance.expire_date`，`NULL` = 永久），审批时不需要再算。
+- **本地时区只用于理解输入**：把"2026-07-30 这一天"翻译成一个时刻必须用某个时区，这一步在客户端完成，
+  且**不参与任何到期判定**——判定始终是后端 `expireTime` 与同一响应 `serverTime` 相减。改本机时区/时钟
+  只会改变"我申请的是哪一天"，改不了"已经申请下来的授权还剩多久"。
+- **实例与随附白名单共用一个日期**：`/api/instance/create` 只有一个 `expireDate` 字段，后端把它同时写进
+  `domain_instance.expire_date` 与随附主程序白名单的 `instance_apply.expire_date`。因此 `dv instance create`
+  只提供一个 `--expire-date`，无法为两者分别设期限。
 - **下发路径无本地状态**：客户端要提交某条白名单时，向后端**现取** `expireTime` + `serverTime`；
   内核只持有相对倒计时。本地库里那份 `expire_time` 只喂给 `dv instance show` 之类的展示，
   下发时一律不读 —— 它不在 `approve_sign` 覆盖范围内，读它等于把续期开关交给本机 root。
@@ -110,7 +121,7 @@ expireTime - serverTime <  1000ms            -> 已到期，跳过、不提交
 - **两次提交之间**：不需要持续联网，内核用单调时钟按上次拿到的剩余自主到期。
 - **守护进程单独重启**（挂载完好）走 `RecoverInstance` 的快速返回分支，不重放 —— 内核未清空，倒计时自然延续。
 
-## 后端接口契约（需后端团队实现）
+## 后端接口契约
 
 **不需要新增"取服务器时间戳"接口**：后端 `Result` / `ResultList` 信封本来就带
 `serverTime`（`System.currentTimeMillis()`，毫秒），而提交内核前必调的
@@ -121,7 +132,7 @@ expireTime - serverTime <  1000ms            -> 已到期，跳过、不提交
 `token` 请求头鉴权。**必须走 TLS 且客户端校验/固定证书**（威胁模型：本机 root 可改
 DNS/hosts/iptables、可能向系统信任库注入 CA）。
 
-### 请求侧（新增字段，申请级）
+### 请求侧（申请级）
 
 ```
 POST /api/instanceApply/create
@@ -129,13 +140,25 @@ POST /api/instanceApply/create
   "applyType": 1,                 # 1 进程白名单 / 2 文件导出
   "applyReason": "...",
   "instanceCode": "I_xxx",
-  "ttlSeconds": 3600,             # 新增：申请的有效期（秒），0 = 永久
+  "expireDate": 1785455999000,    # 绝对截止时刻，epoch 毫秒；缺省 = 永久
   "instanceApplyFileList": [...]
 }
 
-POST /api/instance/create         # 建实例时随附的主程序白名单，同名字段
-{ ..., "ttlSeconds": 0, "instanceApplyFileList": [...] }
+POST /api/instance/create         # 一个值同时作用于实例与随附主程序白名单
+{ ..., "expireDate": 1785455999000, "instanceApplyFileList": [...] }
 ```
+
+- **缺省而非 0 表示永久**：后端判的是 `expireDate != null && > 0`，客户端在永久时**不发送该字段**，
+  让"永久"只有一种表达方式。
+- **`applyType=2`（文件导出）不接受期限**：后端 `InstanceApplyServiceImpl` 显式跳过导出申请的
+  `expireDate`，客户端因此根本不发；CLI 侧对 `--ttl`/`--expire-date` 直接报错，避免使用者
+  误以为申请到的是限时导出权限。
+- **`expireDate` 独立于 `instanceApplyFileList`**：实例本身也有期限，所以不带白名单的
+  `instance/create` 同样要发这个字段（早期实现把它嵌在"有白名单才发"的分支里，是错的）。
+
+> **历史坑**：`bfe1f02` 起客户端发的是 `ttlSeconds`（相对秒），而后端 `9287f37` 落地的是
+> `expireDate`（绝对毫秒）。Spring 默认不开 `FAIL_ON_UNKNOWN_PROPERTIES`，`ttlSeconds` 被静默
+> 丢弃、`expire_date` 恒为 `NULL`，**期间所有申请实际都存成了永久**。本次改动同时修复了这个断链。
 
 ### 响应侧（新增字段，每个文件）
 
@@ -151,8 +174,10 @@ data[i]:
   }
 ```
 
-- 锚点 = **审批通过时刻**：`expireTime = approveTime + ttlSeconds * 1000`；`ttlSeconds = 0`
-  时 `expireTime = 0`。纯服务端可算，无需客户端上报激活。
+- `expireTime` 就是申请时给的 `expireDate` 原样回吐；永久的行回 `null`（**不是 0**，
+  后端 VO 上没有 `@JsonInclude(NON_NULL)`，字段会带着 null 出现在响应里）。
+  客户端必须把"缺省"与"显式 null"都读成永久——`ParseExpireTimesByFileCode` 与
+  `dscc::ParseOptionalExpireTimeMs` 都按此实现。
 - `expireTime` 与 `serverTime` 必须**同源同单位**（都走 `System.currentTimeMillis()`）。
   客户端不解析 `approveTime` 那种本地时区字符串 —— 现有 `ParseDateTimeString` 按 UTC 解析
   会产生 8 小时偏差。
@@ -181,13 +206,15 @@ data[i]:
 |---|---|---|
 | ioctl struct（`trammel_dev.h`） | 无 ttl | 末尾 `__u32 ttl_seconds`（相对秒） |
 | `TrammelClient::AddProcWhitelist` / `AddFileWhitelist` | 无 ttl | 新增 `uint32_t ttl_seconds`，**刻意不给默认值**：逼每个下发点显式决策，防新增路径静默退回永久 |
-| CLI `dv instance add-whitelist` / `export` | `<实例> -p/-f <路径> [--reason]` | 新增 `[--ttl <有效期>]`，支持 `3600` / `30m` / `2h` / `7d` |
-| CLI `dv instance create` | `--whitelist <路径>` | 新增 `[--whitelist-ttl <有效期>]` |
-| CLI `dv instance show` / `dv audit whitelist-detail` | 无到期展示 | 新增"有效期至"列/行 |
-| gRPC `WhitelistRequest` / `ExportRequest` / `CreateInstanceRequest` | 无 ttl | 新增 `ttl_seconds` / `whitelist_ttl_seconds` |
-| gRPC `AuditInfo` | 无到期 | 新增 `expire_at`（epoch 毫秒，0=永久），仅供展示 |
-| 后端 | 无到期概念 | 请求收 `ttlSeconds`；`/files` 每文件回 `expireTime` |
-| 本地持久层 | —— | audit 文件对象新增 `expire_time`，**仅供展示**；下发路径一律现取后端，不读它 |
+| CLI `dv instance add-whitelist` | `--ttl <有效期>`（相对时长） | `--expire-date <日期>`（绝对日期，两种写法）；旧参数报错 |
+| CLI `dv instance export` | `--ttl <有效期>` | **删除**；传 `--ttl`/`--expire-date` 报错，审核通过即永久 |
+| CLI `dv instance create` | `--whitelist-ttl <有效期>` | `--expire-date <日期>`，同时作用于实例与随附白名单；不填默认 30 天 + 交互确认 |
+| CLI `dv instance list` / `show` | 无实例期限展示 | 新增"授权期限"列/行；`show` 的导出表删掉"有效期至" |
+| gRPC `WhitelistRequest` / `CreateInstanceRequest` | `ttl_seconds`（uint32 相对秒） | `expire_date_ms`（int64 绝对毫秒）；旧 tag 3 一律 `reserved` |
+| gRPC `ExportRequest` | `ttl_seconds` | **删除**（tag 3 `reserved`） |
+| gRPC `InstanceInfo` | 无到期 | 新增 `expire_at`（epoch 毫秒，0=永久），仅供展示 |
+| 后端 | 无到期概念 | 请求收 `expireDate`；`/files` 每文件回 `expireTime` |
+| 本地持久层 | —— | audit 文件对象新增 `expire_time`、`db::Instance` 新增 `expire_at`，**均仅供展示**；下发路径一律现取后端，不读它们 |
 
 **为什么下发不读本地 `expire_time`**：`approve_sign` 只覆盖 `file_hash`，不覆盖到期时刻。
 若下发时从本地 `domain.db` 读到期时刻，本机 root 改库即可续期 —— 正是本需求要挡的。
@@ -228,10 +255,12 @@ data[i]:
 
 ## 开放问题
 
-- **后端字段待实现**：`ttlSeconds`（请求）与 `expireTime`（响应）落地前，客户端把"没有到期时刻"
-  一律当作**永久**（与改动前行为一致），不会 fail-closed 把现有白名单打挂。
-- **是否需要全局 TTL 上限**：CLI 侧已硬性拒绝超过 `3650d` 的输入；如需产品级封顶（如最长 30 天），
-  在后端审批/锚定处钳制。
+- **后端不校验 `expireDate` 的合理性**：只判 `!= null && > 0`，既不拒绝过去的日期，也没有上限。
+  客户端已拒绝早于今天的输入，但那只是易用性防线——如需产品级封顶（如最长 N 天），要在后端落库处钳制。
+- **`/api/instance/run` 存在最长约 24h 的过期窗口**：它只检查 `instance_status == 6`，而该状态由每日
+  02:30 的 `AuthorizationExpireScheduleTask` 设置；审批路径 `doApproveInstance` 已直接比对 `expire_date`，
+  建议 `runInstance` 比照处理。客户端侧有内核白名单到期兜底（主程序仍跑不起来），故未在本次改动中绕过。
+- **API 文档 `expireTime` 的 `0=永久` 描述与实现不符**：代码发的是 `null`，`index.html.md` 十余处需订正。
 - **撤销的实时性**：后端改小/清零 `expireTime` 会在下次提交或重启时生效；若要更快传播到"已在内核里、
   正在倒计时"的条目，需加一个低频重同步（可选，未实现）。
 
@@ -249,16 +278,19 @@ data[i]:
    无到期条目 `ttl=0`；伪造签名仍被拒。
 5. **移除回滚**（`gtest_op_task_remove_whitelist.cpp`）：服务端拒绝移除后，条目按重拉到的剩余秒数恢复，
    而非变成永久。
-6. **CLI 合约**（`cli_contract_smoke.cpp`）：`--ttl` 的秒/`s`/`m`/`h`/`d` 解析与非法输入拒绝。
+6. **CLI 合约**（`cli_contract_smoke.cpp`）：`--expire-date` 的两种日期写法等价、边界落在当日 23:59:59、
+   闰日判定、过去日期与旧 `--ttl` 写法被拒、失败时出参归零；默认 30 天期限的取值。
+7. **`expireTime: null` 兼容**（`gtest_common.cpp` `ParseOptionalExpireTimeTreatsNullAsPermanent`）：
+   缺省与显式 null 都读作永久，present-but-garbled 仍然失败。
 
-### 待真机验证（依赖后端字段上线）
+### 待真机验证
 
-7. `dv instance add-whitelist <实例> -p /usr/bin/head --ttl 5m` → 审批通过 → `dmesg` 核实内核收到的 ttl；
-   到点后该进程写入重新被拦。
-8. **改本地时间**（`date -s` 大幅前后调）后重复第 7 步：下发的 ttl 不受影响。
-9. **机器重启**：日志出现 `recover: replaying whitelist to kernel`，每条申请一次 `/api/instanceApply/files`，
+8. `dv instance add-whitelist <实例> -p /usr/bin/head --expire-date <今天>` → 审批通过 → `dmesg` 核实内核
+   收到的 ttl 是"距今日 23:59:59 的剩余秒数"；到点后该进程写入重新被拦。
+9. **改本地时间**（`date -s` 大幅前后调）后重复上一步：下发的 ttl 不受影响。
+10. **机器重启**：日志出现 `recover: replaying whitelist to kernel`，每条申请一次 `/api/instanceApply/files`，
    下发 ttl 比上次更小；永久条目以 `ttl=0` 恢复。
-10. **重启 + 改时间 / 反复停止启动**：提交到内核的 `ttl_seconds` 只单调变小，无法拉长。
-11. **断网/后端 502**：恢复时 fail-closed 不下发，日志有 `whitelist TTL: no server time` 告警。
-12. **后端撤销/续期**：改后端 `expireTime` 后，下次提交/重启按新值生效。
-13. `dv instance show --section whitelist` / `dv audit whitelist-detail` 正确显示"有效期至"与"永久"。
+11. **重启 + 改时间 / 反复停止启动**：提交到内核的 `ttl_seconds` 只单调变小，无法拉长。
+12. **断网/后端 502**：恢复时 fail-closed 不下发，日志有 `whitelist TTL: no server time` 告警。
+13. **后端撤销/续期**：改后端 `expireTime` 后，下次提交/重启按新值生效。
+14. `dv instance show --section whitelist` / `dv audit whitelist-detail` 正确显示"有效期至"与"永久"。

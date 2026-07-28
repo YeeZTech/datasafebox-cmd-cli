@@ -273,4 +273,6 @@ std::string ReadPassword(const std::string& prompt) {
   return password;
 }
 
+bool IsInteractiveStdin() { return isatty(STDIN_FILENO) == 1; }
+
 }  // namespace utils

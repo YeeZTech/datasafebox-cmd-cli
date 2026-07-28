@@ -71,6 +71,7 @@ QJsonObject ToJson(const dscc::InstanceInfo& info) {
   object.insert(QStringLiteral("statusText"), bridge::InstanceStatusText(info.instance_status));
   object.insert(QStringLiteral("syncStatus"), static_cast<int>(info.sync_status));
   object.insert(QStringLiteral("domainId"), info.domain_id);
+  object.insert(QStringLiteral("expireAt"), static_cast<qint64>(info.expire_at));
   object.insert(QStringLiteral("applyFiles"), ToJsonArray(info.instance_apply_files));
   PutTimestamp(&object, QStringLiteral("createdAt"), info.created_at);
   return object;

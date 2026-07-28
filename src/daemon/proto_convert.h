@@ -64,6 +64,7 @@ inline void Fill(dvagent::v1::InstanceInfo* out, const dscc::InstanceInfo& in) {
   out->set_sync_status(in.sync_status);
   out->set_created_at(in.created_at);
   out->set_domain_id(in.domain_id);
+  out->set_expire_at(in.expire_at);
   for (const auto& f : in.instance_apply_files) {
     Fill(out->add_instance_apply_files(), f);
   }
