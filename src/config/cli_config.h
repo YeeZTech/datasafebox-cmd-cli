@@ -19,7 +19,7 @@ struct ServerProfile {
   const char* casdoor_redirect_uri;
   const char* casdoor_state_url;
   // 加密文件点对点传输的信令服务（file-transfer-go）根地址。
-  // 为空表示该环境未部署传输服务，`dv transfer` 需显式指定 --server。
+  // 为空表示该环境未部署传输服务，`dv transfer recv` 在该环境下不可用。
   const char* transfer_signal_url;
 };
 

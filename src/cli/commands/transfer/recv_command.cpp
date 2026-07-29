@@ -38,15 +38,6 @@ std::string NormalizeRoomCode(const std::string& raw) {
   return code;
 }
 
-// 信令服务地址：--server > 当前环境编译期内置值。
-std::string ResolveSignalingUrl(const CommandOptions& options) {
-  const std::string from_flag = options.GetOption("server");
-  if (!from_flag.empty()) {
-    return from_flag;
-  }
-  return cli_config::CurrentProfile().transfer_signal_url;
-}
-
 class ReceiveCommand : public cli_support::Command {
  public:
   const char* Name() const override { return "recv"; }
@@ -62,9 +53,9 @@ int ReceiveCommand::Run(const cli_support::AppContext& ctx, const CommandOptions
     return cli_support::kUnknownActionErrorCode;
   }
 
-  const std::string signaling_url = ResolveSignalingUrl(options);
+  const std::string signaling_url = cli_config::CurrentProfile().transfer_signal_url;
   if (signaling_url.empty()) {
-    output::PrintError("当前环境未配置文件传输信令服务，请用 --server 指定地址");
+    output::PrintError("当前环境未配置文件传输信令服务");
     return cli_support::kInvalidStateErrorCode;
   }
 
@@ -99,7 +90,6 @@ int ReceiveCommand::Run(const cli_support::AppContext& ctx, const CommandOptions
 
   dscc::transfer::Config config;
   config.signaling_url = signaling_url;
-  config.tls_insecure = options.HasOption("insecure");
 
   dscc::transfer::Callbacks callbacks;
   int last_percent = -1;
@@ -178,9 +168,6 @@ void ReceiveCommand::PrintHelp() const {
   std::cout << "选项:" << std::endl;
   std::cout << "  -o, --output <目录>   保存目录 (默认: 当前目录)" << std::endl;
   std::cout << "      --import <实例>   接收完成后立即导入该实例" << std::endl;
-  std::cout << "      --server <地址>   覆盖内置的信令服务地址" << std::endl;
-  std::cout << "      --insecure        跳过信令服务的 TLS 证书校验 (仅调试自签名证书)"
-            << std::endl;
   std::cout << std::endl;
   std::cout << "说明: 取件码由数据安全柜控制台在「加密文件到此安全域」完成后生成，1 小时内有效，"
             << std::endl;

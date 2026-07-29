@@ -102,10 +102,10 @@ docker compose up -d          # 或者 go build -o bin/signal-server ./cmd && ./
 
 | 端 | 位置 |
 | --- | --- |
-| 命令行客户端 | CMake 的 `PROD_TRANSFER_SIGNAL_URL` / `TEST_TRANSFER_SIGNAL_URL`，运行时可用 `--server` 覆盖 |
+| 命令行客户端 | CMake 的 `PROD_TRANSFER_SIGNAL_URL` / `TEST_TRANSFER_SIGNAL_URL`，编译期烧录，运行时不可覆盖 |
 | 控制台 | `src/config/AppConfig.h` 的 `ServerProfile::transferSignalUrl`（两套 profile 各一份） |
 
-两端留空表示该环境未部署：命令行客户端会提示用 `--server` 指定，控制台则隐藏发送入口。
+两端留空表示该环境未部署：命令行客户端的 `dv transfer recv` 会直接报错退出，控制台则隐藏发送入口。
 
 ### NAT 穿透（唯一的硬性网络前提）
 
@@ -126,7 +126,6 @@ TURN 并把它填进去。
 dv transfer recv A1B2C3                      # 存到当前目录
 dv transfer recv A1B2C3 -o /data/inbox       # 指定目录
 dv transfer recv A1B2C3 --import INS_xxx     # 取回后直接导入实例
-dv transfer recv A1B2C3 --server http://10.0.0.1:8080   # 覆盖信令地址
 ```
 
 同名文件不会被覆盖，自动追加 `(1)`、`(2)` 后缀。传输失败不会留下半截 `.part`。
@@ -144,8 +143,12 @@ cd build && ctest -R transfer_contract --output-on-failure
 
 # 端到端回环：transfer_e2e 是仅测试用的发送端，模拟控制台
 ./bin/transfer_e2e --server http://127.0.0.1:8080 -f /tmp/big.sealed   # 打印 ROOM_CODE=xxxxxx
-./bin/dv transfer recv <取件码> -o /tmp/out --server http://127.0.0.1:8080
+./bin/dv transfer recv <取件码> -o /tmp/out
 sha256sum /tmp/big.sealed /tmp/out/big.sealed                          # 必须一致
 ```
+
+`dv transfer recv` 不再支持运行时覆盖信令地址，上面这条回环验证需要用配置了
+`TEST_TRANSFER_SIGNAL_URL=http://127.0.0.1:8080`（或 PROD_）的开发构建，并用
+`dv --env test`（或对应环境）执行。
 
 `transfer_e2e` 刻意不安装：生产环境的发送端是数据安全柜控制台。

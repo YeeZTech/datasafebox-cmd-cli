@@ -72,7 +72,7 @@ sudo apt-get install -y dkms linux-headers-$(uname -r)
 | `<ENV>_CASDOOR_CLIENT_ID` | Casdoor 客户端 ID |
 | `<ENV>_CASDOOR_REDIRECT_URI` | CLI 登录的 OAuth 回调地址 |
 | `<ENV>_CASDOOR_STATE_URL` | CLI 登录的 OAuth state 地址 |
-| `<ENV>_TRANSFER_SIGNAL_URL` | 加密文件传输的信令服务地址（`file-transfer-go`），供 `dv transfer recv`。留空则该环境下必须用 `--server` 显式指定 |
+| `<ENV>_TRANSFER_SIGNAL_URL` | 加密文件传输的信令服务地址（`file-transfer-go`），供 `dv transfer recv`。留空则该环境下 `dv transfer recv` 不可用 |
 
 > 说明：所有端点均无默认值，缺省即注入空串。空端点仍可编译（便于纯编译验证），
 > 但运行期相关命令会因端点为空而失败。正式包由 `tools/build_deb.sh` 从
