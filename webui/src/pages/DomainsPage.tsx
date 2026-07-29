@@ -3,6 +3,7 @@ import { Link } from "react-router-dom";
 
 import { ApiError, domainApi, type DomainInfo } from "../api/client";
 import { Card, DataTable, ErrorNotice, StatusBadge } from "../components/ui";
+import logoSvg from "../assets/数据安全柜icon.png";
 
 export default function DomainsPage() {
   const [domains, setDomains] = useState<DomainInfo[]>([]);
@@ -14,6 +15,17 @@ export default function DomainsPage() {
       .then((r) => setDomains(r.domains))
       .catch((e: ApiError) => setError(e.message));
   }, [archived]);
+
+  if (domains.length === 0) {
+    return (
+      <div style={{ height: "100%", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center" }}>
+        <img src={logoSvg} alt="数据安全柜" style={{ width: 100, height: 100, marginBottom: 16 }} />
+        <div style={{ fontSize: "24px", fontWeight: "bold", color: "var(--color-primary)" }}>
+          数据安全柜
+        </div>
+      </div>
+    );
+  }
 
   return (
     <>
@@ -30,7 +42,6 @@ export default function DomainsPage() {
       >
         <DataTable<DomainInfo>
           rows={domains}
-          empty="暂无安全域"
           columns={[
             { key: "name", title: "名称",
               render: (d) => <Link to={`/domains/${d.domainCode}`}>{d.domainName}</Link> },

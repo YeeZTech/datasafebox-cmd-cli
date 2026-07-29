@@ -259,6 +259,9 @@ function RunningPage({ instance, showEmptyExports }: { instance: InstanceInfo; s
   const [selectedImportFile, setSelectedImportFile] = useState("");
   const hiddenFileInputRef = useRef<HTMLInputElement>(null);
   const [exportApplications, setExportApplications] = useState(EXPORT_APPLICATIONS);
+  const [showExportFileModal, setShowExportFileModal] = useState(false);
+  const [exportFileName, setExportFileName] = useState("");
+  const [exportReason, setExportReason] = useState("");
 
   return (
     <div style={{ display: "flex", flexDirection: "column", minHeight: "calc(100vh - 64px)" }}>
@@ -371,7 +374,7 @@ function RunningPage({ instance, showEmptyExports }: { instance: InstanceInfo; s
               文件导出申请
             </div>
             <button
-              onClick={() => {}}
+              onClick={() => setShowExportFileModal(true)}
               style={{
                 height: 32,
                 padding: "0 16px",
@@ -620,6 +623,171 @@ function RunningPage({ instance, showEmptyExports }: { instance: InstanceInfo; s
               >
                 导入
               </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* 导出文件弹窗 */}
+      {showExportFileModal && (
+        <div
+          onClick={() => { setShowExportFileModal(false); setExportFileName(""); setExportReason(""); }}
+          style={{
+            position: "fixed",
+            inset: 0,
+            background: "rgba(0, 0, 0, 0.5)",
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+            zIndex: 1000,
+          }}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            style={{
+              width: 620,
+              background: "#FFFFFF",
+              borderRadius: 8,
+              padding: 32,
+              boxShadow: "0 4px 20px rgba(0,0,0,0.15)",
+            }}
+          >
+            {/* 弹窗头部 */}
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 28 }}>
+              <h2 style={{ fontSize: "24px", fontWeight: "bold", color: "#1a1a2e", margin: 0 }}>
+                导出文件
+              </h2>
+              <button
+                onClick={() => { setShowExportFileModal(false); setExportFileName(""); setExportReason(""); }}
+                style={{ border: "none", background: "none", cursor: "pointer", fontSize: "24px", color: "#999", padding: "0 4px", lineHeight: 1 }}
+                onMouseEnter={(e) => { e.currentTarget.style.color = "#333"; }}
+                onMouseLeave={(e) => { e.currentTarget.style.color = "#999"; }}
+              >×</button>
+            </div>
+
+            {/* 弹窗内容 */}
+            <div style={{ marginBottom: 28 }}>
+              {/* 字段1：选择文件 */}
+              <div style={{ marginBottom: 24 }}>
+                <div style={{ fontSize: "16px", fontWeight: "bold", color: "#1a1a2e", marginBottom: 10 }}>
+                  <span style={{ color: "#ff4d4f" }}>*</span> 选择文件：
+                </div>
+                <div style={{ display: "flex", gap: 8 }}>
+                  <div
+                    style={{
+                      flex: 1,
+                      height: 44,
+                      border: "1px solid #a0c4e8",
+                      borderRadius: 4,
+                      background: "#f5f7fa",
+                      display: "flex",
+                      alignItems: "center",
+                      padding: "0 12px",
+                      boxSizing: "border-box",
+                    }}
+                  >
+                    <span style={{ fontSize: "14px", color: exportFileName ? "var(--text-label)" : "#999" }}>
+                      {exportFileName || "请选择需要导出的文件"}
+                    </span>
+                  </div>
+                  <button
+                    onClick={() => {
+                      const input = document.querySelector<HTMLInputElement>("#export-file-input");
+                      input?.click();
+                    }}
+                    style={{
+                      height: 44,
+                      padding: "0 20px",
+                      borderRadius: 4,
+                      background: "#FFFFFF",
+                      color: "var(--color-primary)",
+                      border: "1px solid var(--color-primary)",
+                      cursor: "pointer",
+                      fontSize: "14px",
+                      fontWeight: 500,
+                      whiteSpace: "nowrap",
+                      display: "flex",
+                      alignItems: "center",
+                      gap: 6,
+                      transition: "background-color 120ms",
+                    }}
+                    onMouseEnter={(e) => { e.currentTarget.style.background = "#E8F0FE"; }}
+                    onMouseLeave={(e) => { e.currentTarget.style.background = "#FFFFFF"; }}
+                  >
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--color-primary)" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                      <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+                      <polyline points="7 10 12 15 17 10" />
+                      <line x1="12" y1="15" x2="12" y2="3" />
+                    </svg>
+                    浏览
+                  </button>
+                </div>
+                <input
+                  id="export-file-input"
+                  type="file"
+                  style={{ display: "none" }}
+                  onChange={(e) => {
+                    const file = e.target.files?.[0];
+                    if (file) setExportFileName(file.name);
+                  }}
+                />
+              </div>
+
+              {/* 字段2：导出原因 */}
+              <div style={{ marginBottom: 20 }}>
+                <div style={{ fontSize: "16px", fontWeight: "bold", color: "#1a1a2e", marginBottom: 10 }}>
+                  导出原因：
+                </div>
+                <textarea
+                  value={exportReason}
+                  onChange={(e) => setExportReason(e.target.value)}
+                  placeholder="您可以在此填写导出原因，原因可能会被安全域创建方看到，也可能会作为原因报告留存。"
+                  style={{
+                    width: "100%",
+                    height: 130,
+                    border: "1px solid #a0c4e8",
+                    borderRadius: 4,
+                    background: "#f5f7fa",
+                    padding: 12,
+                    fontSize: "14px",
+                    color: "var(--text-label)",
+                    resize: "none",
+                    outline: "none",
+                    boxSizing: "border-box",
+                    fontFamily: "inherit",
+                    lineHeight: 1.6,
+                  }}
+                />
+              </div>
+
+              {/* 底部提示条 */}
+              <div style={{
+                padding: 16,
+                background: "#f0f5ff",
+                borderRadius: 4,
+                fontSize: "14px",
+                color: "#45556C",
+                lineHeight: 1.6,
+              }}>
+                您的资料被提交，经安全域创建者/使用方同意后才可导出至安全域外部空间。
+              </div>
+            </div>
+
+            {/* 弹窗底部 */}
+            <div style={{ display: "flex", justifyContent: "flex-end" }}>
+              <button
+                style={{
+                  width: 180,
+                  height: 42,
+                  borderRadius: 4,
+                  border: "none",
+                  background: "#a0aec0",
+                  color: "#FFFFFF",
+                  cursor: "pointer",
+                  fontSize: "15px",
+                  fontWeight: 500,
+                }}
+              >确定</button>
             </div>
           </div>
         </div>

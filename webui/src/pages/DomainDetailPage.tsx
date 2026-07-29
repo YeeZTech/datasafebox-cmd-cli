@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 
 import { ApiError, domainApi, type DomainInfo, type InstanceInfo } from "../api/client";
@@ -31,11 +31,13 @@ export default function DomainDetailPage({
   domains,
   instances,
   onUpdateDomain,
+  onDeleteDomain,
   onUpdateInstance,
 }: {
   domains: DomainInfo[];
   instances?: InstanceInfo[];
   onUpdateDomain?: (domain: DomainInfo) => void;
+  onDeleteDomain?: (domainCode: string) => void;
   onUpdateInstance?: (instance: InstanceInfo) => void;
 }) {
   const { code = "" } = useParams();
@@ -86,8 +88,24 @@ export default function DomainDetailPage({
 
   const [showEncryptModal, setShowEncryptModal] = useState(false);
   const [selectedFileName, setSelectedFileName] = useState("");
+  const [isEncrypting, setIsEncrypting] = useState(false);
+  const [encryptProgress, setEncryptProgress] = useState(0);
+  const [outputPath, setOutputPath] = useState("");
 
   const [showEncryptSuccessModal, setShowEncryptSuccessModal] = useState(false);
+  const [showGuide, setShowGuide] = useState(false);
+  const [guideStep, setGuideStep] = useState(1);
+  const [guideDontShowAgain, setGuideDontShowAgain] = useState(false);
+  const encryptBtnRef = useRef<HTMLButtonElement>(null);
+  const createInstanceBtnRef = useRef<HTMLButtonElement>(null);
+  const visibleUsersRef = useRef<HTMLDivElement>(null);
+  const instancesCardRef = useRef<HTMLElement>(null);
+  const whitelistCardRef = useRef<HTMLElement>(null);
+  const exportCardRef = useRef<HTMLElement>(null);
+  const [guideTooltipStyle, setGuideTooltipStyle] = useState<React.CSSProperties>({});
+  const [guideArrowUp, setGuideArrowUp] = useState(true);
+  const [guideReady, setGuideReady] = useState(true);
+  const [showRemoveConfirmModal, setShowRemoveConfirmModal] = useState(false);
   const [showTransferModal, setShowTransferModal] = useState(false);
   const [transferStatus, setTransferStatus] = useState("待接收");
   const [transferEndStatus, setTransferEndStatus] = useState("传输完成");
@@ -132,6 +150,91 @@ export default function DomainDetailPage({
       setAnimSpeed("--");
     }
   }, [animProgress, transferStatus, transferEndStatus]);
+
+  // 计算引导提示框位置
+  useEffect(() => {
+    if (!showGuide) return;
+
+    const tipW = guideStep === 4 ? 460 : 380;
+    const tipH = guideStep === 4 ? 340 : 200;
+
+    const mainEl = document.querySelector("main");
+    if (!mainEl) return;
+
+    const doCalc = (ready: boolean) => {
+      let btn: HTMLElement | null = null;
+      if (guideStep === 1) btn = encryptBtnRef.current;
+      else if (guideStep === 2) btn = createInstanceBtnRef.current;
+      else if (guideStep === 3) btn = visibleUsersRef.current;
+      else if (guideStep === 4) btn = instancesCardRef.current;
+      else if (guideStep === 5) btn = whitelistCardRef.current;
+      else if (guideStep === 6) btn = exportCardRef.current;
+
+      if (btn) {
+        const rect = btn.getBoundingClientRect();
+        const vw = window.innerWidth;
+        const vh = window.innerHeight;
+
+        let left = rect.left + rect.width / 2;
+        if (left + tipW / 2 > vw - 8) left = vw - tipW / 2 - 8;
+        if (left - tipW / 2 < 8) left = tipW / 2 + 8;
+
+        let top: number;
+        let arrowUp: boolean;
+
+        if (guideStep === 3 || guideStep === 4 || guideStep === 5 || guideStep === 6) {
+          top = rect.top - tipH - 12;
+          arrowUp = false;
+          if (top < 8) {
+            top = rect.bottom + 12;
+            arrowUp = true;
+          }
+        } else {
+          top = rect.bottom + 12;
+          arrowUp = true;
+          if (top + tipH > vh - 8) {
+            top = rect.top - tipH - 12;
+            arrowUp = false;
+          }
+        }
+
+        setGuideArrowUp(arrowUp);
+        setGuideTooltipStyle({
+          position: "fixed",
+          top,
+          left,
+          transform: "translateX(-50%)",
+        });
+        setGuideReady(ready);
+      }
+    };
+
+    if (guideStep === 4 || guideStep === 5 || guideStep === 6) {
+      // 先隐藏弹窗
+      setGuideReady(false);
+
+      const card = guideStep === 4 ? instancesCardRef.current : guideStep === 5 ? whitelistCardRef.current : exportCardRef.current;
+      if (card) {
+        const cardRect = card.getBoundingClientRect();
+        const cardH = cardRect.height;
+        const cardDocY = cardRect.top + mainEl.scrollTop;
+        const vh = window.innerHeight;
+        const targetCardTopInViewport = vh / 2 + (tipH + 12 - cardH) / 2;
+        const scrollTarget = cardDocY - targetCardTopInViewport;
+        mainEl.scrollTo({ top: Math.max(0, scrollTarget), behavior: "smooth" });
+      }
+
+      // 用 setTimeout 等待平滑滚动完成（约400ms）
+      const timer = setTimeout(() => {
+        doCalc(true);
+      }, 400);
+      return () => clearTimeout(timer);
+    } else {
+      setGuideReady(true);
+      const timer = setTimeout(() => doCalc(true), 50);
+      return () => clearTimeout(timer);
+    }
+  }, [showGuide, guideStep]);
 
   const [instancePage, setInstancePage] = useState(1);
   const [whitelistPage, setWhitelistPage] = useState(1);
@@ -289,10 +392,15 @@ export default function DomainDetailPage({
           {domain.domainName}
         </h1>
         <div style={{ display: "flex", alignItems: "center", gap: 16 }}>
-          <a href="#" style={{ fontSize: "var(--font-body)", color: "var(--color-primary)", textDecoration: "none" }}>
+          <a
+            href="#"
+            onClick={(e) => { e.preventDefault(); setShowGuide(true); setGuideStep(1); }}
+            style={{ fontSize: "var(--font-body)", color: "var(--color-primary)", textDecoration: "none" }}
+          >
             查看功能介绍
           </a>
           <button
+            ref={createInstanceBtnRef}
             onClick={() => { if (!isDeactivated) navigate(`/domains/${code}/instances/create`); }}
             style={{
               display: "flex",
@@ -308,6 +416,9 @@ export default function DomainDetailPage({
               fontSize: "var(--font-body)",
               fontWeight: 500,
               transition: "background-color 120ms, border-color 120ms",
+              boxShadow: showGuide && guideStep === 2 ? "0 0 0 4px rgba(255,255,255,0.9), 0 0 0 8px rgba(30,58,138,0.3)" : "none",
+              position: "relative",
+              zIndex: showGuide && guideStep === 2 ? 1002 : "auto",
             }}
             onMouseEnter={(e) => {
               if (!isDeactivated) e.currentTarget.style.backgroundColor = "#E8F0FE";
@@ -327,43 +438,49 @@ export default function DomainDetailPage({
             </svg>
             创建安全域实例
           </button>
-          <button
-            onClick={() => { if (!isDeactivated) { setShowEncryptModal(true); setSelectedFileName(""); } }}
-            style={{
-              display: "flex",
-              alignItems: "center",
-              gap: 8,
-              height: 36,
-              padding: "0 16px",
-              borderRadius: "var(--radius-button)",
-              background: isDeactivated ? "#f5f5f5" : "var(--color-primary)",
-              color: isDeactivated ? "#d9d9d9" : "var(--color-primary-text)",
-              border: isDeactivated ? "1px solid #e8e8e8" : "none",
-              cursor: isDeactivated ? "not-allowed" : "pointer",
-              fontSize: "var(--font-body)",
-              fontWeight: 500,
-              transition: "background-color 120ms",
-            }}
-            onMouseEnter={(e) => {
-              if (!isDeactivated) e.currentTarget.style.backgroundColor = "#2A6A9A";
-            }}
-            onMouseLeave={(e) => {
-              if (!isDeactivated) e.currentTarget.style.backgroundColor = "var(--color-primary)";
-            }}
-            onMouseDown={(e) => {
-              if (!isDeactivated) e.currentTarget.style.backgroundColor = "#063367";
-            }}
-            onMouseUp={(e) => {
-              if (!isDeactivated) e.currentTarget.style.backgroundColor = "var(--color-primary)";
-            }}
-          >
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
-              <polyline points="7 10 12 15 17 10" />
-              <line x1="12" y1="15" x2="12" y2="3" />
-            </svg>
-            加密文件至此安全域
-          </button>
+          <div style={{ position: "relative" }}>
+            <button
+              ref={encryptBtnRef}
+              onClick={() => { if (!isDeactivated) { setShowEncryptModal(true); setSelectedFileName(""); } }}
+              style={{
+                display: "flex",
+                alignItems: "center",
+                gap: 8,
+                height: 36,
+                padding: "0 16px",
+                borderRadius: "var(--radius-button)",
+                background: isDeactivated ? "#f5f5f5" : "var(--color-primary)",
+                color: isDeactivated ? "#d9d9d9" : "var(--color-primary-text)",
+                border: isDeactivated ? "1px solid #e8e8e8" : "none",
+                cursor: isDeactivated ? "not-allowed" : "pointer",
+                fontSize: "var(--font-body)",
+                fontWeight: 500,
+                transition: "background-color 120ms",
+                boxShadow: showGuide ? "0 0 0 4px rgba(255,255,255,0.9), 0 0 0 8px rgba(30,58,138,0.3)" : "none",
+                position: "relative",
+                zIndex: showGuide ? 1002 : "auto",
+              }}
+              onMouseEnter={(e) => {
+                if (!isDeactivated) e.currentTarget.style.backgroundColor = "#2A6A9A";
+              }}
+              onMouseLeave={(e) => {
+                if (!isDeactivated) e.currentTarget.style.backgroundColor = "var(--color-primary)";
+              }}
+              onMouseDown={(e) => {
+                if (!isDeactivated) e.currentTarget.style.backgroundColor = "#063367";
+              }}
+              onMouseUp={(e) => {
+                if (!isDeactivated) e.currentTarget.style.backgroundColor = "var(--color-primary)";
+              }}
+            >
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+                <polyline points="7 10 12 15 17 10" />
+                <line x1="12" y1="15" x2="12" y2="3" />
+              </svg>
+              加密文件至此安全域
+            </button>
+          </div>
         </div>
       </header>
 
@@ -542,11 +659,20 @@ export default function DomainDetailPage({
           </div>
         </Card>
 
-        <Card>
+        <Card
+          ref={visibleUsersRef}
+          style={{
+            position: "relative",
+            zIndex: showGuide && guideStep === 3 ? 1002 : "auto",
+            ...(showGuide && guideStep === 3
+              ? { boxShadow: "0 0 0 4px rgba(255,255,255,0.95), 0 0 0 8px rgba(30,58,138,0.3)" }
+              : {}),
+          }}
+        >
           <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 16 }}>
             <h3 style={{ fontSize: "var(--font-body)", color: "var(--text-heading)", margin: 0 }}>可见用户</h3>
             <button
-              onClick={() => { if (!isDeactivated) setShowUserModal(true); }}
+              onClick={() => setShowUserModal(true)}
               style={{
                 display: "flex",
                 alignItems: "center",
@@ -554,24 +680,24 @@ export default function DomainDetailPage({
                 height: 32,
                 padding: "0 12px",
                 borderRadius: 4,
-                background: isDeactivated ? "#f5f5f5" : "var(--color-primary)",
-                color: isDeactivated ? "#d9d9d9" : "var(--color-primary-text)",
-                border: "none",
+                background: isDeactivated ? "#f5f5f5" : "#FFFFFF",
+                color: isDeactivated ? "#d9d9d9" : "var(--color-primary)",
+                border: isDeactivated ? "1px solid #e8e8e8" : "1px solid var(--color-primary)",
                 cursor: isDeactivated ? "not-allowed" : "pointer",
                 fontSize: "var(--font-body)",
-                transition: "background-color 120ms",
+                transition: "background-color 120ms, border-color 120ms",
               }}
               onMouseEnter={(e) => {
-                if (!isDeactivated) e.currentTarget.style.backgroundColor = "#2A6A9A";
+                if (!isDeactivated) e.currentTarget.style.backgroundColor = "#E8F0FE";
               }}
               onMouseLeave={(e) => {
-                if (!isDeactivated) e.currentTarget.style.backgroundColor = "var(--color-primary)";
+                if (!isDeactivated) e.currentTarget.style.backgroundColor = "#FFFFFF";
               }}
               onMouseDown={(e) => {
-                if (!isDeactivated) e.currentTarget.style.backgroundColor = "#063367";
+                if (!isDeactivated) e.currentTarget.style.backgroundColor = "#D0E0FA";
               }}
               onMouseUp={(e) => {
-                if (!isDeactivated) e.currentTarget.style.backgroundColor = "var(--color-primary)";
+                if (!isDeactivated) e.currentTarget.style.backgroundColor = "#FFFFFF";
               }}
             >
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
@@ -635,6 +761,7 @@ export default function DomainDetailPage({
                 boxShadow: "0 4px 20px rgba(0,0,0,0.15)",
               }}
             >
+              {/* Header */}
               <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 24 }}>
                 <h2 style={{ fontSize: "20px", fontWeight: "bold", color: "var(--text-heading)", margin: 0 }}>添加可见用户</h2>
                 <button
@@ -642,13 +769,15 @@ export default function DomainDetailPage({
                   style={{ border: "none", background: "none", cursor: "pointer", fontSize: "22px", color: "#999", padding: "0 4px", lineHeight: 1 }}
                 >×</button>
               </div>
+
+              {/* Body */}
               <div style={{ marginBottom: 16 }}>
-                <label style={{ display: "block", fontSize: "16px", color: "var(--text-label)", fontWeight: 500, marginBottom: 8 }}>账号：</label>
+                <label style={{ display: "block", fontSize: "16px", color: "var(--text-label)", fontWeight: 500, marginBottom: 8 }}>典枢号：</label>
                 <input
                   type="text"
                   value={newAccount}
                   onChange={(e) => setNewAccount(e.target.value)}
-                  placeholder="请输入账号"
+                  placeholder="请输对方的典枢号以添加可见用户"
                   style={{
                     width: "100%",
                     height: 40,
@@ -662,16 +791,25 @@ export default function DomainDetailPage({
                     boxSizing: "border-box",
                   }}
                 />
+                {/* 帮助链接 */}
+                <div style={{ display: "flex", alignItems: "center", gap: 6, marginTop: 8 }}>
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--color-primary)" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                    <circle cx="12" cy="12" r="10" />
+                    <path d="M12 16v-4" />
+                    <path d="M12 8h.01" />
+                  </svg>
+                  <a
+                    href="#"
+                    style={{ fontSize: "14px", color: "var(--color-primary)", textDecoration: "underline", cursor: "pointer" }}
+                    onClick={(e) => e.preventDefault()}
+                  >
+                    什么是典枢号？
+                  </a>
+                </div>
               </div>
-              <div style={{
-                background: "#E8F0FE",
-                borderRadius: 4,
-                padding: "12px 16px",
-                marginBottom: 24,
-              }}>
-                <span style={{ fontSize: "14px", color: "var(--text-label)" }}>提示：一次只可以输入一个账号</span>
-              </div>
-              <div style={{ display: "flex", justifyContent: "flex-end", gap: 12 }}>
+
+              {/* Footer */}
+              <div style={{ display: "flex", justifyContent: "flex-end", gap: 12, position: "relative", paddingTop: 8 }}>
                 <button
                   onClick={() => { setShowUserModal(false); setNewAccount(""); }}
                   style={{
@@ -690,33 +828,69 @@ export default function DomainDetailPage({
                   onMouseDown={(e) => { e.currentTarget.style.backgroundColor = "#D0E0FA"; }}
                   onMouseUp={(e) => { e.currentTarget.style.backgroundColor = "#FFFFFF"; }}
                 >取消</button>
-                <button
-                  onClick={handleAddUser}
-                  disabled={!newAccount.trim()}
-                  style={{
-                    height: 36,
-                    padding: "0 16px",
-                    borderRadius: 4,
-                    border: "none",
-                    cursor: newAccount.trim() ? "pointer" : "not-allowed",
-                    fontSize: "14px",
-                    background: newAccount.trim() ? "var(--color-primary)" : "#a0aec0",
-                    color: "var(--color-primary-text)",
-                    transition: "background-color 120ms",
-                  }}
+
+                {/* 添加按钮 + Tooltip */}
+                <div
+                  style={{ position: "relative" }}
                   onMouseEnter={(e) => {
-                    if (newAccount.trim()) e.currentTarget.style.backgroundColor = "#2A6A9A";
+                    const tooltip = e.currentTarget.querySelector(".add-user-tooltip") as HTMLElement;
+                    if (tooltip) tooltip.style.display = "block";
                   }}
                   onMouseLeave={(e) => {
-                    if (newAccount.trim()) e.currentTarget.style.backgroundColor = "var(--color-primary)";
+                    const tooltip = e.currentTarget.querySelector(".add-user-tooltip") as HTMLElement;
+                    if (tooltip) tooltip.style.display = "none";
                   }}
-                  onMouseDown={(e) => {
-                    if (newAccount.trim()) e.currentTarget.style.backgroundColor = "#063367";
-                  }}
-                  onMouseUp={(e) => {
-                    if (newAccount.trim()) e.currentTarget.style.backgroundColor = "var(--color-primary)";
-                  }}
-                >添加</button>
+                >
+                  {/* Tooltip */}
+                  <div
+                    className="add-user-tooltip"
+                    style={{
+                      display: "none",
+                      position: "absolute",
+                      bottom: "100%",
+                      left: "50%",
+                      transform: "translateX(-50%)",
+                      marginBottom: 8,
+                      background: "#1e3a8a",
+                      color: "#FFFFFF",
+                      fontSize: "12px",
+                      padding: "6px 12px",
+                      borderRadius: 4,
+                      whiteSpace: "nowrap",
+                      pointerEvents: "none",
+                      zIndex: 10,
+                    }}
+                  >
+                    安全域已停用，暂不支持该操作
+                    {/* 三角箭头 */}
+                    <div
+                      style={{
+                        position: "absolute",
+                        top: "100%",
+                        left: "50%",
+                        transform: "translateX(-50%)",
+                        width: 0,
+                        height: 0,
+                        borderLeft: "6px solid transparent",
+                        borderRight: "6px solid transparent",
+                        borderTop: "6px solid #1e3a8a",
+                      }}
+                    />
+                  </div>
+                  <button
+                    disabled
+                    style={{
+                      height: 36,
+                      padding: "0 16px",
+                      borderRadius: 4,
+                      border: "none",
+                      cursor: "not-allowed",
+                      fontSize: "14px",
+                      background: "#a0aec0",
+                      color: "#FFFFFF",
+                    }}
+                  >添加</button>
+                </div>
               </div>
             </div>
           </div>
@@ -763,7 +937,16 @@ export default function DomainDetailPage({
         </Card>
 
         {/* 相关安全域实例 */}
-        <Card>
+        <Card
+          ref={instancesCardRef}
+          style={{
+            position: "relative",
+            zIndex: showGuide && guideStep === 4 ? 1002 : "auto",
+            ...(showGuide && guideStep === 4
+              ? { boxShadow: "0 0 0 4px rgba(255,255,255,0.95), 0 0 0 8px rgba(30,58,138,0.3)" }
+              : {}),
+          }}
+        >
           <div style={{ display: "flex", alignItems: "center", marginBottom: 16 }}>
             <h3 style={{ fontSize: "var(--font-body)", color: "var(--text-heading)", margin: 0 }}>相关安全域实例</h3>
           </div>
@@ -815,7 +998,16 @@ export default function DomainDetailPage({
         </Card>
 
         {/* 应用白名单审核 */}
-        <Card>
+        <Card
+          ref={whitelistCardRef}
+          style={{
+            position: "relative",
+            zIndex: showGuide && guideStep === 5 ? 1002 : "auto",
+            ...(showGuide && guideStep === 5
+              ? { boxShadow: "0 0 0 4px rgba(255,255,255,0.95), 0 0 0 8px rgba(30,58,138,0.3)" }
+              : {}),
+          }}
+        >
           <div style={{ display: "flex", alignItems: "center", marginBottom: 16 }}>
             <h3 style={{ fontSize: "var(--font-body)", color: "var(--text-heading)", margin: 0 }}>应用白名单审核</h3>
           </div>
@@ -883,7 +1075,16 @@ export default function DomainDetailPage({
         </Card>
 
         {/* 文件导出审核 */}
-        <Card>
+        <Card
+          ref={exportCardRef}
+          style={{
+            position: "relative",
+            zIndex: showGuide && guideStep === 6 ? 1002 : "auto",
+            ...(showGuide && guideStep === 6
+              ? { boxShadow: "0 0 0 4px rgba(255,255,255,0.95), 0 0 0 8px rgba(30,58,138,0.3)" }
+              : {}),
+          }}
+        >
           <div style={{ display: "flex", alignItems: "center", marginBottom: 16 }}>
             <h3 style={{ fontSize: "var(--font-body)", color: "var(--text-heading)", margin: 0 }}>文件导出审核</h3>
           </div>
@@ -944,35 +1145,99 @@ export default function DomainDetailPage({
         </Card>
       </div>
 
-      <div style={{ marginTop: "auto", paddingTop: 24, display: "flex", justifyContent: "center" }}>
+      <div style={{ marginTop: "auto", paddingTop: 24, display: "flex", justifyContent: "center", gap: 12 }}>
+        {/* 归档/恢复按钮 - 已停用时不显示 */}
+        {!isDeactivated && (
+        <div style={{ position: "relative" }}>
+          <button
+            onClick={() => {
+              if (!domain) return;
+              const updated = { ...domain, isArchived: !domain.isArchived };
+              setDomain(updated);
+              onUpdateDomain?.(updated);
+              navigate("/domains");
+            }}
+            onMouseEnter={(e) => {
+              e.currentTarget.style.backgroundColor = "#E8F0FE";
+              const tooltip = e.currentTarget.parentElement?.querySelector(".archive-tooltip") as HTMLElement;
+              if (tooltip) tooltip.style.display = "block";
+            }}
+            onMouseLeave={(e) => {
+              e.currentTarget.style.backgroundColor = "#FFFFFF";
+              const tooltip = e.currentTarget.parentElement?.querySelector(".archive-tooltip") as HTMLElement;
+              if (tooltip) tooltip.style.display = "none";
+            }}
+            style={{
+              height: 36,
+              padding: "0 24px",
+              borderRadius: "var(--radius-button)",
+              background: "#FFFFFF",
+              color: "var(--color-primary)",
+              border: "1px solid var(--color-primary)",
+              cursor: "pointer",
+              fontSize: "var(--font-body)",
+              transition: "background-color 120ms",
+            }}
+          >
+            {domain?.isArchived ? "恢复此安全域" : "归档此安全域"}
+          </button>
+          {/* Tooltip */}
+          <div
+            className="archive-tooltip"
+            style={{
+              display: "none",
+              position: "absolute",
+              bottom: "100%",
+              left: "50%",
+              transform: "translateX(-50%)",
+              marginBottom: 8,
+              background: "var(--color-primary)",
+              color: "#FFFFFF",
+              fontSize: "13px",
+              padding: "6px 12px",
+              borderRadius: 4,
+              whiteSpace: "nowrap",
+              boxShadow: "0 2px 8px rgba(0,0,0,0.15)",
+              pointerEvents: "none",
+              zIndex: 10,
+            }}
+          >
+            {domain?.isArchived
+              ? "将此安全域移回安全域目录，原有配置保持不变"
+              : "将此安全域移至归档目录，数据与功能保持不变"}
+            <div style={{
+              position: "absolute",
+              top: "100%",
+              left: "50%",
+              transform: "translateX(-50%)",
+              borderLeft: "5px solid transparent",
+              borderRight: "5px solid transparent",
+              borderTop: "5px solid var(--color-primary)",
+            }} />
+          </div>
+        </div>
+        )}
+
         <button
-          onClick={handleDeactivate}
-          disabled={isDeactivated}
+          onClick={isDeactivated ? () => setShowRemoveConfirmModal(true) : handleDeactivate}
+          disabled={false}
           style={{
             height: 36,
             padding: "0 24px",
             borderRadius: "var(--radius-button)",
-            background: isDeactivated ? "#f5f5f5" : "#FFFFFF",
-            color: isDeactivated ? "#d9d9d9" : "#ff4d4f",
-            border: isDeactivated ? "1px solid #e8e8e8" : "1px solid #ff4d4f",
-            cursor: isDeactivated ? "not-allowed" : "pointer",
+            background: "#FFFFFF",
+            color: "#ff4d4f",
+            border: "1px solid #ff4d4f",
+            cursor: "pointer",
             fontSize: "var(--font-body)",
             transition: "background-color 120ms, border-color 120ms",
           }}
-          onMouseEnter={(e) => {
-            if (!isDeactivated) e.currentTarget.style.backgroundColor = "#fff1f0";
-          }}
-          onMouseLeave={(e) => {
-            if (!isDeactivated) e.currentTarget.style.backgroundColor = "#FFFFFF";
-          }}
-          onMouseDown={(e) => {
-            if (!isDeactivated) e.currentTarget.style.backgroundColor = "#ffccc7";
-          }}
-          onMouseUp={(e) => {
-            if (!isDeactivated) e.currentTarget.style.backgroundColor = "#FFFFFF";
-          }}
+          onMouseEnter={(e) => { e.currentTarget.style.backgroundColor = "#fff1f0"; }}
+          onMouseLeave={(e) => { e.currentTarget.style.backgroundColor = "#FFFFFF"; }}
+          onMouseDown={(e) => { e.currentTarget.style.backgroundColor = "#ffccc7"; }}
+          onMouseUp={(e) => { e.currentTarget.style.backgroundColor = "#FFFFFF"; }}
         >
-          {isDeactivated ? "已停用" : "停用此安全域"}
+          {isDeactivated ? "移除此安全域" : "停用此安全域"}
         </button>
       </div>
 
@@ -1481,7 +1746,7 @@ export default function DomainDetailPage({
       {/* 加密文件至此安全域弹窗 */}
       {showEncryptModal && (
         <div
-          onClick={() => { setShowEncryptModal(false); setSelectedFileName(""); }}
+          onClick={() => { setShowEncryptModal(false); setSelectedFileName(""); setIsEncrypting(false); setEncryptProgress(0); setOutputPath(""); }}
           style={{
             position: "fixed",
             inset: 0,
@@ -1508,44 +1773,59 @@ export default function DomainDetailPage({
                 加密文件至此安全域
               </h2>
               <button
-                onClick={() => { setShowEncryptModal(false); setSelectedFileName(""); }}
+                onClick={() => { setShowEncryptModal(false); setSelectedFileName(""); setIsEncrypting(false); setEncryptProgress(0); setOutputPath(""); }}
                 style={{ border: "none", background: "none", cursor: "pointer", fontSize: "24px", color: "#999", padding: "0 4px", lineHeight: 1 }}
               >×</button>
             </div>
 
             {/* 弹窗内容 */}
-            <div style={{ marginBottom: 40 }}>
+            <div style={{ marginBottom: isEncrypting ? 24 : 40 }}>
+              {/* 选择文件 */}
               <div style={{ fontSize: "16px", color: "var(--text-label)", marginBottom: 12 }}>
                 <span style={{ color: "#ff4d4f" }}>*</span>选择文件
               </div>
-              <div
-                onClick={() => {
-                  const input = document.querySelector<HTMLInputElement>("#encrypt-file-input");
-                  input?.click();
-                }}
-                style={{
-                  width: "100%",
-                  height: 44,
-                  border: "1px solid #d9d9d9",
-                  borderRadius: 4,
-                  background: "#FFFFFF",
-                  display: "flex",
-                  alignItems: "center",
-                  gap: 8,
-                  padding: "0 12px",
-                  cursor: "pointer",
-                  transition: "border-color 120ms",
-                  boxSizing: "border-box",
-                }}
-                onMouseEnter={(e) => { e.currentTarget.style.borderColor = "var(--color-primary)"; }}
-                onMouseLeave={(e) => { e.currentTarget.style.borderColor = "#d9d9d9"; }}
-              >
-                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#8c8c8c" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                  <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z" />
-                </svg>
-                <span style={{ fontSize: "14px", color: selectedFileName ? "var(--text-label)" : "#8c8c8c" }}>
-                  {selectedFileName || "选择文件或文件夹"}
-                </span>
+              <div style={{ display: "flex", gap: 8 }}>
+                <div
+                  style={{
+                    flex: 1,
+                    height: 44,
+                    border: "1px solid #d9d9d9",
+                    borderRadius: 6,
+                    background: "#FFFFFF",
+                    display: "flex",
+                    alignItems: "center",
+                    padding: "0 12px",
+                    boxSizing: "border-box",
+                  }}
+                >
+                  <span style={{ fontSize: "14px", color: selectedFileName ? "var(--text-label)" : "#8c8c8c" }}>
+                    {selectedFileName || "未选择文件"}
+                  </span>
+                </div>
+                <button
+                  onClick={() => {
+                    if (!isEncrypting) {
+                      const input = document.querySelector<HTMLInputElement>("#encrypt-file-input");
+                      input?.click();
+                    }
+                  }}
+                  disabled={isEncrypting}
+                  style={{
+                    height: 44,
+                    padding: "0 20px",
+                    borderRadius: 6,
+                    background: "#FFFFFF",
+                    color: "var(--color-primary)",
+                    border: "1px solid var(--color-primary)",
+                    cursor: isEncrypting ? "not-allowed" : "pointer",
+                    fontSize: "14px",
+                    fontWeight: 500,
+                    whiteSpace: "nowrap",
+                    transition: "background-color 120ms",
+                  }}
+                  onMouseEnter={(e) => { if (!isEncrypting) e.currentTarget.style.background = "#E8F0FE"; }}
+                  onMouseLeave={(e) => { e.currentTarget.style.background = "#FFFFFF"; }}
+                >浏览</button>
               </div>
               <input
                 id="encrypt-file-input"
@@ -1556,6 +1836,99 @@ export default function DomainDetailPage({
                   if (file) setSelectedFileName(file.name);
                 }}
               />
+
+              {/* 输出路径（非必选） */}
+              <div style={{ marginTop: 24 }}>
+                <div style={{ fontSize: "16px", color: "var(--text-label)", marginBottom: 12 }}>
+                  输出路径<span style={{ fontSize: "13px", color: "#8c8c8c", marginLeft: 4 }}>（可选）</span>
+                </div>
+                <div style={{ display: "flex", gap: 8 }}>
+                  <div
+                    style={{
+                      flex: 1,
+                      height: 44,
+                      border: "1px solid #d9d9d9",
+                      borderRadius: 6,
+                      background: "#FFFFFF",
+                      display: "flex",
+                      alignItems: "center",
+                      padding: "0 12px",
+                      boxSizing: "border-box",
+                    }}
+                  >
+                    <span style={{ fontSize: "14px", color: outputPath ? "var(--text-label)" : "#8c8c8c" }}>
+                      {outputPath || "未选择路径"}
+                    </span>
+                  </div>
+                  <button
+                    onClick={() => {
+                      if (!isEncrypting) {
+                        const input = document.querySelector<HTMLInputElement>("#encrypt-folder-input");
+                        input?.click();
+                      }
+                    }}
+                    disabled={isEncrypting}
+                    style={{
+                      height: 44,
+                      padding: "0 20px",
+                      borderRadius: 6,
+                      background: "#FFFFFF",
+                      color: "var(--color-primary)",
+                      border: "1px solid var(--color-primary)",
+                      cursor: isEncrypting ? "not-allowed" : "pointer",
+                      fontSize: "14px",
+                      fontWeight: 500,
+                      whiteSpace: "nowrap",
+                      transition: "background-color 120ms",
+                    }}
+                    onMouseEnter={(e) => { if (!isEncrypting) e.currentTarget.style.background = "#E8F0FE"; }}
+                    onMouseLeave={(e) => { e.currentTarget.style.background = "#FFFFFF"; }}
+                  >浏览</button>
+                </div>
+                <input
+                  id="encrypt-folder-input"
+                  type="file"
+                  /* @ts-ignore */
+                  webkitdirectory=""
+                  style={{ display: "none" }}
+                  onChange={(e) => {
+                    const files = e.target.files;
+                    if (files && files.length > 0) {
+                      const fullPath = files[0].webkitRelativePath || files[0].name;
+                      const folderName = fullPath.split("/")[0];
+                      setOutputPath(folderName);
+                    }
+                  }}
+                />
+              </div>
+
+              {/* 加密进度条 */}
+              {isEncrypting && (
+                <div style={{ marginTop: 32 }}>
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 8 }}>
+                    <span style={{ fontSize: "14px", color: "var(--text-label)" }}>加密进度</span>
+                    <span style={{ fontSize: "14px", color: "var(--text-label)" }}>{encryptProgress}%</span>
+                  </div>
+                  <div style={{
+                    width: "100%",
+                    height: 8,
+                    borderRadius: 4,
+                    background: "#f0f0f0",
+                    overflow: "hidden",
+                  }}>
+                    <div style={{
+                      width: `${encryptProgress}%`,
+                      height: "100%",
+                      borderRadius: 4,
+                      background: "var(--color-primary)",
+                      transition: "width 300ms ease-in-out",
+                    }} />
+                  </div>
+                  <div style={{ marginTop: 20, display: "flex", justifyContent: "center" }}>
+                    <span style={{ fontSize: "14px", color: "#8c8c8c" }}>正在加密文件，请稍候...</span>
+                  </div>
+                </div>
+              )}
             </div>
 
             {/* 弹窗底部 */}
@@ -1568,42 +1941,66 @@ export default function DomainDetailPage({
                   background: "#FFFFFF",
                   color: "var(--text-label)",
                   border: "1px solid var(--border-field)",
-                  cursor: "pointer",
+                  cursor: isEncrypting ? "not-allowed" : "pointer",
                   fontSize: "14px",
                   transition: "background-color 120ms",
                 }}
-                onMouseEnter={(e) => { e.currentTarget.style.backgroundColor = "#E8F0FE"; }}
+                onMouseEnter={(e) => { if (!isEncrypting) e.currentTarget.style.backgroundColor = "#E8F0FE"; }}
                 onMouseLeave={(e) => { e.currentTarget.style.backgroundColor = "#FFFFFF"; }}
               >查看加密记录</button>
               <button
                 onClick={() => {
-                  const now = new Date();
-                  const timeStr = `${now.getFullYear()}-${now.getMonth() + 1}-${now.getDate()} ${now.getHours()}:${String(now.getMinutes()).padStart(2, "0")}`;
-                  setEncryptedFiles(prev => [
-                    ...prev,
-                    { name: selectedFileName, path: `本地磁盘D:\\加密存储\\公共数据研究安全域\\encrypt`, time: timeStr, size: "922MB", status: "待接收" },
-                  ]);
-                  setShowEncryptModal(false);
-                  setSelectedFileName("");
-                  setShowEncryptSuccessModal(true);
+                  if (isEncrypting) return;
+                  setIsEncrypting(true);
+                  setEncryptProgress(0);
+                  // 保存当前值到局部变量，避免闭包问题
+                  const currentFile = selectedFileName;
+                  const currentPath = outputPath;
+                  let completed = false;
+                  const timer = setInterval(() => {
+                    setEncryptProgress(prev => {
+                      if (completed) return prev;
+                      const next = prev + Math.random() * 8 + 2;
+                      if (next >= 100) {
+                        completed = true;
+                        clearInterval(timer);
+                        setTimeout(() => {
+                          setShowEncryptModal(false);
+                          setSelectedFileName("");
+                          setIsEncrypting(false);
+                          setEncryptProgress(0);
+                          setOutputPath("");
+                          const now = new Date();
+                          const timeStr = `${now.getFullYear()}-${now.getMonth() + 1}-${now.getDate()} ${now.getHours()}:${String(now.getMinutes()).padStart(2, "0")}`;
+                          setEncryptedFiles(prev => [
+                            ...prev,
+                            { name: currentFile, path: currentPath || `本地磁盘D:\\加密存储\\公共数据研究安全域\\encrypt`, time: timeStr, size: "922MB", status: "待接收" },
+                          ]);
+                          setShowEncryptSuccessModal(true);
+                        }, 600);
+                        return 100;
+                      }
+                      return Math.min(next, 99);
+                    });
+                  }, 400);
                 }}
-                disabled={!selectedFileName}
+                disabled={!selectedFileName || isEncrypting}
                 style={{
                   height: 36,
                   padding: "0 20px",
                   borderRadius: 4,
                   border: "none",
-                  background: selectedFileName ? "var(--color-primary)" : "#cbd5e0",
-                  color: selectedFileName ? "var(--color-primary-text)" : "#FFFFFF",
-                  cursor: selectedFileName ? "pointer" : "not-allowed",
+                  background: (!selectedFileName || isEncrypting) ? "#cbd5e0" : "var(--color-primary)",
+                  color: (!selectedFileName || isEncrypting) ? "#FFFFFF" : "var(--color-primary-text)",
+                  cursor: (!selectedFileName || isEncrypting) ? "not-allowed" : "pointer",
                   fontSize: "14px",
                   transition: "background-color 120ms",
                 }}
                 onMouseEnter={(e) => {
-                  if (selectedFileName) e.currentTarget.style.backgroundColor = "#2A6A9A";
+                  if (selectedFileName && !isEncrypting) e.currentTarget.style.backgroundColor = "#2A6A9A";
                 }}
                 onMouseLeave={(e) => {
-                  if (selectedFileName) e.currentTarget.style.backgroundColor = "var(--color-primary)";
+                  if (selectedFileName && !isEncrypting) e.currentTarget.style.backgroundColor = "var(--color-primary)";
                 }}
               >加密文件</button>
             </div>
@@ -1710,6 +2107,105 @@ export default function DomainDetailPage({
                   onMouseLeave={(e) => { e.currentTarget.style.backgroundColor = "var(--color-primary)"; }}
                 >传输文件</button>
               </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* 移除此安全域确认弹窗 */}
+      {showRemoveConfirmModal && (
+        <div
+          onClick={() => setShowRemoveConfirmModal(false)}
+          style={{
+            position: "fixed",
+            inset: 0,
+            background: "rgba(0, 0, 0, 0.5)",
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+            zIndex: 1000,
+          }}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            style={{
+              width: 530,
+              background: "#FFFFFF",
+              borderRadius: 8,
+              padding: 32,
+              boxShadow: "0 4px 20px rgba(0,0,0,0.15)",
+            }}
+          >
+            {/* 弹窗头部 */}
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 24 }}>
+              <h2 style={{ fontSize: "22px", fontWeight: "bold", color: "var(--text-heading)", margin: 0 }}>
+                确定移除此安全域吗？
+              </h2>
+              <button
+                onClick={() => setShowRemoveConfirmModal(false)}
+                style={{ border: "none", background: "none", cursor: "pointer", fontSize: "24px", color: "#999", padding: "0 4px", lineHeight: 1 }}
+              >×</button>
+            </div>
+
+            {/* 警告提示框 */}
+            <div style={{
+              display: "flex",
+              alignItems: "center",
+              gap: 12,
+              padding: 16,
+              background: "#fffbe6",
+              border: "1px solid #ffe58f",
+              borderRadius: 6,
+              marginBottom: 32,
+            }}>
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#fa8c16" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ flexShrink: 0 }}>
+                <circle cx="12" cy="12" r="10" />
+                <line x1="12" y1="8" x2="12" y2="12" />
+                <line x1="12" y1="16" x2="12.01" y2="16" />
+              </svg>
+              <span style={{ fontSize: "14px", color: "var(--text-label)", lineHeight: 1.5 }}>
+                移除后该安全域将从列表中消失，该操作不可恢复。
+              </span>
+            </div>
+
+            {/* 弹窗底部 */}
+            <div style={{ display: "flex", justifyContent: "flex-end", gap: 12 }}>
+              <button
+                onClick={() => setShowRemoveConfirmModal(false)}
+                style={{
+                  height: 36,
+                  padding: "0 20px",
+                  borderRadius: 4,
+                  background: "#FFFFFF",
+                  color: "var(--text-label)",
+                  border: "1px solid var(--border-field)",
+                  cursor: "pointer",
+                  fontSize: "14px",
+                  transition: "background-color 120ms",
+                }}
+                onMouseEnter={(e) => { e.currentTarget.style.backgroundColor = "#f5f5f5"; }}
+                onMouseLeave={(e) => { e.currentTarget.style.backgroundColor = "#FFFFFF"; }}
+              >取消</button>
+              <button
+                onClick={() => {
+                  setShowRemoveConfirmModal(false);
+                  onDeleteDomain?.(domain!.domainCode);
+                  navigate("/domains");
+                }}
+                style={{
+                  height: 36,
+                  padding: "0 20px",
+                  borderRadius: 4,
+                  border: "none",
+                  background: "#ff4d4f",
+                  color: "#FFFFFF",
+                  cursor: "pointer",
+                  fontSize: "14px",
+                  transition: "background-color 120ms",
+                }}
+                onMouseEnter={(e) => { e.currentTarget.style.backgroundColor = "#f5222d"; }}
+                onMouseLeave={(e) => { e.currentTarget.style.backgroundColor = "#ff4d4f"; }}
+              >确定</button>
             </div>
           </div>
         </div>
@@ -1917,6 +2413,175 @@ export default function DomainDetailPage({
                 </div>
               );
             })()}
+          </div>
+        </div>
+      )}
+
+      {/* 新手引导遮罩层 */}
+      {showGuide && (
+        <div
+          onClick={() => { setShowGuide(false); setGuideStep(1); setGuideReady(true); }}
+          style={{
+            position: "fixed",
+            inset: 0,
+            background: "rgba(0, 0, 0, 0.55)",
+            zIndex: 1001,
+          }}
+        />
+      )}
+
+      {/* 引导提示框（独立于遮罩层，避免裁剪） */}
+      {showGuide && guideReady && (
+        <div
+          onClick={(e) => e.stopPropagation()}
+          style={{
+            ...guideTooltipStyle,
+            width: guideStep === 4 ? 460 : 380,
+            background: "var(--color-primary)",
+            borderRadius: 8,
+            padding: "24px",
+            zIndex: 1002,
+            boxShadow: "0 8px 24px rgba(0,0,0,0.25)",
+          }}
+        >
+          {/* 向上/向下箭头 */}
+          <div style={{
+            position: "absolute",
+            [guideArrowUp ? "top" : "bottom"]: -8,
+            left: "50%",
+            transform: "translateX(-50%)",
+            width: 0,
+            height: 0,
+            ...(guideArrowUp
+              ? { borderLeft: "10px solid transparent", borderRight: "10px solid transparent", borderBottom: "10px solid var(--color-primary)" }
+              : { borderLeft: "10px solid transparent", borderRight: "10px solid transparent", borderTop: "10px solid var(--color-primary)" }
+            ),
+          }} />
+
+          {/* 头部 */}
+          <div style={{
+            display: "flex",
+            justifyContent: "space-between",
+            alignItems: "center",
+          }}>
+            <span style={{ fontSize: "18px", fontWeight: "bold", color: "#FFFFFF" }}>
+              {guideStep === 1 ? "加密文件" : guideStep === 2 ? "创建安全域实例" : guideStep === 3 ? "可见用户列表" : guideStep === 4 ? "安全域实例列表" : guideStep === 5 ? "应用白名单审核列表" : "文件导出审核列表"}
+            </span>
+            <span style={{ fontSize: "14px", color: "#FFFFFF" }}>{guideStep}/6</span>
+          </div>
+
+          {/* 正文 */}
+          <div style={{
+            marginTop: 12,
+            fontSize: "14px",
+            color: "#FFFFFF",
+            lineHeight: 1.6,
+          }}>
+            {guideStep === 1
+              ? "将普通文件加密为安全域专属的加密文件，仅能在本安全域的实例内使用。加密后可直接传输给安全域使用方，保障文件在传输与使用过程中安全可控。"
+              : guideStep === 2
+              ? "点击按钮创建安全域实例。实例是安全域在设备上的加密存储空间，创建后需由安全域创建者审核授权，审核通过即可挂载使用。"
+              : guideStep === 3
+              ? "管理可查看该安全域的用户。被添加用户可查看安全域并申请实例化，创建者可随时添加或移除可见用户。"
+              : guideStep === 4
+              ? <>
+                  <div style={{ marginBottom: 16 }}>
+                    展示该安全域下所有由安全域使用方申请的实例，支持查看实例详情、运行状态、存储空间等信息，安全域创建者可在此对实例申请进行审核、管理实例全生命周期。
+                  </div>
+                  <div style={{ fontWeight: "bold", marginBottom: 8 }}>
+                    实例状态说明：
+                  </div>
+                  <ul style={{ margin: 0, paddingLeft: 20 }}>
+                    <li style={{ marginBottom: 4 }}>待审核：安全域使用方已提交实例申请，安全域创建方可进行审核</li>
+                    <li style={{ marginBottom: 4 }}>已授权：实例申请已审核通过，可启动使用</li>
+                    <li style={{ marginBottom: 4 }}>运行中：实例已启动并正常使用</li>
+                    <li style={{ marginBottom: 4 }}>已拒绝：实例申请未审核通过</li>
+                    <li>已结束：实例已停止运行</li>
+                  </ul>
+                </>
+              : guideStep === 5
+              ? "查看安全域使用方提交的进程 / 应用白名单申请。审核通过后，该进程 / 应用可在安全域实例内正常运行、读写文件；未加入白名单的应用无法访问实例内加密数据。"
+              : "查看安全域使用方提交的文件导出申请，创建者可审批通过或拒绝。仅审核通过的文件可按授权策略导出至实例外部，保障数据安全可控。"
+            }
+          </div>
+
+          {/* 底部 */}
+          <div style={{
+            marginTop: guideStep === 4 ? 24 : 20,
+            display: "flex",
+            justifyContent: "space-between",
+            alignItems: "center",
+          }}>
+            <label style={{
+              display: "flex",
+              alignItems: "center",
+              gap: 8,
+              cursor: "pointer",
+              fontSize: "14px",
+              color: "#FFFFFF",
+              userSelect: "none",
+            }}>
+              <input
+                type="checkbox"
+                checked={guideDontShowAgain}
+                onChange={(e) => setGuideDontShowAgain(e.target.checked)}
+                style={{
+                  width: 16,
+                  height: 16,
+                  accentColor: "#FFFFFF",
+                  cursor: "pointer",
+                }}
+              />
+              不再提示
+            </label>
+            <div style={{ display: "flex", gap: 12 }}>
+              {guideStep > 1 && (
+                <button
+                  onClick={() => {
+                    if (guideStep > 1) {
+                      setGuideStep(guideStep - 1);
+                      setGuideReady(true);
+                    }
+                  }}
+                  style={{
+                    height: 32,
+                    padding: "6px 16px",
+                    borderRadius: 4,
+                    background: "transparent",
+                    color: "#FFFFFF",
+                    border: "1px solid #FFFFFF",
+                    cursor: "pointer",
+                    fontSize: "14px",
+                    fontWeight: 500,
+                    whiteSpace: "nowrap",
+                  }}
+                >上一个</button>
+              )}
+              <button
+                onClick={() => {
+                  if (guideStep < 6) {
+                    const next = guideStep + 1;
+                    setGuideStep(next);
+                    if (next === 4 || next === 5 || next === 6) setGuideReady(false);
+                  } else {
+                    setShowGuide(false);
+                    setGuideStep(1);
+                  }
+                }}
+                style={{
+                  height: 32,
+                  padding: "6px 16px",
+                  borderRadius: 4,
+                  background: "#FFFFFF",
+                  color: "var(--color-primary)",
+                  border: "none",
+                  cursor: "pointer",
+                  fontSize: "14px",
+                  fontWeight: 500,
+                  whiteSpace: "nowrap",
+                }}
+              >下一个</button>
+            </div>
           </div>
         </div>
       )}

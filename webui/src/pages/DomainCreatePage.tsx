@@ -10,6 +10,7 @@ export default function DomainCreatePage({ onDomainCreated }: { onDomainCreated?
   const [description, setDescription] = useState("");
   const [showUserModal, setShowUserModal] = useState(false);
   const [newAccount, setNewAccount] = useState("");
+  const [showUserError, setShowUserError] = useState(false);
 
   const isDisabled = !domainName.trim();
 
@@ -53,15 +54,21 @@ export default function DomainCreatePage({ onDomainCreated }: { onDomainCreated?
   };
 
   const handleAddUser = () => {
-    if (newAccount.trim()) {
-      setVisibleUsers([...visibleUsers, {
-        id: Date.now().toString(),
-        account: newAccount.trim(),
-        name: newAccount.trim(),
-      }]);
-      setNewAccount("");
-      setShowUserModal(false);
+    const trimmed = newAccount.trim();
+    if (!trimmed) return;
+    // 账号字符大于 15 时显示错误提示
+    if (trimmed.length > 15) {
+      setShowUserError(true);
+      return;
     }
+    setVisibleUsers([...visibleUsers, {
+      id: Date.now().toString(),
+      account: trimmed,
+      name: trimmed,
+    }]);
+    setNewAccount("");
+    setShowUserModal(false);
+    setShowUserError(false);
   };
 
   return (
@@ -387,89 +394,115 @@ export default function DomainCreatePage({ onDomainCreated }: { onDomainCreated?
           alignItems: "center",
           justifyContent: "center",
           zIndex: 1000,
-        }}>
-          <div style={{
+        }}
+          onClick={() => { setShowUserModal(false); setShowUserError(false); }}>
+          <div onClick={(e) => e.stopPropagation()} style={{
             width: 550,
             background: "#FFFFFF",
             borderRadius: 8,
             padding: 32,
             boxShadow: "0 4px 20px rgba(0,0,0,0.15)",
           }}>
+            {/* Header */}
             <div style={{
               display: "flex",
               alignItems: "center",
               justifyContent: "space-between",
               marginBottom: 24,
             }}>
-              <h3 style={{ fontSize: "20px", fontWeight: "bold", color: "#333", margin: 0 }}>
+              <h3 style={{ fontSize: "20px", fontWeight: "bold", color: "var(--text-heading)", margin: 0 }}>
                 添加可见用户
               </h3>
               <button
-                onClick={() => setShowUserModal(false)}
+                onClick={() => { setShowUserModal(false); setShowUserError(false); }}
                 style={{
                   border: "none",
                   background: "none",
                   cursor: "pointer",
-                  fontSize: "20px",
+                  fontSize: "22px",
                   color: "#999",
+                  padding: "0 4px",
+                  lineHeight: 1,
                 }}
               >×</button>
             </div>
-            <div style={{ display: "flex", flexDirection: "column", gap: 8, marginBottom: 16 }}>
-              <label style={{ fontSize: "16px", color: "#333" }}>账号：</label>
+
+            {/* Body */}
+            <div style={{ marginBottom: 16 }}>
+              <label style={{ display: "block", fontSize: "16px", color: "var(--text-label)", fontWeight: 500, marginBottom: 8 }}>典枢号：</label>
               <input
                 type="text"
                 value={newAccount}
-                onChange={(e) => setNewAccount(e.target.value)}
-                placeholder="请输入账号"
+                onChange={(e) => { setNewAccount(e.target.value); setShowUserError(false); }}
+                placeholder="请输对方的典枢号以添加可见用户"
                 style={{
+                  width: "100%",
                   height: 40,
                   padding: "0 12px",
                   borderRadius: 4,
-                  border: "1px solid var(--color-primary)",
+                  border: showUserError ? "1px solid #ff4d4f" : "1px solid var(--color-primary)",
                   background: "#FFFFFF",
                   fontSize: "14px",
                   color: "var(--text-label)",
                   outline: "none",
                   boxSizing: "border-box",
                 }}
-
               />
+              {/* 帮助链接 */}
+              <div style={{ display: "flex", alignItems: "center", gap: 6, marginTop: 8 }}>
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--color-primary)" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                  <circle cx="12" cy="12" r="10" />
+                  <path d="M12 16v-4" />
+                  <path d="M12 8h.01" />
+                </svg>
+                <a
+                  href="#"
+                  style={{ fontSize: "14px", color: "var(--color-primary)", textDecoration: "underline", cursor: "pointer" }}
+                  onClick={(e) => e.preventDefault()}
+                >
+                  什么是典枢号？
+                </a>
+              </div>
+              {/* 错误提示 */}
+              {showUserError && (
+                <div style={{
+                  display: "flex",
+                  alignItems: "center",
+                  gap: 6,
+                  marginTop: 8,
+                }}>
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#ff4d4f" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                    <circle cx="12" cy="12" r="10" />
+                    <line x1="12" y1="8" x2="12" y2="12" />
+                    <line x1="12" y1="16" x2="12.01" y2="16" />
+                  </svg>
+                  <span style={{ fontSize: "14px", color: "#ff4d4f" }}>该账号不存在，请检查后重新输入</span>
+                </div>
+              )}
             </div>
-            <div style={{
-              background: "#E8F0FE",
-              borderRadius: 4,
-              padding: "12px 16px",
-              marginBottom: 24,
-            }}>
-              <span style={{ fontSize: "14px", color: "#666" }}>提示：一次只可以输入一个账号</span>
-            </div>
-            <div style={{ display: "flex", justifyContent: "flex-end", gap: 12 }}>
+
+            {/* Footer */}
+            <div style={{ display: "flex", justifyContent: "flex-end", gap: 12, paddingTop: 8 }}>
               <button
-                onClick={() => setShowUserModal(false)}
+                onClick={() => { setShowUserModal(false); setShowUserError(false); }}
                 style={{
                   height: 36,
                   padding: "0 24px",
                   borderRadius: 4,
                   background: "#FFFFFF",
-                  color: "#333",
+                  color: "var(--text-label)",
                   border: "1px solid #e8e8e8",
                   cursor: "pointer",
                   fontSize: "14px",
+                  transition: "background-color 120ms",
                 }}
-                onMouseEnter={(e) => {
-                  e.currentTarget.style.backgroundColor = "#E8F0FE";
-                }}
-                onMouseLeave={(e) => {
-                  e.currentTarget.style.backgroundColor = "#FFFFFF";
-                }}
-                onMouseDown={(e) => {
-                  e.currentTarget.style.backgroundColor = "#D0E0FA";
-                }}
-                onMouseUp={(e) => {
-                  e.currentTarget.style.backgroundColor = "#FFFFFF";
-                }}
+                onMouseEnter={(e) => { e.currentTarget.style.backgroundColor = "#E8F0FE"; }}
+                onMouseLeave={(e) => { e.currentTarget.style.backgroundColor = "#FFFFFF"; }}
+                onMouseDown={(e) => { e.currentTarget.style.backgroundColor = "#D0E0FA"; }}
+                onMouseUp={(e) => { e.currentTarget.style.backgroundColor = "#FFFFFF"; }}
               >取消</button>
+
+              {/* 添加按钮 */}
               <button
                 onClick={handleAddUser}
                 disabled={!newAccount.trim()}
@@ -477,11 +510,12 @@ export default function DomainCreatePage({ onDomainCreated }: { onDomainCreated?
                   height: 36,
                   padding: "0 24px",
                   borderRadius: 4,
-                  background: newAccount.trim() ? "var(--color-primary)" : "#a0aec0",
-                  color: "#FFFFFF",
                   border: "none",
                   cursor: newAccount.trim() ? "pointer" : "not-allowed",
                   fontSize: "14px",
+                  background: newAccount.trim() ? "var(--color-primary)" : "#a0aec0",
+                  color: "#FFFFFF",
+                  transition: "background-color 120ms",
                 }}
                 onMouseEnter={(e) => {
                   if (newAccount.trim()) {

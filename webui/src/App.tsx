@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useState } from "react";
-import { Navigate, Route, Routes, useNavigate } from "react-router-dom";
-
+import { Route, Routes, useNavigate } from "react-router-dom";
+import logosvg from "./assets/数据安全柜icon.png";
 import { ApiError, authApi, domainApi, messageApi, type DomainInfo, type InstanceInfo, type SessionInfo }
   from "./api/client";
 import Sidebar from "./components/Sidebar";
 import { ErrorNotice } from "./components/ui";
 import AuditsPage from "./pages/AuditsPage";
+import AboutPage from "./pages/AboutPage";
 import DomainCreatePage from "./pages/DomainCreatePage";
 import DomainDetailPage from "./pages/DomainDetailPage";
 import DomainsPage from "./pages/DomainsPage";
@@ -343,7 +344,12 @@ export default function App() {
       <main style={{ flex: 1, padding: 32, overflowY: "auto", overflowX: "hidden" }}>
         {fatal && <ErrorNotice message={fatal} />}
         <Routes>
-          <Route path="/" element={<Navigate to="/domains/domain-003" replace />} />
+          <Route path="/" element={
+            <div style={{ height: "100%", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center" }}>
+              <img src={logosvg} alt="数据安全柜" style={{ width: 100, height: 100, marginBottom: 16 }} />
+              <div style={{ fontSize: "24px", fontWeight: "bold", color: "var(--color-primary)" }}>数据安全柜控制台</div>
+            </div>
+          } />
           <Route path="/domains" element={<DomainsPage />} />
           <Route path="/domains/create" element={<DomainCreatePage onDomainCreated={(d) => {
             setDomains(prev => [...prev, d]);
@@ -351,8 +357,8 @@ export default function App() {
           {/* @ts-ignore */}
           <Route path="/domains/:code" element={<DomainDetailPage domains={domains} instances={instances} onUpdateDomain={(d: DomainInfo) => {
             setDomains(prev => prev.map(item => item.domainCode === d.domainCode ? d : item));
-          }} onUpdateInstance={(updated: InstanceInfo) => {
-            setInstances(prev => prev.map(i => i.instanceCode === updated.instanceCode ? updated : i));
+          }} onDeleteDomain={(code: string) => {
+            setDomains(prev => prev.filter(item => item.domainCode !== code));
           }} />} />
           <Route path="/domains/:code/instances/create" element={<InstanceCreatePage domains={domains} onSubmit={(inst) => setInstances(prev => [...prev, inst])} />} />
           <Route path="/instances/:instanceCode" element={<InstanceDetailPage instances={instances} onUpdateInstance={(updated) => {
@@ -364,6 +370,7 @@ export default function App() {
           <Route path="/events" element={<EventsPage />} />
           <Route path="/file-transfer" element={<FileTransferPage />} />
           <Route path="/transfer-history" element={<TransferHistoryPage />} />
+          <Route path="/about" element={<AboutPage />} />
         </Routes>
       </main>
     </div>
