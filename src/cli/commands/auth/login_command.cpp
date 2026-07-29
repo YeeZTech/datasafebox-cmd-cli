@@ -2,6 +2,7 @@
 #include <iostream>
 #include <memory>
 
+#include "bridge/jwt_claims.h"
 #include "cli/command.h"
 #include "cli/command_support.h"
 #include "cli/commands/auth/actions.h"
@@ -27,14 +28,24 @@ class LoginCommand : public cli_support::Command {
 int LoginCommand::Run(const cli_support::AppContext& ctx, const CommandOptions& options) {
   (void)options;
   const auto existing = bridge::session_store::Load();
-  // owner 为空说明是缺少组织信息的旧会话——放行重新登录以补齐，避免"补不到
-  // owner 又无法重登"的死锁。owner 完整才视为已登录并短路。
-  if (existing.has_value() && !existing->owner.trimmed().isEmpty()) {
+  // 只有"仍然可用"的会话才短路。两类名存实亡的会话必须放行重新登录，否则用户
+  // 只剩先 logout 再 login 一条路：
+  // - owner 为空：缺少组织信息的旧会话，拦下会陷入"补不到 owner 又无法重登"的死锁；
+  // - token 已过期：业务命令此时一律提示"登录已过期，请使用 dv auth login 重新登录"，
+  //   这里再答"无需重复登录"就是自相矛盾。
+  const bool session_expired = existing.has_value() && bridge::IsJwtExpired(existing->access_token);
+  if (existing.has_value() && !existing->owner.trimmed().isEmpty() && !session_expired) {
     const QString display =
         !existing->user_name.isEmpty() ? existing->user_name : existing->display_name;
     output::PrintInfo("已登录 " + ToStd(display) + " (" + ToStd(existing->user_id) +
                       ")，无需重复登录。");
     return 0;
+  }
+  if (session_expired) {
+    const QString display =
+        !existing->user_name.isEmpty() ? existing->user_name : existing->display_name;
+    output::PrintInfo("上次登录 " + ToStd(display.isEmpty() ? existing->user_id : display) +
+                      " 已过期，正在重新登录。");
   }
 
   const cli_config::ServerProfile& profile = cli_config::CurrentProfile();
@@ -122,6 +133,8 @@ void LoginCommand::PrintHelp() const {
   std::cout << std::endl;
   std::cout << "说明:" << std::endl;
   std::cout << "  执行后会输出三方登录链接，请在浏览器登录后将授权码输入命令行。" << std::endl;
+  std::cout << "  已登录且登录未过期时直接返回；登录已过期则无需先 logout，本命令" << std::endl;
+  std::cout << "  会直接走一次重新登录。" << std::endl;
   std::cout << std::endl;
   std::cout << "示例:" << std::endl;
   std::cout << "  dv auth login" << std::endl;
