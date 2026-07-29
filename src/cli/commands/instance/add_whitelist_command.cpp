@@ -108,10 +108,12 @@ void AddWhitelistCommand::PrintHelp() const {
   std::cout << "选项:" << std::endl;
   std::cout << "  -p, --path <路径>     应用程序主程序路径 (必填，自动解析动态依赖)" << std::endl;
   std::cout << "  --expire-date <日期>  授权截止日期，不填为永久。支持 2026-07-30 与" << std::endl;
-  std::cout << "                        2026/07/30 两种写法，当日 23:59:59 前有效" << std::endl;
+  std::cout << "                        2026/07/30 两种写法，当日 23:59:59 (UTC+8) 前有效"
+            << std::endl;
   std::cout << "  --reason <原因>       申请原因 (最多500字符)" << std::endl;
   std::cout << std::endl;
-  std::cout << "说明: 是否到期由服务端时钟裁决，修改本机时间或重启都不会延长。" << std::endl;
+  std::cout << "说明: 日期一律按 UTC+8 解释，与本机时区无关（与后端存储时区一致）。" << std::endl;
+  std::cout << "      是否到期由服务端时钟裁决，修改本机时间或重启都不会延长。" << std::endl;
 }
 
 }  // namespace

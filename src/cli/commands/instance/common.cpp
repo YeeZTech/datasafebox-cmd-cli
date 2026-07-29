@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "cli/sdk_facade.h"
+#include "utils/expire_date.h"
 #include "utils/table_printer.h"
 #include "utils/utils.h"
 
@@ -174,12 +175,13 @@ bool EnsureInstanceRunning(const dscc::InstanceInfo& info, const std::string& ac
 }
 
 std::string FormatExpireAt(uint64_t expire_at_ms) {
-  if (expire_at_ms == 0) {
-    return "永久";
-  }
   // 只展示后端给出的到期时刻本身，不在本地判定"是否已过期"：本机时间可被
   // 管理员任意修改，是否到期一律由内核按单调时钟裁决。
-  return ToStd(bridge::FormatTimestamp(expire_at_ms));
+  //
+  // 走 utils::FormatExpireDate 而不是 bridge::FormatTimestamp：后者按本机时区渲染，
+  // 而授权日期是以 UTC+8 填写并存储的，两边不一致会让用户看到一个与自己填的日期
+  // 对不上的截止时刻。createTime 那类时间戳不受影响，仍用 FormatTimestamp。
+  return utils::FormatExpireDate(static_cast<int64_t>(expire_at_ms));
 }
 
 }  // namespace instance_commands

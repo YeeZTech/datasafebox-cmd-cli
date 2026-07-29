@@ -242,9 +242,9 @@ void CreateCommand::PrintHelp() const {
   std::cout << "  --whitelist <路径>     应用白名单主程序路径" << std::endl;
   std::cout << "  --expire-date <日期>   授权截止日期，支持 2026-07-30 与 2026/07/30 两种"
             << std::endl;
-  std::cout << "                         写法，当日 23:59:59 前有效。不填则默认 30 天，"
+  std::cout << "                         写法，当日 23:59:59 (UTC+8) 前有效。不填则默认"
             << std::endl;
-  std::cout << "                         并进入交互确认" << std::endl;
+  std::cout << "                         30 天，并进入交互确认" << std::endl;
   std::cout << "  --force                跳过授权期限确认，直接采用 30 天默认值" << std::endl;
   std::cout << std::endl;
   std::cout << "说明:" << std::endl;
@@ -255,6 +255,7 @@ void CreateCommand::PrintHelp() const {
             << std::endl;
   std::cout << "  --expire-date 同时作为实例与随附应用白名单的授权期限（后端以同一值记录两者）。"
             << std::endl;
+  std::cout << "  日期一律按 UTC+8 解释，与本机时区无关（与后端存储时区一致）。" << std::endl;
   std::cout << "  是否到期由服务端时钟裁决，修改本机时间或重启都不会延长。" << std::endl;
   std::cout << std::endl;
   std::cout << "示例:" << std::endl;

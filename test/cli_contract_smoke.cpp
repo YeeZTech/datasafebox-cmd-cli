@@ -236,10 +236,28 @@ int main(int argc, char* argv[]) {
     CHECK_OR_FAIL(ParseExpireDateToMs(slashed, &slashed_ms, &error), "yyyy/MM/dd accepted");
     CHECK_OR_FAIL(dashed_ms == slashed_ms, "both date formats resolve to the same instant");
 
-    // 边界落在日末而不是日初：需求是"该日期当天仍然有效"。
-    const QDateTime parsed = QDateTime::fromMSecsSinceEpoch(dashed_ms);
+    // 边界落在 UTC+8 日末而不是日初：需求是"该日期当天仍然有效"。
+    const QDateTime parsed = QDateTime::fromMSecsSinceEpoch(dashed_ms, Qt::OffsetFromUTC,
+                                                            utils::kExpireDateUtcOffsetSeconds);
     CHECK_OR_FAIL(parsed.date() == future, "deadline stays on the requested day");
     CHECK_OR_FAIL(parsed.time() == QTime(23, 59, 59), "deadline is the last second of that day");
+
+    // 时区必须钉死在 UTC+8，不能跟随本机 —— 后端 spring.jackson.time-zone=GMT+8，
+    // 跟随本机时区会让同一条命令在 UTC 主机上把截止时刻整体推后 8 小时（落到次日早上）。
+    // 断言的是外部独立算出的 epoch 常量，不用 QDateTime 反推：反推会跟着实现一起错。
+    // 2036-07-30T23:59:59+08:00 == 2101046399000
+    int64_t pinned_ms = 0;
+    CHECK_OR_FAIL(ParseExpireDateToMs("2036-07-30", &pinned_ms, &error),
+                  "a far-future date parses");
+    CHECK_OR_FAIL(pinned_ms == 2101046399000LL,
+                  "2036-07-30 pins to 23:59:59+08:00 regardless of the machine timezone");
+    CHECK_OR_FAIL(ParseExpireDateToMs("2036/01/01", &pinned_ms, &error), "slashed form parses");
+    CHECK_OR_FAIL(pinned_ms == 2082815999000LL, "2036-01-01 pins to 23:59:59+08:00 too");
+
+    // 展示侧同样按 UTC+8 渲染并标注时区，否则用户在非 UTC+8 机器上会看到一个
+    // 与自己填的日期对不上的时刻。
+    CHECK_OR_FAIL(utils::FormatExpireDate(2101046399000LL) == "2036-07-30 23:59:59 (UTC+8)",
+                  "a deadline renders back as the date the user typed");
 
     // 非法输入必须报错而不是静默变成永久 —— 那会把限时授权变成永久授权。
     CHECK_OR_FAIL(!ParseExpireDateToMs("2026-13-45", &expire_ms, &error),
@@ -269,11 +287,13 @@ int main(int argc, char* argv[]) {
     CHECK_OR_FAIL(utils::FormatExpireDate(0) == "永久", "expire date 0 shows as permanent");
     CHECK_OR_FAIL(utils::FormatExpireDate(-1) == "永久", "a negative deadline reads as permanent");
 
-    // 默认期限就是今天往后 30 天的日末，与 create 未指定 --expire-date 时的取值一致。
+    // 默认期限就是 UTC+8 今天往后 30 天的日末，与 create 未指定 --expire-date 时的取值一致。
     const int64_t default_ms = utils::ExpireDateFromToday(30);
-    const QDateTime default_at = QDateTime::fromMSecsSinceEpoch(default_ms);
-    CHECK_OR_FAIL(default_at.date() == QDate::currentDate().addDays(30),
-                  "default deadline is 30 days out");
+    const QDateTime default_at = QDateTime::fromMSecsSinceEpoch(default_ms, Qt::OffsetFromUTC,
+                                                                utils::kExpireDateUtcOffsetSeconds);
+    const QDate today_utc8 =
+        QDateTime::currentDateTimeUtc().toOffsetFromUtc(utils::kExpireDateUtcOffsetSeconds).date();
+    CHECK_OR_FAIL(default_at.date() == today_utc8.addDays(30), "default deadline is 30 days out");
     CHECK_OR_FAIL(default_at.time() == QTime(23, 59, 59), "default deadline is a day end");
   }
 

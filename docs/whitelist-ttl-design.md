@@ -64,13 +64,19 @@
 ## 数据与时间模型
 
 - **申请时**：申请人经 `dv instance add-whitelist --expire-date 2026-07-30` 提交一个**绝对截止日期**。
-  客户端把它按本地时区解析成当日 23:59:59 的 epoch 毫秒（`utils::ParseExpireDateToMs`），作为
+  客户端把它按 **UTC+8** 解析成当日 23:59:59 的 epoch 毫秒（`utils::ParseExpireDateToMs`），作为
   `expireDate` 上送并**记录在后端**；不填则不带该字段，后端读作永久。
 - **无需"锚定"**：截止时刻由申请方直接给出，后端原样落库（`instance_apply.expire_date` /
   `domain_instance.expire_date`，`NULL` = 永久），审批时不需要再算。
-- **本地时区只用于理解输入**：把"2026-07-30 这一天"翻译成一个时刻必须用某个时区，这一步在客户端完成，
-  且**不参与任何到期判定**——判定始终是后端 `expireTime` 与同一响应 `serverTime` 相减。改本机时区/时钟
-  只会改变"我申请的是哪一天"，改不了"已经申请下来的授权还剩多久"。
+- **时区钉死在 UTC+8，不跟随本机**：把"2026-07-30 这一天"翻译成一个时刻必须选定某个时区。
+  后端 `spring.jackson.time-zone=GMT+8`，业务侧说的"7 月 30 日"就是北京时间的那一天，因此客户端
+  用固定偏移 `utils::kExpireDateUtcOffsetSeconds`（+8h）而**不是 `Qt::LocalTime`**。跟随本机时区
+  会让同一条命令在 UTC 主机上把截止时刻整体推后 8 小时（`2026-07-30` 变成北京时间 7 月 31 日
+  07:59:59），在 UTC-5 主机上又提前，同一份运维脚本在不同机器上给出不同的授权期限。
+  展示侧（`utils::FormatExpireDate` / `instance_commands::FormatExpireAt`）同样按 UTC+8 渲染
+  并标注时区，否则用户在非 UTC+8 机器上会看到一个与自己填的日期对不上的时刻。
+- **时区不参与到期判定**：它只决定"我申请的是哪一天"。判定始终是后端 `expireTime` 与同一响应
+  `serverTime` 相减，改本机时区/时钟改不了"已经申请下来的授权还剩多久"。
 - **实例与随附白名单共用一个日期**：`/api/instance/create` 只有一个 `expireDate` 字段，后端把它同时写进
   `domain_instance.expire_date` 与随附主程序白名单的 `instance_apply.expire_date`。因此 `dv instance create`
   只提供一个 `--expire-date`，无法为两者分别设期限。
@@ -279,7 +285,9 @@ data[i]:
 5. **移除回滚**（`gtest_op_task_remove_whitelist.cpp`）：服务端拒绝移除后，条目按重拉到的剩余秒数恢复，
    而非变成永久。
 6. **CLI 合约**（`cli_contract_smoke.cpp`）：`--expire-date` 的两种日期写法等价、边界落在当日 23:59:59、
-   闰日判定、过去日期与旧 `--ttl` 写法被拒、失败时出参归零；默认 30 天期限的取值。
+   闰日判定、过去日期与旧 `--ttl` 写法被拒、失败时出参归零；默认 30 天期限的取值；
+   **时区钉在 UTC+8**（断言外部独立算出的 epoch 常量，实测 `TZ=UTC` / `Asia/Shanghai` /
+   `America/New_York` / `Pacific/Kiritimati` 四种机器时区下解析结果完全一致）。
 7. **`expireTime: null` 兼容**（`gtest_common.cpp` `ParseOptionalExpireTimeTreatsNullAsPermanent`）：
    缺省与显式 null 都读作永久，present-but-garbled 仍然失败。
 
