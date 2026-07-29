@@ -103,12 +103,14 @@ jobs:
           PROD_CASDOOR_CLIENT_ID: ${{ secrets.PROD_CASDOOR_CLIENT_ID }}
           PROD_CASDOOR_REDIRECT_URI: ${{ secrets.PROD_CASDOOR_REDIRECT_URI }}
           PROD_CASDOOR_STATE_URL: ${{ secrets.PROD_CASDOOR_STATE_URL }}
+          PROD_TRANSFER_SIGNAL_URL: ${{ secrets.PROD_TRANSFER_SIGNAL_URL }}
           TEST_DOMAIN_MGR_SERVICE_URL: ${{ secrets.TEST_DOMAIN_MGR_SERVICE_URL }}
           TEST_DIANSHU_SSO_SERVICE_URL: ${{ secrets.TEST_DIANSHU_SSO_SERVICE_URL }}
           TEST_OPENBAO_SERVICE_URL: ${{ secrets.TEST_OPENBAO_SERVICE_URL }}
           TEST_CASDOOR_CLIENT_ID: ${{ secrets.TEST_CASDOOR_CLIENT_ID }}
           TEST_CASDOOR_REDIRECT_URI: ${{ secrets.TEST_CASDOOR_REDIRECT_URI }}
           TEST_CASDOOR_STATE_URL: ${{ secrets.TEST_CASDOOR_STATE_URL }}
+          TEST_TRANSFER_SIGNAL_URL: ${{ secrets.TEST_TRANSFER_SIGNAL_URL }}
         run: |
           set -euo pipefail
           mkdir -p tools/build_env
@@ -123,6 +125,7 @@ jobs:
               printf 'CASDOOR_CLIENT_ID=%q\n' "$(printenv "${prefix}_CASDOOR_CLIENT_ID")"
               printf 'CASDOOR_REDIRECT_URI=%q\n' "$(printenv "${prefix}_CASDOOR_REDIRECT_URI")"
               printf 'CASDOOR_STATE_URL=%q\n' "$(printenv "${prefix}_CASDOOR_STATE_URL")"
+              printf 'TRANSFER_SIGNAL_URL=%q\n' "$(printenv "${prefix}_TRANSFER_SIGNAL_URL")"
             } > "${file}"
           }
 
