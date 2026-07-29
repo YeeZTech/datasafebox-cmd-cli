@@ -96,7 +96,7 @@ dv <子命令组> <操作> [参数] [选项]
 
 | 操作 | 说明 | 主要参数 |
 | --- | --- | --- |
-| `create` | 创建安全域实例 | `-d, --domain <DOM_xxx>`（必填）、`-n, --name`（必填）、`--disk <块设备>`（必填，需未挂载/未占用）、`--whitelist <主程序路径>`、`--expire-date <日期>`（不填默认 30 天并交互确认）、`--force`（跳过确认）。典枢安全域实例由后端自动授权并自动启动，命令会同步等待至运行中 |
+| `create` | 创建安全域实例 | `-d, --domain <DOM_xxx>`（必填）、`-n, --name`（必填）、`--disk <块设备>`（必填，需未挂载/未占用）、`--whitelist <主程序路径>`、`--expire-date <日期>`（不填默认 60 天并交互确认）、`--force`（跳过确认）。典枢安全域实例由后端自动授权并自动启动，命令会同步等待至运行中 |
 | `list` | 查看实例列表 | `-d, --domain`、`--status pending\|authorized\|rejected\|running`、`--format table\|json`。默认仅展示当前账号创建的实例 |
 | `show` | 查看实例详情 | `--section info\|whitelist\|exports\|all`（默认 all）。非 `info` 视图会把已授权申请自动提交到内核 |
 | `start` | 启动安全域实例 | `--force`（跳过确认）。仅创建者、仅「已授权」实例可启动；解锁 LUKS 盘并挂载到 `/mnt/<实例编号>` |
@@ -115,7 +115,7 @@ dv <子命令组> <操作> [参数] [选项]
 > 机器上会得到不同的授权期限。展示时会带 `(UTC+8)` 后缀，便于核对。
 
 - `dv instance add-whitelist`：不填为永久。
-- `dv instance create`：不填则默认**当前时间往后 30 天**，并进入交互界面告知期限、要求确认；
+- `dv instance create`：不填则默认**当前时间往后 60 天**，并进入交互界面告知期限、要求确认；
   `--force` 可跳过确认直接采用默认值。非交互环境（脚本/管道）下必须显式给出 `--expire-date`
   或 `--force`，否则报错——不会替你默默接受一个没看到的期限。
   该日期**同时**作为实例与随附应用白名单的期限（后端以同一个字段记录两者）。
@@ -212,7 +212,7 @@ dv domain archive DOM_xxx     # 归档（仅移出默认列表，不改变状态
 # ── 安全域实例：创建者视角 ───────────────────────────
 # 实例数据只允许存放在 LUKS 加密盘；--disk 必须是未挂载/未占用的块设备
 dv instance create -d DOM_xxx -n "开发实例1" --disk /dev/sdb1 --whitelist /usr/bin/python3 \
-    --expire-date 2026-07-30   # 不填 --expire-date 则默认 30 天并要求交互确认
+    --expire-date 2026-07-30   # 不填 --expire-date 则默认 60 天并要求交互确认
 dv instance list              # 取 INS_xxx 编号；默认仅当前账号创建的实例
 dv instance start INS_xxx     # 仅「已授权」可启动：解锁并挂载加密盘到 /mnt/<实例编号>
 dv instance add-whitelist INS_xxx -p /usr/bin/python3 --reason "数据处理"   # 需审核

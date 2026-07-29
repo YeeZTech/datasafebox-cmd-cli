@@ -16,7 +16,7 @@ namespace instance_commands {
 namespace {
 
 // 未指定 --expire-date 时的默认授权期限。
-constexpr int kDefaultExpireDays = 30;
+constexpr int kDefaultExpireDays = 60;
 
 using cli_support::ResolveDisplayName;
 using cli_support::ToQ;
@@ -166,7 +166,7 @@ int CreateCommand::Run(const cli_support::AppContext& ctx, const CommandOptions&
     return cli_support::kInvalidStateErrorCode;
   }
 
-  // 未指定截止日期时不落到"永久"，而是给一个 30 天的默认期限并让用户确认——实例授权
+  // 未指定截止日期时不落到"永久"，而是给一个 60 天的默认期限并让用户确认——实例授权
   // 是长期有效的权限，默认无限期比默认有期限危险得多。
   if (expire_date_option.empty()) {
     expire_date_ms = utils::ExpireDateFromToday(kDefaultExpireDays);
@@ -183,7 +183,7 @@ int CreateCommand::Run(const cli_support::AppContext& ctx, const CommandOptions&
                              {{"实例名称", name},
                               {"所属安全域", ToStd(domain->domain_name)},
                               {"授权期限", deadline},
-                              {"说明", "未指定 --expire-date，将采用默认 30 天授权期限"}});
+                              {"说明", "未指定 --expire-date，将采用默认 60 天授权期限"}});
       if (!output::Confirm("是否以该授权期限创建安全域实例？")) {
         output::PrintInfo("操作已取消。可用 --expire-date <日期> 指定其它期限。");
         return 0;
@@ -244,8 +244,8 @@ void CreateCommand::PrintHelp() const {
             << std::endl;
   std::cout << "                         写法，当日 23:59:59 (UTC+8) 前有效。不填则默认"
             << std::endl;
-  std::cout << "                         30 天，并进入交互确认" << std::endl;
-  std::cout << "  --force                跳过授权期限确认，直接采用 30 天默认值" << std::endl;
+  std::cout << "                         60 天，并进入交互确认" << std::endl;
+  std::cout << "  --force                跳过授权期限确认，直接采用 60 天默认值" << std::endl;
   std::cout << std::endl;
   std::cout << "说明:" << std::endl;
   std::cout << "  --disk 必须是磁盘分区的块设备路径（如 /dev/sdb1），且当前未被挂载或占用。"

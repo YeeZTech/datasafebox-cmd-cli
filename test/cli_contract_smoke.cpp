@@ -287,13 +287,13 @@ int main(int argc, char* argv[]) {
     CHECK_OR_FAIL(utils::FormatExpireDate(0) == "永久", "expire date 0 shows as permanent");
     CHECK_OR_FAIL(utils::FormatExpireDate(-1) == "永久", "a negative deadline reads as permanent");
 
-    // 默认期限就是 UTC+8 今天往后 30 天的日末，与 create 未指定 --expire-date 时的取值一致。
-    const int64_t default_ms = utils::ExpireDateFromToday(30);
+    // 默认期限就是 UTC+8 今天往后 60 天的日末，与 create 未指定 --expire-date 时的取值一致。
+    const int64_t default_ms = utils::ExpireDateFromToday(60);
     const QDateTime default_at = QDateTime::fromMSecsSinceEpoch(default_ms, Qt::OffsetFromUTC,
                                                                 utils::kExpireDateUtcOffsetSeconds);
     const QDate today_utc8 =
         QDateTime::currentDateTimeUtc().toOffsetFromUtc(utils::kExpireDateUtcOffsetSeconds).date();
-    CHECK_OR_FAIL(default_at.date() == today_utc8.addDays(30), "default deadline is 30 days out");
+    CHECK_OR_FAIL(default_at.date() == today_utc8.addDays(60), "default deadline is 60 days out");
     CHECK_OR_FAIL(default_at.time() == QTime(23, 59, 59), "default deadline is a day end");
   }
 

@@ -57,7 +57,7 @@
 | 后端服务 | 记录每条申请/实例的截止日期（`expireDate`）；按文件返回绝对到期时刻 `expireTime` | **已实现**（后端 `9287f37`） |
 | 提交前取数（CoreLib） | 每次下发前重拉 `/api/instanceApply/files`，用同一响应的 `expireTime` 与信封 `serverTime` 算剩余；fail-closed | **已实现** |
 | 重启恢复 | `RecoverInstance` 对该实例每条申请重拉后端后重提交（永久=0，已过期=跳过） | **已实现** |
-| CLI `dv instance add-whitelist` / `create` | `--expire-date <日期>`（不填=永久；`create` 不填则默认 30 天并交互确认） | **已实现** |
+| CLI `dv instance add-whitelist` / `create` | `--expire-date <日期>`（不填=永久；`create` 不填则默认 60 天并交互确认） | **已实现** |
 | CLI `dv instance export` | 无期限参数，传 `--ttl`/`--expire-date` 直接报错 | **已实现** |
 | gRPC `WhitelistRequest` / `CreateInstanceRequest` | `expire_date_ms`（绝对 epoch 毫秒），随申请上送后端 | **已实现** |
 
@@ -214,7 +214,7 @@ data[i]:
 | `TrammelClient::AddProcWhitelist` / `AddFileWhitelist` | 无 ttl | 新增 `uint32_t ttl_seconds`，**刻意不给默认值**：逼每个下发点显式决策，防新增路径静默退回永久 |
 | CLI `dv instance add-whitelist` | `--ttl <有效期>`（相对时长） | `--expire-date <日期>`（绝对日期，两种写法）；旧参数报错 |
 | CLI `dv instance export` | `--ttl <有效期>` | **删除**；传 `--ttl`/`--expire-date` 报错，审核通过即永久 |
-| CLI `dv instance create` | `--whitelist-ttl <有效期>` | `--expire-date <日期>`，同时作用于实例与随附白名单；不填默认 30 天 + 交互确认 |
+| CLI `dv instance create` | `--whitelist-ttl <有效期>` | `--expire-date <日期>`，同时作用于实例与随附白名单；不填默认 60 天 + 交互确认 |
 | CLI `dv instance list` / `show` | 无实例期限展示 | 新增"授权期限"列/行；`show` 的导出表删掉"有效期至" |
 | gRPC `WhitelistRequest` / `CreateInstanceRequest` | `ttl_seconds`（uint32 相对秒） | `expire_date_ms`（int64 绝对毫秒）；旧 tag 3 一律 `reserved` |
 | gRPC `ExportRequest` | `ttl_seconds` | **删除**（tag 3 `reserved`） |
@@ -285,7 +285,7 @@ data[i]:
 5. **移除回滚**（`gtest_op_task_remove_whitelist.cpp`）：服务端拒绝移除后，条目按重拉到的剩余秒数恢复，
    而非变成永久。
 6. **CLI 合约**（`cli_contract_smoke.cpp`）：`--expire-date` 的两种日期写法等价、边界落在当日 23:59:59、
-   闰日判定、过去日期与旧 `--ttl` 写法被拒、失败时出参归零；默认 30 天期限的取值；
+   闰日判定、过去日期与旧 `--ttl` 写法被拒、失败时出参归零；默认 60 天期限的取值；
    **时区钉在 UTC+8**（断言外部独立算出的 epoch 常量，实测 `TZ=UTC` / `Asia/Shanghai` /
    `America/New_York` / `Pacific/Kiritimati` 四种机器时区下解析结果完全一致）。
 7. **`expireTime: null` 兼容**（`gtest_common.cpp` `ParseOptionalExpireTimeTreatsNullAsPermanent`）：

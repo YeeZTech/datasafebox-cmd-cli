@@ -69,7 +69,7 @@ void PrintHelp() {
   std::cout << "  --whitelist <路径>     应用白名单主程序路径" << std::endl;
   std::cout << "  --expire-date <日期>   授权截止日期 (2026-07-30 或 2026/07/30，按 UTC+8)，"
             << std::endl;
-  std::cout << "                         不填默认 30 天并进入交互确认" << std::endl;
+  std::cout << "                         不填默认 60 天并进入交互确认" << std::endl;
   std::cout << std::endl;
   std::cout << "list 选项:" << std::endl;
   std::cout << "  -d, --domain <安全域编号>  筛选指定安全域" << std::endl;
