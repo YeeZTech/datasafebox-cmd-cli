@@ -32,7 +32,7 @@ std::string NormalizeRoomCode(const std::string& raw) {
   std::string code;
   for (char c : raw) {
     if (std::isalnum(static_cast<unsigned char>(c)) != 0) {
-      code.push_back(static_cast<char>(std::toupper(static_cast<unsigned char>(c))));
+      code.push_back(c);
     }
   }
   return code;
