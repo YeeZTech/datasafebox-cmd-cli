@@ -72,6 +72,7 @@ jobs:
             libgrpc++-dev \
             libnl-genl-3-dev \
             libcryptsetup-dev \
+            libssl-dev \
             unzip \
             python3
 
