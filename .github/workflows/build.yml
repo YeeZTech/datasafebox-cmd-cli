@@ -437,6 +437,21 @@ jobs:
           if [ -n "${bad}" ]; then
             echo "::error::package requires glibc newer than 2.34 (breaks Rocky Linux 9):"
             echo "${bad}"
+            # The check above only tells us WHICH symbol version is too new, not
+            # which bundled file drags it in (the per-file objdump output was
+            # already discarded above). Re-scan just to name names, since that's
+            # what you need to know whether to fix this repo's own build vs. go
+            # back to whoever produces the DSCC SDK zip.
+            echo "::group::Files referencing the offending glibc version(s)"
+            while IFS= read -r -d '' f; do
+              hits="$(objdump -T "${f}" 2>/dev/null | grep -oE 'GLIBC_[0-9]+\.[0-9]+' | sort -u || true)"
+              for v in ${bad}; do
+                if printf '%s\n' "${hits}" | grep -qx "${v}"; then
+                  echo "${f}: ${v}"
+                fi
+              done
+            done < <(find package-root -type f \( -name dv -o -name dvagentd -o -name '*.so*' \) -print0)
+            echo "::endgroup::"
             exit 1
           fi
           echo "glibc baseline OK (all symbols <= GLIBC_2.34)"
