@@ -2062,6 +2062,9 @@ export default function DomainDetailPage({
               <div style={{ fontSize: "18px", color: "var(--text-heading)", marginTop: 16 }}>
                 加密成功
               </div>
+              <div style={{ fontSize: "13px", color: "#8c8c8c", marginTop: 12, textAlign: "center", padding: "0 20px", lineHeight: 1.5 }}>
+                文件加密成功!您可将加密文件发送给使用方，对方将加密文件导入至安全域实例后即可正常使用。
+              </div>
             </div>
 
             {/* 弹窗底部 */}

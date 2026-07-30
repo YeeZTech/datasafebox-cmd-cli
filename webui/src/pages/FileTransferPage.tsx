@@ -125,17 +125,24 @@ function CancelIcon() {
   );
 }
 
-function TaskCard({ task }: { task: TransferTask }) {
+function TaskCard({ task, dismissed, onDismiss }: { task: TransferTask; dismissed: boolean; onDismiss: (id: string) => void }) {
   const s = STATUS_STYLE[task.status];
-  const showCancel = task.status === "传输中" || task.status === "传输中断";
-  const progressColor = task.status === "传输完成" || task.status === "传输中" || task.status === "传输中断"
+  const isDismissed = dismissed && task.status === "传输中断";
+  const showCancel = !isDismissed && (task.status === "传输中" || task.status === "传输中断");
+  const progressColor = isDismissed
+    ? "#e8e8e8"
+    : task.status === "传输完成" || task.status === "传输中" || task.status === "传输中断"
     ? "var(--color-primary)" : "#e8e8e8";
 
-  const progressLabel = task.status === "传输完成"
-    ? `${task.totalSize} / ${task.totalSize}`
-    : task.status === "传输中"
-      ? `${Math.round(parseFloat(task.totalSize) * task.progress / 100)}MB / ${task.totalSize}`
-      : `-- / ${task.totalSize}`;
+  const effectiveProgress = isDismissed ? 0 : task.progress;
+
+  const progressLabel = isDismissed
+    ? `-- / ${task.totalSize}`
+    : task.status === "传输完成"
+      ? `${task.totalSize} / ${task.totalSize}`
+      : task.status === "传输中"
+        ? `${Math.round(parseFloat(task.totalSize) * task.progress / 100)}MB / ${task.totalSize}`
+        : `-- / ${task.totalSize}`;
 
   return (
     <div
@@ -179,13 +186,13 @@ function TaskCard({ task }: { task: TransferTask }) {
             <div style={{ display: "flex", justifyContent: "space-between", fontSize: "12px", color: "#999", marginBottom: 4 }}>
               <span>{progressLabel}</span>
             </div>
-            <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+            <div style={{ display: "flex", alignItems: "center", gap: showCancel ? 8 : 0 }}>
               <div style={{ flex: 1, height: 14, background: "#f0f0f0", borderRadius: 7, overflow: "hidden", position: "relative" }}>
                 <div style={{
                   height: "100%",
                   background: progressColor,
                   borderRadius: 7,
-                  width: `${task.progress}%`,
+                  width: `${effectiveProgress}%`,
                   transition: "width 300ms",
                 }} />
                 <div style={{
@@ -196,12 +203,16 @@ function TaskCard({ task }: { task: TransferTask }) {
                   justifyContent: "center",
                   fontSize: "11px",
                   fontWeight: 600,
-                  color: task.progress >= 50 ? "#FFFFFF" : "var(--color-primary)",
+                  color: effectiveProgress >= 50 ? "#FFFFFF" : "var(--color-primary)",
                 }}>
-                  {Math.round(task.progress)}%
+                  {Math.round(effectiveProgress)}%
                 </div>
               </div>
-              {showCancel && <CancelIcon />}
+              {showCancel && (
+                <span onClick={() => onDismiss(task.id)} style={{ display: "flex", lineHeight: 0 }}>
+                  <CancelIcon />
+                </span>
+              )}
             </div>
             <div style={{ display: "flex", justifyContent: "space-between", fontSize: "12px", color: "#999", marginTop: 4 }}>
               <span>预计剩余 {task.remainTime}</span>
@@ -217,6 +228,7 @@ function TaskCard({ task }: { task: TransferTask }) {
 export default function FileTransferPage() {
   const [activeTab, setActiveTab] = useState("send");
   const [tasks, setTasks] = useState<TransferTask[]>(INITIAL_TASKS);
+  const [dismissedInterruptions, setDismissedInterruptions] = useState<Set<string>>(new Set());
 
   // 动画传输中的任务进度
   useEffect(() => {
@@ -329,7 +341,16 @@ export default function FileTransferPage() {
       {/* 传输任务列表 */}
       <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
         {tasks.map((task) => (
-          <TaskCard key={task.id} task={task} />
+          <TaskCard key={task.id} task={task} dismissed={dismissedInterruptions.has(task.id)} onDismiss={(id) => {
+            setDismissedInterruptions(prev => new Set(prev).add(id));
+            setTasks(prev => prev.map(t => t.id === id && t.status === "传输中" ? {
+              ...t,
+              progress: 0,
+              speed: "--",
+              remainTime: "--",
+              status: "传输中断",
+            } : t));
+          }} />
         ))}
       </div>
 
