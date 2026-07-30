@@ -1,19 +1,22 @@
 // 基础组件，对应 Qt 端 Components/ 下的 BaseButton / Card / StatusBadge / EmptyState。
 // 形状与尺寸取自 Qt：按钮高 36 圆角 8，卡片圆角 14 内边距 24，徽标圆角 6。
+import { forwardRef } from "react";
 import type { CSSProperties, ReactNode } from "react";
 
-export function Card({ title, actions, children }: {
+export const Card = forwardRef<HTMLElement, {
   title?: ReactNode;
   actions?: ReactNode;
   children?: ReactNode;
-}) {
+  style?: CSSProperties;
+}>(({ title, actions, children, style }, ref) => {
   return (
-    <section style={{
+    <section ref={ref} style={{
       background: "var(--bg-white)",
       border: "1px solid var(--border)",
       borderRadius: "var(--radius-card)",
       padding: "var(--card-padding)",
       marginBottom: "var(--card-gap)",
+      ...style,
     }}>
       {(title || actions) && (
         <header style={{
@@ -27,7 +30,8 @@ export function Card({ title, actions, children }: {
       {children}
     </section>
   );
-}
+});
+Card.displayName = "Card";
 
 type ButtonVariant = "primary" | "secondary" | "danger";
 
@@ -84,7 +88,7 @@ export function StatusBadge({ status }: { status: string }) {
       className="badge"
       data-status={status}
       style={{
-        display: "inline-flex", alignItems: "center", gap: 6, height: 24, padding: "0 10px",
+        display: "inline-flex", alignItems: "center", gap: 6, height: 24, paddingLeft: 8, paddingRight: 8, paddingTop: 0, paddingBottom: 0,
         borderRadius: "var(--radius-badge)", fontSize: "var(--font-small)",
         background: "var(--badge-bg, #f1f5f9)",
         border: "1px solid var(--badge-border, #e2e8f0)",
