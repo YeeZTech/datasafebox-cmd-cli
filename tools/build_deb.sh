@@ -113,7 +113,7 @@ Section: utils
 Priority: optional
 Architecture: ${ARCH}
 Maintainer: DataSafeBox Team <support@datasafebox.local>
-Depends: libc6, dkms, kmod, libcryptsetup12, e2fsprogs
+Depends: libc6, libgcc-s1, libstdc++6, dkms, kmod, libcryptsetup12, e2fsprogs
 Recommends: linux-headers-generic | linux-headers
 Description: DataSafeBox command line tool with trammel DKMS payload
  This package installs the DataSafeBox CLI, bundles the runtime

@@ -280,7 +280,15 @@ collect_deps() {
 skip_dep() {
   local base="$1"
   case "${base}" in
-    linux-vdso.so*|ld-linux*.so*|libc.so*|libm.so*|libpthread.so*|librt.so*|libdl.so*|libnss_*.so*|libresolv.so*)
+    # libgcc_s/libstdc++ 必须用目标机系统自带的那份，不能跟着构建机打包：
+    # 一是 C++ 异常处理/unwind 表要求同一进程里只有一份，混进第二份来源不同
+    # 的拷贝是经典的跨版本崩溃诱因；二是构建机上的版本会随基础镜像更新而漂移
+    # （实测 Rocky 9 镜像曾把 libgcc 从 11.4.1 悄悄升级到 11.5.0-14.el9，其
+    # libgcc_s.so.1 引用了 GLIBC_2.35 符号，超出 EL9 自身 glibc 2.34 的基线，
+    # 导致 rpm 包在目标机上直接不可用）。和 libc/libpthread 等归为一类，
+    # 一律交给目标系统的包管理器解决，参见 build_rpm.sh/build_deb.sh 里对应
+    # 的 Requires/Depends 声明。
+    linux-vdso.so*|ld-linux*.so*|libc.so*|libm.so*|libpthread.so*|librt.so*|libdl.so*|libnss_*.so*|libresolv.so*|libgcc_s.so*|libstdc++.so*)
       return 0
       ;;
     *)

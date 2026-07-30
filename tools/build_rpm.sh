@@ -136,7 +136,7 @@ BuildArch: ${ARCH}
 # 依赖仅由下面手写的 Requires 声明。
 AutoReqProv: no
 
-Requires: glibc, dkms, kmod, cryptsetup-libs, e2fsprogs
+Requires: glibc, libgcc, libstdc++, dkms, kmod, cryptsetup-libs, e2fsprogs
 Recommends: kernel-devel
 Requires(post): systemd
 Requires(preun): systemd
