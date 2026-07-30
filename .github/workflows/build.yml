@@ -237,9 +237,231 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
+  build-linux-rpm:
+    name: Linux (RPM)
+    runs-on: ubuntu-22.04
+    # EL9 系（CentOS Stream 9 / Rocky Linux 9 / RHEL9 / AlmaLinux 9，同 ABI）专用。
+    # 不覆盖 EL8：EL8 官方仓库 + EPEL8 都没有完整的 grpc-devel/grpc-plugins，本项目
+    # 需要的 gRPC 开发包只有 EPEL9 才提供，从源码编译 grpc 的代价过高，故不支持 EL8。
+    container:
+      image: rockylinux:9
+    defaults:
+      run:
+        shell: bash
+
+    steps:
+      - name: Bootstrap container tooling
+        run: |
+          set -eux
+          dnf install -y --setopt=install_weak_deps=False \
+            ca-certificates curl git unzip python3 sudo dnf-plugins-core
+          # GitHub CLI is not in the minimal image; the DSCC SDK download uses it.
+          dnf config-manager --add-repo https://cli.github.com/packages/rpm/gh-cli.repo
+          dnf install -y gh
+
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Checkout trammel
+        uses: actions/checkout@v4
+        with:
+          repository: YeeZTech/trammel_lkm
+          ref: feature/build
+          token: ${{ secrets.TRAMMEL_TOKEN }}
+          path: trammel_lkm
+
+      - name: Install build dependencies
+        run: |
+          set -eux
+          dnf install -y epel-release
+          dnf config-manager --set-enabled crb
+          dnf install -y \
+            cmake \
+            gcc-c++ \
+            make \
+            pkgconf-pkg-config \
+            qt5-qtbase-devel \
+            protobuf-compiler \
+            protobuf-devel \
+            grpc-devel \
+            grpc-plugins \
+            libnl3-devel \
+            cryptsetup-devel \
+            openssl-devel \
+            unzip \
+            python3 \
+            rpm-build \
+            binutils
+
+      - name: Download DSCC SDK
+        env:
+          GH_TOKEN: ${{ secrets.DSCC_TOKEN }}
+        run: |
+          set -euo pipefail
+          asset="dscc-sdk-linux-x64.zip"
+          gh release download feature-build --repo YeeZTech/data-safebox-core \
+            --pattern "${asset}" --dir dscc-zip
+          mkdir -p dscc-sdk
+          unzip -q "dscc-zip/${asset}" -d dscc-sdk
+          header="$(find dscc-sdk -path '*/include/dscc/core/interface/user_assets.h' | head -n 1)"
+          if [ -z "${header}" ]; then
+            echo "::error::DSCC SDK header not found after extraction"
+            exit 1
+          fi
+          dscc_dir="${header%/include/dscc/core/interface/user_assets.h}"
+          dscc_dir="$(cd "${dscc_dir}" && pwd)"
+          echo "DSCC_DIR=${dscc_dir}" >> "${GITHUB_ENV}"
+          echo "DSCC_DIR=${dscc_dir}"
+
+      - name: Write build environment profiles
+        env:
+          PROD_DOMAIN_MGR_SERVICE_URL: ${{ secrets.PROD_DOMAIN_MGR_SERVICE_URL }}
+          PROD_DIANSHU_SSO_SERVICE_URL: ${{ secrets.PROD_DIANSHU_SSO_SERVICE_URL }}
+          PROD_OPENBAO_SERVICE_URL: ${{ secrets.PROD_OPENBAO_SERVICE_URL }}
+          PROD_CASDOOR_CLIENT_ID: ${{ secrets.PROD_CASDOOR_CLIENT_ID }}
+          PROD_CASDOOR_REDIRECT_URI: ${{ secrets.PROD_CASDOOR_REDIRECT_URI }}
+          PROD_CASDOOR_STATE_URL: ${{ secrets.PROD_CASDOOR_STATE_URL }}
+          PROD_TRANSFER_SIGNAL_URL: ${{ secrets.PROD_TRANSFER_SIGNAL_URL }}
+          TEST_DOMAIN_MGR_SERVICE_URL: ${{ secrets.TEST_DOMAIN_MGR_SERVICE_URL }}
+          TEST_DIANSHU_SSO_SERVICE_URL: ${{ secrets.TEST_DIANSHU_SSO_SERVICE_URL }}
+          TEST_OPENBAO_SERVICE_URL: ${{ secrets.TEST_OPENBAO_SERVICE_URL }}
+          TEST_CASDOOR_CLIENT_ID: ${{ secrets.TEST_CASDOOR_CLIENT_ID }}
+          TEST_CASDOOR_REDIRECT_URI: ${{ secrets.TEST_CASDOOR_REDIRECT_URI }}
+          TEST_CASDOOR_STATE_URL: ${{ secrets.TEST_CASDOOR_STATE_URL }}
+          TEST_TRANSFER_SIGNAL_URL: ${{ secrets.TEST_TRANSFER_SIGNAL_URL }}
+        run: |
+          set -euo pipefail
+          mkdir -p tools/build_env
+
+          write_profile() {
+            local file="$1"
+            local prefix="$2"
+            {
+              printf 'DOMAIN_MGR_SERVICE_URL=%q\n' "$(printenv "${prefix}_DOMAIN_MGR_SERVICE_URL")"
+              printf 'DIANSHU_SSO_SERVICE_URL=%q\n' "$(printenv "${prefix}_DIANSHU_SSO_SERVICE_URL")"
+              printf 'OPENBAO_SERVICE_URL=%q\n' "$(printenv "${prefix}_OPENBAO_SERVICE_URL")"
+              printf 'CASDOOR_CLIENT_ID=%q\n' "$(printenv "${prefix}_CASDOOR_CLIENT_ID")"
+              printf 'CASDOOR_REDIRECT_URI=%q\n' "$(printenv "${prefix}_CASDOOR_REDIRECT_URI")"
+              printf 'CASDOOR_STATE_URL=%q\n' "$(printenv "${prefix}_CASDOOR_STATE_URL")"
+              printf 'TRANSFER_SIGNAL_URL=%q\n' "$(printenv "${prefix}_TRANSFER_SIGNAL_URL")"
+            } > "${file}"
+          }
+
+          write_profile tools/build_env/prod.env PROD
+          write_profile tools/build_env/test.env TEST
+          echo "Wrote tools/build_env/prod.env and tools/build_env/test.env"
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+          cache-dependency-path: webui/package-lock.json
+
+      - name: Build WebUI frontend
+        run: |
+          set -euo pipefail
+          cd webui
+          npm ci
+          npm run build
+
+      - name: Build rpm package
+        run: |
+          set -euo pipefail
+          chmod +x tools/build_rpm.sh tools/obfuscate_trammel.py
+          ./tools/build_rpm.sh \
+            --dscc-dir "${DSCC_DIR}" \
+            --trammel-dir "${GITHUB_WORKSPACE}/trammel_lkm"
+
+      - name: Run tests
+        run: ctest --test-dir build --output-on-failure
+
+      - name: Verify package contents
+        run: |
+          set -euo pipefail
+          rpm_file="$(find dist -maxdepth 1 -name 'datasafebox-cmd-cli-*.rpm' | head -n 1)"
+          if [ -z "${rpm_file}" ]; then
+            echo "::error::rpm package not found under dist/"
+            exit 1
+          fi
+
+          rpm -qp -i "${rpm_file}"
+          rpm -qp --requires "${rpm_file}"
+          rpm -qlp "${rpm_file}" | tee package-contents.txt
+
+          require_path() {
+            local pattern="$1"
+            if ! grep -Eq "${pattern}" package-contents.txt; then
+              echo "::error::package is missing required path matching: ${pattern}"
+              exit 1
+            fi
+          }
+
+          require_path '^/opt/datasafebox-cmd-cli/bin/dv$'
+          require_path '^/opt/datasafebox-cmd-cli/bin/dvagentd$'
+          require_path '^/usr/lib/systemd/system/dvagent\.service$'
+          require_path '^/usr/lib/datasafebox-cmd-cli/manage\.sh$'
+          require_path '^/usr/src/trammel-[^/]+/dkms\.conf$'
+          require_path '^/usr/src/trammel-[^/]+/trammel\.c$'
+          require_path '^/usr/src/trammel-[^/]+/dkms-make\.sh$'
+
+          rm -rf package-root
+          mkdir package-root
+          (cd package-root && rpm2cpio "${OLDPWD}/${rpm_file}" | cpio -idm --quiet)
+          export LD_LIBRARY_PATH="${PWD}/package-root/opt/datasafebox-cmd-cli/lib"
+          ldd package-root/opt/datasafebox-cmd-cli/bin/dv | tee ldd-dv.txt
+          ldd package-root/opt/datasafebox-cmd-cli/bin/dvagentd | tee ldd-dvagentd.txt
+          if grep -q 'not found' ldd-dv.txt ldd-dvagentd.txt; then
+            echo "::error::package contains binaries with unresolved shared libraries"
+            echo "::error::if this is libssl.so.1.1, install compat-openssl11 in the 'Install build dependencies' step and rebuild"
+            exit 1
+          fi
+
+          # glibc baseline guard: fail if anything requires glibc newer than 2.34
+          # (Rocky Linux 9's own glibc). Unlike the deb job (which deliberately
+          # builds on an old base for forward compatibility across newer Ubuntu
+          # releases), this job builds and targets EL9 directly — the point of
+          # this check is to catch a bundled dependency (e.g. the DSCC SDK zip)
+          # that was built against a newer glibc than el9 ships.
+          # Run objdump per-file with `|| true` so a single non-ELF / non-dynamic
+          # file cannot trip `set -o pipefail` and abort the whole check.
+          echo "Checking glibc symbol version baseline (must be <= 2.34)..."
+          all_syms="$(mktemp)"
+          while IFS= read -r -d '' f; do
+            objdump -T "${f}" 2>/dev/null || true
+          done < <(find package-root -type f \( -name dv -o -name dvagentd -o -name '*.so*' \) -print0) \
+            > "${all_syms}"
+          bad="$(grep -oE 'GLIBC_[0-9]+\.[0-9]+' "${all_syms}" | sort -uV \
+            | awk -F_ '{split($2, v, "."); if (v[1] > 2 || (v[1] == 2 && v[2] > 34)) print}' || true)"
+          rm -f "${all_syms}"
+          if [ -n "${bad}" ]; then
+            echo "::error::package requires glibc newer than 2.34 (breaks Rocky Linux 9):"
+            echo "${bad}"
+            exit 1
+          fi
+          echo "glibc baseline OK (all symbols <= GLIBC_2.34)"
+
+      - name: Generate checksums
+        run: |
+          set -euo pipefail
+          cd dist
+          sha256sum datasafebox-cmd-cli-*.rpm > SHA256SUMS-rpm
+          cat SHA256SUMS-rpm
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: datasafebox-cmd-cli-linux-rpm
+          path: |
+            dist/datasafebox-cmd-cli-*.rpm
+            dist/SHA256SUMS-rpm
+            dist/trammel-obfuscation_*.json
+          if-no-files-found: error
+          retention-days: 30
+
   release:
     name: Create GitHub Release
-    needs: [build-linux]
+    needs: [build-linux, build-linux-rpm]
     runs-on: ubuntu-22.04
     if: startsWith(github.ref, 'refs/tags/release/v')
 
@@ -247,11 +469,17 @@ jobs:
       contents: write
 
     steps:
-      - name: Download artifact
+      - name: Download deb artifact
         uses: actions/download-artifact@v4
         with:
           name: datasafebox-cmd-cli-linux
           path: artifacts/linux
+
+      - name: Download rpm artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: datasafebox-cmd-cli-linux-rpm
+          path: artifacts/rpm
 
       - name: Create Release
         uses: softprops/action-gh-release@v2
@@ -259,6 +487,8 @@ jobs:
           files: |
             artifacts/linux/datasafebox-cmd-cli_*.deb
             artifacts/linux/SHA256SUMS
+            artifacts/rpm/datasafebox-cmd-cli-*.rpm
+            artifacts/rpm/SHA256SUMS-rpm
           generate_release_notes: true
           draft: false
           prerelease: ${{ contains(github.ref, 'alpha') || contains(github.ref, 'beta') }}

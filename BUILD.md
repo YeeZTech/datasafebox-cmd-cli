@@ -35,8 +35,8 @@
   可执行文件——`dv` 与 `dvagentd` 在构建时由它们生成并链接 `proto/dvagent.proto` 的桩代码
 - libnl-genl-3.0（`dvagentd` 的 `KernelChannel` 订阅 trammel netlink「events」组）
 - 已编译的 DSCC-SDK（`data-safebox-core` 检出目录，先在其中完成构建；仅 `dvagentd` 链接它）
-- 仅打包（`tools/build_deb.sh`）时另需：`dkms` 与目标内核头文件，用于在安装机上构建 trammel
-  内核模块
+- 仅打包（`tools/build_deb.sh` / `tools/build_rpm.sh`）时另需：`dkms` 与目标内核头文件，
+  用于在安装机上构建 trammel 内核模块
 
 Ubuntu / Debian：
 
@@ -48,6 +48,19 @@ sudo apt-get install -y \
   libprotobuf-dev libgrpc++-dev libnl-genl-3-dev
 # 打包时另需：
 sudo apt-get install -y dkms linux-headers-$(uname -r)
+```
+
+CentOS Stream 9 / Rocky Linux 9 / RHEL9 / AlmaLinux 9（仅 EL9，见 §8.2）：
+
+```bash
+sudo dnf install -y epel-release
+sudo dnf config-manager --set-enabled crb   # RHEL 上是 --enable rhel-CRB
+sudo dnf install -y \
+  cmake gcc-c++ make pkgconf-pkg-config qt5-qtbase-devel \
+  protobuf-compiler protobuf-devel grpc-devel grpc-plugins \
+  libnl3-devel cryptsetup-devel openssl-devel
+# 打包时另需：
+sudo dnf install -y dkms kernel-devel rpm-build
 ```
 
 ## 3. CMake 配置输入
@@ -178,20 +191,42 @@ DV_AGENT_SOCKET=/tmp/dvagent.sock ./bin/dv whoami
   其内执行，因此普通用户跑 `dv instance start` 等命令无需自身具备 root。
 - 连接失败时 `dv` 返回一般错误并提示 `systemctl status dvagent`。
 
-## 8. 打包（deb）
+## 8. 打包（deb / rpm）
 
-`tools/build_deb.sh` 产出**单包双环境** deb（同时从 `tools/build_env/{prod,test}.env` 注入
-两套端点，产物不带环境后缀；`--env` 参数保留但忽略）。包内容：
+`tools/build_deb.sh`（Debian 系）与 `tools/build_rpm.sh`（EL9 系）都产出**单包双环境**
+包（同时从 `tools/build_env/{prod,test}.env` 注入两套端点，产物不带环境后缀；`--env`
+参数保留但忽略）。两者共用 `tools/lib/pkg_stage.sh`（cmake 构建、二进制/依赖库收集、
+trammel DKMS 混淆拼装等发行版无关逻辑），只有打包元数据/维护脚本这一层各自实现。
+包内容：
 
 - `/opt/datasafebox-cmd-cli/bin/{dv,dvagentd}` 与捆绑的 SDK / 依赖动态库（`.../lib`）；
   `/usr/bin/dv` 为薄包装器。
-- `/lib/systemd/system/dvagent.service`：postinst 中 `enable` 并启动。
+- systemd 单元 `dvagent.service`（deb 装在 `/lib/systemd/system/`，rpm 装在
+  EL 惯例的 `/usr/lib/systemd/system/`）：安装后 `enable` 并启动。
 - trammel DKMS 源码（难混淆后的单文件 `trammel.c`）置于 `/usr/src/trammel-<version>/`，由
-  postinst 经 DKMS 构建安装；`tools/build_deb.sh` 的 `TRAMMEL_BUNDLE_SOURCES` /
-  `TRAMMEL_FLATTEN_HEADERS` 是源码白名单，**新增 trammel `.c`/`.h` 需同步登记**，否则打包在
-  收集步骤报「unexpected .c files not listed for bundling」。
+  安装后脚本经 DKMS 构建安装；`tools/lib/pkg_stage.sh` 的 `TRAMMEL_BUNDLE_SOURCES` /
+  `TRAMMEL_FLATTEN_HEADERS` 是源码白名单（deb/rpm 共用同一份），**新增 trammel
+  `.c`/`.h` 需同步登记**，否则打包在收集步骤报「unexpected .c files not listed for
+  bundling」。
+
+### 8.1 deb
 
 ```bash
 ./tools/build_deb.sh           # 产出 dist/datasafebox-cmd-cli_<version>_<arch>.deb
 sudo dpkg -i ./dist/datasafebox-cmd-cli_*.deb || sudo apt-get install -f -y
 ```
+
+### 8.2 rpm（仅 EL9：CentOS Stream 9 / Rocky Linux 9 / RHEL9 / AlmaLinux 9）
+
+不支持 EL8：EL8 官方仓库与 EPEL8 都没有完整的 `grpc-devel`/`grpc-plugins`，本项目需要的
+gRPC 开发包只有 EPEL9 才提供。
+
+```bash
+./tools/build_rpm.sh           # 产出 dist/datasafebox-cmd-cli-<version>-<release>.<arch>.rpm
+sudo dnf install ./dist/datasafebox-cmd-cli-*.rpm
+```
+
+目标机需要先启用 EPEL（`sudo dnf install epel-release`）才能满足 `dkms` 运行期依赖，
+EL9 默认仓库不带 `dkms`。构建机除 EPEL 外还需启用 CRB（CodeReady Builder，Rocky/Alma
+上是 `dnf config-manager --set-enabled crb`）才能装到 `protobuf-devel`/`protobuf-compiler`
+/`cryptsetup-devel`。

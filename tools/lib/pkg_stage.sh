@@ -1,0 +1,701 @@
+#!/usr/bin/env bash
+# Shared staging library for tools/build_deb.sh and tools/build_rpm.sh.
+#
+# Everything here is packaging-format agnostic: cmake configure/build, binary
+# and shared-library dependency collection, trammel DKMS source obfuscation
+# and bundling, systemd unit / WebUI staging, and the manage.sh DKMS helper.
+# Format-specific bits (control/spec metadata, postinst/prerm/postrm vs
+# %post/%preun/%postun, final package assembly, ARCH resolution, artifact
+# naming) intentionally stay in the calling script — see BUILD.md §8.
+#
+# Callers must set ROOT_DIR before sourcing this file.
+
+if [[ -z "${ROOT_DIR:-}" ]]; then
+  echo "ERROR: pkg_stage.sh requires ROOT_DIR to be set before sourcing" >&2
+  exit 1
+fi
+
+PKG_NAME="datasafebox-cmd-cli"
+MODULE_NAME="trammel"
+APP_DIR="/opt/${PKG_NAME}"
+TRAMMEL_DIR="${TRAMMEL_DIR:-${ROOT_DIR}/trammel_lkm}"
+DSCC_DIR="${DSCC_DIR:-}"
+BUILD_ENV_DIR="${ROOT_DIR}/tools/build_env"
+BUILD_DIR="${BUILD_DIR:-${ROOT_DIR}/build}"
+VERSION="${VERSION:-$(sed -n 's/^project(dv VERSION \([0-9][0-9.]*\).*/\1/p' "${ROOT_DIR}/CMakeLists.txt" | head -n 1)}"
+TRAMMEL_OBFUSCATE="${TRAMMEL_OBFUSCATE:-1}"
+TRAMMEL_BUNDLE_SOURCES=(
+  setup.c
+  hook.c
+  hook_util.c
+  syscall.c
+  util.c
+  fs.c
+  pipe.c
+  domain.c
+  whitelist.c
+  net.c
+  shm.c
+  trammel_dev.c
+  trammel_genl.c
+)
+TRAMMEL_FLATTEN_HEADERS=(
+  config.h
+  kernel_compat.h
+  common.h
+  domain.h
+  err_code.h
+  hook.h
+  hook_util.h
+  log.h
+  pipe.h
+  syscall.h
+  trammel_dev.h
+  trammel_genl.h
+  util.h
+  whitelist.h
+)
+
+if [[ -z "${VERSION}" ]]; then
+  VERSION="1.0.1"
+fi
+
+# 单个 dv 二进制内置 test/prod 两套端点配置，打包时同时注入两套（前缀 PROD_/TEST_）。
+# 这些是 CLI CMake 实际消费的编译期端点；.env 中其余字段（Sentry/maintenance/
+# enable 开关等）当前 CLI 构建未使用，故不再传入 cmake。
+PROFILE_KEYS=(
+  DOMAIN_MGR_SERVICE_URL
+  DIANSHU_SSO_SERVICE_URL
+  OPENBAO_SERVICE_URL
+  CASDOOR_CLIENT_ID
+  CASDOOR_REDIRECT_URI
+  CASDOOR_STATE_URL
+  TRANSFER_SIGNAL_URL
+)
+BUILD_ENV=""
+
+DIST_DIR="${ROOT_DIR}/dist"
+STAGE_DIR=""
+OBFUSCATION_MAP_PATH=""
+
+STAGED_DV_PATH=""
+STAGED_WRAPPER_PATH=""
+DKMS_SOURCE_DIR="/usr/src/${MODULE_NAME}-${VERSION}"
+DKMS_STAGE_SOURCE_DIR=""
+HELPER_DIR="/usr/lib/${PKG_NAME}"
+HELPER_STAGE_DIR=""
+OBFUSCATE_SCRIPT="${ROOT_DIR}/tools/obfuscate_trammel.py"
+
+fail() {
+  echo "ERROR: $*" >&2
+  exit 1
+}
+
+cleanup_stage_dir() {
+  if [[ -n "${STAGE_DIR}" && -d "${STAGE_DIR}" ]]; then
+    rm -rf "${STAGE_DIR}"
+  fi
+}
+
+# 把单个环境的 .env 中 PROFILE_KEYS 读入带前缀的变量（PROD_* / TEST_*）。
+# 在子 shell 中 source，避免两套配置互相污染。
+load_profile_prefixed() {
+  local env_name="$1" prefix="$2"
+  local env_file="${BUILD_ENV_DIR}/${env_name}.env"
+  local example_file="${BUILD_ENV_DIR}/${env_name}.env.example"
+
+  if [[ ! -f "${env_file}" ]]; then
+    fail "profile file not found: ${env_file}. Copy ${example_file} to ${env_file} and fill in real values."
+  fi
+
+  local key value
+  while IFS='=' read -r key value; do
+    printf -v "${prefix}${key}" '%s' "${value}"
+  done < <(
+    set -a
+    # shellcheck disable=SC1090
+    source "${env_file}"
+    set +a
+    for key in "${PROFILE_KEYS[@]}"; do
+      printf '%s=%s\n' "${key}" "${!key:-}"
+    done
+  )
+}
+
+load_build_profiles() {
+  load_profile_prefixed prod PROD_
+  load_profile_prefixed test TEST_
+}
+
+validate_profiles() {
+  local spec env prefix key var
+  for spec in "prod:PROD_" "test:TEST_"; do
+    env="${spec%%:*}"
+    prefix="${spec#*:}"
+    for key in "${PROFILE_KEYS[@]}"; do
+      var="${prefix}${key}"
+      if [[ -z "${!var:-}" ]]; then
+        fail "${key} must be set in ${BUILD_ENV_DIR}/${env}.env"
+      fi
+    done
+  done
+}
+
+resolve_dv_binary() {
+  if [[ -f "${ROOT_DIR}/bin/dv" ]]; then
+    printf '%s\n' "${ROOT_DIR}/bin/dv"
+    return 0
+  fi
+  if [[ -f "${BUILD_DIR}/dv" ]]; then
+    printf '%s\n' "${BUILD_DIR}/dv"
+    return 0
+  fi
+  fail "dv binary not found in ${ROOT_DIR}/bin or ${BUILD_DIR}"
+}
+
+resolve_dvagentd_binary() {
+  if [[ -f "${ROOT_DIR}/bin/dvagentd" ]]; then
+    printf '%s\n' "${ROOT_DIR}/bin/dvagentd"
+    return 0
+  fi
+  if [[ -f "${BUILD_DIR}/dvagentd" ]]; then
+    printf '%s\n' "${BUILD_DIR}/dvagentd"
+    return 0
+  fi
+  fail "dvagentd binary not found in ${ROOT_DIR}/bin or ${BUILD_DIR}"
+}
+
+# 可视化网关。它是可选组件：未构建时打包照常进行，只是不含 WebUI，
+# 避免既有的纯 CLI 发布流程被新特性卡住。
+resolve_dvwebd_binary() {
+  if [[ -f "${ROOT_DIR}/bin/dvwebd" ]]; then
+    printf '%s\n' "${ROOT_DIR}/bin/dvwebd"
+    return 0
+  fi
+  if [[ -f "${BUILD_DIR}/dvwebd" ]]; then
+    printf '%s\n' "${BUILD_DIR}/dvwebd"
+    return 0
+  fi
+  printf '%s\n' ""
+}
+
+# 组装两套环境的编译期定义（-DPROD_<KEY>=... -DTEST_<KEY>=...）、配置并构建
+# dv/dvagentd/dvwebd。两种打包格式的构建产物完全一致，只是后续打包方式不同。
+configure_and_build_cli() {
+  echo "Building single dual-environment package (test + prod)."
+  echo "[1/5] Configure + build dv"
+
+  local CMAKE_PROFILE_ARGS=() prefix key var
+  for prefix in PROD TEST; do
+    for key in "${PROFILE_KEYS[@]}"; do
+      var="${prefix}_${key}"
+      CMAKE_PROFILE_ARGS+=("-D${var}=${!var}")
+    done
+  done
+
+  # DSCC SDK 路径：优先 --dscc-dir / DSCC_DIR 环境变量；未提供则沿用 build 缓存。
+  if [[ -n "${DSCC_DIR}" ]]; then
+    if [[ ! -d "${DSCC_DIR}" ]]; then
+      fail "DSCC_DIR does not exist: ${DSCC_DIR}"
+    fi
+    CMAKE_PROFILE_ARGS+=("-DDSCC_DIR=${DSCC_DIR}")
+  fi
+
+  cmake -S "${ROOT_DIR}" -B "${BUILD_DIR}" \
+    -DCMAKE_BUILD_TYPE=Release \
+    "${CMAKE_PROFILE_ARGS[@]}"
+  cmake --build "${BUILD_DIR}" -j"$(nproc)"
+
+  DV_BIN_SOURCE="$(resolve_dv_binary)"
+  DVAGENT_BIN_SOURCE="$(resolve_dvagentd_binary)"
+  DVWEBD_BIN_SOURCE="$(resolve_dvwebd_binary)"
+}
+
+prepare_stage_tree() {
+  cleanup_stage_dir
+  STAGE_DIR="$(mktemp -d "${ROOT_DIR}/.pkg-staging.${PKG_NAME}.XXXXXX")"
+  STAGED_DV_PATH="${STAGE_DIR}${APP_DIR}/bin/dv"
+  STAGED_DVAGENT_PATH="${STAGE_DIR}${APP_DIR}/bin/dvagentd"
+  STAGED_WRAPPER_PATH="${STAGE_DIR}/usr/bin/dv"
+  DKMS_STAGE_SOURCE_DIR="${STAGE_DIR}${DKMS_SOURCE_DIR}"
+  HELPER_STAGE_DIR="${STAGE_DIR}${HELPER_DIR}"
+
+  mkdir -p "${STAGE_DIR}${APP_DIR}/bin"
+  mkdir -p "${STAGE_DIR}${APP_DIR}/lib"
+  mkdir -p "${STAGE_DIR}${APP_DIR}/include"
+  mkdir -p "${STAGE_DIR}/usr/bin"
+  mkdir -p "${DKMS_STAGE_SOURCE_DIR}"
+  mkdir -p "${HELPER_STAGE_DIR}"
+}
+
+copy_runtime_tree_if_exists() {
+  local source_dir="$1"
+  local dest_dir="$2"
+
+  if [[ -d "${source_dir}" ]]; then
+    cp -a "${source_dir}/." "${dest_dir}/"
+  fi
+}
+
+stage_cli_payload() {
+  local dv_bin_source="$1"
+  local dvagent_bin_source="${2:-}"
+
+  install -m 0755 "${dv_bin_source}" "${STAGED_DV_PATH}"
+  if [[ -n "${dvagent_bin_source}" ]]; then
+    install -m 0755 "${dvagent_bin_source}" "${STAGED_DVAGENT_PATH}"
+  fi
+
+  copy_runtime_tree_if_exists "${ROOT_DIR}/lib" "${STAGE_DIR}${APP_DIR}/lib"
+  copy_runtime_tree_if_exists "${ROOT_DIR}/include" "${STAGE_DIR}${APP_DIR}/include"
+  copy_runtime_tree_if_exists "/usr/local/include" "${STAGE_DIR}${APP_DIR}/include"
+
+  shopt -s nullglob
+  local f
+  for f in \
+    /usr/local/lib/libycrypto*.so* \
+    /usr/local/lib/libcrypto_stdeth.so* \
+    /usr/local/lib/libterminus.so* \
+    /usr/local/lib/libbinary_reader.so* \
+    /usr/local/lib/libsecp256k1.so*; do
+    install -m 0644 "${f}" "${STAGE_DIR}${APP_DIR}/lib/$(basename "${f}")"
+  done
+  shopt -u nullglob
+}
+
+collect_deps() {
+  local file="$1"
+  # Resolve deps via the binary's own RUNPATH (e.g. /root/installed/lib), NOT the
+  # caller's LD_LIBRARY_PATH. An interactive shell that has sourced the runtime env
+  # carries LD_LIBRARY_PATH=/opt/datasafebox-cmd-cli/lib, which overrides RUNPATH and
+  # would make ldd resolve libdscc_* to the *already-installed* (possibly stale) copy
+  # under /opt — re-bundling the old lib into the new package and reintroducing the
+  # very crash we just rebuilt to fix. Strip it so packaging is self-consistent.
+  env -u LD_LIBRARY_PATH ldd "${file}" 2>/dev/null | awk '
+    /=> \// {print $3}
+    /^\// {print $1}
+  ' | sort -u
+}
+
+skip_dep() {
+  local base="$1"
+  case "${base}" in
+    linux-vdso.so*|ld-linux*.so*|libc.so*|libm.so*|libpthread.so*|librt.so*|libdl.so*|libnss_*.so*|libresolv.so*)
+      return 0
+      ;;
+    *)
+      return 1
+      ;;
+  esac
+}
+
+stage_runtime_dependencies() {
+  declare -A seen=()
+  # Seed with both binaries so the daemon's extra runtime libs (CoreLib, gRPC,
+  # protobuf, libnl) are bundled alongside the thin client's.
+  local queue=("${STAGED_DV_PATH}")
+  if [[ -f "${STAGED_DVAGENT_PATH}" ]]; then
+    queue+=("${STAGED_DVAGENT_PATH}")
+  fi
+  local current dep base
+
+  while ((${#queue[@]} > 0)); do
+    current="${queue[0]}"
+    queue=("${queue[@]:1}")
+
+    while IFS= read -r dep; do
+      [[ -n "${dep}" && -f "${dep}" ]] || continue
+      base="$(basename "${dep}")"
+      if skip_dep "${base}"; then
+        continue
+      fi
+      if [[ -n "${seen[${base}]:-}" ]]; then
+        continue
+      fi
+      seen["${base}"]=1
+      install -m 0644 "${dep}" "${STAGE_DIR}${APP_DIR}/lib/${base}"
+      queue+=("${STAGE_DIR}${APP_DIR}/lib/${base}")
+    done < <(collect_deps "${current}")
+  done
+}
+
+write_cli_wrapper() {
+  cat > "${STAGED_WRAPPER_PATH}" <<'EOF'
+#!/bin/sh
+APP_ROOT="/opt/datasafebox-cmd-cli"
+export LD_LIBRARY_PATH="${APP_ROOT}/lib${LD_LIBRARY_PATH:+:${LD_LIBRARY_PATH}}"
+exec "${APP_ROOT}/bin/dv" "$@"
+EOF
+  chmod 0755 "${STAGED_WRAPPER_PATH}"
+}
+
+# systemd 单元的安装目录随包格式而异（deb 惯例 /lib/systemd/system，rpm 惯例
+# /usr/lib/systemd/system——EL 系统的 systemd 包只承认后者是 vendor 单元目录）。
+# 调用方需在调用本函数前设置 SYSTEMD_UNIT_DIR。
+install_systemd_unit() {
+  : "${SYSTEMD_UNIT_DIR:?SYSTEMD_UNIT_DIR must be set before calling install_systemd_unit}"
+
+  local unit_source="${ROOT_DIR}/packaging/dvagent.service"
+  if [[ ! -f "${unit_source}" ]]; then
+    fail "missing systemd unit: ${unit_source}"
+  fi
+  mkdir -p "${STAGE_DIR}${SYSTEMD_UNIT_DIR}"
+  install -m 0644 "${unit_source}" "${STAGE_DIR}${SYSTEMD_UNIT_DIR}/dvagent.service"
+
+  # 可视化网关的单元只在实际打包了 dvwebd 时安装，否则会留下一个必然启动失败的服务。
+  if [[ -n "${DVWEBD_BIN_SOURCE:-}" ]]; then
+    local web_unit="${ROOT_DIR}/packaging/dvweb.service"
+    if [[ ! -f "${web_unit}" ]]; then
+      fail "missing systemd unit: ${web_unit}"
+    fi
+    install -m 0644 "${web_unit}" "${STAGE_DIR}${SYSTEMD_UNIT_DIR}/dvweb.service"
+  fi
+}
+
+# 网关二进制 + 前端构建产物。前端产物缺失时视为未启用 WebUI：宁可不装，
+# 也不要装一个只有后端、打开是空白页的服务。
+stage_webui_payload() {
+  if [[ -z "${DVWEBD_BIN_SOURCE:-}" ]]; then
+    echo "  (skip) dvwebd 未构建，跳过 WebUI 打包"
+    return 0
+  fi
+  local web_dist="${ROOT_DIR}/webui/dist"
+  if [[ ! -f "${web_dist}/index.html" ]]; then
+    fail "dvwebd 已构建但缺少前端产物 ${web_dist}/index.html；请先在 webui/ 执行 npm ci && npm run build"
+  fi
+  install -m 0755 "${DVWEBD_BIN_SOURCE}" "${STAGE_DIR}${APP_DIR}/bin/dvwebd"
+  mkdir -p "${STAGE_DIR}${APP_DIR}/web"
+  cp -a "${web_dist}/." "${STAGE_DIR}${APP_DIR}/web/"
+  find "${STAGE_DIR}${APP_DIR}/web" -type f -exec chmod 0644 {} +
+  find "${STAGE_DIR}${APP_DIR}/web" -type d -exec chmod 0755 {} +
+}
+
+render_dkms_conf() {
+  if [[ ! -f "${TRAMMEL_DIR}/dkms.conf.in" ]]; then
+    fail "missing DKMS template: ${TRAMMEL_DIR}/dkms.conf.in"
+  fi
+  sed "s/@MODULE_VERSION@/${VERSION}/g" "${TRAMMEL_DIR}/dkms.conf.in" \
+    > "${DKMS_STAGE_SOURCE_DIR}/dkms.conf"
+  chmod 0644 "${DKMS_STAGE_SOURCE_DIR}/dkms.conf"
+}
+
+copy_trammel_sources() {
+  if [[ ! -d "${TRAMMEL_DIR}" ]]; then
+    fail "trammel kernel module directory not found: ${TRAMMEL_DIR}"
+  fi
+
+  local path rel target_dir source_path mode
+  while IFS= read -r -d '' path; do
+    rel="${path#./}"
+    source_path="${TRAMMEL_DIR}/${rel}"
+    target_dir="${DKMS_STAGE_SOURCE_DIR}/$(dirname "${rel}")"
+    mkdir -p "${target_dir}"
+
+    if [[ "${rel}" == "dkms.conf.in" ]]; then
+      continue
+    fi
+
+    mode="0644"
+    if [[ "${rel}" == *.sh ]]; then
+      mode="0755"
+    fi
+
+    install -m "${mode}" "${source_path}" "${target_dir}/$(basename "${rel}")"
+  done < <(
+    cd "${TRAMMEL_DIR}" && find . \
+      \( -path './test' -o -path './.git' \) -prune -o \
+      -name '*.mod.c' -prune -o \
+      -type f \
+      \( -name '*.c' -o -name '*.h' -o -name 'Makefile' -o -name 'dkms.conf.in' -o -name 'dkms-make.sh' \) \
+      -print0
+  )
+
+  render_dkms_conf
+}
+
+obfuscate_trammel_sources() {
+  if [[ "${TRAMMEL_OBFUSCATE}" == "0" ]]; then
+    return 0
+  fi
+
+  if [[ ! -f "${OBFUSCATE_SCRIPT}" ]]; then
+    fail "missing trammel obfuscation script: ${OBFUSCATE_SCRIPT}"
+  fi
+
+  local cmd=(python3 "${OBFUSCATE_SCRIPT}" \
+    --src-dir "${DKMS_STAGE_SOURCE_DIR}" \
+    --map-path "${OBFUSCATION_MAP_PATH}" \
+    --output-file trammel.c)
+  local source_name
+  for source_name in "${TRAMMEL_BUNDLE_SOURCES[@]}"; do
+    cmd+=(--bundle-source "${source_name}")
+  done
+  local header_name
+  for header_name in "${TRAMMEL_FLATTEN_HEADERS[@]}"; do
+    cmd+=(--flatten-header "${header_name}")
+  done
+
+  "${cmd[@]}"
+}
+
+write_bundled_trammel_makefile() {
+  local makefile_path="${DKMS_STAGE_SOURCE_DIR}/Makefile"
+
+  cat > "${makefile_path}" <<'EOF'
+KDIR ?= /lib/modules/$(shell uname -r)/build
+
+ifneq ($(strip $(DVAGENT_HASH_OVERRIDE)),)
+    EXTRA_CFLAGS += -DFT_DVAGENT_HASH_OVERRIDE='"$(DVAGENT_HASH_OVERRIDE)"'
+endif
+
+obj-m = trammel.o
+
+.PHONY: all module test test-clean load unload clean
+
+all: module test
+
+module:
+	@if [ ! -d "$(KDIR)" ]; then \
+		echo "ERROR: kernel build directory not found: $(KDIR)"; \
+		echo "Install matching kernel headers first."; \
+		exit 1; \
+	fi
+	$(MAKE) -C $(KDIR) M=$(CURDIR) EXTRA_CFLAGS="$(EXTRA_CFLAGS)" modules
+
+test:
+	@if [ -d test ]; then \
+		$(MAKE) -C test; \
+	fi
+
+test-clean:
+	@if [ -d test ]; then \
+		$(MAKE) -C test clean; \
+	fi
+
+load: module
+	@insmod ./trammel.ko || exit $$?
+	@if [ ! -e /dev/trammel ]; then \
+		echo "ERROR: /dev/trammel was not created automatically."; \
+		echo "Ensure devtmpfs/udev is enabled (e.g. CONFIG_DEVTMPFS=y and /dev mounted as devtmpfs)."; \
+		exit 1; \
+	fi
+
+unload:
+	@rmmod trammel || exit $$?
+
+clean:
+	rm -rf .cache.mk .tmp_versions
+	rm -f Module.symvers modules.order *.ko *.mod *.mod.c *.o *.symvers .*.cmd *.cmd
+	@if [ -d "$(KDIR)" ]; then \
+		$(MAKE) -C $(KDIR) M=$(CURDIR) clean; \
+	fi
+	@if [ -d test ]; then \
+		$(MAKE) -C test clean; \
+	fi
+EOF
+
+  chmod 0644 "${makefile_path}"
+}
+
+finalize_bundled_trammel_layout() {
+  if [[ "${TRAMMEL_OBFUSCATE}" == "0" ]]; then
+    return 0
+  fi
+
+  local -a staged_sources=() staged_headers=()
+  local staged_path
+  shopt -s nullglob
+  staged_sources=("${DKMS_STAGE_SOURCE_DIR}"/*.c)
+  staged_headers=("${DKMS_STAGE_SOURCE_DIR}"/*.h)
+  shopt -u nullglob
+
+  if [[ ! -f "${DKMS_STAGE_SOURCE_DIR}/trammel.c" ]]; then
+    fail "missing flattened staged trammel source: ${DKMS_STAGE_SOURCE_DIR}/trammel.c"
+  fi
+
+  if [[ ${#staged_sources[@]} -ne 1 || "$(basename "${staged_sources[0]}")" != "trammel.c" ]]; then
+    fail "expected exactly one staged .c file after flattening, found: ${staged_sources[*]}"
+  fi
+
+  if [[ ${#staged_headers[@]} -ne 0 ]]; then
+    fail "expected no staged local header files after flattening, found: ${staged_headers[*]}"
+  fi
+
+  for staged_path in "${staged_sources[@]}"; do
+    if grep -Eq '^#include[[:space:]]+"[^"]+"' "${staged_path}"; then
+      fail "flattened staged trammel source still contains local includes: ${staged_path}"
+    fi
+  done
+
+  write_bundled_trammel_makefile
+}
+
+# manage.sh 里"缺头文件/需要重跑安装步骤"的提示语跟包管理器绑定（apt vs dnf,
+# dpkg-reconfigure vs 没有等价物），必须由调用方在调用本函数前设置，不能写死。
+write_manage_script() {
+  : "${MANAGE_HEADERS_HINT:?MANAGE_HEADERS_HINT must be set before calling write_manage_script}"
+  : "${MANAGE_RETRY_HINT:?MANAGE_RETRY_HINT must be set before calling write_manage_script}"
+  local helper_path="${HELPER_STAGE_DIR}/manage.sh"
+
+  cat > "${helper_path}" <<EOF
+#!/bin/sh
+set -eu
+
+PKG_NAME='${PKG_NAME}'
+MODULE_NAME='${MODULE_NAME}'
+MODULE_VERSION='${VERSION}'
+DKMS_SOURCE_DIR='${DKMS_SOURCE_DIR}'
+AUTOLOAD_CONF='/etc/modules-load.d/datasafebox-trammel.conf'
+LEGACY_AUTOLOAD_CONF='/etc/modules-load.d/${PKG_NAME}-trammel.conf'
+CURRENT_KERNEL_RELEASE="\$(uname -r)"
+CURRENT_EXTRA_MODULE_PATH="/lib/modules/\${CURRENT_KERNEL_RELEASE}/extra/\${MODULE_NAME}.ko"
+MAKE_LOG_PATH="/var/lib/dkms/\${MODULE_NAME}/\${MODULE_VERSION}/build/make.log"
+
+warn() {
+  echo "WARNING: \$*" >&2
+}
+
+info() {
+  echo "INFO: \$*" >&2
+}
+
+module_is_loaded() {
+  lsmod | grep -q "^\${MODULE_NAME} "
+}
+
+# Route A never force-unloads the self-pinned module. This helper stages the
+# freshly built module for autoload; it becomes active on the next reboot.
+write_autoload_conf() {
+  mkdir -p /etc/modules-load.d
+  printf '%s\n' "\${MODULE_NAME}" > "\${AUTOLOAD_CONF}"
+}
+
+wait_for_device() {
+  attempt=0
+  while [ "\${attempt}" -lt 20 ]; do
+    if [ -e "/dev/\${MODULE_NAME}" ]; then
+      return 0
+    fi
+    sleep 0.1
+    attempt=\$((attempt + 1))
+  done
+  return 1
+}
+
+cleanup_autoload_conf() {
+  rm -f "\${AUTOLOAD_CONF}" "\${LEGACY_AUTOLOAD_CONF}"
+}
+
+cleanup_legacy_static_module() {
+  if [ -f "\${CURRENT_EXTRA_MODULE_PATH}" ]; then
+    rm -f "\${CURRENT_EXTRA_MODULE_PATH}"
+    if ! depmod "\${CURRENT_KERNEL_RELEASE}"; then
+      warn "depmod failed for \${CURRENT_KERNEL_RELEASE} after removing the legacy static module."
+    fi
+  fi
+}
+
+show_retry_hint() {
+  warn "Install matching headers with: ${MANAGE_HEADERS_HINT}"
+  warn "Retry module setup with: ${MANAGE_RETRY_HINT}"
+  if [ -e "\${MAKE_LOG_PATH}" ]; then
+    warn "DKMS build log: \${MAKE_LOG_PATH}"
+  fi
+}
+
+ensure_dkms_added() {
+  if ! dkms status -m "\${MODULE_NAME}" -v "\${MODULE_VERSION}" 2>/dev/null | grep -q "^\${MODULE_NAME}, \${MODULE_VERSION},"; then
+    dkms add -m "\${MODULE_NAME}" -v "\${MODULE_VERSION}" >/dev/null
+  fi
+}
+
+install_current_kernel() {
+  if ! command -v dkms >/dev/null 2>&1; then
+    warn "dkms is not available on this system."
+    show_retry_hint
+    return 0
+  fi
+
+  if [ ! -d "\${DKMS_SOURCE_DIR}" ]; then
+    warn "DKMS source tree is missing: \${DKMS_SOURCE_DIR}"
+    return 0
+  fi
+
+  if ! ensure_dkms_added; then
+    warn "failed to register \${MODULE_NAME} with DKMS."
+    show_retry_hint
+    return 0
+  fi
+
+  if ! dkms install -m "\${MODULE_NAME}" -v "\${MODULE_VERSION}" -k "\${CURRENT_KERNEL_RELEASE}" --force; then
+    warn "failed to build or install \${MODULE_NAME} for kernel \${CURRENT_KERNEL_RELEASE}."
+    show_retry_hint
+    return 0
+  fi
+
+  # Drop any stale statically-installed module so the DKMS build wins on reboot.
+  cleanup_legacy_static_module
+
+  if module_is_loaded; then
+    # Route A: a previous trammel module is still resident and self-pinned. We
+    # never force-unload it, so the freshly built module is staged on disk and
+    # becomes active only after the next reboot. A resident module can never be
+    # replaced in place, so we always ask for a reboot when one is loaded.
+    write_autoload_conf
+    info "\${MODULE_NAME} \${MODULE_VERSION} built for \${CURRENT_KERNEL_RELEASE}, but a previous \${MODULE_NAME} module is still loaded."
+    info "REBOOT REQUIRED: the running module cannot be replaced in place; reboot to activate the new \${MODULE_NAME}."
+    info "Until then 'dv' talks to the old module; its privileged kernel operations may be rejected (DVAgent hash mismatch)."
+    return 0
+  fi
+
+  # Fresh install (or first boot after activation): safe to load now.
+  if ! modprobe "\${MODULE_NAME}"; then
+    warn "failed to load \${MODULE_NAME} after DKMS installation."
+    warn "Secure Boot is not handled automatically by this package."
+    show_retry_hint
+    return 0
+  fi
+
+  if ! wait_for_device; then
+    warn "/dev/\${MODULE_NAME} was not created after loading the module."
+    show_retry_hint
+    return 0
+  fi
+
+  write_autoload_conf
+  info "\${MODULE_NAME} is installed for \${CURRENT_KERNEL_RELEASE} and /dev/\${MODULE_NAME} is ready."
+}
+
+remove_all() {
+  cleanup_autoload_conf
+
+  if command -v dkms >/dev/null 2>&1; then
+    dkms remove -m "\${MODULE_NAME}" -v "\${MODULE_VERSION}" --all >/dev/null 2>&1 || true
+  fi
+
+  cleanup_legacy_static_module
+
+  if module_is_loaded; then
+    # Route A: the resident module is self-pinned and cannot be force-unloaded.
+    # Disk state is cleaned so it will not reload after the next reboot.
+    info "\${MODULE_NAME} is still loaded and self-protected; it will not be reloaded after the next reboot."
+    info "To unload it immediately, authorize removal with 'dv __sys release' and then 'rmmod \${MODULE_NAME}'."
+  fi
+}
+
+case "\${1:-}" in
+  install)
+    install_current_kernel
+    ;;
+  remove)
+    remove_all
+    ;;
+  *)
+    echo "Usage: \$(basename "\$0") <install|remove>" >&2
+    exit 2
+    ;;
+esac
+EOF
+
+  chmod 0755 "${helper_path}"
+}
