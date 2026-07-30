@@ -253,7 +253,7 @@ jobs:
       - name: Bootstrap container tooling
         run: |
           set -eux
-          dnf install -y --setopt=install_weak_deps=False \
+          dnf install -y --setopt=install_weak_deps=False --allowerasing \
             ca-certificates curl git unzip python3 sudo dnf-plugins-core
           # GitHub CLI is not in the minimal image; the DSCC SDK download uses it.
           dnf config-manager --add-repo https://cli.github.com/packages/rpm/gh-cli.repo
