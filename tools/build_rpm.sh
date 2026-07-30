@@ -152,7 +152,10 @@ the dkms dependency; EL9 does not ship it in the base repos.
 
 %install
 # 空：staging 已经在调用方把 buildroot（--buildroot）填好，rpmbuild 不需要
-# 自己跑 %prep/%build/%install。
+# 自己跑 prep/build/install 步骤。（注意：spec 文件的注释行里不能紧跟着写
+# section 名的百分号前缀写法——rpm 的 spec 解析器会把它当成真实的 section
+# 标记而不是注释，哪怕它出现在 # 开头的行里，也会触发 second-section 解析
+# 错误；如果确实需要提到 section 名，百分号必须双写转义。）
 
 %files
 ${APP_DIR}
@@ -268,10 +271,13 @@ stop_dvagent_service() {
   fi
 }
 
-# rpm %preun 的 \$1：0=彻底卸载，1=正被新版本升级替换。dpkg 是旧包 prerm 先跑、
-# 新包 postinst 后跑；rpm 顺序相反——新包 %post 先跑、旧包 %preun/%postun 后跑。
+# rpm preun 脚本的 \$1：0=彻底卸载，1=正被新版本升级替换。dpkg 是旧包 prerm 先跑、
+# 新包 postinst 后跑；rpm 顺序相反——新包 post 先跑、旧包 preun/postun 后跑。
 # 因此"只有彻底卸载才清 autoload conf"这条规则必须原样保留：升级场景如果清了
-# 它，会把新包 %post 刚写好的 autoload 配置冲掉。
+# 它，会把新包 post 刚写好的 autoload 配置冲掉。
+# （注：这几行注释故意不写百分号前缀——spec 注释行里紧跟 section 名的百分号
+# 写法会被 rpm 解析成真实 section 标记而不是注释，即使整行以 # 开头也一样，
+# 会触发 second-section 解析错误；上面 install 一节的注释就因此炸过一次。）
 case "\$1" in
   0)
     stop_dvagent_service "\$1"
@@ -314,8 +320,8 @@ if command -v dkms >/dev/null 2>&1; then
   dkms remove -m "\${MODULE_NAME}" -v "\${MODULE_VERSION}" --all >/dev/null 2>&1 || true
 fi
 
-# 同 %preun：只有 \$1=0（彻底卸载）才清 autoload conf，\$1=1（升级）留给新包的
-# %post 去维护，这里清了反而会冲掉新包刚写好的状态。
+# 同 preun 脚本：只有 \$1=0（彻底卸载）才清 autoload conf，\$1=1（升级）留给新包的
+# post 脚本去维护，这里清了反而会冲掉新包刚写好的状态。
 if [ "\$1" = "0" ]; then
   rm -f "\${AUTOLOAD_CONF}" "\${LEGACY_AUTOLOAD_CONF}"
 fi
