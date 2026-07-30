@@ -672,7 +672,7 @@ export default function DomainDetailPage({
           <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 16 }}>
             <h3 style={{ fontSize: "var(--font-body)", color: "var(--text-heading)", margin: 0 }}>可见用户</h3>
             <button
-              onClick={() => setShowUserModal(true)}
+              onClick={() => { if (!isDeactivated) setShowUserModal(true); }}
               style={{
                 display: "flex",
                 alignItems: "center",
@@ -833,6 +833,7 @@ export default function DomainDetailPage({
                 <div
                   style={{ position: "relative" }}
                   onMouseEnter={(e) => {
+                    if (!isDeactivated) return;
                     const tooltip = e.currentTarget.querySelector(".add-user-tooltip") as HTMLElement;
                     if (tooltip) tooltip.style.display = "block";
                   }}
@@ -842,51 +843,54 @@ export default function DomainDetailPage({
                   }}
                 >
                   {/* Tooltip */}
-                  <div
-                    className="add-user-tooltip"
-                    style={{
-                      display: "none",
-                      position: "absolute",
-                      bottom: "100%",
-                      left: "50%",
-                      transform: "translateX(-50%)",
-                      marginBottom: 8,
-                      background: "#1e3a8a",
-                      color: "#FFFFFF",
-                      fontSize: "12px",
-                      padding: "6px 12px",
-                      borderRadius: 4,
-                      whiteSpace: "nowrap",
-                      pointerEvents: "none",
-                      zIndex: 10,
-                    }}
-                  >
-                    安全域已停用，暂不支持该操作
-                    {/* 三角箭头 */}
+                  {isDeactivated && (
                     <div
+                      className="add-user-tooltip"
                       style={{
+                        display: "none",
                         position: "absolute",
-                        top: "100%",
+                        bottom: "100%",
                         left: "50%",
                         transform: "translateX(-50%)",
-                        width: 0,
-                        height: 0,
-                        borderLeft: "6px solid transparent",
-                        borderRight: "6px solid transparent",
-                        borderTop: "6px solid #1e3a8a",
+                        marginBottom: 8,
+                        background: "#1e3a8a",
+                        color: "#FFFFFF",
+                        fontSize: "12px",
+                        padding: "6px 12px",
+                        borderRadius: 4,
+                        whiteSpace: "nowrap",
+                        pointerEvents: "none",
+                        zIndex: 10,
                       }}
-                    />
-                  </div>
+                    >
+                      安全域已停用，暂不支持该操作
+                      {/* 三角箭头 */}
+                      <div
+                        style={{
+                          position: "absolute",
+                          top: "100%",
+                          left: "50%",
+                          transform: "translateX(-50%)",
+                          width: 0,
+                          height: 0,
+                          borderLeft: "6px solid transparent",
+                          borderRight: "6px solid transparent",
+                          borderTop: "6px solid #1e3a8a",
+                        }}
+                      />
+                    </div>
+                  )}
                   <button
-                    disabled
+                    disabled={isDeactivated || !newAccount.trim()}
+                    onClick={handleAddUser}
                     style={{
                       height: 36,
                       padding: "0 16px",
                       borderRadius: 4,
                       border: "none",
-                      cursor: "not-allowed",
+                      cursor: isDeactivated || !newAccount.trim() ? "not-allowed" : "pointer",
                       fontSize: "14px",
-                      background: "#a0aec0",
+                      background: isDeactivated || !newAccount.trim() ? "#a0aec0" : "var(--color-primary)",
                       color: "#FFFFFF",
                     }}
                   >添加</button>

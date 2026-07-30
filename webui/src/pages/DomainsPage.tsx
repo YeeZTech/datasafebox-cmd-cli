@@ -42,6 +42,7 @@ export default function DomainsPage() {
       >
         <DataTable<DomainInfo>
           rows={domains}
+          empty="暂无安全域"
           columns={[
             { key: "name", title: "名称",
               render: (d) => <Link to={`/domains/${d.domainCode}`}>{d.domainName}</Link> },

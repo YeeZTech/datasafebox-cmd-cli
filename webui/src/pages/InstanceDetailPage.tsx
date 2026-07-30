@@ -254,7 +254,7 @@ function PendingPage({ instance }: { instance: InstanceInfo }) {
   );
 }
 
-function RunningPage({ instance, showEmptyExports }: { instance: InstanceInfo; showEmptyExports?: boolean }) {
+function RunningPage({ instance }: { instance: InstanceInfo }) {
   const [showImportModal, setShowImportModal] = useState(false);
   const [selectedImportFile, setSelectedImportFile] = useState("");
   const hiddenFileInputRef = useRef<HTMLInputElement>(null);
