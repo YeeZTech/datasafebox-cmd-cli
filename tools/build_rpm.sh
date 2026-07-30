@@ -151,11 +151,13 @@ Target machines need EPEL enabled (dnf install epel-release) to satisfy
 the dkms dependency; EL9 does not ship it in the base repos.
 
 %install
-# 空：staging 已经在调用方把 buildroot（--buildroot）填好，rpmbuild 不需要
-# 自己跑 prep/build/install 步骤。（注意：spec 文件的注释行里不能紧跟着写
-# section 名的百分号前缀写法——rpm 的 spec 解析器会把它当成真实的 section
-# 标记而不是注释，哪怕它出现在 # 开头的行里，也会触发 second-section 解析
-# 错误；如果确实需要提到 section 名，百分号必须双写转义。）
+# rpm 在执行本节点之前，无论这里写不写内容，都会自动先清空并重建
+# %{buildroot}（这是 rpmbuild 的固定前置动作，不是本 spec 触发的）。之前把
+# --buildroot 直接指向调用方已经填好内容的 staging 目录、这里留空，就会导致
+# 那个自动清空动作把 staging 目录的内容全删掉，下面 files 小节列的路径自然
+# 全部报 "File not found"。所以这里让 staging 目录只作为独立的源目录，由本
+# 节点显式整棵拷进 rpm 真正管理的 %{buildroot}。
+cp -a "${STAGE_DIR}/." "%{buildroot}/"
 
 %files
 ${APP_DIR}
@@ -330,7 +332,11 @@ EOF
 
 build_package() {
   local spec_path="${RPM_TOPDIR}/SPECS/${PKG_NAME}.spec"
-  mkdir -p "${RPM_TOPDIR}"/{BUILD,RPMS,SRPMS,SPECS,SOURCES}
+  # 必须与 STAGE_DIR（write_spec 里 %install 的拷贝源）不同路径：rpmbuild 会
+  # 在跑 %install 之前自动清空并重建 --buildroot 指向的目录，如果这里还是
+  # STAGE_DIR，等于把刚拷进去的内容立刻删光。
+  local buildroot_dir="${RPM_TOPDIR}/BUILDROOT/${PKG_NAME}-${VERSION}-${ARCH}"
+  mkdir -p "${RPM_TOPDIR}"/{BUILD,BUILDROOT,RPMS,SRPMS,SPECS,SOURCES}
   write_spec "${spec_path}"
 
   rpmbuild -bb \
@@ -339,7 +345,7 @@ build_package() {
     --define "_unpackaged_files_terminate_build 1" \
     --define "debug_package %{nil}" \
     --define "__os_install_post %{nil}" \
-    --buildroot "${STAGE_DIR}" \
+    --buildroot "${buildroot_dir}" \
     --target "${ARCH}" \
     "${spec_path}"
 
