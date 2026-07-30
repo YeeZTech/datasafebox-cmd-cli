@@ -1,22 +1,36 @@
 import { useEffect, useState } from "react";
 
 import { ApiError, instanceApi, type InstanceInfo } from "../api/client";
+import { MOCK_INSTANCES } from "../api/mockData";
+import { usePreviewMode } from "../state/previewMode";
 import { Button, Card, DataTable, ErrorNotice, StatusBadge } from "../components/ui";
 
 export default function InstancesPage() {
+  const [preview] = usePreviewMode();
   const [instances, setInstances] = useState<InstanceInfo[]>([]);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
 
   function reload() {
+    if (preview) {
+      setInstances(MOCK_INSTANCES);
+      setError("");
+      return;
+    }
     instanceApi.list()
       .then((r) => setInstances(r.instances))
       .catch((e: ApiError) => setError(e.message));
   }
-  useEffect(reload, []);
+  useEffect(reload, [preview]);
 
   async function start(code: string) {
     setError(""); setNotice("");
+    if (preview) {
+      setInstances((prev) => prev.map((i) => i.instanceCode === code
+        ? { ...i, instanceStatus: 1, statusText: "运行中" } : i));
+      setNotice(`实例 ${code} 已启动`);
+      return;
+    }
     try {
       await instanceApi.start(code);
       setNotice(`实例 ${code} 已启动`);

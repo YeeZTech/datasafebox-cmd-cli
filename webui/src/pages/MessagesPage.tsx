@@ -1,23 +1,47 @@
 import { useEffect, useState } from "react";
 
 import { ApiError, messageApi, type MessageInfo } from "../api/client";
+import { MOCK_MESSAGES } from "../api/mockData";
+import { usePreviewMode } from "../state/previewMode";
 import { Button, Card, DataTable, ErrorNotice } from "../components/ui";
 
 export default function MessagesPage() {
+  const [preview] = usePreviewMode();
   const [messages, setMessages] = useState<MessageInfo[]>([]);
   const [error, setError] = useState("");
   const [page, setPage] = useState(0);
   const pageSize = 20;
 
   function reload() {
+    if (preview) {
+      setMessages(MOCK_MESSAGES);
+      setError("");
+      return;
+    }
     messageApi.list()
       .then((r) => setMessages(r.messages))
       .catch((e: ApiError) => setError(e.message));
   }
-  useEffect(reload, []);
+  useEffect(reload, [preview]);
 
   const pages = Math.max(1, Math.ceil(messages.length / pageSize));
   const shown = messages.slice(page * pageSize, (page + 1) * pageSize);
+
+  function markRead(code: string) {
+    if (preview) {
+      setMessages((prev) => prev.map((m) => m.messageCode === code ? { ...m, unread: false, readStatus: 1 } : m));
+      return;
+    }
+    messageApi.read(code).then(reload);
+  }
+
+  function markAllRead() {
+    if (preview) {
+      setMessages((prev) => prev.map((m) => ({ ...m, unread: false, readStatus: 1 })));
+      return;
+    }
+    messageApi.readAll().then(reload);
+  }
 
   return (
     <>
@@ -25,7 +49,7 @@ export default function MessagesPage() {
       {error && <ErrorNotice message={error} />}
       <Card
         title={`共 ${messages.length} 条（未读 ${messages.filter((m) => m.unread).length}）`}
-        actions={<Button onClick={() => messageApi.readAll().then(reload)}>全部标记已读</Button>}
+        actions={<Button onClick={markAllRead}>全部标记已读</Button>}
       >
         <DataTable<MessageInfo>
           rows={shown}
@@ -38,7 +62,7 @@ export default function MessagesPage() {
             { key: "content", title: "内容", render: (m) => m.content },
             { key: "time", title: "时间", width: "170px", render: (m) => m.createdAtText },
             { key: "act", title: "操作", width: "120px", render: (m) => (
-              <Button onClick={() => messageApi.read(m.messageCode).then(reload)}>标记已读</Button>
+              <Button onClick={() => markRead(m.messageCode)}>标记已读</Button>
             ) },
           ]}
         />

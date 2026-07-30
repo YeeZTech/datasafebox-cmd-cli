@@ -3,16 +3,30 @@
 import { useEffect, useRef, useState } from "react";
 
 import { EVENT_TYPE_TEXT, type KernelEvent } from "../api/client";
+import { nextMockKernelEvent } from "../api/mockData";
+import { usePreviewMode } from "../state/previewMode";
 import { Card, EmptyState } from "../components/ui";
 
 const MAX_EVENTS = 200;
+const MOCK_EVENT_INTERVAL_MS = 4000;
 
 export default function EventsPage() {
+  const [preview] = usePreviewMode();
   const [events, setEvents] = useState<KernelEvent[]>([]);
   const [connected, setConnected] = useState(false);
   const sourceRef = useRef<EventSource | null>(null);
 
   useEffect(() => {
+    setEvents([]);
+    if (preview) {
+      // 预览模式没有真实的 dvagent 内核事件可订阅，改为定时“吐”出演示事件。
+      setConnected(true);
+      const id = setInterval(() => {
+        setEvents((prev) => [nextMockKernelEvent(), ...prev].slice(0, MAX_EVENTS));
+      }, MOCK_EVENT_INTERVAL_MS);
+      return () => clearInterval(id);
+    }
+
     const source = new EventSource("/api/events");
     sourceRef.current = source;
     source.onopen = () => setConnected(true);
@@ -23,7 +37,7 @@ export default function EventsPage() {
       setEvents((prev) => [event, ...prev].slice(0, MAX_EVENTS));
     });
     return () => source.close();
-  }, []);
+  }, [preview]);
 
   return (
     <>

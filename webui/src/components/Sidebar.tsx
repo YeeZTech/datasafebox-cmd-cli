@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { NavLink, useLocation, useNavigate } from "react-router-dom";
 
 import type { DomainInfo, InstanceInfo, SessionInfo } from "../api/client";
+import { usePreviewMode } from "../state/previewMode";
 
 // 菜单项图标组件
 function MenuIcon({ icon }: { icon: string }) {
@@ -76,6 +77,56 @@ const STATUS_COLORS: Record<string, string> = {
 
 function getStatusColor(status: string): string {
   return STATUS_COLORS[status] || "#90a1b9";
+}
+
+// 预览模式开关：开启后各页面展示内置演示数据，关闭后从 dvagent 取真实数据。
+function PreviewToggle() {
+  const [enabled, setEnabled] = usePreviewMode();
+  return (
+    <button
+      onClick={() => setEnabled(!enabled)}
+      title={enabled ? "预览模式已开启：当前展示演示数据，点击关闭以显示真实环境数据" : "点击开启预览模式，展示内置的演示数据"}
+      style={{
+        display: "flex",
+        alignItems: "center",
+        gap: 6,
+        border: "none",
+        background: "transparent",
+        cursor: "pointer",
+        padding: 0,
+        flexShrink: 0,
+      }}
+    >
+      <span style={{ fontSize: "var(--font-small)", color: enabled ? "var(--color-primary)" : "#999999" }}>
+        预览
+      </span>
+      <span
+        style={{
+          position: "relative",
+          width: 32,
+          height: 18,
+          borderRadius: 9,
+          background: enabled ? "var(--color-primary)" : "#d9d9d9",
+          transition: "background-color 150ms",
+          flexShrink: 0,
+        }}
+      >
+        <span
+          style={{
+            position: "absolute",
+            top: 2,
+            left: enabled ? 16 : 2,
+            width: 14,
+            height: 14,
+            borderRadius: "50%",
+            background: "#ffffff",
+            transition: "left 150ms",
+            boxShadow: "0 1px 2px rgba(0,0,0,0.2)",
+          }}
+        />
+      </span>
+    </button>
+  );
 }
 
 function CollapsibleGroup({
@@ -165,13 +216,19 @@ export default function Sidebar({
       flexDirection: "column",
     }}>
       <div style={{
-        color: "var(--color-primary)",
-        fontWeight: 700,
-        fontSize: "var(--font-h3)",
+        display: "flex",
+        alignItems: "center",
+        justifyContent: "space-between",
         marginBottom: 16,
-        textAlign: "center",
       }}>
-        数据安全柜
+        <div style={{
+          color: "var(--color-primary)",
+          fontWeight: 700,
+          fontSize: "var(--font-h3)",
+        }}>
+          数据安全柜
+        </div>
+        <PreviewToggle />
       </div>
 
       <button

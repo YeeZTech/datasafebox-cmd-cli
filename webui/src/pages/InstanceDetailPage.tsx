@@ -2,45 +2,29 @@ import { useEffect, useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { Upload, ExternalLink, Download, Trash2 } from "lucide-react";
 
-import { instanceApi, type InstanceInfo } from "../api/client";
-import { Card } from "../components/ui";
+import { ApiError, auditApi, instanceApi, type AuditInfo, type InstanceInfo } from "../api/client";
+import {
+  MOCK_EXPORT_APPLICATIONS,
+  MOCK_INSTANCE_PENDING,
+  MOCK_INSTANCE_RUNNING,
+  MOCK_PROCESS_WHITELIST,
+} from "../api/mockData";
+import { usePreviewMode } from "../state/previewMode";
+import { Card, EmptyState } from "../components/ui";
 
-const MOCK_INSTANCE_PENDING: InstanceInfo = {
-  instanceCode: "121913213132",
-  domainCode: "domain-001",
-  instanceName: "公共数据集共享",
-  volumnSize: 0,
-  diskPartition: "本地磁盘D",
-  creatorUserId: "熠智科技",
-  instanceStatus: 2,
-  statusText: "待审核",
-  domainId: 0,
-  createdAtText: "2025-5-7 14:38",
-};
-
-const MOCK_INSTANCE_RUNNING: InstanceInfo = {
-  instanceCode: "1212312312132",
-  domainCode: "domain-001",
-  instanceName: "公共数据集共享",
-  volumnSize: 0,
-  diskPartition: "本地磁盘D",
-  creatorUserId: "腾讯科技",
-  instanceStatus: 1,
-  statusText: "运行中",
-  domainId: 0,
-  createdAtText: "2025-6-7 14:38",
-};
-
-const PROCESS_WHITELIST = [
-  { time: "时间序列生效", fileName: "文件名称Abc", code: "12312" },
-];
-
-const EXPORT_APPLICATIONS = [
-  { id: "Abc1231231", count: 123, size: "12Mb", status: "已授权", time: "2025-6-11 18:00" },
-  { id: "Abc1231231", count: 123, size: "20Mb", status: "待审核", time: "2025-6-11 18:00" },
-  { id: "Abc1231231", count: 123, size: "20Mb", status: "已授权", time: "2025-6-11 18:00" },
-  { id: "Abc1231231", count: 123, size: "28Mb", status: "已授权", time: "2025-6-11 18:00" },
-];
+/** 字节数 → 人类可读大小（如 "12MB"/"1.1GB"），用于"文件导出申请"表的总文件大小列。 */
+function formatBytes(bytes: number): string {
+  if (!bytes || bytes <= 0) return "0B";
+  const units = ["B", "KB", "MB", "GB", "TB"];
+  let value = bytes;
+  let unitIndex = 0;
+  while (value >= 1024 && unitIndex < units.length - 1) {
+    value /= 1024;
+    unitIndex += 1;
+  }
+  const formatted = unitIndex === 0 || value >= 10 ? Math.round(value).toString() : value.toFixed(1);
+  return `${formatted}${units[unitIndex]}`;
+}
 
 function StatusBadge({ status }: { status: string }) {
   const isAuthorized = status === "已授权";
@@ -255,13 +239,96 @@ function PendingPage({ instance }: { instance: InstanceInfo }) {
 }
 
 function RunningPage({ instance }: { instance: InstanceInfo }) {
+  const [preview] = usePreviewMode();
+  const navigate = useNavigate();
   const [showImportModal, setShowImportModal] = useState(false);
   const [selectedImportFile, setSelectedImportFile] = useState("");
   const hiddenFileInputRef = useRef<HTMLInputElement>(null);
-  const [exportApplications, setExportApplications] = useState(EXPORT_APPLICATIONS);
+  const [exportApplications, setExportApplications] = useState<typeof MOCK_EXPORT_APPLICATIONS>([]);
+  const [exportError, setExportError] = useState("");
   const [showExportFileModal, setShowExportFileModal] = useState(false);
   const [exportFileName, setExportFileName] = useState("");
   const [exportReason, setExportReason] = useState("");
+  const [processWhitelist, setProcessWhitelist] = useState<typeof MOCK_PROCESS_WHITELIST>([]);
+  const [whitelistError, setWhitelistError] = useState("");
+
+  function loadProcessWhitelist() {
+    if (preview) {
+      setProcessWhitelist(MOCK_PROCESS_WHITELIST);
+      setWhitelistError("");
+      return;
+    }
+    auditApi.list("whitelist", instance.domainCode)
+      .then((r) => {
+        setProcessWhitelist(
+          r.audits
+            .filter((a) => a.instanceCode === instance.instanceCode && a.status === 1 /* 已授权 */)
+            .map((a) => ({ time: a.createdAtText, fileName: a.fileName, code: a.fileCode }))
+        );
+        setWhitelistError("");
+      })
+      .catch((e: ApiError) => setWhitelistError(e.message));
+  }
+  useEffect(loadProcessWhitelist, [preview, instance.instanceCode, instance.domainCode]);
+
+  async function handleRemoveWhitelist(code: string) {
+    setWhitelistError("");
+    if (preview) {
+      setProcessWhitelist((prev) => prev.filter((item) => item.code !== code));
+      return;
+    }
+    try {
+      await instanceApi.removeWhitelist(instance.instanceCode, code);
+      loadProcessWhitelist();
+    } catch (e) {
+      setWhitelistError(e instanceof ApiError ? e.message : String(e));
+    }
+  }
+
+  function loadExportApplications() {
+    if (preview) {
+      setExportApplications(MOCK_EXPORT_APPLICATIONS);
+      setExportError("");
+      return;
+    }
+    auditApi.list("export", instance.domainCode)
+      .then((r) => {
+        const groups = new Map<string, AuditInfo[]>();
+        r.audits
+          .filter((a) => a.instanceCode === instance.instanceCode)
+          .forEach((a) => {
+            const existing = groups.get(a.applyCode);
+            if (existing) existing.push(a);
+            else groups.set(a.applyCode, [a]);
+          });
+        setExportApplications(
+          Array.from(groups.entries()).map(([applyCode, items]) => ({
+            id: applyCode,
+            count: items.length,
+            size: formatBytes(items.reduce((sum, item) => sum + (item.fileSize || 0), 0)),
+            status: items[0].statusText,
+            time: items[0].createdAtText,
+          }))
+        );
+        setExportError("");
+      })
+      .catch((e: ApiError) => setExportError(e.message));
+  }
+  useEffect(loadExportApplications, [preview, instance.instanceCode, instance.domainCode]);
+
+  async function handleDeleteInstance() {
+    if (!window.confirm("确认删除该安全域实例？此操作不可撤销。")) return;
+    if (preview) {
+      navigate("/instances");
+      return;
+    }
+    try {
+      await instanceApi.remove(instance.instanceCode);
+      navigate("/instances");
+    } catch (e) {
+      alert(e instanceof ApiError ? e.message : String(e));
+    }
+  }
 
   return (
     <div style={{ display: "flex", flexDirection: "column", minHeight: "calc(100vh - 64px)" }}>
@@ -356,16 +423,22 @@ function RunningPage({ instance }: { instance: InstanceInfo }) {
               </tr>
             </thead>
             <tbody>
-              {PROCESS_WHITELIST.map((item, index) => (
+              {processWhitelist.map((item, index) => (
                 <tr key={index} style={{ borderBottom: "1px solid var(--border)" }}>
                   <td style={{ padding: "12px 0", fontSize: "var(--font-body)", color: "var(--text-label)" }}>{item.time}</td>
                   <td style={{ padding: "12px 0", fontSize: "var(--font-body)", color: "var(--text-label)" }}>{item.fileName}</td>
                   <td style={{ padding: "12px 0", fontSize: "var(--font-body)", color: "var(--text-label)" }}>{item.code}</td>
-                  <td style={{ padding: "12px 0", fontSize: "var(--font-body)", color: "#EF4444", cursor: "pointer" }}>移除</td>
+                  <td
+                    onClick={() => handleRemoveWhitelist(item.code)}
+                    style={{ padding: "12px 0", fontSize: "var(--font-body)", color: "#EF4444", cursor: "pointer" }}
+                  >移除</td>
                 </tr>
               ))}
             </tbody>
           </table>
+          {whitelistError && (
+            <div style={{ marginTop: 8, fontSize: "var(--font-body)", color: "#EF4444" }}>{whitelistError}</div>
+          )}
         </Card>
 
         <Card>
@@ -418,12 +491,15 @@ function RunningPage({ instance }: { instance: InstanceInfo }) {
               ))}
             </tbody>
           </table>
+          {exportError && (
+            <div style={{ marginTop: 8, fontSize: "var(--font-body)", color: "#EF4444" }}>{exportError}</div>
+          )}
         </Card>
       </div>
 
       <div style={{ display: "flex", justifyContent: "center", marginTop: 32 }}>
         <button
-          onClick={() => {}}
+          onClick={handleDeleteInstance}
           style={{
             height: 36,
             padding: "0 24px",
@@ -1724,9 +1800,12 @@ function AuthorizedPage({ instance, onUpdateInstance }: { instance: InstanceInfo
 
 export default function InstanceDetailPage({ instances, onUpdateInstance }: { instances: InstanceInfo[]; onUpdateInstance?: (updated: InstanceInfo) => void }) {
   const { instanceCode = "" } = useParams();
+  const [preview] = usePreviewMode();
   const [instance, setInstance] = useState<InstanceInfo | null>(null);
+  const [loadError, setLoadError] = useState("");
 
   useEffect(() => {
+    setLoadError("");
     const localInstance = instances.find(i => i.instanceCode === instanceCode);
     if (localInstance) {
       setInstance(localInstance);
@@ -1734,13 +1813,18 @@ export default function InstanceDetailPage({ instances, onUpdateInstance }: { in
     }
     instanceApi.detail(instanceCode)
       .then(setInstance)
-      .catch(() => {
-        if (!instance) {
+      .catch((e: ApiError) => {
+        if (preview) {
           const isPending = instanceCode.startsWith("instance-") && !instanceCode.startsWith("instance-001");
           setInstance(isPending ? MOCK_INSTANCE_PENDING : MOCK_INSTANCE_RUNNING);
+          return;
         }
+        setInstance(null);
+        setLoadError(e.message || "未找到该实例");
       });
-  }, [instanceCode, instances]);
+  }, [instanceCode, instances, preview]);
+
+  if (loadError) return <EmptyState text={loadError} />;
 
   if (!instance) return <div style={{ padding: "40px 0", textAlign: "center", color: "var(--text-caption)" }}>加载中…</div>;
 

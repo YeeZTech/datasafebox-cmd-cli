@@ -2,19 +2,27 @@ import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 
 import { ApiError, domainApi, type DomainInfo } from "../api/client";
+import { MOCK_DOMAINS } from "../api/mockData";
+import { usePreviewMode } from "../state/previewMode";
 import { Card, DataTable, ErrorNotice, StatusBadge } from "../components/ui";
 import logoSvg from "../assets/数据安全柜icon.png";
 
 export default function DomainsPage() {
+  const [preview] = usePreviewMode();
   const [domains, setDomains] = useState<DomainInfo[]>([]);
   const [error, setError] = useState("");
   const [archived, setArchived] = useState(false);
 
   useEffect(() => {
+    if (preview) {
+      setDomains(MOCK_DOMAINS.filter((d) => d.isArchived === archived));
+      setError("");
+      return;
+    }
     domainApi.list(archived)
       .then((r) => setDomains(r.domains))
       .catch((e: ApiError) => setError(e.message));
-  }, [archived]);
+  }, [archived, preview]);
 
   if (domains.length === 0) {
     return (

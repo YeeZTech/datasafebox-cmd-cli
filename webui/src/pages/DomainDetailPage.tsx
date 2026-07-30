@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 
-import { ApiError, domainApi, type DomainInfo, type InstanceInfo } from "../api/client";
+import { ApiError, auditApi, domainApi, instanceApi, type AuditInfo, type DomainInfo, type InstanceInfo } from "../api/client";
+import { MOCK_DOMAIN_EXPORTS_TABLE, MOCK_DOMAIN_INSTANCES_TABLE, MOCK_DOMAIN_WHITELIST_TABLE } from "../api/mockData";
+import { usePreviewMode } from "../state/previewMode";
 import { Card, ErrorNotice } from "../components/ui";
 
 function StatusBadge({ status }: { status: string }) {
@@ -72,6 +74,8 @@ export default function DomainDetailPage({
     status: string;
     files: number;
     dependencyFiles: { name: string; hash: string }[];
+    // 真实模式下用于回传给 auditApi.decide 的申请编号；预览模式的假数据没有这个字段。
+    applyCode?: string;
   } | null>(null);
 
   const [showExportModal, setShowExportModal] = useState(false);
@@ -84,6 +88,9 @@ export default function DomainDetailPage({
     status: string;
     files: number;
     fileName: string;
+    // 真实模式下用于回传给 auditApi.decide 的申请编号/文件编号；预览模式的假数据没有这两个字段。
+    applyCode?: string;
+    fileCode?: string;
   } | null>(null);
 
   const [showEncryptModal, setShowEncryptModal] = useState(false);
@@ -236,65 +243,170 @@ export default function DomainDetailPage({
     }
   }, [showGuide, guideStep]);
 
+  const [preview] = usePreviewMode();
+
   const [instancePage, setInstancePage] = useState(1);
   const [whitelistPage, setWhitelistPage] = useState(1);
   const [exportPage, setExportPage] = useState(1);
 
+  // 三张子表格的行类型。预览模式下用 mockData.ts 里的固定演示数据；关闭预览后
+  // 分别从 instances prop / auditApi.list("whitelist"|"export") 派生真实数据。
+  // applyCode/dependencyFiles/fileCode 只在真实模式下有值，预览数据没有这些字段，
+  // 故设为可选，避免两种数据源类型冲突。
+  type InstanceRow = {
+    applicant: string;
+    name: string;
+    created: string;
+    expiry: string;
+    status: string;
+    instanceCode: string;
+    size: string;
+    fee: string;
+  };
+  type WhitelistRow = {
+    applicant: string;
+    instance: string;
+    app: string;
+    files: number;
+    created: string;
+    status: string;
+    applyCode?: string;
+    dependencyFiles?: { name: string; hash: string }[];
+  };
+  type ExportRow = {
+    applicant: string;
+    instance: string;
+    fileSize: string;
+    created: string;
+    status: string;
+    applyCode?: string;
+    fileCode?: string;
+    fileName?: string;
+  };
+
   // 模拟数据（状态数据，支持更新）
-  const [mockInstances, setMockInstances] = useState([
-    { applicant: "熠智科技", name: "公共数据集共享实例", created: "2025-3-20 14:20", expiry: "2026-3-20", status: "运行中", instanceCode: "inst-001", size: "250GB", fee: "15,500 元" },
-    { applicant: "腾讯科技", name: "用户行为分析实例", created: "2025-4-15 10:00", expiry: "2026-4-15", status: "待审核", instanceCode: "inst-002", size: "132MB", fee: "8,200 元" },
-    { applicant: "阿里云", name: "金融风控实例", created: "2025-2-28 16:30", expiry: "2025-8-28", status: "已结束", instanceCode: "inst-003", size: "500GB", fee: "32,000 元" },
-    { applicant: "百度智能", name: "图像识别实例", created: "2025-5-7 14:38", expiry: "2026-5-7", status: "已授权", instanceCode: "inst-004", size: "180MB", fee: "12,000 元" },
-    { applicant: "华为云", name: "AI训练实例", created: "2025-1-10 09:00", expiry: "2025-7-10", status: "已拒绝", instanceCode: "inst-005", size: "1TB", fee: "45,000 元" },
-    { applicant: "字节跳动", name: "推荐算法实例", created: "2025-6-1 11:20", expiry: "2026-6-1", status: "运行中", instanceCode: "inst-006", size: "320GB", fee: "18,500 元" },
-    { applicant: "网易", name: "数据分析实例", created: "2025-3-15 13:45", expiry: "2026-3-15", status: "待审核", instanceCode: "inst-007", size: "200MB", fee: "9,800 元" },
-    { applicant: "京东科技", name: "供应链实例", created: "2025-4-1 08:30", expiry: "2026-4-1", status: "运行中", instanceCode: "inst-008", size: "150GB", fee: "11,200 元" },
-  ]);
-
-  const [mockWhitelist, setMockWhitelist] = useState([
-    { applicant: "熠智科技", instance: "公共数据集共享实例", app: "DataAnalyzer.exe", files: 3, created: "2025-3-20 14:20", status: "待审核" },
-    { applicant: "腾讯科技", instance: "用户行为分析实例", app: "UserProfiler.exe", files: 5, created: "2025-4-15 10:00", status: "已授权" },
-    { applicant: "阿里云", instance: "金融风控实例", app: "RiskEngine.exe", files: 2, created: "2025-2-28 16:30", status: "已拒绝" },
-    { applicant: "百度智能", instance: "图像识别实例", app: "ImageProcessor.exe", files: 8, created: "2025-5-7 14:38", status: "待审核" },
-    { applicant: "华为云", instance: "AI训练实例", app: "TrainWorker.exe", files: 1, created: "2025-1-10 09:00", status: "已授权" },
-    { applicant: "字节跳动", instance: "推荐算法实例", app: "Recommender.exe", files: 4, created: "2025-6-1 11:20", status: "待审核" },
-    { applicant: "网易", instance: "数据分析实例", app: "StatsCollector.exe", files: 6, created: "2025-3-15 13:45", status: "已拒绝" },
-  ]);
-
-  const [mockExports, setMockExports] = useState([
-    { applicant: "熠智科技", instance: "公共数据集共享实例", fileSize: "150MB", created: "2025-3-20 14:20", status: "待审核" },
-    { applicant: "腾讯科技", instance: "用户行为分析实例", fileSize: "80MB", created: "2025-4-15 10:00", status: "已授权" },
-    { applicant: "阿里云", instance: "金融风控实例", fileSize: "2.3GB", created: "2025-2-28 16:30", status: "已拒绝" },
-    { applicant: "百度智能", instance: "图像识别实例", fileSize: "500MB", created: "2025-5-7 14:38", status: "待审核" },
-    { applicant: "华为云", instance: "AI训练实例", fileSize: "1.1GB", created: "2025-1-10 09:00", status: "已授权" },
-    { applicant: "字节跳动", instance: "推荐算法实例", fileSize: "320MB", created: "2025-6-1 11:20", status: "待审核" },
-  ]);
+  const [mockInstances, setMockInstances] = useState<InstanceRow[]>([]);
+  const [mockWhitelist, setMockWhitelist] = useState<WhitelistRow[]>([]);
+  const [mockExports, setMockExports] = useState<ExportRow[]>([]);
 
   const pageSize = 5;
 
-  // sync external instances (from App.tsx) for this domain into local mockInstances
-  useEffect(() => {
-    if (!instances || !code) return;
-    const domainInstances = instances.filter(i => i.domainCode === code);
-    setMockInstances(prev => {
-      const existing = new Set(prev.map(i => i.instanceCode));
-      const newOnes = domainInstances
-        .filter(i => !existing.has(i.instanceCode))
-        .map(i => ({
-          applicant: i.creatorUserId,
+  // 用 domain 对象在本组件已有的信息把 userId 解析成展示名：真实后端没有独立的
+  // "userId -> 展示名" 接口，只能本地拼：创建方本人 / 域内可见用户列表 / 兜底原样返回。
+  function resolveDisplayName(userId: string): string {
+    if (!userId) return userId;
+    if (domain && userId === domain.creatorUserId) return domain.creatorDisplayName || userId;
+    const matched = domain?.visibleUsers?.find(u => u.authUserId === userId);
+    return matched?.displayName || userId;
+  }
+
+  // 用 instances prop 把实例编号解析成实例名称，找不到就原样展示编号。
+  function resolveInstanceName(instanceCode: string): string {
+    return instances?.find(i => i.instanceCode === instanceCode)?.instanceName || instanceCode;
+  }
+
+  function formatDate(ms: number): string {
+    return new Date(ms).toLocaleDateString();
+  }
+
+  function formatFileSize(bytes: number): string {
+    if (!bytes || bytes <= 0) return "0B";
+    const units = ["B", "KB", "MB", "GB", "TB"];
+    let value = bytes;
+    let idx = 0;
+    while (value >= 1024 && idx < units.length - 1) {
+      value /= 1024;
+      idx++;
+    }
+    const rounded = idx === 0 ? Math.round(value) : Math.round(value * 10) / 10;
+    return `${rounded}${units[idx]}`;
+  }
+
+  // 加载"相关安全域实例"表格：预览模式用固定演示数据；否则直接向后端查询该域下的
+  // 实例列表（而不是依赖 App.tsx 传入的 instances prop——那份数据在本页面完成
+  // 审核操作后不会自动刷新，会导致同意/拒绝后表格看起来"没反应"）。
+  function loadInstancesTable() {
+    if (preview) {
+      setMockInstances(MOCK_DOMAIN_INSTANCES_TABLE);
+      return;
+    }
+    if (!code) return;
+    instanceApi.list(code)
+      .then(({ instances: domainInstances }) => {
+        setMockInstances(domainInstances.map(i => ({
+          applicant: resolveDisplayName(i.creatorUserId),
           name: i.instanceName,
           created: i.createdAtText,
-          expiry: "",
+          expiry: i.expireAt ? formatDate(i.expireAt) : "永久",
           status: i.statusText,
           instanceCode: i.instanceCode,
           size: `${i.volumnSize}GB`,
-          fee: "",
+          fee: "-",
+        })));
+      })
+      .catch((e: ApiError) => setError(e.message));
+  }
+
+  // 加载"应用白名单审核"表格：真实数据按 applyCode 分组（一次申请 = 一个可执行
+  // 文件 + 若干 ldd 依赖，对应真实的 /api/audits?type=whitelist 返回形状）。
+  function loadWhitelistTable() {
+    if (preview) {
+      setMockWhitelist(MOCK_DOMAIN_WHITELIST_TABLE);
+      return;
+    }
+    if (!code) return;
+    auditApi.list("whitelist", code)
+      .then(({ audits }) => {
+        const groups = new Map<string, AuditInfo[]>();
+        audits.forEach(a => {
+          const list = groups.get(a.applyCode);
+          if (list) list.push(a);
+          else groups.set(a.applyCode, [a]);
+        });
+        setMockWhitelist(Array.from(groups.values()).map(group => {
+          const first = group[0];
+          return {
+            applicant: resolveDisplayName(first.applicantUserId),
+            instance: resolveInstanceName(first.instanceCode),
+            app: first.fileName || "-",
+            files: group.length,
+            created: first.createdAtText,
+            status: first.statusText,
+            applyCode: first.applyCode,
+            dependencyFiles: group.map(g => ({ name: g.fileName, hash: g.fileHash || "-" })),
+          };
         }));
-      if (newOnes.length === 0) return prev;
-      return [...prev, ...newOnes];
-    });
-  }, [instances, code]);
+      })
+      .catch((e: ApiError) => setError(e.message));
+  }
+
+  // 加载"文件导出审核"表格：不分组，每条 AuditInfo 对应一行，与真实的
+  // `dv audit list --type export`（按文件展示）语义一致。
+  function loadExportsTable() {
+    if (preview) {
+      setMockExports(MOCK_DOMAIN_EXPORTS_TABLE);
+      return;
+    }
+    if (!code) return;
+    auditApi.list("export", code)
+      .then(({ audits }) => {
+        setMockExports(audits.map(a => ({
+          applicant: resolveDisplayName(a.applicantUserId),
+          instance: resolveInstanceName(a.instanceCode),
+          fileSize: formatFileSize(a.fileSize),
+          created: a.createdAtText,
+          status: a.statusText,
+          applyCode: a.applyCode,
+          fileCode: a.fileCode,
+          fileName: a.fileName,
+        })));
+      })
+      .catch((e: ApiError) => setError(e.message));
+  }
+
+  useEffect(loadInstancesTable, [preview, code, instances, domain]);
+  useEffect(loadWhitelistTable, [preview, code, instances, domain]);
+  useEffect(loadExportsTable, [preview, code, instances, domain]);
 
   function StatusTag({ status }: { status: string }) {
     const colorMap: Record<string, { bg: string; text: string; border: string }> = {
@@ -1038,7 +1150,7 @@ export default function DomainDetailPage({
                     style={{ color: "var(--color-primary)", cursor: "pointer" }}
                     onClick={() => {
                       setSelectedWhitelist({
-                        applyId: "1212312313",
+                        applyId: item.applyCode || "1212312313",
                         applicant: item.applicant,
                         instance: item.instance,
                         app: item.app,
@@ -1046,11 +1158,12 @@ export default function DomainDetailPage({
                         expiry: "2026-5-19",
                         status: item.status,
                         files: item.files,
-                        dependencyFiles: [
+                        dependencyFiles: item.dependencyFiles || [
                           { name: "python3.8", hash: "d65b808b9...c3d0d13c6" },
                           { name: "libc-2.31.so", hash: "d65b808b9...c3d0d13c6" },
                           { name: "libpthread-2.31.so", hash: "d65b808b9...c3d0d13c6" },
                         ],
+                        applyCode: item.applyCode,
                       });
                       setShowWhitelistModal(true);
                     }}
@@ -1113,14 +1226,16 @@ export default function DomainDetailPage({
                     style={{ color: "var(--color-primary)", cursor: "pointer" }}
                     onClick={() => {
                       setSelectedExport({
-                        applyId: "1212312313",
+                        applyId: item.applyCode || "1212312313",
                         applicant: item.applicant,
                         instance: item.instance,
                         fileSize: item.fileSize,
                         created: item.created,
                         status: item.status,
-                        files: 523,
-                        fileName: "授权文件.rar",
+                        files: item.applyCode ? 1 : 523,
+                        fileName: item.fileName || "授权文件.rar",
+                        applyCode: item.applyCode,
+                        fileCode: item.fileCode,
                       });
                       setShowExportModal(true);
                     }}
@@ -1346,6 +1461,30 @@ export default function DomainDetailPage({
             {selectedInstance.status === "待审核" && (
               <div style={{ display: "flex", justifyContent: "flex-end", gap: 12 }}>
                 <button
+                  onClick={async () => {
+                    if (preview) {
+                      setMockInstances(prev => prev.map(item =>
+                        item.instanceCode === selectedInstance.instanceCode
+                          ? { ...item, status: "已拒绝" }
+                          : item
+                      ));
+                      setShowInstanceModal(false);
+                      setSelectedInstance(null);
+                      return;
+                    }
+                    try {
+                      await auditApi.decideInstance(selectedInstance.instanceCode, false);
+                      if (onUpdateInstance) {
+                        const matched = instances?.find(i => i.instanceCode === selectedInstance.instanceCode);
+                        if (matched) onUpdateInstance({ ...matched, statusText: "已拒绝" });
+                      }
+                      setShowInstanceModal(false);
+                      setSelectedInstance(null);
+                      loadInstancesTable();
+                    } catch (e) {
+                      setError(e instanceof ApiError ? e.message : String(e));
+                    }
+                  }}
                   style={{
                     height: 36,
                     padding: "0 20px",
@@ -1361,21 +1500,36 @@ export default function DomainDetailPage({
                   onMouseLeave={(e) => { e.currentTarget.style.backgroundColor = "#FFFFFF"; }}
                 >拒绝</button>
                 <button
-                  onClick={() => {
-                    setMockInstances(prev => prev.map(item =>
-                      item.name === selectedInstance.name && item.applicant === selectedInstance.applicant
-                        ? { ...item, status: "已授权" }
-                        : item
-                    ));
-                    // sync to App.tsx global state
-                    if (onUpdateInstance && code) {
-                      const matched = instances?.find(i => i.instanceCode === selectedInstance.instanceCode);
-                      if (matched) {
-                        onUpdateInstance({ ...matched, statusText: "已授权" });
+                  onClick={async () => {
+                    if (preview) {
+                      setMockInstances(prev => prev.map(item =>
+                        item.name === selectedInstance.name && item.applicant === selectedInstance.applicant
+                          ? { ...item, status: "已授权" }
+                          : item
+                      ));
+                      // sync to App.tsx global state
+                      if (onUpdateInstance && code) {
+                        const matched = instances?.find(i => i.instanceCode === selectedInstance.instanceCode);
+                        if (matched) {
+                          onUpdateInstance({ ...matched, statusText: "已授权" });
+                        }
                       }
+                      setShowInstanceModal(false);
+                      setSelectedInstance(null);
+                      return;
                     }
-                    setShowInstanceModal(false);
-                    setSelectedInstance(null);
+                    try {
+                      await auditApi.decideInstance(selectedInstance.instanceCode, true);
+                      if (onUpdateInstance) {
+                        const matched = instances?.find(i => i.instanceCode === selectedInstance.instanceCode);
+                        if (matched) onUpdateInstance({ ...matched, statusText: "已授权" });
+                      }
+                      setShowInstanceModal(false);
+                      setSelectedInstance(null);
+                      loadInstancesTable();
+                    } catch (e) {
+                      setError(e instanceof ApiError ? e.message : String(e));
+                    }
                   }}
                   style={{
                     height: 36,
@@ -1539,6 +1693,31 @@ export default function DomainDetailPage({
             {selectedWhitelist.status === "待审核" && (
               <div style={{ display: "flex", justifyContent: "flex-end", gap: 12 }}>
                 <button
+                  onClick={async () => {
+                    if (preview) {
+                      setMockWhitelist(prev => prev.map(item =>
+                        item.applicant === selectedWhitelist.applicant && item.instance === selectedWhitelist.instance && item.app === selectedWhitelist.app
+                          ? { ...item, status: "已拒绝" }
+                          : item
+                      ));
+                      setShowWhitelistModal(false);
+                      setSelectedWhitelist(null);
+                      return;
+                    }
+                    if (!selectedWhitelist.applyCode) {
+                      setShowWhitelistModal(false);
+                      setSelectedWhitelist(null);
+                      return;
+                    }
+                    try {
+                      await auditApi.decide(selectedWhitelist.applyCode, false);
+                      setShowWhitelistModal(false);
+                      setSelectedWhitelist(null);
+                      loadWhitelistTable();
+                    } catch (e) {
+                      setError(e instanceof ApiError ? e.message : String(e));
+                    }
+                  }}
                   style={{
                     height: 36,
                     padding: "0 20px",
@@ -1554,14 +1733,30 @@ export default function DomainDetailPage({
                   onMouseLeave={(e) => { e.currentTarget.style.backgroundColor = "#FFFFFF"; }}
                 >拒绝</button>
                 <button
-                  onClick={() => {
-                    setMockWhitelist(prev => prev.map(item =>
-                      item.applicant === selectedWhitelist.applicant && item.instance === selectedWhitelist.instance && item.app === selectedWhitelist.app
-                        ? { ...item, status: "已授权" }
-                        : item
-                    ));
-                    setShowWhitelistModal(false);
-                    setSelectedWhitelist(null);
+                  onClick={async () => {
+                    if (preview) {
+                      setMockWhitelist(prev => prev.map(item =>
+                        item.applicant === selectedWhitelist.applicant && item.instance === selectedWhitelist.instance && item.app === selectedWhitelist.app
+                          ? { ...item, status: "已授权" }
+                          : item
+                      ));
+                      setShowWhitelistModal(false);
+                      setSelectedWhitelist(null);
+                      return;
+                    }
+                    if (!selectedWhitelist.applyCode) {
+                      setShowWhitelistModal(false);
+                      setSelectedWhitelist(null);
+                      return;
+                    }
+                    try {
+                      await auditApi.decide(selectedWhitelist.applyCode, true);
+                      setShowWhitelistModal(false);
+                      setSelectedWhitelist(null);
+                      loadWhitelistTable();
+                    } catch (e) {
+                      setError(e instanceof ApiError ? e.message : String(e));
+                    }
                   }}
                   style={{
                     height: 36,
@@ -1703,6 +1898,31 @@ export default function DomainDetailPage({
             {selectedExport.status === "待审核" && (
               <div style={{ display: "flex", justifyContent: "flex-end", gap: 12 }}>
                 <button
+                  onClick={async () => {
+                    if (preview) {
+                      setMockExports(prev => prev.map(item =>
+                        item.applicant === selectedExport.applicant && item.instance === selectedExport.instance
+                          ? { ...item, status: "已拒绝" }
+                          : item
+                      ));
+                      setShowExportModal(false);
+                      setSelectedExport(null);
+                      return;
+                    }
+                    if (!selectedExport.applyCode || !selectedExport.fileCode) {
+                      setShowExportModal(false);
+                      setSelectedExport(null);
+                      return;
+                    }
+                    try {
+                      await auditApi.decide(selectedExport.applyCode, false, selectedExport.fileCode);
+                      setShowExportModal(false);
+                      setSelectedExport(null);
+                      loadExportsTable();
+                    } catch (e) {
+                      setError(e instanceof ApiError ? e.message : String(e));
+                    }
+                  }}
                   style={{
                     height: 36,
                     padding: "0 20px",
@@ -1718,14 +1938,30 @@ export default function DomainDetailPage({
                   onMouseLeave={(e) => { e.currentTarget.style.backgroundColor = "#FFFFFF"; }}
                 >拒绝</button>
                 <button
-                  onClick={() => {
-                    setMockExports(prev => prev.map(item =>
-                      item.applicant === selectedExport.applicant && item.instance === selectedExport.instance
-                        ? { ...item, status: "已授权" }
-                        : item
-                    ));
-                    setShowExportModal(false);
-                    setSelectedExport(null);
+                  onClick={async () => {
+                    if (preview) {
+                      setMockExports(prev => prev.map(item =>
+                        item.applicant === selectedExport.applicant && item.instance === selectedExport.instance
+                          ? { ...item, status: "已授权" }
+                          : item
+                      ));
+                      setShowExportModal(false);
+                      setSelectedExport(null);
+                      return;
+                    }
+                    if (!selectedExport.applyCode || !selectedExport.fileCode) {
+                      setShowExportModal(false);
+                      setSelectedExport(null);
+                      return;
+                    }
+                    try {
+                      await auditApi.decide(selectedExport.applyCode, true, selectedExport.fileCode);
+                      setShowExportModal(false);
+                      setSelectedExport(null);
+                      loadExportsTable();
+                    } catch (e) {
+                      setError(e instanceof ApiError ? e.message : String(e));
+                    }
                   }}
                   style={{
                     height: 36,

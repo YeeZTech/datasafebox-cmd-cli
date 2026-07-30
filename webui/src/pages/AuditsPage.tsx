@@ -1,22 +1,36 @@
 import { useEffect, useState } from "react";
 
 import { ApiError, auditApi, type AuditInfo } from "../api/client";
+import { MOCK_AUDITS_EXPORT, MOCK_AUDITS_WHITELIST } from "../api/mockData";
+import { usePreviewMode } from "../state/previewMode";
 import { Button, Card, DataTable, ErrorNotice, StatusBadge } from "../components/ui";
 
 export default function AuditsPage() {
+  const [preview] = usePreviewMode();
   const [type, setType] = useState<"whitelist" | "export">("whitelist");
   const [audits, setAudits] = useState<AuditInfo[]>([]);
   const [error, setError] = useState("");
 
   function reload() {
+    if (preview) {
+      setAudits(type === "whitelist" ? MOCK_AUDITS_WHITELIST : MOCK_AUDITS_EXPORT);
+      setError("");
+      return;
+    }
     auditApi.list(type)
       .then((r) => setAudits(r.audits))
       .catch((e: ApiError) => setError(e.message));
   }
-  useEffect(reload, [type]);
+  useEffect(reload, [type, preview]);
 
   async function decide(a: AuditInfo, approved: boolean) {
     setError("");
+    if (preview) {
+      setAudits((prev) => prev.map((item) => item.applyCode === a.applyCode
+        ? { ...item, status: approved ? 1 : 2, statusText: approved ? "已授权" : "已拒绝" }
+        : item));
+      return;
+    }
     try {
       await auditApi.decide(a.applyCode, approved, a.fileCode);
       reload();

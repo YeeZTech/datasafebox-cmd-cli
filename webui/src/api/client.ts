@@ -100,6 +100,15 @@ export interface DomainInfo {
   domainPubKey: string;
 }
 
+export interface InstanceApplyFileInfo {
+  fileName: string;
+  filePath: string;
+  fileCode: string;
+  fileHash: string;
+  fileSize: number;
+  isMaster: number;
+}
+
 export interface InstanceInfo {
   instanceCode: string;
   domainCode: string;
@@ -111,6 +120,9 @@ export interface InstanceInfo {
   statusText: string;
   domainId: number;
   createdAtText: string;
+  /** 授权截止时刻（epoch 毫秒），0 = 永久。旧数据/mock 中可能缺省。 */
+  expireAt?: number;
+  applyFiles?: InstanceApplyFileInfo[];
 }
 
 export interface AuditInfo {
@@ -118,6 +130,8 @@ export interface AuditInfo {
   applicantUserId: string;
   fileCode: string;
   fileName: string;
+  /** 文件哈希，用于白名单申请详情里的依赖文件校验展示；旧数据/mock 中可能缺省。 */
+  fileHash?: string;
   fileSize: number;
   status: number;
   statusText: string;
@@ -178,8 +192,13 @@ export const instanceApi = {
       `/api/instances${domainCode ? `?domain=${encodeURIComponent(domainCode)}` : ""}`),
   detail: (code: string) => api.get<InstanceInfo>(`/api/instances/${encodeURIComponent(code)}`),
   start: (code: string) => api.post(`/api/instances/${encodeURIComponent(code)}/start`),
-  addWhitelist: (code: string, path: string) =>
-    api.post(`/api/instances/${encodeURIComponent(code)}/whitelist`, { path }),
+  remove: (code: string) => api.del(`/api/instances/${encodeURIComponent(code)}`),
+  addWhitelist: (code: string, path: string, expireDate?: string) =>
+    api.post(`/api/instances/${encodeURIComponent(code)}/whitelist`, { path, expireDate }),
+  removeWhitelist: (code: string, fileCode: string) =>
+    api.del(`/api/instances/${encodeURIComponent(code)}/whitelist/${encodeURIComponent(fileCode)}`),
+  exportFile: (code: string, path: string) =>
+    api.post(`/api/instances/${encodeURIComponent(code)}/export`, { path }),
 };
 
 export const auditApi = {
