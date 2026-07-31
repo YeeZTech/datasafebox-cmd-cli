@@ -7,6 +7,9 @@
 #include <string>
 
 #include "cli/sdk_facade.h"
+// JobStage / JobStageText / TransferStatusText：传输相关的展示文案与网关自己的
+// 作业状态同源，故序列化层直接复用，而不是再抄一份枚举。
+#include "web/job_registry.h"
 
 // dscc::* 镜像结构 -> JSON。这一层在 Web 端承担 dv 里 utils/table_printer 的角色：
 // 命令行把结果渲染成 ASCII 表格，网关则序列化成 JSON 交给浏览器渲染。
@@ -24,6 +27,9 @@ QJsonObject ToJson(const bridge::EventInfo& info);
 QJsonObject ToJson(const bridge::InstanceStatusInfo& info);
 QJsonObject ToJson(const bridge::DirEntryInfo& info);
 QJsonObject ToJson(const bridge::BlockDeviceInfo& info);
+QJsonObject ToJson(const bridge::ActiveTransferInfo& info);
+QJsonObject ToJson(const bridge::EncryptRecordInfo& info);
+QJsonObject ToJson(const bridge::TransferRecordInfo& info);
 
 // 字节数的中文展示（"1.2 GB"）。放在这里而不是让前端各处自己算：同一个容量在
 // 磁盘选择器、文件列表、传输进度里出现三次，各写一遍就会有三套舍入规则。

@@ -746,18 +746,33 @@ bool DsccBridge::StreamInstanceStatus(
 }
 
 // ---- 点对点文件传输（发送端）----
-OpResult DsccBridge::SendFile(const QString& file_path, const QString& domain_code,
-                              const TransferFn& on_update) {
+OpResult DsccBridge::StartTransfer(const QString& file_path, const QString& domain_code,
+                                   QString* transfer_id) {
   dvagent::v1::SendFileRequest req;
   req.set_file_path(S(file_path));
   req.set_domain_code(S(domain_code));
+  dvagent::v1::StartTransferReply reply;
+  auto ctx = Impl::Context(kOpTimeoutMs);
+  const auto st = impl_->stub->StartTransfer(ctx.get(), req, &reply);
+  if (!st.ok()) {
+    return Unreachable(st);
+  }
+  if (transfer_id != nullptr) {
+    *transfer_id = Q(reply.transfer_id());
+  }
+  return FromStatus(reply.status());
+}
+
+OpResult DsccBridge::WatchTransfer(const QString& transfer_id, const TransferFn& on_update) {
+  dvagent::v1::TransferRef req;
+  req.set_transfer_id(S(transfer_id));
   // 不设 deadline：等对方输入取件码本就可能花上几分钟（信令服务侧房间有效期 1 小时）。
   grpc::ClientContext ctx;
-  auto reader = impl_->stub->SendFile(&ctx, req);
+  auto reader = impl_->stub->WatchTransfer(&ctx, req);
 
   dvagent::v1::TransferProgress frame;
   OpResult result{false, QStringLiteral("传输未完成")};
-  bool canceled = false;
+  bool detached = false;
   while (reader->Read(&frame)) {
     if (frame.finished()) {
       result = FromStatus(frame.status());
@@ -773,19 +788,148 @@ OpResult DsccBridge::SendFile(const QString& file_path, const QString& domain_co
     update.processed = frame.processed_bytes();
     update.total = frame.total_bytes();
     if (!on_update(update)) {
-      canceled = true;
+      // 只是不看了，传输继续跑——中止要显式调 CancelTransfer。
+      detached = true;
       ctx.TryCancel();
       break;
     }
   }
   const grpc::Status st = reader->Finish();
-  if (canceled) {
-    return OpResult{false, QStringLiteral("传输已取消"), 7};
+  if (detached) {
+    return OpResult{true, QString(), 0};
   }
   if (!st.ok()) {
     return Unreachable(st);
   }
   return result;
+}
+
+OpResult DsccBridge::CancelTransfer(const QString& transfer_id) {
+  dvagent::v1::TransferRef req;
+  req.set_transfer_id(S(transfer_id));
+  dvagent::v1::StatusReply reply;
+  auto ctx = Impl::Context(kOpTimeoutMs);
+  const auto st = impl_->stub->CancelTransfer(ctx.get(), req, &reply);
+  return st.ok() ? FromStatus(reply) : Unreachable(st);
+}
+
+QList<ActiveTransferInfo> DsccBridge::ListActiveTransfers(OpResult* status) const {
+  dvagent::v1::Empty req;
+  dvagent::v1::ActiveTransferListReply reply;
+  auto ctx = Impl::Context(kOpTimeoutMs);
+  QList<ActiveTransferInfo> out;
+  const auto st = impl_->stub->ListActiveTransfers(ctx.get(), req, &reply);
+  if (status) {
+    *status = st.ok() ? FromStatus(reply.status()) : Unreachable(st);
+  }
+  if (!st.ok()) {
+    return out;
+  }
+  for (const auto& t : reply.transfers()) {
+    ActiveTransferInfo info;
+    info.transfer_id = Q(t.transfer_id());
+    info.file_path = Q(t.file_path());
+    info.file_name = Q(t.file_name());
+    info.room_code = Q(t.room_code());
+    info.domain_code = Q(t.domain_code());
+    info.stage = static_cast<int>(t.stage());
+    info.processed = t.processed_bytes();
+    info.total = t.total_bytes();
+    info.started_at = t.started_at();
+    out.append(info);
+  }
+  return out;
+}
+
+// ---- 本地操作记录 ----
+QList<EncryptRecordInfo> DsccBridge::ListEncryptRecords(const QString& domain_code, int limit,
+                                                        OpResult* status) const {
+  dvagent::v1::ListEncryptRecordsRequest req;
+  req.set_domain_code(S(domain_code));
+  req.set_limit(limit);
+  dvagent::v1::EncryptRecordListReply reply;
+  auto ctx = Impl::Context(kOpTimeoutMs);
+  QList<EncryptRecordInfo> out;
+  const auto st = impl_->stub->ListEncryptRecords(ctx.get(), req, &reply);
+  if (status) {
+    *status = st.ok() ? FromStatus(reply.status()) : Unreachable(st);
+  }
+  if (!st.ok()) {
+    return out;
+  }
+  for (const auto& r : reply.records()) {
+    EncryptRecordInfo info;
+    info.id = r.id();
+    info.domain_code = Q(r.domain_code());
+    info.src_path = Q(r.src_path());
+    info.dst_path = Q(r.dst_path());
+    info.size = r.size();
+    info.created_at = r.created_at();
+    info.ok = r.ok();
+    info.error = Q(r.error());
+    out.append(info);
+  }
+  return out;
+}
+
+QList<TransferRecordInfo> DsccBridge::ListTransferRecords(int limit, OpResult* status) const {
+  dvagent::v1::ListTransferRecordsRequest req;
+  req.set_limit(limit);
+  dvagent::v1::TransferRecordListReply reply;
+  auto ctx = Impl::Context(kOpTimeoutMs);
+  QList<TransferRecordInfo> out;
+  const auto st = impl_->stub->ListTransferRecords(ctx.get(), req, &reply);
+  if (status) {
+    *status = st.ok() ? FromStatus(reply.status()) : Unreachable(st);
+  }
+  if (!st.ok()) {
+    return out;
+  }
+  for (const auto& r : reply.records()) {
+    TransferRecordInfo info;
+    info.id = r.id();
+    info.transfer_id = Q(r.transfer_id());
+    info.direction = r.direction();
+    info.file_path = Q(r.file_path());
+    info.file_name = Q(r.file_name());
+    info.size = r.size();
+    info.bytes = r.bytes();
+    info.room_code = Q(r.room_code());
+    info.domain_code = Q(r.domain_code());
+    info.instance_code = Q(r.instance_code());
+    info.started_at = r.started_at();
+    info.finished_at = r.finished_at();
+    info.status = r.status();
+    info.error = Q(r.error());
+    out.append(info);
+  }
+  return out;
+}
+
+OpResult DsccBridge::DeleteTransferRecord(qint64 id) {
+  dvagent::v1::TransferRecordRef req;
+  req.set_id(id);
+  dvagent::v1::StatusReply reply;
+  auto ctx = Impl::Context(kOpTimeoutMs);
+  const auto st = impl_->stub->DeleteTransferRecord(ctx.get(), req, &reply);
+  return st.ok() ? FromStatus(reply) : Unreachable(st);
+}
+
+OpResult DsccBridge::RecordTransfer(const QString& file_path, const QString& file_name,
+                                    quint64 size, const QString& room_code,
+                                    const QString& instance_code, bool ok, const QString& error) {
+  dvagent::v1::RecordTransferRequest req;
+  req.set_file_path(S(file_path));
+  req.set_file_name(S(file_name));
+  req.set_size(size);
+  req.set_room_code(S(room_code));
+  req.set_instance_code(S(instance_code));
+  req.set_ok(ok);
+  req.set_error(S(error));
+  dvagent::v1::StatusReply reply;
+  auto ctx = Impl::Context(kOpTimeoutMs);
+  const auto st = impl_->stub->RecordTransfer(ctx.get(), req, &reply);
+  return st.ok() ? FromStatus(reply) : Unreachable(st);
 }
 
 // ---- 服务端文件浏览 ----

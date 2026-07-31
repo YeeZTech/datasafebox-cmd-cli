@@ -194,25 +194,90 @@ void RegisterStreamRoutes(httplib::Server* server, const cli_support::AppContext
       return;
     }
     const QString domain_code = body.value(QStringLiteral("domainCode")).toString().trimmed();
-    const std::string job_id = JobRegistry::Instance().StartRich(
-        [ctx, path, domain_code](const JobRegistry::Handle& handle) {
-          return ctx.bridge.SendFile(path, domain_code,
-                                     [&handle](const bridge::TransferUpdate& update) {
-                                       handle.SetStage(static_cast<JobStage>(update.stage));
-                                       handle.SetRoomCode(update.room_code);
-                                       handle.SetFileName(update.file_name);
-                                       handle.SetProgress(update.processed, update.total);
-                                       // 返回 false 即请求取消；取消只能来自显式的
-                                       // /api/jobs/{id}/cancel，绝不由浏览器断开推导
-                                       // ——取件码有效期 1 小时，关掉弹窗不该杀掉
-                                       // 对方正要取的传输。
-                                       return !handle.CancelRequested();
-                                     });
-        });
+    // 传输归守护进程的 TransferManager 所有，网关只是转发：网关重启、浏览器关掉，
+    // 传输都照跑（取件码有效期 1 小时，对方随时可能来取）。
+    QString transfer_id;
+    const bridge::OpResult result = ctx.bridge.StartTransfer(path, domain_code, &transfer_id);
+    if (!result.ok) {
+      SetError(&res, result.code == 0 ? 1 : result.code, result.error);
+      return;
+    }
     QJsonObject created;
-    created.insert(QStringLiteral("jobId"), Q(job_id));
+    created.insert(QStringLiteral("transferId"), transfer_id);
     SetJson(&res, 202, Dump(created));
   });
+
+  // ---- 传输进度订阅：可反复挂载/断开，断开不中止传输 ----
+  server->Get(R"(/api/transfers/([^/]+)/events)", [ctx](const httplib::Request& req,
+                                                        httplib::Response& res) {
+    GuardOutcome guard;
+    if (!GuardStream(ctx, req, res, &guard)) {
+      return;
+    }
+    const QString transfer_id = Q(req.matches[1]);
+    PrepareSseHeaders(&res);
+    res.set_chunked_content_provider(
+        "text/event-stream", [ctx, transfer_id](size_t /*offset*/, httplib::DataSink& sink) {
+          // 守护进程侧每 2s 至少发一帧（心跳），等待对端期间也不会静默——十分钟
+          // 不发字节正是反向代理和浏览器空闲计时器掐断 SSE 的时长。
+          bool disconnected = false;
+          const bridge::OpResult result = ctx.bridge.WatchTransfer(
+              transfer_id, [&sink, &disconnected](const bridge::TransferUpdate& update) {
+                QJsonObject body;
+                body.insert(QStringLiteral("stage"), update.stage);
+                body.insert(QStringLiteral("stageText"),
+                            JobStageText(static_cast<JobStage>(update.stage)));
+                body.insert(QStringLiteral("processed"), static_cast<qint64>(update.processed));
+                body.insert(QStringLiteral("total"), static_cast<qint64>(update.total));
+                body.insert(QStringLiteral("finished"), false);
+                if (!update.room_code.isEmpty()) {
+                  body.insert(QStringLiteral("roomCode"), update.room_code);
+                }
+                if (!update.file_name.isEmpty()) {
+                  body.insert(QStringLiteral("fileName"), update.file_name);
+                }
+                const std::string chunk = SseEvent("progress", Dump(body));
+                if (sink.write(chunk.data(), chunk.size())) {
+                  return true;
+                }
+                // 浏览器断开：停止观察，**传输继续**。
+                disconnected = true;
+                return false;
+              });
+
+          // 只有真正跑到终态才发 done。浏览器已经断开时不必也不该再写：那既写不出去，
+          // 语义上也不对——传输并没有结束，只是没人在看了。
+          if (!disconnected) {
+            QJsonObject body;
+            body.insert(QStringLiteral("finished"), true);
+            body.insert(QStringLiteral("stage"), static_cast<int>(JobStage::kFinished));
+            body.insert(QStringLiteral("stageText"), JobStageText(JobStage::kFinished));
+            body.insert(QStringLiteral("ok"), result.ok);
+            body.insert(QStringLiteral("code"), result.code);
+            body.insert(QStringLiteral("message"), result.error);
+            const std::string chunk = SseEvent("done", Dump(body));
+            sink.write(chunk.data(), chunk.size());
+          }
+          sink.done();
+          return false;
+        });
+  });
+
+  server->Post(R"(/api/transfers/([^/]+)/cancel)",
+               [ctx](const httplib::Request& req, httplib::Response& res) {
+                 GuardOutcome guard;
+                 if (!GuardStream(ctx, req, res, &guard)) {
+                   return;
+                 }
+                 const bridge::OpResult result = ctx.bridge.CancelTransfer(Q(req.matches[1]));
+                 if (!result.ok) {
+                   SetError(&res, result.code == 0 ? 1 : result.code, result.error);
+                   return;
+                 }
+                 QJsonObject ok;
+                 ok.insert(QStringLiteral("ok"), true);
+                 SetJson(&res, 200, Dump(ok));
+               });
 
   // ---- 作业取消 ----
   server->Post(R"(/api/jobs/([^/]+)/cancel)",

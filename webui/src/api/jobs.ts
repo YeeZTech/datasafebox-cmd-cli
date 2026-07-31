@@ -80,3 +80,49 @@ export function jobPercent(state: JobState): number | null {
   if (!state.total) return null;
   return Math.min(100, Math.floor((state.processed / state.total) * 100));
 }
+
+/**
+ * 订阅一个**后台传输**的进度。
+ *
+ * 与 useJobStream 的区别不在协议（同样是 SSE + progress/done），而在语义：
+ * 传输归守护进程所有，断开这条流只是"不看了"，传输照跑；因此组件卸载时只关闭
+ * EventSource，绝不发取消。中止要显式调 transferApi.cancel。
+ */
+export function useTransferStream(transferId: string | null): JobState {
+  const [state, setState] = useState<JobState>(INITIAL);
+
+  useEffect(() => {
+    setState(INITIAL);
+    if (!transferId) return;
+
+    const source = new EventSource(
+      `/api/transfers/${encodeURIComponent(transferId)}/events`);
+    const onProgress = (event: MessageEvent) => {
+      try {
+        const payload = JSON.parse(event.data) as JobEvent;
+        setState((prev) => ({ ...prev, ...payload, done: false }));
+      } catch {
+        // 单帧解析失败不该中断整条流。
+      }
+    };
+    const onDone = (event: MessageEvent) => {
+      try {
+        const payload = JSON.parse(event.data) as JobEvent;
+        setState((prev) => ({ ...prev, ...payload, done: true }));
+      } catch {
+        setState((prev) => ({ ...prev, done: true, ok: false, message: "传输结果解析失败" }));
+      }
+      source.close();
+    };
+
+    source.addEventListener("progress", onProgress as EventListener);
+    source.addEventListener("done", onDone as EventListener);
+    source.onerror = () => {
+      setState((prev) => (prev.done ? prev : { ...prev, streamError: "进度连接已断开" }));
+    };
+
+    return () => source.close();
+  }, [transferId]);
+
+  return state;
+}

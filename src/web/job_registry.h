@@ -34,6 +34,10 @@ enum class JobStage {
 // 让两个入口对同一阶段说同样的话。
 QString JobStageText(JobStage stage);
 
+// 传输流水的状态文案（0 进行中 / 1 成功 / 2 失败 / 3 已取消），取值同
+// daemon_rt::kTransferStatus*。
+QString TransferStatusText(int status);
+
 struct JobSnapshot {
   std::string id;
   uint64_t processed = 0;

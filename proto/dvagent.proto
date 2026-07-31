@@ -69,7 +69,23 @@ service DvAgent {
   // 接收端是 `dv transfer recv <取件码>`，它在 dv 进程内直连、不经过守护进程
   // （落盘文件属于调用用户而非 root）。发送端必须在这里：待发的 .sealed 常位于
   // /root 或用户家目录，而 dvwebd 以 dvweb 用户 + ProtectSystem=strict 运行，读不到。
-  rpc SendFile(SendFileRequest) returns (stream TransferProgress);
+  //
+  // 后台传输：传输的生命周期归守护进程内的 TransferManager，**不绑定在任何一次
+  // RPC 上**。StartTransfer 立即返回 transfer_id；WatchTransfer 可反复挂载/断开，
+  // 网关重启、浏览器关掉都不影响正在进行的传输（取件码有效期 1 小时，对方可能
+  // 正要来取）。中止只能显式调 CancelTransfer。
+  rpc StartTransfer(SendFileRequest) returns (StartTransferReply);
+  rpc WatchTransfer(TransferRef) returns (stream TransferProgress);
+  rpc CancelTransfer(TransferRef) returns (StatusReply);
+  rpc ListActiveTransfers(Empty) returns (ActiveTransferListReply);
+
+  // ---- 本地操作记录（加密 / 传输流水）----
+  rpc ListEncryptRecords(ListEncryptRecordsRequest) returns (EncryptRecordListReply);
+  rpc ListTransferRecords(ListTransferRecordsRequest) returns (TransferRecordListReply);
+  rpc DeleteTransferRecord(TransferRecordRef) returns (StatusReply);
+  // 供 `dv transfer recv` 回填接收端流水：取件在 dv 进程内完成、不经过守护进程，
+  // 守护进程无从知晓，只能由 dv 事后上报。
+  rpc RecordTransfer(RecordTransferRequest) returns (StatusReply);
 
   // ---- 服务端文件浏览 ----
   // Web 端的"选择文件"选的是**守护进程所在主机**上的文件：浏览器的 <input type=file>
@@ -249,6 +265,8 @@ message EncryptFileRequest {
   // 只有守护进程做得到——浏览器和 dvwebd 都看不到那台机器的文件系统。
   string dst_file = 2;
   string public_key = 3;
+  // 仅用于给本地加密流水归属安全域（见 ListEncryptRecords），不参与加密本身。
+  string domain_code = 4;
 }
 
 // ---- instance requests ----
@@ -405,6 +423,81 @@ message TransferProgress {
   uint64 total_bytes = 5;
   bool finished = 6;
   StatusReply status = 7;   // finished=true 时填充
+}
+
+message StartTransferReply {
+  StatusReply status = 1;
+  string transfer_id = 2;
+}
+message TransferRef { string transfer_id = 1; }
+message ActiveTransfer {
+  string transfer_id = 1;
+  string file_path = 2;
+  string file_name = 3;
+  string room_code = 4;
+  string domain_code = 5;
+  TransferProgress.Stage stage = 6;
+  uint64 processed_bytes = 7;
+  uint64 total_bytes = 8;
+  int64 started_at = 9;  // epoch 秒
+}
+message ActiveTransferListReply {
+  StatusReply status = 1;
+  repeated ActiveTransfer transfers = 2;
+}
+
+// ---- 本地操作记录 ----
+message ListEncryptRecordsRequest {
+  string domain_code = 1;  // 空 = 全部安全域
+  int32 limit = 2;         // <=0 取默认值
+}
+message EncryptRecordInfo {
+  int64 id = 1;
+  string domain_code = 2;
+  string src_path = 3;
+  string dst_path = 4;
+  uint64 size = 5;
+  int64 created_at = 6;  // epoch 秒
+  bool ok = 7;
+  string error = 8;
+}
+message EncryptRecordListReply {
+  StatusReply status = 1;
+  repeated EncryptRecordInfo records = 2;
+}
+
+message ListTransferRecordsRequest { int32 limit = 1; }
+message TransferRecordInfo {
+  int64 id = 1;
+  string transfer_id = 2;
+  int32 direction = 3;  // 1 发送，2 接收
+  string file_path = 4;
+  string file_name = 5;
+  uint64 size = 6;
+  uint64 bytes = 7;
+  string room_code = 8;
+  string domain_code = 9;
+  string instance_code = 10;
+  int64 started_at = 11;   // epoch 秒
+  int64 finished_at = 12;  // epoch 秒，0 = 未结束
+  int32 status = 13;       // 0 进行中，1 成功，2 失败，3 已取消
+  string error = 14;
+}
+message TransferRecordListReply {
+  StatusReply status = 1;
+  repeated TransferRecordInfo records = 2;
+}
+message TransferRecordRef { int64 id = 1; }
+
+// 接收端流水回填。direction 固定为 2（接收）；file_path 是实际落盘路径。
+message RecordTransferRequest {
+  string file_path = 1;
+  string file_name = 2;
+  uint64 size = 3;
+  string room_code = 4;
+  string instance_code = 5;  // --import 时的目标实例，可空
+  bool ok = 6;
+  string error = 7;
 }
 
 // ---- 服务端文件浏览 ----

@@ -179,6 +179,58 @@ QJsonObject ToJson(const bridge::BlockDeviceInfo& info) {
   return object;
 }
 
+QJsonObject ToJson(const bridge::ActiveTransferInfo& info) {
+  QJsonObject object;
+  object.insert(QStringLiteral("transferId"), info.transfer_id);
+  object.insert(QStringLiteral("filePath"), info.file_path);
+  object.insert(QStringLiteral("fileName"), info.file_name);
+  object.insert(QStringLiteral("roomCode"), info.room_code);
+  object.insert(QStringLiteral("domainCode"), info.domain_code);
+  object.insert(QStringLiteral("stage"), info.stage);
+  object.insert(QStringLiteral("stageText"), JobStageText(static_cast<JobStage>(info.stage)));
+  object.insert(QStringLiteral("processed"), static_cast<qint64>(info.processed));
+  object.insert(QStringLiteral("total"), static_cast<qint64>(info.total));
+  PutTimestamp(&object, QStringLiteral("startedAt"), static_cast<uint64_t>(info.started_at));
+  return object;
+}
+
+QJsonObject ToJson(const bridge::EncryptRecordInfo& info) {
+  QJsonObject object;
+  object.insert(QStringLiteral("id"), info.id);
+  object.insert(QStringLiteral("domainCode"), info.domain_code);
+  object.insert(QStringLiteral("srcPath"), info.src_path);
+  object.insert(QStringLiteral("dstPath"), info.dst_path);
+  object.insert(QStringLiteral("size"), static_cast<qint64>(info.size));
+  object.insert(QStringLiteral("sizeText"), FormatBytes(info.size));
+  PutTimestamp(&object, QStringLiteral("createdAt"), static_cast<uint64_t>(info.created_at));
+  object.insert(QStringLiteral("ok"), info.ok);
+  object.insert(QStringLiteral("error"), info.error);
+  return object;
+}
+
+QJsonObject ToJson(const bridge::TransferRecordInfo& info) {
+  QJsonObject object;
+  object.insert(QStringLiteral("id"), info.id);
+  object.insert(QStringLiteral("transferId"), info.transfer_id);
+  object.insert(QStringLiteral("direction"), info.direction);
+  object.insert(QStringLiteral("directionText"),
+                info.direction == 2 ? QStringLiteral("接收") : QStringLiteral("发送"));
+  object.insert(QStringLiteral("filePath"), info.file_path);
+  object.insert(QStringLiteral("fileName"), info.file_name);
+  object.insert(QStringLiteral("size"), static_cast<qint64>(info.size));
+  object.insert(QStringLiteral("sizeText"), FormatBytes(info.size));
+  object.insert(QStringLiteral("bytes"), static_cast<qint64>(info.bytes));
+  object.insert(QStringLiteral("roomCode"), info.room_code);
+  object.insert(QStringLiteral("domainCode"), info.domain_code);
+  object.insert(QStringLiteral("instanceCode"), info.instance_code);
+  PutTimestamp(&object, QStringLiteral("startedAt"), static_cast<uint64_t>(info.started_at));
+  PutTimestamp(&object, QStringLiteral("finishedAt"), static_cast<uint64_t>(info.finished_at));
+  object.insert(QStringLiteral("status"), info.status);
+  object.insert(QStringLiteral("statusText"), TransferStatusText(info.status));
+  object.insert(QStringLiteral("error"), info.error);
+  return object;
+}
+
 std::string Dump(const QJsonObject& object) {
   return QJsonDocument(object).toJson(QJsonDocument::Compact).toStdString();
 }

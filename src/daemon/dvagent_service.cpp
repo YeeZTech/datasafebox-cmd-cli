@@ -19,20 +19,14 @@
 #include "config/cli_config.h"
 #include "daemon/fs_browser.h"
 #include "daemon/proto_convert.h"
-#include "dscc/transfer/file_transfer.h"
-#include "dscc/transfer/transfer_types.h"
+#include "daemon/record_store.h"
+#include "daemon/transfer_manager.h"
 
 namespace daemon_rt {
 namespace {
 
 using daemon_convert::Fill;
 using dvagent::v1::StatusReply;
-
-// 同时进行的发送数上限。守护进程同时服务 dv 与 dvwebd，每个房间独占一个最长
-// 600s 的等待窗口，不设限会让信令服务侧攒下大量空房间。
-constexpr int kMaxConcurrentSends = 4;
-// 传输流的心跳间隔：等待对端期间没有任何字节流动，靠它维持 SSE 不被中间层掐断。
-constexpr int kTransferHeartbeatSeconds = 2;
 
 // 加密输出路径的推导：默认 <源文件名>.sealed 落在输出目录（缺省为源文件所在目录），
 // 重名时追加 " (N)"。与 `dv domain encrypt` 的 ResolveTargetFilePath 同一套规则——
@@ -68,22 +62,6 @@ QString ResolveEncryptTargetPath(const QString& source_file, const QString& outp
     }
   }
   return QString();
-}
-
-dvagent::v1::TransferProgress::Stage ToProtoStage(dscc::transfer::Stage stage) {
-  switch (stage) {
-    case dscc::transfer::Stage::kCreatingRoom:
-      return dvagent::v1::TransferProgress::CREATING_ROOM;
-    case dscc::transfer::Stage::kWaitingPeer:
-      return dvagent::v1::TransferProgress::WAITING_PEER;
-    case dscc::transfer::Stage::kConnecting:
-      return dvagent::v1::TransferProgress::CONNECTING;
-    case dscc::transfer::Stage::kTransferring:
-      return dvagent::v1::TransferProgress::TRANSFERRING;
-    case dscc::transfer::Stage::kFinished:
-      return dvagent::v1::TransferProgress::FINISHED;
-  }
-  return dvagent::v1::TransferProgress::CREATING_ROOM;
 }
 
 void SetOk(StatusReply* s) {
@@ -882,6 +860,21 @@ grpc::Status DvAgentServiceImpl::EncryptFile(grpc::ServerContext*,
     }
     const auto result = bridge_.EncryptFile(QString::fromStdString(req->src_file()), target,
                                             QString::fromStdString(req->public_key()), progress);
+
+    // 落一条本地加密流水（成败都记）。这是"记录加密文件"功能的唯一写入点：
+    // 加密由守护进程执行，只有它知道真实的源/目标路径与产物大小。
+    EncryptRecord record;
+    const auto session = bridge::session_store::Load();
+    record.user_id = session.has_value() ? session->user_id : QString();
+    record.domain_code = QString::fromStdString(req->domain_code());
+    record.src_path = QString::fromStdString(req->src_file());
+    record.dst_path = target;
+    record.size = static_cast<uint64_t>(std::max<qint64>(0, QFileInfo(target).size()));
+    record.created_at = QDateTime::currentSecsSinceEpoch();
+    record.ok = result.ok;
+    record.error = result.ok ? QString() : result.error;
+    RecordStore::Instance().AddEncryptRecord(record);
+
     dvagent::v1::Progress fin;
     fin.set_finished(true);
     // 回传实际落盘路径：调用方（尤其是浏览器）无从推导重名后的 " (N).sealed"。
@@ -1020,158 +1013,235 @@ bool DvAgentServiceImpl::HasLiveSession(dvagent::v1::StatusReply* reply) {
   return true;
 }
 
-grpc::Status DvAgentServiceImpl::SendFile(
-    grpc::ServerContext* ctx, const dvagent::v1::SendFileRequest* req,
-    grpc::ServerWriter<dvagent::v1::TransferProgress>* writer) {
-  const auto fail = [writer](int code, const std::string& message) {
-    dvagent::v1::TransferProgress p;
-    p.set_stage(dvagent::v1::TransferProgress::FINISHED);
-    p.set_finished(true);
-    p.mutable_status()->set_code(code);
-    p.mutable_status()->set_message(message);
-    writer->Write(p);
+// ---- 后台文件传输（发送端）----
+//
+// 传输归 TransferManager 所有，不绑定在任何一次 RPC 上：StartTransfer 立即返回，
+// WatchTransfer 可反复挂载/断开。这几个处理器都不碰 CoreLib，故与实时流一样直接
+// 在 gRPC 线程上跑，不进 executor_/op_mutex_——否则打开一个传输面板会排在一个可能
+// 长达数分钟的加密作业后面。
+
+grpc::Status DvAgentServiceImpl::StartTransfer(grpc::ServerContext*,
+                                               const dvagent::v1::SendFileRequest* req,
+                                               dvagent::v1::StartTransferReply* reply) {
+  if (!HasLiveSession(reply->mutable_status())) {
     return grpc::Status::OK;
-  };
-
-  dvagent::v1::StatusReply gate;
-  if (!HasLiveSession(&gate)) {
-    return fail(gate.code(), gate.message());
   }
+  const auto session = bridge::session_store::Load();
+  const QString user_id = session.has_value() ? session->user_id : QString();
 
-  const std::string signaling_url = cli_config::CurrentProfile().transfer_signal_url;
-  if (signaling_url.empty()) {
-    return fail(7, "当前环境未配置文件传输信令服务");
+  const QString signaling_url =
+      QString::fromStdString(cli_config::CurrentProfile().transfer_signal_url);
+  if (signaling_url.isEmpty()) {
+    reply->mutable_status()->set_code(7);
+    reply->mutable_status()->set_message("当前环境未配置文件传输信令服务");
+    return grpc::Status::OK;
   }
   const QString file_path = QString::fromStdString(req->file_path()).trimmed();
   if (file_path.isEmpty() || !QFileInfo(file_path).isFile()) {
-    return fail(5, QStringLiteral("待发送的文件不存在: %1").arg(file_path).toStdString());
+    reply->mutable_status()->set_code(5);
+    reply->mutable_status()->set_message(
+        QStringLiteral("待发送的文件不存在: %1").arg(file_path).toStdString());
+    return grpc::Status::OK;
   }
 
-  // 守护进程同时服务 dv 与 dvwebd，不像控制台只有一个 GUI；不设上限的话，反复点
-  // "发送"会攒出一堆各占一个 600s 等待窗口的房间。
-  static std::atomic<int> active_sends{0};
-  struct SendSlot {
-    bool acquired = false;
-    ~SendSlot() {
-      if (acquired) {
-        active_sends.fetch_sub(1);
-      }
-    }
-  } slot;
-  if (active_sends.fetch_add(1) >= kMaxConcurrentSends) {
-    active_sends.fetch_sub(1);
-    return fail(7, "并发传输数量已达上限，请等待正在进行的传输完成");
+  QString error;
+  const std::string transfer_id = TransferManager::Instance().Start(
+      file_path, QString::fromStdString(req->domain_code()), user_id, signaling_url,
+      // 自签名信令服务只在 test 环境容忍，prod 必须校验证书。
+      cli_config::CurrentEnvId() == QStringLiteral("test"), &error);
+  if (transfer_id.empty()) {
+    reply->mutable_status()->set_code(7);
+    reply->mutable_status()->set_message(error.toStdString());
+    return grpc::Status::OK;
   }
-  slot.acquired = true;
+  reply->set_transfer_id(transfer_id);
+  SetOk(reply->mutable_status());
+  return grpc::Status::OK;
+}
 
-  // 回调在 libdatachannel 的内部线程上触发，而 grpc::ServerWriter 不是线程安全的
-  // ——直接在回调里 Write 就是数据竞争。所以回调只负责把最新状态写进这块共享槽位，
-  // 由本线程（唯一的 writer）定时取走。
-  struct Shared {
-    std::mutex mutex;
-    std::condition_variable cv;
-    dvagent::v1::TransferProgress::Stage stage = dvagent::v1::TransferProgress::CREATING_ROOM;
-    std::string room_code;
-    std::string file_name;
-    uint64_t processed = 0;
-    uint64_t total = 0;
-    bool dirty = true;  // 首帧无条件下发，让前端立刻看到"申请取件码中"
-    bool done = false;
-    dscc::transfer::Result result;
-  };
-  auto shared = std::make_shared<Shared>();
+grpc::Status DvAgentServiceImpl::WatchTransfer(
+    grpc::ServerContext* ctx, const dvagent::v1::TransferRef* req,
+    grpc::ServerWriter<dvagent::v1::TransferProgress>* writer) {
+  dvagent::v1::StatusReply gate;
+  if (!HasLiveSession(&gate)) {
+    dvagent::v1::TransferProgress p;
+    p.set_stage(dvagent::v1::TransferProgress::FINISHED);
+    p.set_finished(true);
+    *p.mutable_status() = gate;
+    writer->Write(p);
+    return grpc::Status::OK;
+  }
 
-  dscc::transfer::Config config;
-  config.signaling_url = signaling_url;
-  // 自签名信令服务只在 test 环境容忍，prod 必须校验证书。
-  config.tls_insecure = cli_config::CurrentEnvId() == QStringLiteral("test");
-
-  dscc::transfer::Callbacks callbacks;
-  callbacks.on_room_code = [shared](const std::string& room_code) {
-    std::lock_guard<std::mutex> lock(shared->mutex);
-    shared->room_code = room_code;
-    shared->dirty = true;
-    shared->cv.notify_all();
-  };
-  callbacks.on_stage = [shared](dscc::transfer::Stage stage) {
-    std::lock_guard<std::mutex> lock(shared->mutex);
-    shared->stage = ToProtoStage(stage);
-    shared->dirty = true;
-    shared->cv.notify_all();
-  };
-  callbacks.on_file_begin = [shared](const dscc::transfer::FileMeta& meta) {
-    std::lock_guard<std::mutex> lock(shared->mutex);
-    shared->file_name = meta.name;
-    shared->total = meta.size;
-    shared->dirty = true;
-    shared->cv.notify_all();
-  };
-  callbacks.on_progress = [shared](uint64_t processed, uint64_t total) {
-    std::lock_guard<std::mutex> lock(shared->mutex);
-    shared->processed = processed;
-    if (total != 0) {
-      shared->total = total;
-    }
-    shared->dirty = true;
-    shared->cv.notify_all();
-  };
-
-  dscc::transfer::FileTransfer transfer(config);
-  std::thread worker([&transfer, &file_path, &callbacks, shared]() {
-    const dscc::transfer::Result result = transfer.SendFile(file_path.toStdString(), callbacks);
-    std::lock_guard<std::mutex> lock(shared->mutex);
-    shared->result = result;
-    shared->done = true;
-    shared->dirty = true;
-    shared->cv.notify_all();
-  });
-
-  bool canceled = false;
-  while (true) {
-    dvagent::v1::TransferProgress frame;
-    bool done = false;
-    {
-      std::unique_lock<std::mutex> lock(shared->mutex);
-      // 2s 超时兼作心跳节拍：kWaitingPeer 可以静默长达 600s，而十分钟不发一个字节
-      // 正好是反向代理和浏览器空闲计时器会掐断 SSE 的时长。
-      shared->cv.wait_for(lock, std::chrono::seconds(kTransferHeartbeatSeconds),
-                          [&shared]() { return shared->dirty || shared->done; });
-      shared->dirty = false;
-      done = shared->done;
-      // 每一帧都重复带上 stage 与 room_code：SSE 中途重连的浏览器靠下一帧就能拿回
-      // 取件码，不需要回放缓冲。
-      frame.set_stage(done ? dvagent::v1::TransferProgress::FINISHED : shared->stage);
-      frame.set_room_code(shared->room_code);
-      frame.set_file_name(shared->file_name);
-      frame.set_processed_bytes(shared->processed);
-      frame.set_total_bytes(shared->total);
-      if (done) {
-        frame.set_finished(true);
-        if (shared->result.ok) {
-          frame.mutable_status()->set_code(0);
-        } else {
-          frame.mutable_status()->set_code(1);
-          frame.mutable_status()->set_message(shared->result.error);
+  const bool found = TransferManager::Instance().Watch(
+      req->transfer_id(), [writer, ctx](const TransferSnapshot& snapshot) {
+        dvagent::v1::TransferProgress frame;
+        // 每一帧都重复带上 stage 与 room_code：中途挂载的观察者靠下一帧就能拿回
+        // 取件码，不需要回放缓冲。
+        frame.set_stage(static_cast<dvagent::v1::TransferProgress::Stage>(snapshot.stage));
+        frame.set_room_code(snapshot.room_code.toStdString());
+        frame.set_file_name(snapshot.file_name.toStdString());
+        frame.set_processed_bytes(snapshot.processed);
+        frame.set_total_bytes(snapshot.total);
+        if (snapshot.finished) {
+          frame.set_finished(true);
+          if (snapshot.ok) {
+            frame.mutable_status()->set_code(0);
+          } else {
+            frame.mutable_status()->set_code(snapshot.canceled ? 7 : 1);
+            frame.mutable_status()->set_message(snapshot.error.toStdString());
+          }
         }
-      }
-    }
+        // 写失败或客户端断开：停止观察即可，**绝不取消传输**——取件码有效期 1 小时，
+        // 对方可能正要来取。中止只能走 CancelTransfer。
+        return writer->Write(frame) && !ctx->IsCancelled();
+      });
 
-    if (!writer->Write(frame) || ctx->IsCancelled()) {
-      // 对端消失或显式取消：Cancel() 是线程安全的，会唤醒阻塞中的 SendFile，
-      // 后者随后从正常路径带着失败 Result 返回，由 worker 收尾。
-      canceled = true;
-      transfer.Cancel();
-      break;
-    }
-    if (done) {
-      break;
-    }
+  if (!found) {
+    dvagent::v1::TransferProgress p;
+    p.set_stage(dvagent::v1::TransferProgress::FINISHED);
+    p.set_finished(true);
+    p.mutable_status()->set_code(5);
+    p.mutable_status()->set_message("未找到传输任务: " + req->transfer_id());
+    writer->Write(p);
   }
-  if (canceled) {
-    // 已经不能再写了，但仍要等 worker 退出——transfer 是栈对象，先析构就是悬垂引用。
-    transfer.Cancel();
+  return grpc::Status::OK;
+}
+
+grpc::Status DvAgentServiceImpl::CancelTransfer(grpc::ServerContext*,
+                                                const dvagent::v1::TransferRef* req,
+                                                dvagent::v1::StatusReply* reply) {
+  if (!HasLiveSession(reply)) {
+    return grpc::Status::OK;
   }
-  worker.join();
+  if (!TransferManager::Instance().Cancel(req->transfer_id())) {
+    reply->set_code(5);
+    reply->set_message("未找到传输任务: " + req->transfer_id());
+    return grpc::Status::OK;
+  }
+  SetOk(reply);
+  return grpc::Status::OK;
+}
+
+grpc::Status DvAgentServiceImpl::ListActiveTransfers(grpc::ServerContext*,
+                                                     const dvagent::v1::Empty*,
+                                                     dvagent::v1::ActiveTransferListReply* reply) {
+  if (!HasLiveSession(reply->mutable_status())) {
+    return grpc::Status::OK;
+  }
+  for (const TransferSnapshot& snapshot : TransferManager::Instance().ListActive()) {
+    dvagent::v1::ActiveTransfer* out = reply->add_transfers();
+    out->set_transfer_id(snapshot.id);
+    out->set_file_path(snapshot.file_path.toStdString());
+    out->set_file_name(snapshot.file_name.toStdString());
+    out->set_room_code(snapshot.room_code.toStdString());
+    out->set_domain_code(snapshot.domain_code.toStdString());
+    out->set_stage(static_cast<dvagent::v1::TransferProgress::Stage>(snapshot.stage));
+    out->set_processed_bytes(snapshot.processed);
+    out->set_total_bytes(snapshot.total);
+    out->set_started_at(snapshot.started_at);
+  }
+  SetOk(reply->mutable_status());
+  return grpc::Status::OK;
+}
+
+// ---- 本地操作记录 ----
+
+grpc::Status DvAgentServiceImpl::ListEncryptRecords(
+    grpc::ServerContext*, const dvagent::v1::ListEncryptRecordsRequest* req,
+    dvagent::v1::EncryptRecordListReply* reply) {
+  if (!HasLiveSession(reply->mutable_status())) {
+    return grpc::Status::OK;
+  }
+  const auto session = bridge::session_store::Load();
+  const QString user_id = session.has_value() ? session->user_id : QString();
+  for (const EncryptRecord& record : RecordStore::Instance().ListEncryptRecords(
+           user_id, QString::fromStdString(req->domain_code()), req->limit())) {
+    dvagent::v1::EncryptRecordInfo* out = reply->add_records();
+    out->set_id(record.id);
+    out->set_domain_code(record.domain_code.toStdString());
+    out->set_src_path(record.src_path.toStdString());
+    out->set_dst_path(record.dst_path.toStdString());
+    out->set_size(record.size);
+    out->set_created_at(record.created_at);
+    out->set_ok(record.ok);
+    out->set_error(record.error.toStdString());
+  }
+  SetOk(reply->mutable_status());
+  return grpc::Status::OK;
+}
+
+grpc::Status DvAgentServiceImpl::ListTransferRecords(
+    grpc::ServerContext*, const dvagent::v1::ListTransferRecordsRequest* req,
+    dvagent::v1::TransferRecordListReply* reply) {
+  if (!HasLiveSession(reply->mutable_status())) {
+    return grpc::Status::OK;
+  }
+  const auto session = bridge::session_store::Load();
+  const QString user_id = session.has_value() ? session->user_id : QString();
+  for (const TransferRecord& record :
+       RecordStore::Instance().ListTransferRecords(user_id, req->limit())) {
+    dvagent::v1::TransferRecordInfo* out = reply->add_records();
+    out->set_id(record.id);
+    out->set_transfer_id(record.transfer_id.toStdString());
+    out->set_direction(record.direction);
+    out->set_file_path(record.file_path.toStdString());
+    out->set_file_name(record.file_name.toStdString());
+    out->set_size(record.size);
+    out->set_bytes(record.bytes);
+    out->set_room_code(record.room_code.toStdString());
+    out->set_domain_code(record.domain_code.toStdString());
+    out->set_instance_code(record.instance_code.toStdString());
+    out->set_started_at(record.started_at);
+    out->set_finished_at(record.finished_at);
+    out->set_status(record.status);
+    out->set_error(record.error.toStdString());
+  }
+  SetOk(reply->mutable_status());
+  return grpc::Status::OK;
+}
+
+grpc::Status DvAgentServiceImpl::DeleteTransferRecord(grpc::ServerContext*,
+                                                      const dvagent::v1::TransferRecordRef* req,
+                                                      dvagent::v1::StatusReply* reply) {
+  if (!HasLiveSession(reply)) {
+    return grpc::Status::OK;
+  }
+  const auto session = bridge::session_store::Load();
+  const QString user_id = session.has_value() ? session->user_id : QString();
+  if (!RecordStore::Instance().DeleteTransferRecord(user_id, req->id())) {
+    reply->set_code(5);
+    reply->set_message("未找到传输记录");
+    return grpc::Status::OK;
+  }
+  SetOk(reply);
+  return grpc::Status::OK;
+}
+
+grpc::Status DvAgentServiceImpl::RecordTransfer(grpc::ServerContext*,
+                                                const dvagent::v1::RecordTransferRequest* req,
+                                                dvagent::v1::StatusReply* reply) {
+  if (!HasLiveSession(reply)) {
+    return grpc::Status::OK;
+  }
+  const auto session = bridge::session_store::Load();
+  TransferRecord record;
+  record.user_id = session.has_value() ? session->user_id : QString();
+  // 接收端没有 transfer_id：取件全程在 dv 进程内完成，守护进程并未参与，只是事后
+  // 收到这条回填。
+  record.direction = kTransferDirectionRecv;
+  record.file_path = QString::fromStdString(req->file_path());
+  record.file_name = QString::fromStdString(req->file_name());
+  record.size = req->size();
+  record.bytes = req->ok() ? req->size() : 0;
+  record.room_code = QString::fromStdString(req->room_code());
+  record.instance_code = QString::fromStdString(req->instance_code());
+  const int64_t now = QDateTime::currentSecsSinceEpoch();
+  record.started_at = now;
+  record.finished_at = now;
+  record.status = req->ok() ? kTransferStatusOk : kTransferStatusFailed;
+  record.error = QString::fromStdString(req->error());
+  RecordStore::Instance().UpsertTransferRecord(record);
+  SetOk(reply);
   return grpc::Status::OK;
 }
 

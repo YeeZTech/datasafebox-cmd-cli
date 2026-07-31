@@ -16,6 +16,7 @@
 
 #include "bridge/app_paths.h"
 #include "config/cli_config.h"
+#include "daemon/record_store.h"
 
 namespace daemon_rt {
 namespace {
@@ -134,6 +135,14 @@ bool DvAgentDaemon::Start(const std::string& socket_path, std::string* error) {
               << (ev.exec_path.empty() ? "" : " 进程=" + ev.exec_path)
               << (ev.file_path.empty() ? "" : " 文件=" + ev.file_path) << std::endl;
   });
+  // 本地操作记录库（加密/传输流水）。打不开只记日志、不阻止启动：记录是辅助能力，
+  // 不该让它的故障连累加密、传输这些主线功能。
+  QString record_error;
+  if (!RecordStore::Instance().Open(&record_error)) {
+    std::cerr << "dvagentd: 本地记录库不可用（加密/传输流水将不被记录）: "
+              << record_error.toStdString() << std::endl;
+  }
+
   service_ =
       std::make_unique<DvAgentServiceImpl>(executor_, *bridge_, *backend_, dispatcher_, monitor_);
   service_->RestoreSession();

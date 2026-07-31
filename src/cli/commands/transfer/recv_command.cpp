@@ -121,6 +121,21 @@ int ReceiveCommand::Run(const cli_support::AppContext& ctx, const CommandOptions
   if (last_percent >= 0) {
     std::cout << std::endl;
   }
+
+  // 回填接收端流水。取件全程在本进程内完成、不经守护进程，它无从知晓这次传输，
+  // 只能由这里事后上报，否则「文件传输记录」里只会有发送、没有接收。
+  // 尽力而为：记不上不影响文件已经收到的事实，也不改变退出码。
+  //
+  // 需要登录态；未登录时 runtime 尚未初始化（只有 --import 才会走 PrepareRuntime），
+  // 此处直接调用即可——守护进程会以 code=3 拒绝，我们静默忽略。
+  {
+    const QFileInfo received(ToQ(result.file_path));
+    runtime.bridge.RecordTransfer(
+        ToQ(result.file_path), received.fileName(),
+        static_cast<quint64>(std::max<qint64>(0, received.size())), ToQ(room_code),
+        instance.has_value() ? instance->instance_code : QString(), result.ok, ToQ(result.error));
+  }
+
   if (!result.ok) {
     output::PrintError(result.error);
     return cli_support::kGeneralErrorCode;

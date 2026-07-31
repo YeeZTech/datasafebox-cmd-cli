@@ -1,37 +1,42 @@
-import { useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 
-import { jobApi } from "../api/client";
-import { jobPercent, useJobStream } from "../api/jobs";
+import { recordApi, transferApi, type TransferRecord } from "../api/client";
+import { jobPercent, useTransferStream } from "../api/jobs";
 import { errorText } from "../api/useAsyncAction";
 import { ServerFilePicker } from "../components/FilePicker";
-import { Button, Card, EmptyState, ProgressBar, Toast } from "../components/ui";
+import { Button, Card, ConfirmDialog, EmptyState, ProgressBar, Toast } from "../components/ui";
 import { formatBytes } from "../utils/format";
 
-// 文件传输（发送端）。
+// 文件传输（发送端）+ 传输记录。
 //
 // 与控制台的「发送到命令行客户端」同一条链路：守护进程向信令服务申请 6 位取件码，
 // 对方执行 `dv transfer recv <取件码>` 取件，文件内容走 WebRTC DataChannel 点对点
 // 直传、不经过服务器。取件码 1 小时有效且仅可使用一次。
 //
-// 关闭页面不会中断已在进行的传输——作业跑在网关的后台线程里，取消只能点「取消传输」。
+// 后台传输：传输归守护进程所有，关掉页面、刷新、甚至网关重启都不会中断它。进来时
+// 先拉一次"进行中的传输"，把还在跑的任务重新接上——这正是"文件后台传输"的意义。
+// 中止只能点「取消传输」。
 
-/** 本次会话内发起过的发送任务。跨会话的传输历史需要后端存储，目前尚不存在。 */
-interface SendTask {
-  jobId: string;
-  path: string;
-}
-
-function TaskCard({ task, onCancel }: { task: SendTask; onCancel: (jobId: string) => void }) {
-  const job = useJobStream(task.jobId);
+function TransferCard({ transferId, filePath, onFinished, onCancel }: {
+  transferId: string;
+  filePath: string;
+  onFinished: () => void;
+  onCancel: (transferId: string) => void;
+}) {
+  const job = useTransferStream(transferId);
   const [copied, setCopied] = useState(false);
   const percent = jobPercent(job);
   const failed = job.done && !job.ok;
   const succeeded = job.done && job.ok;
-  const fileName = job.fileName || task.path.split("/").pop() || task.path;
+  const fileName = job.fileName || filePath.split("/").pop() || filePath;
   const recvCommand = job.roomCode ? `dv transfer recv ${job.roomCode}` : "";
 
   const statusText = failed ? "传输失败" : succeeded ? "传输完成" : (job.stageText || "申请取件码中");
   const statusColor = failed ? "#ff4d4f" : succeeded ? "#52c41a" : "var(--color-primary)";
+
+  useEffect(() => {
+    if (job.done) onFinished();
+  }, [job.done, onFinished]);
 
   return (
     <Card style={{ marginBottom: 16 }}>
@@ -39,13 +44,12 @@ function TaskCard({ task, onCancel }: { task: SendTask; onCancel: (jobId: string
         <div style={{ minWidth: 0 }}>
           <div style={{ fontSize: "16px", fontWeight: 600, color: "var(--text-label)" }}>{fileName}</div>
           <div style={{ fontSize: "12px", color: "var(--text-caption)", marginTop: 2, wordBreak: "break-all" }}>
-            {task.path}
+            {filePath}
           </div>
         </div>
         <span style={{ fontSize: "14px", color: statusColor, whiteSpace: "nowrap", marginLeft: 16 }}>{statusText}</span>
       </div>
 
-      {/* 取件码：由守护进程从信令服务取回的真码 */}
       <div style={{
         display: "flex", alignItems: "center", gap: 16,
         padding: "12px 16px", background: "#f8fafc", borderRadius: 8, marginBottom: 12,
@@ -100,7 +104,7 @@ function TaskCard({ task, onCancel }: { task: SendTask; onCancel: (jobId: string
 
       {!job.done && (
         <div style={{ display: "flex", justifyContent: "flex-end", marginTop: 12 }}>
-          <Button onClick={() => onCancel(task.jobId)}>取消传输</Button>
+          <Button onClick={() => onCancel(transferId)}>取消传输</Button>
         </div>
       )}
     </Card>
@@ -108,22 +112,49 @@ function TaskCard({ task, onCancel }: { task: SendTask; onCancel: (jobId: string
 }
 
 export default function FileTransferPage() {
-  const [tasks, setTasks] = useState<SendTask[]>([]);
+  const [active, setActive] = useState<{ transferId: string; filePath: string }[]>([]);
+  const [records, setRecords] = useState<TransferRecord[]>([]);
   const [showPicker, setShowPicker] = useState(false);
   const [error, setError] = useState("");
+  const [pendingDelete, setPendingDelete] = useState<number | null>(null);
+
+  const reloadRecords = useCallback(() => {
+    recordApi.transfer(100)
+      .then((r) => setRecords(r.records))
+      .catch((e) => setError(errorText(e)));
+  }, []);
+
+  // 进来先接上仍在进行中的传输：刷新页面不该让一个正在等对方取件的任务从界面上消失。
+  const reloadActive = useCallback(() => {
+    transferApi.active()
+      .then((r) => setActive(r.transfers.map((t) => ({ transferId: t.transferId, filePath: t.filePath }))))
+      .catch(() => undefined);
+  }, []);
+
+  useEffect(() => {
+    reloadActive();
+    reloadRecords();
+  }, [reloadActive, reloadRecords]);
 
   const startSend = async (path: string) => {
     setError("");
     try {
-      const result = await jobApi.transferSend(path);
-      setTasks((prev) => [{ jobId: result.jobId, path }, ...prev]);
+      const result = await transferApi.send(path);
+      setActive((prev) => [{ transferId: result.transferId, filePath: path }, ...prev]);
     } catch (e) {
       setError(errorText(e));
     }
   };
 
-  const cancel = (jobId: string) => {
-    jobApi.cancel(jobId).catch((e) => setError(errorText(e)));
+  const cancel = (transferId: string) => {
+    transferApi.cancel(transferId).catch((e) => setError(errorText(e)));
+  };
+
+  const confirmDelete = () => {
+    if (pendingDelete === null) return;
+    recordApi.removeTransfer(pendingDelete)
+      .then(() => { setPendingDelete(null); reloadRecords(); })
+      .catch((e) => { setPendingDelete(null); setError(errorText(e)); });
   };
 
   return (
@@ -139,16 +170,80 @@ export default function FileTransferPage() {
           6 位取件码；接收方在自己的机器上执行 <code>dv transfer recv &lt;取件码&gt;</code> 即可取件。
           <br />
           文件内容通过点对点直传，不经过服务器。取件码 1 小时内有效，且仅可使用一次。
+          <br />
+          传输在后台进行：关闭页面不会中断，回到本页会自动接上仍在进行的任务。
         </div>
       </Card>
 
-      {tasks.length === 0
-        ? <Card><EmptyState text="暂无发送任务。点击右上角「选择文件并发送」开始。" /></Card>
-        : tasks.map((task) => <TaskCard key={task.jobId} task={task} onCancel={cancel} />)}
+      <h2 style={{ fontSize: "var(--font-body)", color: "var(--text-caption)", marginBottom: 12 }}>
+        进行中（{active.length}）
+      </h2>
+      {active.length === 0
+        ? <Card style={{ marginBottom: 16 }}><EmptyState text="暂无进行中的传输" /></Card>
+        : active.map((task) => (
+            <TransferCard
+              key={task.transferId}
+              transferId={task.transferId}
+              filePath={task.filePath}
+              onFinished={reloadRecords}
+              onCancel={cancel}
+            />
+          ))}
 
-      <div style={{ fontSize: "12px", color: "var(--text-caption)", textAlign: "center", marginTop: 8 }}>
-        仅显示本次会话内发起的传输；跨会话的传输记录尚未支持。
-      </div>
+      <h2 style={{ fontSize: "var(--font-body)", color: "var(--text-caption)", margin: "24px 0 12px" }}>
+        传输记录（{records.length}）
+      </h2>
+      <Card>
+        {records.length === 0 ? (
+          <EmptyState text="暂无传输记录" />
+        ) : (
+          <div style={{ overflowX: "auto" }}>
+            <table style={{ width: "100%", borderCollapse: "collapse", fontSize: "var(--font-body)" }}>
+              <thead>
+                <tr>
+                  {["方向", "文件名称", "大小", "取件码", "状态", "开始时间", "操作"].map((title) => (
+                    <th key={title} style={{
+                      textAlign: "left", padding: "10px 12px", whiteSpace: "nowrap",
+                      color: "var(--text-caption)", fontSize: "var(--font-caption)", fontWeight: 500,
+                      borderBottom: "1px solid var(--border-separator)",
+                    }}>{title}</th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {records.map((record) => (
+                  <tr key={record.id}>
+                    <td style={{ padding: 12, borderBottom: "1px solid var(--border-separator)", color: "var(--text-label)" }}>
+                      {record.directionText}
+                    </td>
+                    <td style={{ padding: 12, borderBottom: "1px solid var(--border-separator)", color: "var(--text-label)" }}
+                        title={record.filePath}>
+                      {record.fileName || record.filePath.split("/").pop() || "-"}
+                    </td>
+                    <td style={{ padding: 12, borderBottom: "1px solid var(--border-separator)", color: "var(--text-label)" }}>
+                      {record.sizeText}
+                    </td>
+                    <td style={{ padding: 12, borderBottom: "1px solid var(--border-separator)", color: "var(--text-caption)", fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace" }}>
+                      {record.roomCode || "-"}
+                    </td>
+                    <td style={{ padding: 12, borderBottom: "1px solid var(--border-separator)",
+                                 color: record.status === 1 ? "#1a7f45" : record.status === 0 ? "var(--color-primary)" : "#b45309" }}
+                        title={record.error}>
+                      {record.statusText}
+                    </td>
+                    <td style={{ padding: 12, borderBottom: "1px solid var(--border-separator)", color: "var(--text-label)", whiteSpace: "nowrap" }}>
+                      {record.startedAtText}
+                    </td>
+                    <td style={{ padding: 12, borderBottom: "1px solid var(--border-separator)" }}>
+                      <Button variant="danger" onClick={() => setPendingDelete(record.id)}>删除</Button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </Card>
 
       <ServerFilePicker
         open={showPicker}
@@ -158,6 +253,15 @@ export default function FileTransferPage() {
         confirmLabel="发送"
         onPick={(path) => { void startSend(path); }}
         onClose={() => setShowPicker(false)}
+      />
+      <ConfirmDialog
+        open={pendingDelete !== null}
+        title="删除传输记录"
+        message="仅删除本地流水记录，不影响已经传输过的文件。确定删除吗？"
+        confirmLabel="删除"
+        danger
+        onConfirm={confirmDelete}
+        onCancel={() => setPendingDelete(null)}
       />
       <Toast message={error} onClose={() => setError("")} />
     </>

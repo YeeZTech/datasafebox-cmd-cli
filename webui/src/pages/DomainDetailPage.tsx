@@ -1,8 +1,11 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 
-import { ApiError, auditApi, domainApi, instanceApi, jobApi, type AuditInfo, type DomainInfo, type InstanceInfo } from "../api/client";
-import { jobPercent, useJobStream } from "../api/jobs";
+import {
+  ApiError, auditApi, domainApi, instanceApi, jobApi, recordApi, transferApi,
+  type AuditInfo, type DomainInfo, type EncryptRecord, type InstanceInfo,
+} from "../api/client";
+import { jobPercent, useJobStream, useTransferStream } from "../api/jobs";
 import { errorText } from "../api/useAsyncAction";
 import { MOCK_DOMAIN_EXPORTS_TABLE, MOCK_DOMAIN_INSTANCES_TABLE, MOCK_DOMAIN_WHITELIST_TABLE } from "../api/mockData";
 import { usePreviewMode } from "../state/previewMode";
@@ -114,6 +117,8 @@ export default function DomainDetailPage({
   const [copiedPickupCode, setCopiedPickupCode] = useState(false);
   const [copiedCommand, setCopiedCommand] = useState(false);
 
+  const [preview] = usePreviewMode();
+
   // 安全域变更（描述/可见用户/停用/归档/删除）的 in-flight 与错误出口。
   const [actionPending, setActionPending] = useState(false);
   const [actionError, setActionError] = useState("");
@@ -128,41 +133,37 @@ export default function DomainDetailPage({
   const [showOutPicker, setShowOutPicker] = useState(false);
   const encryptJob = useJobStream(encryptJobId);
   const isEncrypting = encryptJobId !== null && !encryptJob.done;
-  // 本次会话内已加密出的文件。系统里还没有加密历史的持久化存储（属于后续需求），
-  // 因此这里只保留当前页面生命周期内的真实结果，绝不再展示编造的历史记录。
-  const [encryptedFiles, setEncryptedFiles] = useState<
-    { name: string; path: string; time: string; size: string }[]
-  >([]);
+  // 加密流水由守护进程持久化（records.db），这里只负责拉取展示——不再是"本次会话
+  // 内的内存态"，刷新页面、换台机器登录同一账号都看得到。
+  const [encryptedFiles, setEncryptedFiles] = useState<EncryptRecord[]>([]);
 
-  // ---- 传输：真实作业 ----
+  const loadEncryptRecords = useCallback(() => {
+    if (preview || !code) {
+      setEncryptedFiles([]);
+      return;
+    }
+    recordApi.encrypt(code, 50)
+      .then((r) => setEncryptedFiles(r.records))
+      .catch(() => undefined);
+  }, [preview, code]);
+  useEffect(loadEncryptRecords, [loadEncryptRecords]);
+
+  // ---- 传输：后台任务 ----
+  // 传输归守护进程所有，关掉页面不会中断（取件码有效期 1 小时）。
   const [transferPath, setTransferPath] = useState("");
-  const [transferJobId, setTransferJobId] = useState<string | null>(null);
+  const [transferId, setTransferId] = useState<string | null>(null);
   const [showTransferPicker, setShowTransferPicker] = useState(false);
-  const transferJob = useJobStream(transferJobId);
+  const transferJob = useTransferStream(transferId);
   const pickupCode = transferJob.roomCode ?? "";
 
-  // 加密完成：把真实结果（守护进程回传的落盘路径 + 实际字节数）记进列表并弹成功框。
+  // 加密完成：刷新流水并弹成功框。
   useEffect(() => {
     if (!encryptJob.done || !encryptJob.ok) return;
-    const resultPath = encryptJob.resultPath ?? "";
-    if (!resultPath) return;
-    const name = resultPath.split("/").pop() ?? resultPath;
-    const now = new Date();
-    setEncryptedFiles((prev) =>
-      prev.some((f) => f.path === resultPath)
-        ? prev
-        : [
-            ...prev,
-            {
-              name,
-              path: resultPath,
-              time: `${now.getFullYear()}-${now.getMonth() + 1}-${now.getDate()} ${now.getHours()}:${String(now.getMinutes()).padStart(2, "0")}`,
-              size: formatBytes(encryptJob.total || encryptJob.processed),
-            },
-          ]);
+    if (!encryptJob.resultPath) return;
+    loadEncryptRecords();
     setShowEncryptModal(false);
     setShowEncryptSuccessModal(true);
-  }, [encryptJob.done, encryptJob.ok, encryptJob.resultPath, encryptJob.total, encryptJob.processed]);
+  }, [encryptJob.done, encryptJob.ok, encryptJob.resultPath, loadEncryptRecords]);
 
   const closeEncryptModal = () => {
     setShowEncryptModal(false);
@@ -181,6 +182,7 @@ export default function DomainDetailPage({
         srcFile: encryptSrcPath,
         dstFile: encryptOutDir || undefined,
         publicKey: domain.domainPubKey,
+        domainCode: domain.domainCode,
       });
       setEncryptJobId(result.jobId);
     } catch (e) {
@@ -191,11 +193,11 @@ export default function DomainDetailPage({
   const startTransfer = async (path: string) => {
     if (!path) return;
     setActionError("");
-    setTransferJobId(null);
+    setTransferId(null);
     try {
-      const result = await jobApi.transferSend(path, domain?.domainCode);
+      const result = await transferApi.send(path, domain?.domainCode);
       setTransferPath(path);
-      setTransferJobId(result.jobId);
+      setTransferId(result.transferId);
       setShowTransferModal(true);
     } catch (e) {
       setActionError(errorText(e));
@@ -203,8 +205,8 @@ export default function DomainDetailPage({
   };
 
   const cancelTransfer = async () => {
-    if (!transferJobId) return;
-    await jobApi.cancel(transferJobId).catch(() => undefined);
+    if (!transferId) return;
+    await transferApi.cancel(transferId).catch(() => undefined);
   };
 
   // 计算引导提示框位置
@@ -291,8 +293,6 @@ export default function DomainDetailPage({
       return () => clearTimeout(timer);
     }
   }, [showGuide, guideStep]);
-
-  const [preview] = usePreviewMode();
 
   const [instancePage, setInstancePage] = useState(1);
   const [whitelistPage, setWhitelistPage] = useState(1);
@@ -1129,7 +1129,7 @@ export default function DomainDetailPage({
         <Card>
           <div style={{ marginBottom: 16, display: "flex", justifyContent: "space-between", alignItems: "center" }}>
             <h3 style={{ fontSize: "var(--font-body)", color: "var(--text-heading)", margin: 0 }}>加密文件</h3>
-            <span style={{ fontSize: "12px", color: "var(--text-caption)" }}>仅显示本次会话内加密的文件</span>
+            <span style={{ fontSize: "12px", color: "var(--text-caption)" }}>本安全域的加密记录</span>
           </div>
           <div style={{ overflow: "hidden" }}>
             <div style={{ display: "flex", borderBottom: "1px solid #e8e8e8", minHeight: 40, alignItems: "center", padding: "0 16px" }}>
@@ -1145,16 +1145,20 @@ export default function DomainDetailPage({
               </div>
             )}
             {encryptedFiles.map((file, i) => (
-              <div key={file.path} style={{ display: "flex", alignItems: "center", minHeight: 40, borderBottom: i < encryptedFiles.length - 1 ? "1px solid #f0f0f0" : "none", padding: "0 16px" }}>
-                <div style={{ flex: 1.5, fontSize: "14px", color: "var(--text-label)" }}>{file.name}</div>
-                <div style={{ flex: 2, fontSize: "14px", color: "var(--color-primary)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }} title={file.path}>{file.path}</div>
-                <div style={{ flex: 1, fontSize: "14px", color: "var(--text-label)" }}>{file.time}</div>
-                <div style={{ flex: 0.8, fontSize: "14px", color: "var(--text-label)" }}>{file.size}</div>
+              <div key={file.id} style={{ display: "flex", alignItems: "center", minHeight: 40, borderBottom: i < encryptedFiles.length - 1 ? "1px solid #f0f0f0" : "none", padding: "0 16px" }}>
+                <div style={{ flex: 1.5, fontSize: "14px", color: "var(--text-label)" }}>{file.dstPath.split("/").pop() || file.dstPath}</div>
+                <div style={{ flex: 2, fontSize: "14px", color: "var(--color-primary)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }} title={file.dstPath}>{file.dstPath}</div>
+                <div style={{ flex: 1, fontSize: "14px", color: "var(--text-label)" }}>{file.createdAtText}</div>
+                <div style={{ flex: 0.8, fontSize: "14px", color: "var(--text-label)" }}>{file.sizeText}</div>
                 <div style={{ flex: 0.8, fontSize: "14px", textAlign: "right" }}>
-                  <span
-                    style={{ color: "var(--color-primary)", cursor: "pointer" }}
-                    onClick={() => { void startTransfer(file.path); }}
-                  >生成取件码</span>
+                  {file.ok ? (
+                    <span
+                      style={{ color: "var(--color-primary)", cursor: "pointer" }}
+                      onClick={() => { void startTransfer(file.dstPath); }}
+                    >生成取件码</span>
+                  ) : (
+                    <span style={{ color: "#ff4d4f" }} title={file.error}>加密失败</span>
+                  )}
                 </div>
               </div>
             ))}

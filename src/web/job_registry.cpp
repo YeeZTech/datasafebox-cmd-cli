@@ -73,6 +73,21 @@ QString JobStageText(JobStage stage) {
   return QString();
 }
 
+QString TransferStatusText(int status) {
+  switch (status) {
+    case 0:
+      return QStringLiteral("传输中");
+    case 1:
+      return QStringLiteral("传输完成");
+    case 2:
+      return QStringLiteral("传输失败");
+    case 3:
+      return QStringLiteral("已取消");
+    default:
+      return QStringLiteral("未知");
+  }
+}
+
 JobRegistry& JobRegistry::Instance() {
   static JobRegistry registry;
   return registry;

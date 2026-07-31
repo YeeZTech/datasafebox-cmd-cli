@@ -347,17 +347,102 @@ export const fsApi = {
   disks: () => api.get<{ devices: BlockDevice[] }>("/api/fs/disks"),
 };
 
-/** 长耗时作业（加密 / 导入 / 传输发送）。进度经 SSE 订阅，见 api/jobs.ts。 */
+/** 长耗时作业（加密 / 导入）。进度经 SSE 订阅，见 api/jobs.ts。 */
 export const jobApi = {
-  /** 加密。dstFile 可省略，由守护进程推导 <源文件名>.sealed 并回传 resultPath。 */
-  encrypt: (payload: { srcFile: string; dstFile?: string; publicKey: string }) =>
+  /**
+   * 加密。dstFile 可省略，由守护进程推导 <源文件名>.sealed 并回传 resultPath。
+   * domainCode 只用于给本地加密流水归属安全域，不参与加密本身。
+   */
+  encrypt: (payload: { srcFile: string; dstFile?: string; publicKey: string; domainCode?: string }) =>
     api.post<{ jobId: string }>("/api/encrypt", payload),
   importFile: (instanceCode: string, path: string) =>
     api.post<{ jobId: string }>(`/api/instances/${encodeURIComponent(instanceCode)}/import`, {
       path,
     }),
-  /** 传输发送端。接收端是 `dv transfer recv <取件码>`。 */
-  transferSend: (path: string, domainCode?: string) =>
-    api.post<{ jobId: string }>("/api/transfer/send", { path, domainCode }),
   cancel: (jobId: string) => api.post(`/api/jobs/${encodeURIComponent(jobId)}/cancel`),
+};
+
+/** 仍在进行中的一次传输。 */
+export interface ActiveTransfer {
+  transferId: string;
+  filePath: string;
+  fileName: string;
+  roomCode: string;
+  domainCode: string;
+  stage: number;
+  stageText: string;
+  processed: number;
+  total: number;
+  startedAt: number;
+  startedAtText: string;
+}
+
+/**
+ * 后台文件传输（发送端）。
+ *
+ * 传输归守护进程所有，**不绑定在任何一次请求上**：关掉页面、网关重启都不会中断它
+ * （取件码有效期 1 小时，对方随时可能来取）。中止只能显式调 cancel。
+ * 因此它不再走 jobApi 那套一次性作业模型。
+ */
+export const transferApi = {
+  send: (path: string, domainCode?: string) =>
+    api.post<{ transferId: string }>("/api/transfer/send", { path, domainCode }),
+  cancel: (transferId: string) =>
+    api.post(`/api/transfers/${encodeURIComponent(transferId)}/cancel`),
+  /** 当前仍在进行中的传输，用于刷新页面后重新接上。 */
+  active: () => api.get<{ transfers: ActiveTransfer[] }>("/api/transfers/active"),
+};
+
+/** 一条本地加密流水。 */
+export interface EncryptRecord {
+  id: number;
+  domainCode: string;
+  srcPath: string;
+  dstPath: string;
+  size: number;
+  sizeText: string;
+  createdAt: number;
+  createdAtText: string;
+  ok: boolean;
+  error: string;
+}
+
+/** 一条本地传输流水（发送与接收都记）。 */
+export interface TransferRecord {
+  id: number;
+  transferId: string;
+  direction: number; // 1 发送，2 接收
+  directionText: string;
+  filePath: string;
+  fileName: string;
+  size: number;
+  sizeText: string;
+  bytes: number;
+  roomCode: string;
+  domainCode: string;
+  instanceCode: string;
+  startedAt: number;
+  startedAtText: string;
+  finishedAt: number;
+  finishedAtText: string;
+  status: number; // 0 进行中，1 成功，2 失败，3 已取消
+  statusText: string;
+  error: string;
+}
+
+/**
+ * 本地操作记录。落在守护进程的 records.db 里，按登录用户隔离——
+ * 换账号后不会看到上一个人的流水。
+ */
+export const recordApi = {
+  encrypt: (domainCode?: string, limit?: number) => {
+    const params = new URLSearchParams();
+    if (domainCode) params.set("domain", domainCode);
+    if (limit) params.set("limit", String(limit));
+    return api.get<{ records: EncryptRecord[] }>(`/api/records/encrypt?${params.toString()}`);
+  },
+  transfer: (limit?: number) =>
+    api.get<{ records: TransferRecord[] }>(
+      `/api/records/transfer${limit ? `?limit=${limit}` : ""}`),
+  removeTransfer: (id: number) => api.del(`/api/records/transfer/${id}`),
 };

@@ -660,6 +660,51 @@ void RegisterFsRoutes(httplib::Server* server, const cli_support::AppContext& ct
   });
 }
 
+// ---- 本地操作记录与进行中的传输 ----
+// 记录落在守护进程的 records.db 里（见 src/daemon/record_store.h）：本进程写不进
+// 那个数据根，写入点也本来就在守护进程侧。
+
+void RegisterRecordRoutes(httplib::Server* server, const cli_support::AppContext& ctx) {
+  // 进行中的传输。注册在 /api/transfers/([^/]+)/... 之前——cpp-httplib 按注册顺序
+  // 匹配，否则 "active" 会被当成 transfer_id 吃掉。
+  server->Get("/api/transfers/active", [ctx](const httplib::Request& req, httplib::Response& res) {
+    Guarded(ctx, req, res, [&ctx](const GuardOutcome&, httplib::Response& r) {
+      bridge::OpResult status;
+      const auto transfers = ctx.bridge.ListActiveTransfers(&status);
+      SetQueryResult(&r, status, ToJsonArray(transfers), "transfers");
+    });
+  });
+
+  server->Get("/api/records/encrypt", [ctx](const httplib::Request& req, httplib::Response& res) {
+    Guarded(ctx, req, res, [&ctx, &req](const GuardOutcome&, httplib::Response& r) {
+      bridge::OpResult status;
+      const int limit =
+          req.has_param("limit") ? std::atoi(req.get_param_value("limit").c_str()) : 0;
+      const auto records =
+          ctx.bridge.ListEncryptRecords(Q(req.get_param_value("domain")), limit, &status);
+      SetQueryResult(&r, status, ToJsonArray(records), "records");
+    });
+  });
+
+  server->Get("/api/records/transfer", [ctx](const httplib::Request& req, httplib::Response& res) {
+    Guarded(ctx, req, res, [&ctx, &req](const GuardOutcome&, httplib::Response& r) {
+      bridge::OpResult status;
+      const int limit =
+          req.has_param("limit") ? std::atoi(req.get_param_value("limit").c_str()) : 0;
+      const auto records = ctx.bridge.ListTransferRecords(limit, &status);
+      SetQueryResult(&r, status, ToJsonArray(records), "records");
+    });
+  });
+
+  server->Delete(R"(/api/records/transfer/(\d+))", [ctx](const httplib::Request& req,
+                                                         httplib::Response& res) {
+    Guarded(ctx, req, res, [&ctx, &req](const GuardOutcome&, httplib::Response& r) {
+      SetOpResult(
+          &r, ctx.bridge.DeleteTransferRecord(QString::fromStdString(req.matches[1]).toLongLong()));
+    });
+  });
+}
+
 }  // namespace
 
 void RegisterApiRoutes(httplib::Server* server, const cli_support::AppContext& ctx) {
@@ -670,6 +715,9 @@ void RegisterApiRoutes(httplib::Server* server, const cli_support::AppContext& c
   RegisterAuditRoutes(server, ctx);
   RegisterMessageRoutes(server, ctx);
   RegisterFsRoutes(server, ctx);
+  // 记录路由要先于 stream_routes 注册 /api/transfers/([^/]+)/...：
+  // /api/transfers/active 是静态路径，必须抢在同前缀的正则之前。
+  RegisterRecordRoutes(server, ctx);
 }
 
 }  // namespace web

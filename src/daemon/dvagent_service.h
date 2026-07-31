@@ -108,9 +108,28 @@ class DvAgentServiceImpl final : public dvagent::v1::DvAgent::Service {
   grpc::Status StreamInstanceStatus(grpc::ServerContext*, const dvagent::v1::InstanceRef*,
                                     grpc::ServerWriter<dvagent::v1::InstanceStatus>*) override;
 
-  // 点对点文件传输（发送端）。接收端是 dv transfer recv，不经过守护进程。
-  grpc::Status SendFile(grpc::ServerContext*, const dvagent::v1::SendFileRequest*,
-                        grpc::ServerWriter<dvagent::v1::TransferProgress>*) override;
+  // 后台文件传输（发送端）。传输归 TransferManager 所有，不绑定在任何一次 RPC 上：
+  // WatchTransfer 可反复挂载/断开，断开不会中止传输。接收端是 dv transfer recv。
+  grpc::Status StartTransfer(grpc::ServerContext*, const dvagent::v1::SendFileRequest*,
+                             dvagent::v1::StartTransferReply*) override;
+  grpc::Status WatchTransfer(grpc::ServerContext*, const dvagent::v1::TransferRef*,
+                             grpc::ServerWriter<dvagent::v1::TransferProgress>*) override;
+  grpc::Status CancelTransfer(grpc::ServerContext*, const dvagent::v1::TransferRef*,
+                              dvagent::v1::StatusReply*) override;
+  grpc::Status ListActiveTransfers(grpc::ServerContext*, const dvagent::v1::Empty*,
+                                   dvagent::v1::ActiveTransferListReply*) override;
+
+  // 本地操作记录（加密 / 传输流水）。
+  grpc::Status ListEncryptRecords(grpc::ServerContext*,
+                                  const dvagent::v1::ListEncryptRecordsRequest*,
+                                  dvagent::v1::EncryptRecordListReply*) override;
+  grpc::Status ListTransferRecords(grpc::ServerContext*,
+                                   const dvagent::v1::ListTransferRecordsRequest*,
+                                   dvagent::v1::TransferRecordListReply*) override;
+  grpc::Status DeleteTransferRecord(grpc::ServerContext*, const dvagent::v1::TransferRecordRef*,
+                                    dvagent::v1::StatusReply*) override;
+  grpc::Status RecordTransfer(grpc::ServerContext*, const dvagent::v1::RecordTransferRequest*,
+                              dvagent::v1::StatusReply*) override;
 
   // 服务端文件浏览（Web 端的文件/磁盘选择器）。
   grpc::Status ListDirectory(grpc::ServerContext*, const dvagent::v1::ListDirectoryRequest*,
