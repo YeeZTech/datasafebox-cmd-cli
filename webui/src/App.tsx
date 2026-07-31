@@ -85,10 +85,8 @@ export default function App() {
           <Route path="/domains/create" element={<DomainCreatePage onDomainCreated={refreshShell} />} />
           {/* @ts-ignore */}
           <Route path="/domains/:code" element={<DomainDetailPage domains={domains} instances={instances} onDomainChanged={refreshShell} />} />
-          <Route path="/domains/:code/instances/create" element={<InstanceCreatePage domains={domains} onSubmit={(inst) => setInstances(prev => [...prev, inst])} />} />
-          <Route path="/instances/:instanceCode" element={<InstanceDetailPage instances={instances} onUpdateInstance={(updated) => {
-            setInstances(prev => prev.map(i => i.instanceCode === updated.instanceCode ? updated : i));
-          }} />} />
+          <Route path="/domains/:code/instances/create" element={<InstanceCreatePage domains={domains} />} />
+          <Route path="/instances/:instanceCode" element={<InstanceDetailPage instances={instances} onUpdateInstance={refreshShell} />} />
           <Route path="/instances" element={<InstancesPage />} />
           <Route path="/audits" element={<AuditsPage />} />
           <Route path="/messages" element={<MessagesPage />} />

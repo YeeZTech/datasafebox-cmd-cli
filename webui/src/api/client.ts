@@ -290,8 +290,12 @@ export const instanceApi = {
     api.post(`/api/instances/${encodeURIComponent(code)}/whitelist`, { path, expireDate }),
   removeWhitelist: (code: string, fileCode: string) =>
     api.del(`/api/instances/${encodeURIComponent(code)}/whitelist/${encodeURIComponent(fileCode)}`),
-  exportFile: (code: string, path: string) =>
-    api.post(`/api/instances/${encodeURIComponent(code)}/export`, { path }),
+  /** 可传单个路径或多个（对齐 dv instance export -f a,b,c）。 */
+  exportFile: (code: string, paths: string | string[]) =>
+    api.post(
+      `/api/instances/${encodeURIComponent(code)}/export`,
+      Array.isArray(paths) ? { paths } : { path: paths },
+    ),
 };
 
 export const auditApi = {

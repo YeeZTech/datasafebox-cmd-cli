@@ -387,9 +387,25 @@ void RegisterInstanceRoutes(httplib::Server* server, const cli_support::AppConte
         SetError(&r, 2, error);
         return;
       }
-      const QString path = body.value(QStringLiteral("path")).toString().trimmed();
-      if (path.isEmpty()) {
-        SetError(&r, 2, QStringLiteral("path 不能为空"));
+      // 接受 path（单个）或 paths（数组），与 `dv instance export -f a,b,c` 的
+      // 逗号分隔列表对齐。保留 path 是为了不破坏既有调用方。
+      QStringList paths;
+      const QJsonValue multi = body.value(QStringLiteral("paths"));
+      if (multi.isArray()) {
+        for (const QJsonValue& value : multi.toArray()) {
+          const QString path = value.toString().trimmed();
+          if (!path.isEmpty()) {
+            paths.append(path);
+          }
+        }
+      } else {
+        const QString path = body.value(QStringLiteral("path")).toString().trimmed();
+        if (!path.isEmpty()) {
+          paths.append(path);
+        }
+      }
+      if (paths.isEmpty()) {
+        SetError(&r, 2, QStringLiteral("path / paths 不能为空"));
         return;
       }
       // 导出申请没有时限概念（后端对 applyType=2 不存截止时刻），显式拒绝而不是静默
@@ -399,7 +415,21 @@ void RegisterInstanceRoutes(httplib::Server* server, const cli_support::AppConte
         SetError(&r, 2, QStringLiteral("导出申请没有时限，审核通过后永久有效，请移除 expireDate"));
         return;
       }
-      SetOpResult(&r, ctx.bridge.ExportFileFromInstance(Q(req.matches[1]), path));
+      // 逐个提交：SDK 的 ExportFileFromInstance 一次只受理一个文件。任一失败即整体
+      // 报错并中止——继续提交剩余文件只会得到一份用户没法解释的"部分成功"。
+      for (const QString& path : paths) {
+        const bridge::OpResult result = ctx.bridge.ExportFileFromInstance(Q(req.matches[1]), path);
+        if (!result.ok) {
+          SetError(
+              &r, result.code == 0 ? 1 : result.code,
+              paths.size() > 1 ? QStringLiteral("%1（%2）").arg(result.error, path) : result.error);
+          return;
+        }
+      }
+      QJsonObject ok;
+      ok.insert(QStringLiteral("ok"), true);
+      ok.insert(QStringLiteral("count"), paths.size());
+      SetJson(&r, 200, Dump(ok));
     });
   });
 }

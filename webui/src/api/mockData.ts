@@ -395,13 +395,5 @@ export const MOCK_INSTANCE_RUNNING: InstanceInfo = {
   createdAtText: "2025-6-7 14:38",
 };
 
-export const MOCK_PROCESS_WHITELIST = [
-  { time: "时间序列生效", fileName: "文件名称Abc", code: "12312" },
-];
-
-export const MOCK_EXPORT_APPLICATIONS = [
-  { id: "Abc1231231", count: 123, size: "12Mb", status: "已授权", time: "2025-6-11 18:00" },
-  { id: "Abc1231231", count: 123, size: "20Mb", status: "待审核", time: "2025-6-11 18:00" },
-  { id: "Abc1231231", count: 123, size: "20Mb", status: "已授权", time: "2025-6-11 18:00" },
-  { id: "Abc1231231", count: 123, size: "28Mb", status: "已授权", time: "2025-6-11 18:00" },
-];
+// 进程白名单与导出申请的演示数据已移除：这两张表现在分别取自实例详情的
+// applyFiles 与真实的审核记录，预览模式下留空即可，不需要再造一份。
