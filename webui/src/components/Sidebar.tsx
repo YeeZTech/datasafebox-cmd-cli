@@ -129,6 +129,31 @@ function PreviewToggle() {
   );
 }
 
+/** 扁平导航项，样式与「文件传输」那条一致（无图标）。 */
+function FlatNavLink({ to, label }: { to: string; label: string }) {
+  return (
+    <NavLink
+      to={to}
+      style={({ isActive }) => ({
+        display: "flex",
+        alignItems: "center",
+        gap: 8,
+        height: 32,
+        padding: "0 10px",
+        borderRadius: 4,
+        color: isActive ? "var(--color-primary)" : "var(--text-menu)",
+        background: isActive ? "var(--color-secondary)" : "transparent",
+        fontSize: "var(--font-body)",
+        textDecoration: "none",
+        fontWeight: isActive ? 600 : 400,
+      })}
+    >
+      <span style={{ width: 10 }} />
+      {label}
+    </NavLink>
+  );
+}
+
 function CollapsibleGroup({
   title,
   icon: Icon,
@@ -179,10 +204,11 @@ export default function Sidebar({
   domains,
   instances,
   onLogout,
+  session,
+  unread,
 }: {
   domains: DomainInfo[];
   instances: InstanceInfo[];
-  // App 仍会传入 session/未读数，供后续在侧栏加用户信息/消息角标使用；当前未渲染，故不解构。
   session: SessionInfo | null;
   unread: number;
   onLogout: () => void;
@@ -406,6 +432,13 @@ export default function Sidebar({
           </span>
           文件传输
         </NavLink>
+
+        {/* 原本只能靠手输 URL 才能到达的几个页面。它们都对应真实的 dv 命令，
+            没有入口等于没实现。 */}
+        <FlatNavLink to="/domains" label="全部安全域" />
+        <FlatNavLink to="/instances" label="全部实例" />
+        <FlatNavLink to="/audits" label="待审核" />
+        <FlatNavLink to="/events" label="内核拦截事件" />
       </nav>
 
       {/* 底部用户栏 */}
@@ -439,8 +472,9 @@ export default function Sidebar({
             </svg>
           </div>
           <div style={{ flex: 1, minWidth: 0 }}>
-            <div style={{ fontSize: "var(--font-body)", color: "var(--text-label)", fontWeight: 500, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-              leons zhao
+            <div style={{ fontSize: "var(--font-body)", color: "var(--text-label)", fontWeight: 500, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}
+              title={session?.userName ?? ""}>
+              {session?.displayName || session?.userName || "未登录"}
             </div>
           </div>
           <svg
@@ -468,11 +502,10 @@ export default function Sidebar({
               zIndex: 100,
             }}
           >
-            {/* 菜单项 */}
-            <MenuItem icon="user" label="用户信息" onClose={() => setIsMenuOpen(false)} />
-            <MenuItem icon="message" label="消息" onClose={() => setIsMenuOpen(false)} />
-            <MenuItem icon="setting" label="设置" onClose={() => setIsMenuOpen(false)} />
-            <MenuItem icon="question" label="查看文档" onClose={() => setIsMenuOpen(false)} />
+            {/* 菜单项。「用户信息」「设置」暂无对应页面，故不列出——放一个点了没反应
+                的入口，和放一份假数据是同一类问题。 */}
+            <MenuItem icon="message" label={unread > 0 ? `消息 (${unread})` : "消息"}
+              active={location.pathname === "/messages"} to="/messages" onClose={() => setIsMenuOpen(false)} />
             <MenuItem icon="file" label="关于" active={location.pathname === "/about"} to="/about" onClose={() => setIsMenuOpen(false)} />
 
             {/* 分割线 + 退出登入 */}

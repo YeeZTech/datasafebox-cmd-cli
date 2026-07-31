@@ -2,6 +2,8 @@
 
 #include <QJsonDocument>
 
+#include "utils/expire_date.h"
+
 namespace web {
 namespace {
 
@@ -88,6 +90,12 @@ QJsonObject ToJson(const dscc::AuditInfo& info) {
   object.insert(QStringLiteral("status"), static_cast<int>(info.status));
   object.insert(QStringLiteral("statusText"), bridge::AuditStatusText(info.status));
   object.insert(QStringLiteral("instanceCode"), info.instance_code);
+  // 授权期限：0 = 永久。文案走 utils::FormatExpireDate 而不是 PutTimestamp——期限是
+  // 后端以 GMT+8 存储的"当日 23:59:59"，按本机时区渲染会在 UTC 主机上整体推后 8 小时，
+  // 显示出与用户输入不同的日期（同 dv audit whitelist-detail 的"有效期至"）。
+  object.insert(QStringLiteral("expireAt"), static_cast<qint64>(info.expire_at));
+  object.insert(QStringLiteral("expireAtText"),
+                QString::fromStdString(utils::FormatExpireDate(info.expire_at)));
   PutTimestamp(&object, QStringLiteral("createdAt"), info.created_at);
   return object;
 }
@@ -126,6 +134,48 @@ QJsonObject ToJson(const bridge::InstanceStatusInfo& info) {
   object.insert(QStringLiteral("state"), info.state);
   object.insert(QStringLiteral("running"), info.state == 1);
   object.insert(QStringLiteral("lastEventTs"), static_cast<qint64>(info.last_event_ts));
+  return object;
+}
+
+QString FormatBytes(quint64 bytes) {
+  static const char* const kUnits[] = {"B", "KB", "MB", "GB", "TB", "PB"};
+  double value = static_cast<double>(bytes);
+  size_t unit = 0;
+  while (value >= 1024.0 && unit + 1 < sizeof(kUnits) / sizeof(kUnits[0])) {
+    value /= 1024.0;
+    ++unit;
+  }
+  // 字节数不带小数（"512 B" 而不是 "512.0 B"），其余保留一位。
+  return unit == 0 ? QStringLiteral("%1 B").arg(bytes)
+                   : QStringLiteral("%1 %2").arg(value, 0, 'f', 1).arg(QLatin1String(kUnits[unit]));
+}
+
+QJsonObject ToJson(const bridge::DirEntryInfo& info) {
+  QJsonObject object;
+  object.insert(QStringLiteral("name"), info.name);
+  object.insert(QStringLiteral("path"), info.path);
+  object.insert(QStringLiteral("isDir"), info.is_dir);
+  object.insert(QStringLiteral("isSymlink"), info.is_symlink);
+  object.insert(QStringLiteral("size"), static_cast<qint64>(info.size));
+  object.insert(QStringLiteral("sizeText"), info.is_dir ? QString() : FormatBytes(info.size));
+  PutTimestamp(&object, QStringLiteral("modifiedAt"), info.modified_at);
+  object.insert(QStringLiteral("readable"), info.readable);
+  return object;
+}
+
+QJsonObject ToJson(const bridge::BlockDeviceInfo& info) {
+  QJsonObject object;
+  object.insert(QStringLiteral("path"), info.path);
+  object.insert(QStringLiteral("name"), info.name);
+  object.insert(QStringLiteral("sizeBytes"), static_cast<qint64>(info.size_bytes));
+  object.insert(QStringLiteral("sizeText"), FormatBytes(info.size_bytes));
+  object.insert(QStringLiteral("fsType"), info.fs_type);
+  object.insert(QStringLiteral("label"), info.label);
+  object.insert(QStringLiteral("model"), info.model);
+  object.insert(QStringLiteral("mountPoint"), info.mount_point);
+  object.insert(QStringLiteral("removable"), info.removable);
+  object.insert(QStringLiteral("eligible"), info.eligible);
+  object.insert(QStringLiteral("ineligibleReason"), info.ineligible_reason);
   return object;
 }
 

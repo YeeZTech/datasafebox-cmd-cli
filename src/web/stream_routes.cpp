@@ -152,67 +152,152 @@ void RegisterStreamRoutes(httplib::Server* server, const cli_support::AppContext
       return;
     }
     const QString src = body.value(QStringLiteral("srcFile")).toString().trimmed();
+    // dstFile 可省略：留空时由守护进程按 <源文件名>.sealed 推导（重名则 " (N)"），
+    // 并在收尾帧回传实际路径。浏览器看不到那台机器的文件系统，推导不了重名。
     const QString dst = body.value(QStringLiteral("dstFile")).toString().trimmed();
     const QString pub_key = body.value(QStringLiteral("publicKey")).toString().trimmed();
-    if (src.isEmpty() || dst.isEmpty() || pub_key.isEmpty()) {
-      SetError(&res, 2, QStringLiteral("srcFile / dstFile / publicKey 均为必填"));
+    if (src.isEmpty() || pub_key.isEmpty()) {
+      SetError(&res, 2, QStringLiteral("srcFile / publicKey 均为必填"));
       return;
     }
-    const std::string job_id = JobRegistry::Instance().Start(
-        [ctx, src, dst, pub_key](const bridge::DsccBridge::ProgressFn& progress) {
-          return ctx.bridge.EncryptFile(src, dst, pub_key, progress);
+    const std::string job_id = JobRegistry::Instance().StartRich(
+        [ctx, src, dst, pub_key](const JobRegistry::Handle& handle) {
+          QString result_path;
+          const bridge::OpResult result = ctx.bridge.EncryptFile(
+              src, dst, pub_key,
+              [&handle](quint64 processed, quint64 total) { handle.SetProgress(processed, total); },
+              &result_path);
+          handle.SetResultPath(result_path);
+          return result;
         });
     QJsonObject created;
     created.insert(QStringLiteral("jobId"), Q(job_id));
     SetJson(&res, 202, Dump(created));
   });
 
+  // ---- 点对点文件传输：发送端（对应控制台的"发送到命令行客户端"）----
+  // 接收端仍是 `dv transfer recv <取件码>`；文件内容走 WebRTC 直传，不经服务器。
+  server->Post("/api/transfer/send", [ctx](const httplib::Request& req, httplib::Response& res) {
+    GuardOutcome guard;
+    if (!GuardStream(ctx, req, res, &guard)) {
+      return;
+    }
+    QJsonObject body;
+    QString error;
+    if (!ParseJsonObject(req.body, &body, &error)) {
+      SetError(&res, 2, error);
+      return;
+    }
+    const QString path = body.value(QStringLiteral("path")).toString().trimmed();
+    if (path.isEmpty()) {
+      SetError(&res, 2, QStringLiteral("path 不能为空"));
+      return;
+    }
+    const QString domain_code = body.value(QStringLiteral("domainCode")).toString().trimmed();
+    const std::string job_id = JobRegistry::Instance().StartRich(
+        [ctx, path, domain_code](const JobRegistry::Handle& handle) {
+          return ctx.bridge.SendFile(path, domain_code,
+                                     [&handle](const bridge::TransferUpdate& update) {
+                                       handle.SetStage(static_cast<JobStage>(update.stage));
+                                       handle.SetRoomCode(update.room_code);
+                                       handle.SetFileName(update.file_name);
+                                       handle.SetProgress(update.processed, update.total);
+                                       // 返回 false 即请求取消；取消只能来自显式的
+                                       // /api/jobs/{id}/cancel，绝不由浏览器断开推导
+                                       // ——取件码有效期 1 小时，关掉弹窗不该杀掉
+                                       // 对方正要取的传输。
+                                       return !handle.CancelRequested();
+                                     });
+        });
+    QJsonObject created;
+    created.insert(QStringLiteral("jobId"), Q(job_id));
+    SetJson(&res, 202, Dump(created));
+  });
+
+  // ---- 作业取消 ----
+  server->Post(R"(/api/jobs/([^/]+)/cancel)",
+               [ctx](const httplib::Request& req, httplib::Response& res) {
+                 GuardOutcome guard;
+                 if (!GuardStream(ctx, req, res, &guard)) {
+                   return;
+                 }
+                 const std::string job_id = req.matches[1];
+                 if (!JobRegistry::Instance().Cancel(job_id)) {
+                   SetError(&res, 5, QStringLiteral("未找到作业: ") + Q(job_id));
+                   return;
+                 }
+                 QJsonObject ok;
+                 ok.insert(QStringLiteral("ok"), true);
+                 SetJson(&res, 200, Dump(ok));
+               });
+
   // ---- 作业进度订阅 ----
-  server->Get(
-      R"(/api/jobs/([^/]+)/events)", [ctx](const httplib::Request& req, httplib::Response& res) {
-        GuardOutcome guard;
-        if (!GuardStream(ctx, req, res, &guard)) {
-          return;
+  server->Get(R"(/api/jobs/([^/]+)/events)", [ctx](const httplib::Request& req,
+                                                   httplib::Response& res) {
+    GuardOutcome guard;
+    if (!GuardStream(ctx, req, res, &guard)) {
+      return;
+    }
+    const std::string job_id = req.matches[1];
+    JobSnapshot probe;
+    if (!JobRegistry::Instance().Get(job_id, &probe)) {
+      SetError(&res, 5, QStringLiteral("未找到作业: ") + Q(job_id));
+      return;
+    }
+    PrepareSseHeaders(&res);
+    res.set_chunked_content_provider("text/event-stream", [job_id](size_t /*offset*/,
+                                                                   httplib::DataSink& sink) {
+      // 轮询作业快照下推。作业本身在独立线程跑，这里断开不影响它继续完成。
+      JobSnapshot snapshot;
+      uint64_t last_processed = UINT64_MAX;
+      JobStage last_stage = JobStage::kFinished;
+      QString last_room_code;
+      bool first = true;
+      while (JobRegistry::Instance().Get(job_id, &snapshot)) {
+        // 变更判定必须同时看 stage 与 roomCode：传输作业从"申请取件码"跳到
+        // "等待对端"时携带着取件码却一个字节都没动，只比 processed 的话这一
+        // 帧永远推不出去，前端就永远拿不到码。
+        const bool changed = first || snapshot.finished || snapshot.processed != last_processed ||
+                             snapshot.stage != last_stage || snapshot.room_code != last_room_code;
+        if (changed) {
+          first = false;
+          last_processed = snapshot.processed;
+          last_stage = snapshot.stage;
+          last_room_code = snapshot.room_code;
+          QJsonObject body;
+          body.insert(QStringLiteral("processed"), static_cast<qint64>(snapshot.processed));
+          body.insert(QStringLiteral("total"), static_cast<qint64>(snapshot.total));
+          body.insert(QStringLiteral("finished"), snapshot.finished);
+          body.insert(QStringLiteral("stage"), static_cast<int>(snapshot.stage));
+          body.insert(QStringLiteral("stageText"), JobStageText(snapshot.stage));
+          if (!snapshot.room_code.isEmpty()) {
+            body.insert(QStringLiteral("roomCode"), snapshot.room_code);
+          }
+          if (!snapshot.file_name.isEmpty()) {
+            body.insert(QStringLiteral("fileName"), snapshot.file_name);
+          }
+          if (snapshot.finished) {
+            body.insert(QStringLiteral("ok"), snapshot.ok);
+            body.insert(QStringLiteral("code"), snapshot.code);
+            body.insert(QStringLiteral("message"), snapshot.message);
+            if (!snapshot.result_path.isEmpty()) {
+              body.insert(QStringLiteral("resultPath"), snapshot.result_path);
+            }
+          }
+          const std::string chunk = SseEvent(snapshot.finished ? "done" : "progress", Dump(body));
+          if (!sink.write(chunk.data(), chunk.size())) {
+            break;  // 浏览器已断开
+          }
         }
-        const std::string job_id = req.matches[1];
-        JobSnapshot probe;
-        if (!JobRegistry::Instance().Get(job_id, &probe)) {
-          SetError(&res, 5, QStringLiteral("未找到作业: ") + Q(job_id));
-          return;
+        if (snapshot.finished) {
+          break;
         }
-        PrepareSseHeaders(&res);
-        res.set_chunked_content_provider(
-            "text/event-stream", [job_id](size_t /*offset*/, httplib::DataSink& sink) {
-              // 轮询作业快照下推。作业本身在独立线程跑，这里断开不影响它继续完成。
-              JobSnapshot snapshot;
-              uint64_t last_processed = UINT64_MAX;
-              while (JobRegistry::Instance().Get(job_id, &snapshot)) {
-                if (snapshot.processed != last_processed || snapshot.finished) {
-                  last_processed = snapshot.processed;
-                  QJsonObject body;
-                  body.insert(QStringLiteral("processed"), static_cast<qint64>(snapshot.processed));
-                  body.insert(QStringLiteral("total"), static_cast<qint64>(snapshot.total));
-                  body.insert(QStringLiteral("finished"), snapshot.finished);
-                  if (snapshot.finished) {
-                    body.insert(QStringLiteral("ok"), snapshot.ok);
-                    body.insert(QStringLiteral("code"), snapshot.code);
-                    body.insert(QStringLiteral("message"), snapshot.message);
-                  }
-                  const std::string chunk =
-                      SseEvent(snapshot.finished ? "done" : "progress", Dump(body));
-                  if (!sink.write(chunk.data(), chunk.size())) {
-                    break;  // 浏览器已断开
-                  }
-                }
-                if (snapshot.finished) {
-                  break;
-                }
-                std::this_thread::sleep_for(std::chrono::milliseconds(200));
-              }
-              sink.done();
-              return false;
-            });
-      });
+        std::this_thread::sleep_for(std::chrono::milliseconds(200));
+      }
+      sink.done();
+      return false;
+    });
+  });
 }
 
 }  // namespace web

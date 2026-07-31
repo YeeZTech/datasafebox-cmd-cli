@@ -2,22 +2,89 @@
 
 #include <QDateTime>
 #include <QDir>
+#include <QFileInfo>
 #include <QList>
 #include <QStringList>
+#include <atomic>
 #include <chrono>
+#include <condition_variable>
 #include <iostream>
+#include <memory>
+#include <mutex>
+#include <string>
 #include <thread>
 
 #include "bridge/jwt_claims.h"
 #include "bridge/session_store.h"
 #include "config/cli_config.h"
+#include "daemon/fs_browser.h"
 #include "daemon/proto_convert.h"
+#include "dscc/transfer/file_transfer.h"
+#include "dscc/transfer/transfer_types.h"
 
 namespace daemon_rt {
 namespace {
 
 using daemon_convert::Fill;
 using dvagent::v1::StatusReply;
+
+// 同时进行的发送数上限。守护进程同时服务 dv 与 dvwebd，每个房间独占一个最长
+// 600s 的等待窗口，不设限会让信令服务侧攒下大量空房间。
+constexpr int kMaxConcurrentSends = 4;
+// 传输流的心跳间隔：等待对端期间没有任何字节流动，靠它维持 SSE 不被中间层掐断。
+constexpr int kTransferHeartbeatSeconds = 2;
+
+// 加密输出路径的推导：默认 <源文件名>.sealed 落在输出目录（缺省为源文件所在目录），
+// 重名时追加 " (N)"。与 `dv domain encrypt` 的 ResolveTargetFilePath 同一套规则——
+// 两个入口对同一次加密必须给出同一个文件名。
+//
+// 之所以在守护进程侧做：重名判定要 stat 目标目录，而 Web 端的调用方（浏览器、
+// dvwebd）都看不到这台机器的文件系统，只能把这件事交给真正会写文件的进程。
+// `output` 可以是目录、完整目标文件路径，或空串。
+QString ResolveEncryptTargetPath(const QString& source_file, const QString& output) {
+  const QFileInfo source_info(source_file.trimmed());
+  const QString source_name = source_info.fileName().trimmed();
+  if (source_name.isEmpty()) {
+    return QString();
+  }
+
+  const QString trimmed_output = output.trimmed();
+  if (!trimmed_output.isEmpty() && !QFileInfo(trimmed_output).isDir()) {
+    return QDir::cleanPath(trimmed_output);
+  }
+
+  const QString target_dir_path =
+      trimmed_output.isEmpty() ? source_info.absolutePath() : trimmed_output;
+  QDir target_dir(target_dir_path);
+  QString candidate = QDir::cleanPath(target_dir.filePath(source_name + QStringLiteral(".sealed")));
+  if (!QFileInfo::exists(candidate)) {
+    return candidate;
+  }
+  for (int i = 1; i < 10000; ++i) {
+    candidate =
+        QDir::cleanPath(target_dir.filePath(source_name + QStringLiteral(" (%1).sealed").arg(i)));
+    if (!QFileInfo::exists(candidate)) {
+      return candidate;
+    }
+  }
+  return QString();
+}
+
+dvagent::v1::TransferProgress::Stage ToProtoStage(dscc::transfer::Stage stage) {
+  switch (stage) {
+    case dscc::transfer::Stage::kCreatingRoom:
+      return dvagent::v1::TransferProgress::CREATING_ROOM;
+    case dscc::transfer::Stage::kWaitingPeer:
+      return dvagent::v1::TransferProgress::WAITING_PEER;
+    case dscc::transfer::Stage::kConnecting:
+      return dvagent::v1::TransferProgress::CONNECTING;
+    case dscc::transfer::Stage::kTransferring:
+      return dvagent::v1::TransferProgress::TRANSFERRING;
+    case dscc::transfer::Stage::kFinished:
+      return dvagent::v1::TransferProgress::FINISHED;
+  }
+  return dvagent::v1::TransferProgress::CREATING_ROOM;
+}
 
 void SetOk(StatusReply* s) {
   s->set_code(0);
@@ -802,11 +869,23 @@ grpc::Status DvAgentServiceImpl::EncryptFile(grpc::ServerContext*,
       p.set_finished(false);
       writer->Write(p);
     };
-    const auto result = bridge_.EncryptFile(QString::fromStdString(req->src_file()),
-                                            QString::fromStdString(req->dst_file()),
+    // dst_file 可留空（Web 端就不填）：重名判定要 stat 目标目录，只有本进程做得到。
+    const QString target = ResolveEncryptTargetPath(QString::fromStdString(req->src_file()),
+                                                    QString::fromStdString(req->dst_file()));
+    if (target.isEmpty()) {
+      dvagent::v1::Progress p;
+      p.set_finished(true);
+      p.mutable_status()->set_code(2);
+      p.mutable_status()->set_message("无法确定加密输出路径");
+      writer->Write(p);
+      return grpc::Status::OK;
+    }
+    const auto result = bridge_.EncryptFile(QString::fromStdString(req->src_file()), target,
                                             QString::fromStdString(req->public_key()), progress);
     dvagent::v1::Progress fin;
     fin.set_finished(true);
+    // 回传实际落盘路径：调用方（尤其是浏览器）无从推导重名后的 " (N).sealed"。
+    fin.set_result_path(target.toStdString());
     SetFromOp(fin.mutable_status(), result);
     writer->Write(fin);
     return grpc::Status::OK;
@@ -921,6 +1000,239 @@ grpc::Status DvAgentServiceImpl::StreamInstanceStatus(
     }
     std::this_thread::sleep_for(std::chrono::milliseconds(500));
   }
+  return grpc::Status::OK;
+}
+
+// ---- 点对点文件传输：发送端（同样不走 bridge，直接在 gRPC 线程上跑）----
+
+bool DvAgentServiceImpl::HasLiveSession(dvagent::v1::StatusReply* reply) {
+  const auto session = bridge::session_store::Load();
+  if (!session.has_value() || !session->IsValid()) {
+    reply->set_code(3);
+    reply->set_message("未登录");
+    return false;
+  }
+  if (bridge::IsJwtExpired(session->access_token)) {
+    reply->set_code(3);
+    reply->set_message(kSessionExpiredMessage);
+    return false;
+  }
+  return true;
+}
+
+grpc::Status DvAgentServiceImpl::SendFile(
+    grpc::ServerContext* ctx, const dvagent::v1::SendFileRequest* req,
+    grpc::ServerWriter<dvagent::v1::TransferProgress>* writer) {
+  const auto fail = [writer](int code, const std::string& message) {
+    dvagent::v1::TransferProgress p;
+    p.set_stage(dvagent::v1::TransferProgress::FINISHED);
+    p.set_finished(true);
+    p.mutable_status()->set_code(code);
+    p.mutable_status()->set_message(message);
+    writer->Write(p);
+    return grpc::Status::OK;
+  };
+
+  dvagent::v1::StatusReply gate;
+  if (!HasLiveSession(&gate)) {
+    return fail(gate.code(), gate.message());
+  }
+
+  const std::string signaling_url = cli_config::CurrentProfile().transfer_signal_url;
+  if (signaling_url.empty()) {
+    return fail(7, "当前环境未配置文件传输信令服务");
+  }
+  const QString file_path = QString::fromStdString(req->file_path()).trimmed();
+  if (file_path.isEmpty() || !QFileInfo(file_path).isFile()) {
+    return fail(5, QStringLiteral("待发送的文件不存在: %1").arg(file_path).toStdString());
+  }
+
+  // 守护进程同时服务 dv 与 dvwebd，不像控制台只有一个 GUI；不设上限的话，反复点
+  // "发送"会攒出一堆各占一个 600s 等待窗口的房间。
+  static std::atomic<int> active_sends{0};
+  struct SendSlot {
+    bool acquired = false;
+    ~SendSlot() {
+      if (acquired) {
+        active_sends.fetch_sub(1);
+      }
+    }
+  } slot;
+  if (active_sends.fetch_add(1) >= kMaxConcurrentSends) {
+    active_sends.fetch_sub(1);
+    return fail(7, "并发传输数量已达上限，请等待正在进行的传输完成");
+  }
+  slot.acquired = true;
+
+  // 回调在 libdatachannel 的内部线程上触发，而 grpc::ServerWriter 不是线程安全的
+  // ——直接在回调里 Write 就是数据竞争。所以回调只负责把最新状态写进这块共享槽位，
+  // 由本线程（唯一的 writer）定时取走。
+  struct Shared {
+    std::mutex mutex;
+    std::condition_variable cv;
+    dvagent::v1::TransferProgress::Stage stage = dvagent::v1::TransferProgress::CREATING_ROOM;
+    std::string room_code;
+    std::string file_name;
+    uint64_t processed = 0;
+    uint64_t total = 0;
+    bool dirty = true;  // 首帧无条件下发，让前端立刻看到"申请取件码中"
+    bool done = false;
+    dscc::transfer::Result result;
+  };
+  auto shared = std::make_shared<Shared>();
+
+  dscc::transfer::Config config;
+  config.signaling_url = signaling_url;
+  // 自签名信令服务只在 test 环境容忍，prod 必须校验证书。
+  config.tls_insecure = cli_config::CurrentEnvId() == QStringLiteral("test");
+
+  dscc::transfer::Callbacks callbacks;
+  callbacks.on_room_code = [shared](const std::string& room_code) {
+    std::lock_guard<std::mutex> lock(shared->mutex);
+    shared->room_code = room_code;
+    shared->dirty = true;
+    shared->cv.notify_all();
+  };
+  callbacks.on_stage = [shared](dscc::transfer::Stage stage) {
+    std::lock_guard<std::mutex> lock(shared->mutex);
+    shared->stage = ToProtoStage(stage);
+    shared->dirty = true;
+    shared->cv.notify_all();
+  };
+  callbacks.on_file_begin = [shared](const dscc::transfer::FileMeta& meta) {
+    std::lock_guard<std::mutex> lock(shared->mutex);
+    shared->file_name = meta.name;
+    shared->total = meta.size;
+    shared->dirty = true;
+    shared->cv.notify_all();
+  };
+  callbacks.on_progress = [shared](uint64_t processed, uint64_t total) {
+    std::lock_guard<std::mutex> lock(shared->mutex);
+    shared->processed = processed;
+    if (total != 0) {
+      shared->total = total;
+    }
+    shared->dirty = true;
+    shared->cv.notify_all();
+  };
+
+  dscc::transfer::FileTransfer transfer(config);
+  std::thread worker([&transfer, &file_path, &callbacks, shared]() {
+    const dscc::transfer::Result result = transfer.SendFile(file_path.toStdString(), callbacks);
+    std::lock_guard<std::mutex> lock(shared->mutex);
+    shared->result = result;
+    shared->done = true;
+    shared->dirty = true;
+    shared->cv.notify_all();
+  });
+
+  bool canceled = false;
+  while (true) {
+    dvagent::v1::TransferProgress frame;
+    bool done = false;
+    {
+      std::unique_lock<std::mutex> lock(shared->mutex);
+      // 2s 超时兼作心跳节拍：kWaitingPeer 可以静默长达 600s，而十分钟不发一个字节
+      // 正好是反向代理和浏览器空闲计时器会掐断 SSE 的时长。
+      shared->cv.wait_for(lock, std::chrono::seconds(kTransferHeartbeatSeconds),
+                          [&shared]() { return shared->dirty || shared->done; });
+      shared->dirty = false;
+      done = shared->done;
+      // 每一帧都重复带上 stage 与 room_code：SSE 中途重连的浏览器靠下一帧就能拿回
+      // 取件码，不需要回放缓冲。
+      frame.set_stage(done ? dvagent::v1::TransferProgress::FINISHED : shared->stage);
+      frame.set_room_code(shared->room_code);
+      frame.set_file_name(shared->file_name);
+      frame.set_processed_bytes(shared->processed);
+      frame.set_total_bytes(shared->total);
+      if (done) {
+        frame.set_finished(true);
+        if (shared->result.ok) {
+          frame.mutable_status()->set_code(0);
+        } else {
+          frame.mutable_status()->set_code(1);
+          frame.mutable_status()->set_message(shared->result.error);
+        }
+      }
+    }
+
+    if (!writer->Write(frame) || ctx->IsCancelled()) {
+      // 对端消失或显式取消：Cancel() 是线程安全的，会唤醒阻塞中的 SendFile，
+      // 后者随后从正常路径带着失败 Result 返回，由 worker 收尾。
+      canceled = true;
+      transfer.Cancel();
+      break;
+    }
+    if (done) {
+      break;
+    }
+  }
+  if (canceled) {
+    // 已经不能再写了，但仍要等 worker 退出——transfer 是栈对象，先析构就是悬垂引用。
+    transfer.Cancel();
+  }
+  worker.join();
+  return grpc::Status::OK;
+}
+
+// ---- 服务端文件浏览（不碰 CoreLib，直接在 gRPC 线程上跑）----
+
+grpc::Status DvAgentServiceImpl::ListDirectory(grpc::ServerContext*,
+                                               const dvagent::v1::ListDirectoryRequest* req,
+                                               dvagent::v1::ListDirectoryReply* reply) {
+  if (!HasLiveSession(reply->mutable_status())) {
+    return grpc::Status::OK;
+  }
+  fs_browser::ListOptions options;
+  options.show_hidden = req->show_hidden();
+  options.dirs_only = req->dirs_only();
+  options.name_filter = req->name_filter();
+
+  fs_browser::DirListing listing;
+  int code = 1;
+  std::string error;
+  if (!fs_browser::ListDirectory(req->path(), options, &listing, &code, &error)) {
+    reply->mutable_status()->set_code(code);
+    reply->mutable_status()->set_message(error);
+    return grpc::Status::OK;
+  }
+
+  reply->set_path(listing.path);
+  reply->set_parent(listing.parent);
+  reply->set_truncated(listing.truncated);
+  for (const fs_browser::DirEntry& entry : listing.entries) {
+    dvagent::v1::DirEntry* out = reply->add_entries();
+    out->set_name(entry.name);
+    out->set_path(entry.path);
+    out->set_is_dir(entry.is_dir);
+    out->set_is_symlink(entry.is_symlink);
+    out->set_size(entry.size);
+    out->set_modified_at(entry.modified_at);
+    out->set_readable(entry.readable);
+  }
+  reply->mutable_status()->set_code(0);
+  return grpc::Status::OK;
+}
+
+grpc::Status DvAgentServiceImpl::ListBlockDevices(grpc::ServerContext*, const dvagent::v1::Empty*,
+                                                  dvagent::v1::BlockDeviceListReply* reply) {
+  if (!HasLiveSession(reply->mutable_status())) {
+    return grpc::Status::OK;
+  }
+  for (const fs_browser::BlockDevice& device : fs_browser::ListBlockDevices()) {
+    dvagent::v1::BlockDevice* out = reply->add_devices();
+    out->set_path(device.path);
+    out->set_name(device.name);
+    out->set_size_bytes(device.size_bytes);
+    out->set_fs_type(device.fs_type);
+    out->set_label(device.label);
+    out->set_model(device.model);
+    out->set_mount_point(device.mount_point);
+    out->set_removable(device.removable);
+    out->set_eligible(device.eligible);
+    out->set_ineligible_reason(device.ineligible_reason);
+  }
+  reply->mutable_status()->set_code(0);
   return grpc::Status::OK;
 }
 

@@ -619,14 +619,18 @@ OpResult DsccBridge::RemoveWhitelistFromInstance(const QString& instance_code,
 namespace {
 
 // Reads a server-streaming Progress and drives the progress callback; returns
-// the final OpResult carried on the finished frame.
+// the final OpResult carried on the finished frame. When result_path is given,
+// it receives the收尾帧 result_path（守护进程实际落盘的目标路径，见 EncryptFile）。
 OpResult DriveProgress(grpc::ClientReader<dvagent::v1::Progress>* reader,
-                       const DsccBridge::ProgressFn& progress) {
+                       const DsccBridge::ProgressFn& progress, QString* result_path = nullptr) {
   dvagent::v1::Progress frame;
   OpResult result{false, QStringLiteral("传输未完成")};
   while (reader->Read(&frame)) {
     if (frame.finished()) {
       result = FromStatus(frame.status());
+      if (result_path != nullptr) {
+        *result_path = Q(frame.result_path());
+      }
     } else if (progress) {
       progress(frame.processed_bytes(), frame.total_bytes());
     }
@@ -640,27 +644,35 @@ OpResult DriveProgress(grpc::ClientReader<dvagent::v1::Progress>* reader,
 
 }  // namespace
 
+// 流式文件操作（导出/加密/导入）**不设 deadline**。
+//
+// 这三个操作的耗时由文件大小决定，几个 GB 走完远超 kOpTimeoutMs(120s)；一旦超时，
+// gRPC 在流中途抛 DEADLINE_EXCEEDED，而守护进程侧的加密/导入**已经在写目标文件**，
+// 客户端只会看到"传输未完成"，磁盘上却留着半截产物。用一个固定时限去裁决一个时长
+// 本就无上界的操作，除了制造这种半成品没有别的效果。
+//
+// 活性由别处保证：进度帧持续到达即说明对端在干活；对端进程死掉时流会直接断开，
+// DriveProgress 的 reader->Finish() 立刻返回错误，不需要靠超时兜底。
 OpResult DsccBridge::ExportFileFromInstance(const QString& instance_code,
                                             const QString& file_path) {
   dvagent::v1::ExportRequest req;
   req.set_instance_code(S(instance_code));
   req.set_file_path(S(file_path));
   grpc::ClientContext ctx;
-  ctx.set_deadline(std::chrono::system_clock::now() + std::chrono::milliseconds(kOpTimeoutMs));
   auto reader = impl_->stub->ExportFile(&ctx, req);
   return DriveProgress(reader.get(), nullptr);
 }
 
 OpResult DsccBridge::EncryptFile(const QString& src_file, const QString& dst_file,
-                                 const QString& public_key, const ProgressFn& progress) {
+                                 const QString& public_key, const ProgressFn& progress,
+                                 QString* result_path) {
   dvagent::v1::EncryptFileRequest req;
   req.set_src_file(S(src_file));
   req.set_dst_file(S(dst_file));
   req.set_public_key(S(public_key));
   grpc::ClientContext ctx;
-  ctx.set_deadline(std::chrono::system_clock::now() + std::chrono::milliseconds(kOpTimeoutMs));
   auto reader = impl_->stub->EncryptFile(&ctx, req);
-  return DriveProgress(reader.get(), progress);
+  return DriveProgress(reader.get(), progress, result_path);
 }
 
 OpResult DsccBridge::ImportFileToInstance(const QString& instance_code, const QString& file_path,
@@ -669,7 +681,6 @@ OpResult DsccBridge::ImportFileToInstance(const QString& instance_code, const QS
   req.set_instance_code(S(instance_code));
   req.set_file_path(S(file_path));
   grpc::ClientContext ctx;
-  ctx.set_deadline(std::chrono::system_clock::now() + std::chrono::milliseconds(kOpTimeoutMs));
   auto reader = impl_->stub->ImportFile(&ctx, req);
   return DriveProgress(reader.get(), progress);
 }
@@ -732,6 +743,115 @@ bool DsccBridge::StreamInstanceStatus(
     return false;
   }
   return true;
+}
+
+// ---- 点对点文件传输（发送端）----
+OpResult DsccBridge::SendFile(const QString& file_path, const QString& domain_code,
+                              const TransferFn& on_update) {
+  dvagent::v1::SendFileRequest req;
+  req.set_file_path(S(file_path));
+  req.set_domain_code(S(domain_code));
+  // 不设 deadline：等对方输入取件码本就可能花上几分钟（信令服务侧房间有效期 1 小时）。
+  grpc::ClientContext ctx;
+  auto reader = impl_->stub->SendFile(&ctx, req);
+
+  dvagent::v1::TransferProgress frame;
+  OpResult result{false, QStringLiteral("传输未完成")};
+  bool canceled = false;
+  while (reader->Read(&frame)) {
+    if (frame.finished()) {
+      result = FromStatus(frame.status());
+      continue;
+    }
+    if (!on_update) {
+      continue;
+    }
+    TransferUpdate update;
+    update.stage = static_cast<int>(frame.stage());
+    update.room_code = Q(frame.room_code());
+    update.file_name = Q(frame.file_name());
+    update.processed = frame.processed_bytes();
+    update.total = frame.total_bytes();
+    if (!on_update(update)) {
+      canceled = true;
+      ctx.TryCancel();
+      break;
+    }
+  }
+  const grpc::Status st = reader->Finish();
+  if (canceled) {
+    return OpResult{false, QStringLiteral("传输已取消"), 7};
+  }
+  if (!st.ok()) {
+    return Unreachable(st);
+  }
+  return result;
+}
+
+// ---- 服务端文件浏览 ----
+std::optional<DirListing> DsccBridge::ListDirectory(const QString& path, bool show_hidden,
+                                                    bool dirs_only, const QString& name_filter,
+                                                    OpResult* status) const {
+  dvagent::v1::ListDirectoryRequest req;
+  req.set_path(S(path));
+  req.set_show_hidden(show_hidden);
+  req.set_dirs_only(dirs_only);
+  req.set_name_filter(S(name_filter));
+  dvagent::v1::ListDirectoryReply reply;
+  auto ctx = Impl::Context(kOpTimeoutMs);
+  const auto st = impl_->stub->ListDirectory(ctx.get(), req, &reply);
+  const OpResult op = st.ok() ? FromStatus(reply.status()) : Unreachable(st);
+  if (status) {
+    *status = op;
+  }
+  if (!op.ok) {
+    return std::nullopt;
+  }
+  DirListing listing;
+  listing.path = Q(reply.path());
+  listing.parent = Q(reply.parent());
+  listing.truncated = reply.truncated();
+  for (const auto& e : reply.entries()) {
+    DirEntryInfo entry;
+    entry.name = Q(e.name());
+    entry.path = Q(e.path());
+    entry.is_dir = e.is_dir();
+    entry.is_symlink = e.is_symlink();
+    entry.size = e.size();
+    entry.modified_at = e.modified_at();
+    entry.readable = e.readable();
+    listing.entries.append(entry);
+  }
+  return listing;
+}
+
+QList<BlockDeviceInfo> DsccBridge::ListBlockDevices(OpResult* status) const {
+  dvagent::v1::Empty req;
+  dvagent::v1::BlockDeviceListReply reply;
+  auto ctx = Impl::Context(kOpTimeoutMs);
+  QList<BlockDeviceInfo> out;
+  const auto st = impl_->stub->ListBlockDevices(ctx.get(), req, &reply);
+  if (status) {
+    *status = st.ok() ? FromStatus(reply.status()) : Unreachable(st);
+  }
+  if (!st.ok()) {
+    return out;
+  }
+  for (const auto& d : reply.devices()) {
+    BlockDeviceInfo device;
+    device.path = Q(d.path());
+    device.name = Q(d.name());
+    device.size_bytes = d.size_bytes();
+    device.fs_type = Q(d.fs_type());
+    device.label = Q(d.label());
+    device.model = Q(d.model());
+    device.mount_point = Q(d.mount_point());
+    device.removable = d.removable();
+    device.eligible = d.eligible();
+    device.ineligible_reason = Q(d.ineligible_reason());
+    out.append(device);
+  }
+  return out;
 }
 
 // ---- display helpers (mirror of the former bridge helpers) ----

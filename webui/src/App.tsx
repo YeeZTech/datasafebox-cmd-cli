@@ -19,7 +19,6 @@ import InstancesPage from "./pages/InstancesPage";
 import LoginPage from "./pages/LoginPage";
 import MessagesPage from "./pages/MessagesPage";
 import FileTransferPage from "./pages/FileTransferPage";
-import TransferHistoryPage from "./pages/TransferHistoryPage";
 
 export default function App() {
   const [session, setSession] = useState<SessionInfo | null>(null);
@@ -63,7 +62,9 @@ export default function App() {
 
   if (!ready) return null;
   if (!session) {
-    return <LoginPage onLoggedIn={(s) => { setSession(s); navigate("/domains/domain-003"); }} />;
+    // 登录后进安全域列表。此处原本硬跳 /domains/domain-003 —— 那是 mock 数据里的
+    // 编号，真实环境下必然 404。
+    return <LoginPage onLoggedIn={(s) => { setSession(s); navigate("/domains"); }} />;
   }
 
   return (
@@ -79,15 +80,11 @@ export default function App() {
             </div>
           } />
           <Route path="/domains" element={<DomainsPage />} />
-          <Route path="/domains/create" element={<DomainCreatePage onDomainCreated={(d) => {
-            setDomains(prev => [...prev, d]);
-          }} />} />
+          {/* 创建成功后重新拉取，而不是把前端合成的对象塞进列表：创建者、公钥、
+              创建时间等字段都由后端生成。 */}
+          <Route path="/domains/create" element={<DomainCreatePage onDomainCreated={refreshShell} />} />
           {/* @ts-ignore */}
-          <Route path="/domains/:code" element={<DomainDetailPage domains={domains} instances={instances} onUpdateDomain={(d: DomainInfo) => {
-            setDomains(prev => prev.map(item => item.domainCode === d.domainCode ? d : item));
-          }} onDeleteDomain={(code: string) => {
-            setDomains(prev => prev.filter(item => item.domainCode !== code));
-          }} />} />
+          <Route path="/domains/:code" element={<DomainDetailPage domains={domains} instances={instances} onDomainChanged={refreshShell} />} />
           <Route path="/domains/:code/instances/create" element={<InstanceCreatePage domains={domains} onSubmit={(inst) => setInstances(prev => [...prev, inst])} />} />
           <Route path="/instances/:instanceCode" element={<InstanceDetailPage instances={instances} onUpdateInstance={(updated) => {
             setInstances(prev => prev.map(i => i.instanceCode === updated.instanceCode ? updated : i));
@@ -96,8 +93,9 @@ export default function App() {
           <Route path="/audits" element={<AuditsPage />} />
           <Route path="/messages" element={<MessagesPage />} />
           <Route path="/events" element={<EventsPage />} />
+          {/* 传输历史（/transfer-history）已移除：系统尚无传输记录的持久化存储，
+              该页面只能渲染编造的历史。等后端补上记录能力后再恢复。 */}
           <Route path="/file-transfer" element={<FileTransferPage />} />
-          <Route path="/transfer-history" element={<TransferHistoryPage />} />
           <Route path="/about" element={<AboutPage />} />
         </Routes>
       </main>

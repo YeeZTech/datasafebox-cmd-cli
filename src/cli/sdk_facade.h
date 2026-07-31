@@ -135,6 +135,50 @@ struct InstanceStatusInfo {
   uint64_t last_event_ts = 0;
 };
 
+// ---- 服务端文件浏览（Web 端的文件/磁盘选择器）----
+// 选的是**守护进程所在主机**上的文件：加密/导入/白名单都按绝对路径工作，而浏览器
+// 的 <input type=file> 只拿得到文件名。
+struct DirEntryInfo {
+  QString name;
+  QString path;  // realpath 之后的绝对路径
+  bool is_dir = false;
+  bool is_symlink = false;
+  quint64 size = 0;
+  quint64 modified_at = 0;  // epoch 秒
+  bool readable = false;
+};
+
+struct DirListing {
+  QString path;    // 实际列出的规范路径
+  QString parent;  // 已在 / 时为空
+  QList<DirEntryInfo> entries;
+  bool truncated = false;  // 命中条数上限，列表不完整
+};
+
+struct BlockDeviceInfo {
+  QString path;  // /dev/sdb1
+  QString name;
+  quint64 size_bytes = 0;
+  QString fs_type;
+  QString label;
+  QString model;
+  QString mount_point;
+  bool removable = false;
+  bool eligible = false;  // 满足 `dv instance create --disk` 的条件
+  QString ineligible_reason;
+};
+
+// ---- 点对点文件传输（发送端）----
+// 一次传输过程中的最新状态。stage 与 room_code 在每一帧都重复携带，便于中途接入
+// 的订阅者（SSE 重连的浏览器）立刻取回取件码。
+struct TransferUpdate {
+  int stage = 0;  // 0 申请取件码 1 等待对端 2 建连 3 传输中 4 结束
+  QString room_code;
+  QString file_name;
+  quint64 processed = 0;
+  quint64 total = 0;
+};
+
 // 守护进程当前持有的登录身份（WhoAmI RPC 的非敏感部分，不含 token）。
 // 守护进程是单一全局会话：任何一次 Login 都会顶替它当前的身份。可视化网关据此
 // 校验"浏览器 cookie 声称的身份"与"守护进程实际身份"是否一致，避免会话被顶替
@@ -234,8 +278,11 @@ class DsccBridge {
   OpResult ExportFileFromInstance(const QString& instance_code, const QString& file_path);
 
   using ProgressFn = std::function<void(quint64, quint64)>;
+  // dst_file 可留空：此时由守护进程按源文件目录 + `.sealed`（重名则 ` (N).sealed`）
+  // 推导，并把实际落盘路径写入 result_path。只有守护进程能 stat 目标目录，调用方
+  // （尤其是浏览器和 dvwebd）无从判断重名，故推导必须在那一侧完成。
   OpResult EncryptFile(const QString& src_file, const QString& dst_file, const QString& public_key,
-                       const ProgressFn& progress = nullptr);
+                       const ProgressFn& progress = nullptr, QString* result_path = nullptr);
   OpResult ImportFileToInstance(const QString& instance_code, const QString& file_path,
                                 const ProgressFn& progress = nullptr);
 
@@ -246,6 +293,20 @@ class DsccBridge {
   bool StreamInstanceStatus(const QString& instance_code,
                             const std::function<bool(const InstanceStatusInfo&)>& on_status,
                             QString* error = nullptr);
+
+  // ---- 点对点文件传输（发送端）----
+  // on_update 返回 false 即请求取消（内部走 ctx.TryCancel()，约定同 StreamEvents）。
+  // 刻意**不设 deadline**：等对方输入取件码本就可能花上几分钟。
+  using TransferFn = std::function<bool(const TransferUpdate&)>;
+  OpResult SendFile(const QString& file_path, const QString& domain_code,
+                    const TransferFn& on_update);
+
+  // ---- 服务端文件浏览 ----
+  // 查询失败与"确实为空"必须可区分，故沿用可选 OpResult* 出参的约定。
+  std::optional<DirListing> ListDirectory(const QString& path, bool show_hidden, bool dirs_only,
+                                          const QString& name_filter,
+                                          OpResult* status = nullptr) const;
+  QList<BlockDeviceInfo> ListBlockDevices(OpResult* status = nullptr) const;
 
   static constexpr int kSyncTimeoutMs = 20 * 1000;
   static constexpr int kOpTimeoutMs = 120 * 1000;
@@ -265,6 +326,10 @@ constexpr uint32_t kInstanceStatusRejected = 2;
 constexpr uint32_t kInstanceStatusRunning = 3;
 constexpr uint32_t kApplyTypeWhitelist = 1;
 constexpr uint32_t kApplyTypeExport = 2;
+// 审核条目状态（AuditStatusText 的取值域）：0 待审核 / 1 已授权 / 2 已拒绝。
+constexpr uint32_t kAuditStatusPending = 0;
+constexpr uint32_t kAuditStatusApproved = 1;
+constexpr uint32_t kAuditStatusRejected = 2;
 
 // 安全域类型，与后端 domainType 一致：1-用户安全域 2-典枢安全域。
 constexpr uint32_t kDomainTypeUser = 1;

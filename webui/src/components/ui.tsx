@@ -165,3 +165,199 @@ export function DataTable<T>({ columns, rows, empty }: {
     </div>
   );
 }
+
+// ---- 以下为从各页面提取的复用件。样式逐字取自原有实例，确保零视觉变化。----
+
+/**
+ * 弹窗外壳。DomainDetailPage / InstanceDetailPage 里 15 个自造弹窗形状完全一致
+ * （固定遮罩 + 白卡 + 20px 粗标题 + × + 右对齐底栏），只有宽度不同。
+ */
+export function Modal({ open, title, width = 550, onClose, footer, children }: {
+  open: boolean;
+  title: ReactNode;
+  width?: number;
+  onClose?: () => void;
+  footer?: ReactNode;
+  children?: ReactNode;
+}) {
+  if (!open) return null;
+  return (
+    <div
+      onClick={onClose}
+      style={{
+        position: "fixed",
+        inset: 0,
+        background: "rgba(0, 0, 0, 0.5)",
+        display: "flex",
+        alignItems: "center",
+        justifyContent: "center",
+        zIndex: 1000,
+      }}
+    >
+      <div
+        onClick={(e) => e.stopPropagation()}
+        style={{
+          width,
+          maxHeight: "88vh",
+          overflowY: "auto",
+          background: "#FFFFFF",
+          borderRadius: 8,
+          padding: 32,
+          boxShadow: "0 4px 20px rgba(0,0,0,0.15)",
+          boxSizing: "border-box",
+        }}
+      >
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 24 }}>
+          <h2 style={{ fontSize: "20px", fontWeight: "bold", color: "var(--text-heading)", margin: 0 }}>{title}</h2>
+          {onClose && (
+            <button
+              onClick={onClose}
+              style={{ border: "none", background: "none", cursor: "pointer", fontSize: "22px", color: "#999", padding: "0 4px", lineHeight: 1 }}
+            >×</button>
+          )}
+        </div>
+        {children}
+        {footer && (
+          <div style={{ display: "flex", justifyContent: "flex-end", gap: 12, marginTop: 24 }}>
+            {footer}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/** 确认弹窗，替代散落各处的 window.confirm。 */
+export function ConfirmDialog({ open, title, message, confirmLabel = "确定", danger, pending, onConfirm, onCancel }: {
+  open: boolean;
+  title: string;
+  message: ReactNode;
+  confirmLabel?: string;
+  danger?: boolean;
+  pending?: boolean;
+  onConfirm: () => void;
+  onCancel: () => void;
+}) {
+  return (
+    <Modal
+      open={open}
+      title={title}
+      width={440}
+      onClose={pending ? undefined : onCancel}
+      footer={
+        <>
+          <Button onClick={onCancel} disabled={pending}>取消</Button>
+          <Button variant={danger ? "danger" : "primary"} onClick={onConfirm} disabled={pending}>
+            {pending ? "处理中…" : confirmLabel}
+          </Button>
+        </>
+      }
+    >
+      <div style={{ fontSize: "14px", color: "var(--text-label)", lineHeight: 1.7 }}>{message}</div>
+    </Modal>
+  );
+}
+
+/** 进度条。value 为 null 表示总量未知（不确定态）。 */
+export function ProgressBar({ value, height = 8, label }: {
+  value: number | null;
+  height?: number;
+  label?: ReactNode;
+}) {
+  return (
+    <div>
+      {label !== undefined && (
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 8 }}>
+          <span style={{ fontSize: "14px", color: "var(--text-label)" }}>{label}</span>
+          <span style={{ fontSize: "14px", color: "var(--text-label)" }}>
+            {value === null ? "" : `${value}%`}
+          </span>
+        </div>
+      )}
+      <div style={{ width: "100%", height, borderRadius: height / 2, background: "#f0f0f0", overflow: "hidden" }}>
+        <div style={{
+          width: value === null ? "100%" : `${value}%`,
+          height: "100%",
+          borderRadius: height / 2,
+          background: "var(--color-primary)",
+          opacity: value === null ? 0.35 : 1,
+          transition: "width 300ms ease-in-out",
+        }} />
+      </div>
+    </div>
+  );
+}
+
+/** 分页条。原本在 DomainDetailPage / MessagesPage 里有 4 份完全相同的实现。 */
+export function Pagination({ page, pageCount, onChange }: {
+  page: number;
+  pageCount: number;
+  onChange: (page: number) => void;
+}) {
+  if (pageCount <= 1) return null;
+  return (
+    <div style={{ display: "flex", justifyContent: "center", marginTop: 16 }}>
+      <div style={{ display: "flex", gap: 4, fontSize: "14px", alignItems: "center" }}>
+        {Array.from({ length: pageCount }, (_, i) => (
+          <span
+            key={i}
+            onClick={() => onChange(i + 1)}
+            style={{
+              padding: "4px 10px",
+              background: page === i + 1 ? "var(--color-primary)" : "transparent",
+              color: page === i + 1 ? "#fff" : "var(--text-label)",
+              borderRadius: 4,
+              cursor: "pointer",
+              border: page === i + 1 ? "none" : "1px solid #e8e8e8",
+            }}
+          >{i + 1}</span>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+/**
+ * 轻量提示条。接真实接口后每个变更都可能失败，必须有地方显示后端返回的 message，
+ * 而不是像原来那样只改本地 state、永远"成功"。
+ */
+export function Toast({ message, kind = "error", onClose }: {
+  message: string;
+  kind?: "error" | "success";
+  onClose?: () => void;
+}) {
+  if (!message) return null;
+  const palette = kind === "success"
+    ? { bg: "#f0f9f4", border: "#b7e0c7", text: "#1a7f45" }
+    : { bg: "var(--bg-error, #fef2f2)", border: "var(--border-error, #fecaca)", text: "var(--text-error, #b91c1c)" };
+  return (
+    <div
+      style={{
+        position: "fixed",
+        top: 24,
+        left: "50%",
+        transform: "translateX(-50%)",
+        zIndex: 2000,
+        display: "flex",
+        alignItems: "center",
+        gap: 12,
+        maxWidth: 560,
+        padding: "12px 16px",
+        borderRadius: 8,
+        background: palette.bg,
+        border: `1px solid ${palette.border}`,
+        color: palette.text,
+        fontSize: "14px",
+        boxShadow: "0 4px 20px rgba(0,0,0,0.10)",
+      }}
+    >
+      <span style={{ flex: 1 }}>{message}</span>
+      {onClose && (
+        <button
+          onClick={onClose}
+          style={{ border: "none", background: "none", cursor: "pointer", fontSize: "18px", color: "inherit", lineHeight: 1 }}
+        >×</button>
+      )}
+    </div>
+  );
+}

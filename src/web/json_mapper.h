@@ -22,6 +22,12 @@ QJsonObject ToJson(const dscc::AuditInfo& info);
 QJsonObject ToJson(const dscc::MessageInfo& info);
 QJsonObject ToJson(const bridge::EventInfo& info);
 QJsonObject ToJson(const bridge::InstanceStatusInfo& info);
+QJsonObject ToJson(const bridge::DirEntryInfo& info);
+QJsonObject ToJson(const bridge::BlockDeviceInfo& info);
+
+// 字节数的中文展示（"1.2 GB"）。放在这里而不是让前端各处自己算：同一个容量在
+// 磁盘选择器、文件列表、传输进度里出现三次，各写一遍就会有三套舍入规则。
+QString FormatBytes(quint64 bytes);
 
 template <typename T>
 QJsonArray ToJsonArray(const QList<T>& items) {

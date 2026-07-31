@@ -65,6 +65,19 @@ service DvAgent {
   rpc StreamEvents(StreamEventsRequest) returns (stream Event);
   rpc StreamInstanceStatus(InstanceRef) returns (stream InstanceStatus);
 
+  // ---- 点对点文件传输：发送端 ----
+  // 接收端是 `dv transfer recv <取件码>`，它在 dv 进程内直连、不经过守护进程
+  // （落盘文件属于调用用户而非 root）。发送端必须在这里：待发的 .sealed 常位于
+  // /root 或用户家目录，而 dvwebd 以 dvweb 用户 + ProtectSystem=strict 运行，读不到。
+  rpc SendFile(SendFileRequest) returns (stream TransferProgress);
+
+  // ---- 服务端文件浏览 ----
+  // Web 端的"选择文件"选的是**守护进程所在主机**上的文件：浏览器的 <input type=file>
+  // 只拿得到文件名，而 EncryptFile/ImportFile/AddWhitelist 全部按绝对路径工作。
+  // 放在守护进程而非 dvwebd：后者受 ProtectSystem=strict 限制，看不到真实文件树。
+  rpc ListDirectory(ListDirectoryRequest) returns (ListDirectoryReply);
+  rpc ListBlockDevices(Empty) returns (BlockDeviceListReply);
+
   // ---- db (hidden maintenance: inspect the encrypted local domain DB) ----
   // The per-user domain.db is WCDB-encrypted; only the daemon (which holds the
   // CoreLib-resolved cipher credential and keeps the DB open) can read it. These
@@ -231,6 +244,9 @@ message DomainUserRequest {
 }
 message EncryptFileRequest {
   string src_file = 1;
+  // 可留空：此时守护进程按 src_file 所在目录推导 `<名>.sealed`，重名则 ` (N).sealed`，
+  // 并把实际落盘路径放进收尾 Progress 帧的 result_path。重名判定要 stat 目标目录，
+  // 只有守护进程做得到——浏览器和 dvwebd 都看不到那台机器的文件系统。
   string dst_file = 2;
   string public_key = 3;
 }
@@ -323,6 +339,9 @@ message Progress {
   uint64 total_bytes = 2;       // 0 = unknown
   bool finished = 3;
   StatusReply status = 4;       // populated when finished=true
+  // 守护进程实际落盘的目标路径，仅 EncryptFile 在 finished=true 时填充（见
+  // EncryptFileRequest.dst_file）。其余流留空。
+  string result_path = 5;
 }
 
 // ---- realtime streams ----
@@ -359,4 +378,71 @@ message InstanceStatus {
   string mount_point = 3;
   State state = 4;
   uint64 last_event_ts = 5;
+}
+
+// ---- 点对点文件传输（发送端）----
+message SendFileRequest {
+  string file_path = 1;
+  string domain_code = 2;   // 仅用于日志归属，不参与传输
+}
+
+// 刻意不复用 Progress：那条消息被 Encrypt/Import/Export 共用，加上传输专属字段会让
+// 三条无关的流都带着永远为空的 room_code。
+message TransferProgress {
+  enum Stage {
+    CREATING_ROOM = 0;   // 正在向信令服务申请取件码
+    WAITING_PEER = 1;    // 取件码已就绪，等对方 `dv transfer recv`
+    CONNECTING = 2;      // 对方已加入，正在打通 WebRTC
+    TRANSFERRING = 3;
+    FINISHED = 4;
+  }
+  // 每一帧都重复携带最近一次的 stage 与 room_code：SSE 中途重连的浏览器靠下一帧
+  // 就能拿回取件码，不需要回放缓冲，也不需要另开一个"查取件码"的端点。
+  Stage stage = 1;
+  string room_code = 2;
+  string file_name = 3;
+  uint64 processed_bytes = 4;
+  uint64 total_bytes = 5;
+  bool finished = 6;
+  StatusReply status = 7;   // finished=true 时填充
+}
+
+// ---- 服务端文件浏览 ----
+message ListDirectoryRequest {
+  string path = 1;          // 绝对路径；空 = 默认起点（守护进程的 HOME）
+  bool show_hidden = 2;
+  bool dirs_only = 3;       // 目录选择器模式
+  string name_filter = 4;   // 后缀，如 ".sealed"；空 = 不过滤（对目录不生效）
+}
+message DirEntry {
+  string name = 1;
+  string path = 2;          // realpath 之后的绝对路径
+  bool is_dir = 3;
+  bool is_symlink = 4;
+  uint64 size = 5;
+  uint64 modified_at = 6;   // epoch 秒
+  bool readable = 7;
+}
+message ListDirectoryReply {
+  StatusReply status = 1;
+  string path = 2;          // 实际列出的规范路径，前端据此画面包屑
+  string parent = 3;        // 已在 / 时为空
+  repeated DirEntry entries = 4;
+  bool truncated = 5;       // 命中条数上限，列表不完整
+}
+message BlockDevice {
+  string path = 1;               // /dev/sdb1
+  string name = 2;
+  uint64 size_bytes = 3;
+  string fs_type = 4;            // ext4 / crypto_LUKS / "" (空盘)
+  string label = 5;
+  string model = 6;              // 父磁盘型号
+  string mount_point = 7;        // 已挂载时非空
+  bool removable = 8;
+  bool eligible = 9;             // 满足 `dv instance create --disk` 的条件
+  string ineligible_reason = 10; // 中文原因，直接展示给用户
+}
+message BlockDeviceListReply {
+  StatusReply status = 1;
+  repeated BlockDevice devices = 2;
 }

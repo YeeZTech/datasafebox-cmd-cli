@@ -271,8 +271,9 @@ endfunction()
 # Create executable
 add_executable(${PROJECT_NAME} src/main.cpp ${CLI_CORE_SOURCES})
 dv_configure_target(${PROJECT_NAME})
-# `dv transfer recv` 直接在瘦客户端进程内跑 WebRTC 传输，因此只有 dv（不含
-# dvwebd/dvagentd）需要 SDK 的 transfer 模块与其头文件。
+# `dv transfer recv` 直接在瘦客户端进程内跑 WebRTC 传输（落盘文件因此属于调用用户
+# 而非 root），故 dv 需要 SDK 的 transfer 模块。发送端在 dvagentd（见其 link 行）；
+# dvwebd 只做网关，不链接 transfer。
 target_include_directories(${PROJECT_NAME} PRIVATE ${DSCC_INCLUDE_DIR})
 target_link_libraries(${PROJECT_NAME} PRIVATE ${DSCC_TRANSFER_LIBRARY})
 
@@ -314,6 +315,7 @@ set(DAEMON_SOURCES
     src/bridge/dscc_bridge.cpp
     src/daemon/dvagent_daemon.cpp
     src/daemon/dvagent_service.cpp
+    src/daemon/fs_browser.cpp
     src/daemon/kernel_channel.cpp
     src/daemon/instance_monitor.cpp
     src/daemon/event_dispatcher.cpp
@@ -332,6 +334,9 @@ target_include_directories(dvagentd PRIVATE
 target_link_libraries(dvagentd PRIVATE
     ${DSCC_CORE_LIBRARY}
     ${DSCC_COMMON_LIBRARY}
+    # SendFile（Web 端的"发送到命令行客户端"）在守护进程里跑：待发的 .sealed 常位于
+    # /root 或用户家目录，而 dvwebd 以 dvweb 用户 + ProtectSystem=strict 运行读不到。
+    ${DSCC_TRANSFER_LIBRARY}
     ${WCDB_LIBRARY}
     Qt5::Core
     Qt5::Network
@@ -400,6 +405,25 @@ target_link_libraries(web_session_contract PRIVATE
     pthread
 )
 add_test(NAME web_session_contract COMMAND web_session_contract)
+
+# 服务端文件浏览的安全契约（拒绝清单是一道真实边界：能列出 session.json 就能把
+# 守护进程自己的 token 加密导出）。只依赖自由函数，不需要守护进程或会话。
+add_executable(fs_browser_contract
+    test/fs_browser_contract.cpp
+    src/daemon/fs_browser.cpp
+    src/bridge/app_paths.cpp
+    src/config/cli_config.cpp
+)
+target_compile_definitions(fs_browser_contract PRIVATE ${BACKEND_COMPILE_DEFINITIONS})
+target_include_directories(fs_browser_contract PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/src
+)
+target_link_libraries(fs_browser_contract PRIVATE
+    Qt5::Core
+    Qt5::Network
+    pthread
+)
+add_test(NAME fs_browser_contract COMMAND fs_browser_contract)
 
 # Install target
 install(TARGETS ${PROJECT_NAME}

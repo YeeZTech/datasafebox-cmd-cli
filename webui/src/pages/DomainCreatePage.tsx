@@ -1,8 +1,10 @@
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
-import type { DomainInfo } from "../api/client";
+import { domainApi } from "../api/client";
+import { errorText } from "../api/useAsyncAction";
+import { Toast } from "../components/ui";
 
-export default function DomainCreatePage({ onDomainCreated }: { onDomainCreated?: (domain: DomainInfo) => void }) {
+export default function DomainCreatePage({ onDomainCreated }: { onDomainCreated?: () => void }) {
   const navigate = useNavigate();
   const [domainName, setDomainName] = useState("");
   const [payer, setPayer] = useState("使用者");
@@ -11,41 +13,32 @@ export default function DomainCreatePage({ onDomainCreated }: { onDomainCreated?
   const [showUserModal, setShowUserModal] = useState(false);
   const [newAccount, setNewAccount] = useState("");
   const [showUserError, setShowUserError] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+  const [submitError, setSubmitError] = useState("");
 
-  const isDisabled = !domainName.trim();
+  const isDisabled = !domainName.trim() || submitting;
 
-  const handleSubmit = () => {
-    if (!isDisabled) {
-      const domainCode = "domain-" + Date.now().toString(36);
-      const now = new Date();
-      const createdAtText = `${now.getFullYear()}-${now.getMonth() + 1}-${now.getDate()} ${now.getHours()}:${String(now.getMinutes()).padStart(2, "0")}`;
-      const newDomain: DomainInfo = {
-        domainCode,
-        domainName: domainName.trim(),
-        remarks: description.trim() || "",
-        payType: payer === "使用者" ? 1 : 2,
-        payerText: payer,
-        domainType: 1,
-        domainStatus: 1,
-        statusText: "运行中",
-        syncStatus: 0,
-        isArchived: false,
-        creatorUserId: "user-001",
-        creatorUserName: "admin",
-        creatorDisplayName: "上海数据科技有限公司",
-        visibleUsers: visibleUsers.map(u => ({
-          account: u.account,
-          authUserId: u.account,
-          authUserName: u.name,
-          displayName: u.name,
-        })),
-        createdAt: Date.now(),
-        createdAtText,
-        updatedAtText: createdAtText,
-        domainPubKey: "-----BEGIN PUBLIC KEY-----...",
-      };
-      onDomainCreated?.(newDomain);
-      navigate(`/domains/${domainCode}`);
+  const handleSubmit = async () => {
+    if (isDisabled) return;
+    setSubmitting(true);
+    setSubmitError("");
+    try {
+      // payType：2 = 使用者，1 = 创建者（与 dv domain create --payer 同源，见
+      // src/cli/commands/domain/create_command.cpp 与 bridge::PayerText）。
+      const result = await domainApi.create({
+        name: domainName.trim(),
+        payType: payer === "使用者" ? 2 : 1,
+        remarks: description.trim() || undefined,
+        users: visibleUsers.map((u) => u.account),
+      });
+      // 让外壳重新拉取，而不是把一个前端合成的对象塞进列表：创建者、公钥、
+      // 创建时间等字段都由后端生成，本地拼出来的必然与真实记录不一致。
+      onDomainCreated?.();
+      navigate(`/domains/${result.domainCode}`);
+    } catch (e) {
+      setSubmitError(errorText(e));
+    } finally {
+      setSubmitting(false);
     }
   };
 
@@ -56,13 +49,14 @@ export default function DomainCreatePage({ onDomainCreated }: { onDomainCreated?
   const handleAddUser = () => {
     const trimmed = newAccount.trim();
     if (!trimmed) return;
-    // 账号字符大于 15 时显示错误提示
-    if (trimmed.length > 15) {
+    if (visibleUsers.some((user) => user.account === trimmed)) {
       setShowUserError(true);
       return;
     }
+    // 账号真伪由后端在创建时经 Casdoor 解析并回报（"未找到用户: xxx"），
+    // 前端不做臆造的格式校验——之前那条"长度 > 15 即不存在"的规则是假的。
     setVisibleUsers([...visibleUsers, {
-      id: Date.now().toString(),
+      id: `${trimmed}-${visibleUsers.length}`,
       account: trimmed,
       name: trimmed,
     }]);
@@ -380,10 +374,12 @@ export default function DomainCreatePage({ onDomainCreated }: { onDomainCreated?
               }
             }}
           >
-            创建安全域
+            {submitting ? "创建中…" : "创建安全域"}
           </button>
         </div>
       </div>
+
+      <Toast message={submitError} onClose={() => setSubmitError("")} />
 
       {showUserModal && (
         <div style={{
@@ -476,7 +472,7 @@ export default function DomainCreatePage({ onDomainCreated }: { onDomainCreated?
                     <line x1="12" y1="8" x2="12" y2="12" />
                     <line x1="12" y1="16" x2="12.01" y2="16" />
                   </svg>
-                  <span style={{ fontSize: "14px", color: "#ff4d4f" }}>该账号不存在，请检查后重新输入</span>
+                  <span style={{ fontSize: "14px", color: "#ff4d4f" }}>该典枢号已在列表中</span>
                 </div>
               )}
             </div>

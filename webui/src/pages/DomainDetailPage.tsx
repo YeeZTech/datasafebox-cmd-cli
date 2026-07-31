@@ -1,10 +1,14 @@
 import { useEffect, useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 
-import { ApiError, auditApi, domainApi, instanceApi, type AuditInfo, type DomainInfo, type InstanceInfo } from "../api/client";
+import { ApiError, auditApi, domainApi, instanceApi, jobApi, type AuditInfo, type DomainInfo, type InstanceInfo } from "../api/client";
+import { jobPercent, useJobStream } from "../api/jobs";
+import { errorText } from "../api/useAsyncAction";
 import { MOCK_DOMAIN_EXPORTS_TABLE, MOCK_DOMAIN_INSTANCES_TABLE, MOCK_DOMAIN_WHITELIST_TABLE } from "../api/mockData";
 import { usePreviewMode } from "../state/previewMode";
-import { Card, ErrorNotice } from "../components/ui";
+import { formatBytes } from "../utils/format";
+import { ServerFilePicker } from "../components/FilePicker";
+import { Card, ErrorNotice, ProgressBar, Toast } from "../components/ui";
 
 function StatusBadge({ status }: { status: string }) {
   const isDeactivated = status === "已停用";
@@ -32,15 +36,12 @@ function StatusBadge({ status }: { status: string }) {
 export default function DomainDetailPage({
   domains,
   instances,
-  onUpdateDomain,
-  onDeleteDomain,
-  onUpdateInstance,
+  onDomainChanged,
 }: {
   domains: DomainInfo[];
   instances?: InstanceInfo[];
-  onUpdateDomain?: (domain: DomainInfo) => void;
-  onDeleteDomain?: (domainCode: string) => void;
-  onUpdateInstance?: (instance: InstanceInfo) => void;
+  /** 任何安全域变更成功后调用，让外壳重新拉取（后端可能同时改了别的字段）。 */
+  onDomainChanged?: () => void;
 }) {
   const { code = "" } = useParams();
   const navigate = useNavigate();
@@ -94,10 +95,6 @@ export default function DomainDetailPage({
   } | null>(null);
 
   const [showEncryptModal, setShowEncryptModal] = useState(false);
-  const [selectedFileName, setSelectedFileName] = useState("");
-  const [isEncrypting, setIsEncrypting] = useState(false);
-  const [encryptProgress, setEncryptProgress] = useState(0);
-  const [outputPath, setOutputPath] = useState("");
 
   const [showEncryptSuccessModal, setShowEncryptSuccessModal] = useState(false);
   const [showGuide, setShowGuide] = useState(false);
@@ -114,49 +111,101 @@ export default function DomainDetailPage({
   const [guideReady, setGuideReady] = useState(true);
   const [showRemoveConfirmModal, setShowRemoveConfirmModal] = useState(false);
   const [showTransferModal, setShowTransferModal] = useState(false);
-  const [transferStatus, setTransferStatus] = useState("待接收");
-  const [transferEndStatus, setTransferEndStatus] = useState("传输完成");
-  const [animProgress, setAnimProgress] = useState(0);
-  const [animRemainingSec, setAnimRemainingSec] = useState(0);
-  const [animSpeed, setAnimSpeed] = useState("");
-  const [encryptedFiles, setEncryptedFiles] = useState([
-    { name: "data_export.crypt", path: "本地磁盘D:\\加密存储\\公共数据研究安全域\\exports", time: "2025-5-7 14:38", size: "250MB", status: "已拒绝" },
-    { name: "analysis_result.crypt", path: "本地磁盘D:\\加密存储\\公共数据研究安全域\\analysis", time: "2025-4-20 09:15", size: "180MB", status: "传输中断" },
-  ]);
   const [copiedPickupCode, setCopiedPickupCode] = useState(false);
   const [copiedCommand, setCopiedCommand] = useState(false);
 
-  useEffect(() => {
-    if (transferStatus === "传输中") {
-      setAnimProgress(0);
-      setAnimRemainingSec(32 * 60 + 15);
-      setAnimSpeed("2.3 MB/s");
-      const id = setInterval(() => {
-        setAnimProgress(prev => {
-          const inc = Math.random() * 2 + 0.5;
-          return Math.min(prev + inc, 100);
-        });
-        setAnimRemainingSec(prev => {
-          if (prev <= 0) return 0;
-          return prev - 1;
-        });
-        setAnimSpeed(`${(Math.random() * 3 + 1).toFixed(1)} MB/s`);
-      }, 600);
-      return () => clearInterval(id);
-    }
-  }, [transferStatus]);
+  // 安全域变更（描述/可见用户/停用/归档/删除）的 in-flight 与错误出口。
+  const [actionPending, setActionPending] = useState(false);
+  const [actionError, setActionError] = useState("");
 
-  // detect progress milestones: interrupt at 65% or complete at 100%
+  // ---- 加密：真实作业 ----
+  // 选中的是 dvagentd 主机上的绝对路径（经服务端文件选择器取得），不是浏览器
+  // <input type=file> 那个只有文件名的东西。
+  const [encryptSrcPath, setEncryptSrcPath] = useState("");
+  const [encryptOutDir, setEncryptOutDir] = useState("");
+  const [encryptJobId, setEncryptJobId] = useState<string | null>(null);
+  const [showSrcPicker, setShowSrcPicker] = useState(false);
+  const [showOutPicker, setShowOutPicker] = useState(false);
+  const encryptJob = useJobStream(encryptJobId);
+  const isEncrypting = encryptJobId !== null && !encryptJob.done;
+  // 本次会话内已加密出的文件。系统里还没有加密历史的持久化存储（属于后续需求），
+  // 因此这里只保留当前页面生命周期内的真实结果，绝不再展示编造的历史记录。
+  const [encryptedFiles, setEncryptedFiles] = useState<
+    { name: string; path: string; time: string; size: string }[]
+  >([]);
+
+  // ---- 传输：真实作业 ----
+  const [transferPath, setTransferPath] = useState("");
+  const [transferJobId, setTransferJobId] = useState<string | null>(null);
+  const [showTransferPicker, setShowTransferPicker] = useState(false);
+  const transferJob = useJobStream(transferJobId);
+  const pickupCode = transferJob.roomCode ?? "";
+
+  // 加密完成：把真实结果（守护进程回传的落盘路径 + 实际字节数）记进列表并弹成功框。
   useEffect(() => {
-    if (transferStatus !== "传输中") return;
-    if (animProgress >= 65 && transferEndStatus === "传输中断") {
-      setTransferStatus("传输中断");
-    } else if (animProgress >= 100) {
-      setTransferStatus("传输完成");
-      setAnimRemainingSec(0);
-      setAnimSpeed("--");
+    if (!encryptJob.done || !encryptJob.ok) return;
+    const resultPath = encryptJob.resultPath ?? "";
+    if (!resultPath) return;
+    const name = resultPath.split("/").pop() ?? resultPath;
+    const now = new Date();
+    setEncryptedFiles((prev) =>
+      prev.some((f) => f.path === resultPath)
+        ? prev
+        : [
+            ...prev,
+            {
+              name,
+              path: resultPath,
+              time: `${now.getFullYear()}-${now.getMonth() + 1}-${now.getDate()} ${now.getHours()}:${String(now.getMinutes()).padStart(2, "0")}`,
+              size: formatBytes(encryptJob.total || encryptJob.processed),
+            },
+          ]);
+    setShowEncryptModal(false);
+    setShowEncryptSuccessModal(true);
+  }, [encryptJob.done, encryptJob.ok, encryptJob.resultPath, encryptJob.total, encryptJob.processed]);
+
+  const closeEncryptModal = () => {
+    setShowEncryptModal(false);
+    setEncryptSrcPath("");
+    setEncryptOutDir("");
+    setEncryptJobId(null);
+  };
+
+  const startEncrypt = async () => {
+    if (!domain || !encryptSrcPath || isEncrypting) return;
+    setActionError("");
+    try {
+      // dstFile 留空即由守护进程推导 <源文件名>.sealed（重名自动追加 " (N)"）：
+      // 重名判定要 stat 目标目录，浏览器做不到。
+      const result = await jobApi.encrypt({
+        srcFile: encryptSrcPath,
+        dstFile: encryptOutDir || undefined,
+        publicKey: domain.domainPubKey,
+      });
+      setEncryptJobId(result.jobId);
+    } catch (e) {
+      setActionError(errorText(e));
     }
-  }, [animProgress, transferStatus, transferEndStatus]);
+  };
+
+  const startTransfer = async (path: string) => {
+    if (!path) return;
+    setActionError("");
+    setTransferJobId(null);
+    try {
+      const result = await jobApi.transferSend(path, domain?.domainCode);
+      setTransferPath(path);
+      setTransferJobId(result.jobId);
+      setShowTransferModal(true);
+    } catch (e) {
+      setActionError(errorText(e));
+    }
+  };
+
+  const cancelTransfer = async () => {
+    if (!transferJobId) return;
+    await jobApi.cancel(transferJobId).catch(() => undefined);
+  };
 
   // 计算引导提示框位置
   useEffect(() => {
@@ -271,6 +320,8 @@ export default function DomainDetailPage({
     created: string;
     status: string;
     applyCode?: string;
+    /** 授权期限文案，由后端按 UTC+8 渲染（0 = 永久授权）。 */
+    expiry?: string;
     dependencyFiles?: { name: string; hash: string }[];
   };
   type ExportRow = {
@@ -373,6 +424,9 @@ export default function DomainDetailPage({
             created: first.createdAtText,
             status: first.statusText,
             applyCode: first.applyCode,
+            // 后端已按 UTC+8 渲染好并标注了时区（0 = 永久授权），前端不再二次格式化：
+            // 期限以 GMT+8 存储，按本机时区重排会显示成与用户填写不同的日期。
+            expiry: first.expireAtText || "-",
             dependencyFiles: group.map(g => ({ name: g.fileName, hash: g.fileHash || "-" })),
           };
         }));
@@ -441,57 +495,91 @@ export default function DomainDetailPage({
       setDomain(localDomain);
       return;
     }
-    domainApi.detail(code).then(setDomain).catch((e: ApiError) => {
-      const fallback = domains[0];
-      if (fallback) {
-        setDomain(fallback);
-      } else {
-        setError(e.message);
-      }
-    });
+    domainApi.detail(code).then(setDomain).catch((e: ApiError) => setError(e.message));
   }, [code, domains]);
 
   const isDeactivated = domain?.statusText === "已停用";
 
-  const handleDeactivate = () => {
+  // 变更成功后重新拉一次详情，而不是就地改本地对象：后端会连带更新
+  // updatedAt、状态等字段，本地拼出来的必然与真实记录有出入。
+  const reloadDomain = async () => {
+    if (!code) return;
+    try {
+      setDomain(await domainApi.detail(code));
+    } catch (e) {
+      setActionError(errorText(e));
+    }
+    onDomainChanged?.();
+  };
+
+  /** 统一的变更执行器：跑接口 -> 失败弹 Toast -> 成功重新拉取。 */
+  const runDomainAction = async (action: () => Promise<unknown>, options?: { skipReload?: boolean }) => {
+    if (actionPending) return false;
+    setActionPending(true);
+    setActionError("");
+    try {
+      await action();
+      if (!options?.skipReload) await reloadDomain();
+      return true;
+    } catch (e) {
+      setActionError(errorText(e));
+      return false;
+    } finally {
+      setActionPending(false);
+    }
+  };
+
+  const handleDeactivate = async () => {
     if (!domain || isDeactivated) return;
-    const updated = {
-      ...domain,
-      domainStatus: 0,
-      statusText: "已停用",
-    };
-    setDomain(updated);
-    onUpdateDomain?.(updated);
+    await runDomainAction(() => domainApi.close(domain.domainCode));
   };
 
-  const handleAddUser = () => {
-    if (!newAccount.trim() || !domain || !onUpdateDomain) return;
-    const updated = {
-      ...domain,
-      visibleUsers: [
-        ...(domain.visibleUsers || []),
-        {
-          account: newAccount.trim(),
-          authUserId: newAccount.trim(),
-          authUserName: newAccount.trim(),
-          displayName: newAccount.trim(),
-        },
-      ],
-    };
-    setDomain(updated);
-    onUpdateDomain(updated);
-    setNewAccount("");
-    setShowUserModal(false);
+  const handleAddUser = async () => {
+    const account = newAccount.trim();
+    if (!account || !domain) return;
+    // 用户名由网关经 Casdoor 解析成 authUserId（同 dv domain add-user）；
+    // 账号不存在时后端会直接回"未找到用户: xxx"。
+    const ok = await runDomainAction(() => domainApi.addUser(domain.domainCode, account));
+    if (ok) {
+      setNewAccount("");
+      setShowUserModal(false);
+    }
   };
 
-  const handleRemoveUser = (account: string) => {
-    if (!domain || !onUpdateDomain) return;
-    const updated = {
-      ...domain,
-      visibleUsers: (domain.visibleUsers || []).filter((u) => u.account !== account),
-    };
-    setDomain(updated);
-    onUpdateDomain(updated);
+  const handleRemoveUser = async (authUserId: string) => {
+    if (!domain || !authUserId) return;
+    // 必须传 authUserId：网关把 URL 段原样交给 RemoveUserFromDomain，它认的是 id。
+    await runDomainAction(() => domainApi.removeUser(domain.domainCode, authUserId));
+  };
+
+  const handleSaveDescription = async () => {
+    if (!domain) return;
+    const ok = await runDomainAction(() => domainApi.update(domain.domainCode, editDescriptionText.trim()));
+    if (ok) setEditingDescription(false);
+  };
+
+  const handleToggleArchive = async () => {
+    if (!domain) return;
+    const ok = await runDomainAction(
+      () => (domain.isArchived
+        ? domainApi.unarchive(domain.domainCode)
+        : domainApi.archive(domain.domainCode)),
+      { skipReload: true },
+    );
+    if (ok) {
+      onDomainChanged?.();
+      navigate("/domains");
+    }
+  };
+
+  const handleDeleteDomain = async () => {
+    if (!domain) return;
+    const ok = await runDomainAction(() => domainApi.remove(domain.domainCode), { skipReload: true });
+    if (ok) {
+      setShowRemoveConfirmModal(false);
+      onDomainChanged?.();
+      navigate("/domains");
+    }
   };
 
   if (error) return <ErrorNotice message={error} />;
@@ -553,7 +641,7 @@ export default function DomainDetailPage({
           <div style={{ position: "relative" }}>
             <button
               ref={encryptBtnRef}
-              onClick={() => { if (!isDeactivated) { setShowEncryptModal(true); setSelectedFileName(""); } }}
+              onClick={() => { if (!isDeactivated) { setEncryptSrcPath(""); setEncryptOutDir(""); setEncryptJobId(null); setShowEncryptModal(true); } }}
               style={{
                 display: "flex",
                 alignItems: "center",
@@ -593,6 +681,36 @@ export default function DomainDetailPage({
               加密文件至此安全域
             </button>
           </div>
+          {/* 发送已有的 .sealed 文件（对应控制台的「发送到命令行客户端」）。
+              接收端执行 dv transfer recv <取件码>。 */}
+          <button
+            onClick={() => { if (!isDeactivated) setShowTransferPicker(true); }}
+            disabled={isDeactivated}
+            style={{
+              display: "flex",
+              alignItems: "center",
+              gap: 8,
+              height: 36,
+              padding: "0 16px",
+              borderRadius: "var(--radius-button)",
+              background: "#FFFFFF",
+              color: isDeactivated ? "#b0b0b0" : "var(--color-primary)",
+              border: `1px solid ${isDeactivated ? "#d9d9d9" : "var(--color-primary)"}`,
+              cursor: isDeactivated ? "not-allowed" : "pointer",
+              fontSize: "var(--font-body)",
+              fontWeight: 500,
+              whiteSpace: "nowrap",
+              transition: "background-color 120ms",
+            }}
+            onMouseEnter={(e) => { if (!isDeactivated) e.currentTarget.style.backgroundColor = "#E8F0FE"; }}
+            onMouseLeave={(e) => { e.currentTarget.style.backgroundColor = "#FFFFFF"; }}
+          >
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+              <line x1="22" y1="2" x2="11" y2="13" />
+              <polygon points="22 2 15 22 11 13 2 9 22 2" />
+            </svg>
+            发送加密文件
+          </button>
         </div>
       </header>
 
@@ -739,13 +857,8 @@ export default function DomainDetailPage({
                       onMouseLeave={(e) => { e.currentTarget.style.backgroundColor = "#FFFFFF"; }}
                     >取消</button>
                     <button
-                      onClick={() => {
-                        if (!domain || !onUpdateDomain) return;
-                        const updated = { ...domain, remarks: editDescriptionText };
-                        setDomain(updated);
-                        onUpdateDomain(updated);
-                        setEditingDescription(false);
-                      }}
+                      onClick={() => { void handleSaveDescription(); }}
+                      disabled={actionPending}
                       style={{
                         height: 32,
                         padding: "0 16px",
@@ -832,7 +945,7 @@ export default function DomainDetailPage({
                   <div style={{ flex: 1, fontSize: "14px", color: "var(--text-label)", textAlign: "center" }}>{user.displayName}</div>
                   <div style={{ flex: 1, fontSize: "14px", textAlign: "right" }}>
                     <button
-                      onClick={() => handleRemoveUser(user.account)}
+                      onClick={() => { void handleRemoveUser(user.authUserId); }}
                       style={{
                         border: "none",
                         background: "none",
@@ -1012,10 +1125,11 @@ export default function DomainDetailPage({
           </div>
         )}
 
-        {/* 加密文件 */}
+        {/* 加密文件（本次会话内的真实结果；系统尚无加密历史的持久化存储） */}
         <Card>
-          <div style={{ marginBottom: 16 }}>
+          <div style={{ marginBottom: 16, display: "flex", justifyContent: "space-between", alignItems: "center" }}>
             <h3 style={{ fontSize: "var(--font-body)", color: "var(--text-heading)", margin: 0 }}>加密文件</h3>
+            <span style={{ fontSize: "12px", color: "var(--text-caption)" }}>仅显示本次会话内加密的文件</span>
           </div>
           <div style={{ overflow: "hidden" }}>
             <div style={{ display: "flex", borderBottom: "1px solid #e8e8e8", minHeight: 40, alignItems: "center", padding: "0 16px" }}>
@@ -1025,8 +1139,13 @@ export default function DomainDetailPage({
               <div style={{ flex: 0.8, fontSize: "14px", color: "#314158", fontWeight: 550 }}>文件大小</div>
               <div style={{ flex: 0.8, fontSize: "14px", color: "#314158", fontWeight: 550, textAlign: "right" }}>操作</div>
             </div>
+            {encryptedFiles.length === 0 && (
+              <div style={{ padding: "28px 0", textAlign: "center", color: "var(--text-caption)", fontSize: "13px" }}>
+                暂无记录。点击右上角「加密文件至此安全域」开始。
+              </div>
+            )}
             {encryptedFiles.map((file, i) => (
-              <div key={i} style={{ display: "flex", alignItems: "center", minHeight: 40, borderBottom: i < 1 ? "1px solid #f0f0f0" : "none", padding: "0 16px" }}>
+              <div key={file.path} style={{ display: "flex", alignItems: "center", minHeight: 40, borderBottom: i < encryptedFiles.length - 1 ? "1px solid #f0f0f0" : "none", padding: "0 16px" }}>
                 <div style={{ flex: 1.5, fontSize: "14px", color: "var(--text-label)" }}>{file.name}</div>
                 <div style={{ flex: 2, fontSize: "14px", color: "var(--color-primary)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }} title={file.path}>{file.path}</div>
                 <div style={{ flex: 1, fontSize: "14px", color: "var(--text-label)" }}>{file.time}</div>
@@ -1034,21 +1153,11 @@ export default function DomainDetailPage({
                 <div style={{ flex: 0.8, fontSize: "14px", textAlign: "right" }}>
                   <span
                     style={{ color: "var(--color-primary)", cursor: "pointer" }}
-                    onClick={() => {
-                      const isInterrupt = file.status === "传输中断";
-                      setTransferStatus(isInterrupt ? "传输中" : file.status);
-                      if (isInterrupt) setTransferEndStatus("传输中断");
-                      setShowTransferModal(true);
-                    }}
+                    onClick={() => { void startTransfer(file.path); }}
                   >生成取件码</span>
                 </div>
               </div>
             ))}
-          </div>
-          <div style={{ display: "flex", justifyContent: "center", marginTop: 16 }}>
-            <div style={{ display: "flex", gap: 4, fontSize: "14px", alignItems: "center" }}>
-              <span style={{ padding: "4px 10px", background: "var(--color-primary)", color: "#fff", borderRadius: 4, cursor: "pointer" }}>1</span>
-            </div>
           </div>
         </Card>
 
@@ -1150,19 +1259,15 @@ export default function DomainDetailPage({
                     style={{ color: "var(--color-primary)", cursor: "pointer" }}
                     onClick={() => {
                       setSelectedWhitelist({
-                        applyId: item.applyCode || "1212312313",
+                        applyId: item.applyCode || "-",
                         applicant: item.applicant,
                         instance: item.instance,
                         app: item.app,
                         created: item.created,
-                        expiry: "2026-5-19",
+                        expiry: item.expiry || "-",
                         status: item.status,
                         files: item.files,
-                        dependencyFiles: item.dependencyFiles || [
-                          { name: "python3.8", hash: "d65b808b9...c3d0d13c6" },
-                          { name: "libc-2.31.so", hash: "d65b808b9...c3d0d13c6" },
-                          { name: "libpthread-2.31.so", hash: "d65b808b9...c3d0d13c6" },
-                        ],
+                        dependencyFiles: item.dependencyFiles || [],
                         applyCode: item.applyCode,
                       });
                       setShowWhitelistModal(true);
@@ -1226,14 +1331,14 @@ export default function DomainDetailPage({
                     style={{ color: "var(--color-primary)", cursor: "pointer" }}
                     onClick={() => {
                       setSelectedExport({
-                        applyId: item.applyCode || "1212312313",
+                        applyId: item.applyCode || "-",
                         applicant: item.applicant,
                         instance: item.instance,
                         fileSize: item.fileSize,
                         created: item.created,
                         status: item.status,
-                        files: item.applyCode ? 1 : 523,
-                        fileName: item.fileName || "授权文件.rar",
+                        files: 1,
+                        fileName: item.fileName || "-",
                         applyCode: item.applyCode,
                         fileCode: item.fileCode,
                       });
@@ -1269,13 +1374,7 @@ export default function DomainDetailPage({
         {!isDeactivated && (
         <div style={{ position: "relative" }}>
           <button
-            onClick={() => {
-              if (!domain) return;
-              const updated = { ...domain, isArchived: !domain.isArchived };
-              setDomain(updated);
-              onUpdateDomain?.(updated);
-              navigate("/domains");
-            }}
+            onClick={() => { void handleToggleArchive(); }}
             onMouseEnter={(e) => {
               e.currentTarget.style.backgroundColor = "#E8F0FE";
               const tooltip = e.currentTarget.parentElement?.querySelector(".archive-tooltip") as HTMLElement;
@@ -1474,15 +1573,12 @@ export default function DomainDetailPage({
                     }
                     try {
                       await auditApi.decideInstance(selectedInstance.instanceCode, false);
-                      if (onUpdateInstance) {
-                        const matched = instances?.find(i => i.instanceCode === selectedInstance.instanceCode);
-                        if (matched) onUpdateInstance({ ...matched, statusText: "已拒绝" });
-                      }
                       setShowInstanceModal(false);
                       setSelectedInstance(null);
                       loadInstancesTable();
+                      onDomainChanged?.();
                     } catch (e) {
-                      setError(e instanceof ApiError ? e.message : String(e));
+                      setActionError(errorText(e));
                     }
                   }}
                   style={{
@@ -1507,28 +1603,18 @@ export default function DomainDetailPage({
                           ? { ...item, status: "已授权" }
                           : item
                       ));
-                      // sync to App.tsx global state
-                      if (onUpdateInstance && code) {
-                        const matched = instances?.find(i => i.instanceCode === selectedInstance.instanceCode);
-                        if (matched) {
-                          onUpdateInstance({ ...matched, statusText: "已授权" });
-                        }
-                      }
                       setShowInstanceModal(false);
                       setSelectedInstance(null);
                       return;
                     }
                     try {
                       await auditApi.decideInstance(selectedInstance.instanceCode, true);
-                      if (onUpdateInstance) {
-                        const matched = instances?.find(i => i.instanceCode === selectedInstance.instanceCode);
-                        if (matched) onUpdateInstance({ ...matched, statusText: "已授权" });
-                      }
                       setShowInstanceModal(false);
                       setSelectedInstance(null);
                       loadInstancesTable();
+                      onDomainChanged?.();
                     } catch (e) {
-                      setError(e instanceof ApiError ? e.message : String(e));
+                      setActionError(errorText(e));
                     }
                   }}
                   style={{
@@ -1983,10 +2069,10 @@ export default function DomainDetailPage({
         </div>
       )}
 
-      {/* 加密文件至此安全域弹窗 */}
+      {/* 加密文件至此安全域弹窗（对应 dv domain encrypt） */}
       {showEncryptModal && (
         <div
-          onClick={() => { setShowEncryptModal(false); setSelectedFileName(""); setIsEncrypting(false); setEncryptProgress(0); setOutputPath(""); }}
+          onClick={() => { if (!isEncrypting) closeEncryptModal(); }}
           style={{
             position: "fixed",
             inset: 0,
@@ -2013,8 +2099,8 @@ export default function DomainDetailPage({
                 加密文件至此安全域
               </h2>
               <button
-                onClick={() => { setShowEncryptModal(false); setSelectedFileName(""); setIsEncrypting(false); setEncryptProgress(0); setOutputPath(""); }}
-                style={{ border: "none", background: "none", cursor: "pointer", fontSize: "24px", color: "#999", padding: "0 4px", lineHeight: 1 }}
+                onClick={() => { if (!isEncrypting) closeEncryptModal(); }}
+                style={{ border: "none", background: "none", cursor: isEncrypting ? "not-allowed" : "pointer", fontSize: "24px", color: "#999", padding: "0 4px", lineHeight: 1 }}
               >×</button>
             </div>
 
@@ -2036,19 +2122,24 @@ export default function DomainDetailPage({
                     alignItems: "center",
                     padding: "0 12px",
                     boxSizing: "border-box",
+                    overflow: "hidden",
                   }}
+                  title={encryptSrcPath}
                 >
-                  <span style={{ fontSize: "14px", color: selectedFileName ? "var(--text-label)" : "#8c8c8c" }}>
-                    {selectedFileName || "未选择文件"}
+                  <span style={{
+                    fontSize: "14px",
+                    color: encryptSrcPath ? "var(--text-label)" : "#8c8c8c",
+                    whiteSpace: "nowrap",
+                    overflow: "hidden",
+                    textOverflow: "ellipsis",
+                    direction: encryptSrcPath ? "rtl" : "ltr",
+                    textAlign: "left",
+                  }}>
+                    {encryptSrcPath || "未选择文件"}
                   </span>
                 </div>
                 <button
-                  onClick={() => {
-                    if (!isEncrypting) {
-                      const input = document.querySelector<HTMLInputElement>("#encrypt-file-input");
-                      input?.click();
-                    }
-                  }}
+                  onClick={() => { if (!isEncrypting) setShowSrcPicker(true); }}
                   disabled={isEncrypting}
                   style={{
                     height: 44,
@@ -2067,20 +2158,11 @@ export default function DomainDetailPage({
                   onMouseLeave={(e) => { e.currentTarget.style.background = "#FFFFFF"; }}
                 >浏览</button>
               </div>
-              <input
-                id="encrypt-file-input"
-                type="file"
-                style={{ display: "none" }}
-                onChange={(e) => {
-                  const file = e.target.files?.[0];
-                  if (file) setSelectedFileName(file.name);
-                }}
-              />
 
               {/* 输出路径（非必选） */}
               <div style={{ marginTop: 24 }}>
                 <div style={{ fontSize: "16px", color: "var(--text-label)", marginBottom: 12 }}>
-                  输出路径<span style={{ fontSize: "13px", color: "#8c8c8c", marginLeft: 4 }}>（可选）</span>
+                  输出路径<span style={{ fontSize: "13px", color: "#8c8c8c", marginLeft: 4 }}>（可选，默认与源文件同目录）</span>
                 </div>
                 <div style={{ display: "flex", gap: 8 }}>
                   <div
@@ -2094,19 +2176,22 @@ export default function DomainDetailPage({
                       alignItems: "center",
                       padding: "0 12px",
                       boxSizing: "border-box",
+                      overflow: "hidden",
                     }}
+                    title={encryptOutDir}
                   >
-                    <span style={{ fontSize: "14px", color: outputPath ? "var(--text-label)" : "#8c8c8c" }}>
-                      {outputPath || "未选择路径"}
+                    <span style={{
+                      fontSize: "14px",
+                      color: encryptOutDir ? "var(--text-label)" : "#8c8c8c",
+                      whiteSpace: "nowrap",
+                      overflow: "hidden",
+                      textOverflow: "ellipsis",
+                    }}>
+                      {encryptOutDir || "未选择路径"}
                     </span>
                   </div>
                   <button
-                    onClick={() => {
-                      if (!isEncrypting) {
-                        const input = document.querySelector<HTMLInputElement>("#encrypt-folder-input");
-                        input?.click();
-                      }
-                    }}
+                    onClick={() => { if (!isEncrypting) setShowOutPicker(true); }}
                     disabled={isEncrypting}
                     style={{
                       height: 44,
@@ -2125,48 +2210,29 @@ export default function DomainDetailPage({
                     onMouseLeave={(e) => { e.currentTarget.style.background = "#FFFFFF"; }}
                   >浏览</button>
                 </div>
-                <input
-                  id="encrypt-folder-input"
-                  type="file"
-                  /* @ts-ignore */
-                  webkitdirectory=""
-                  style={{ display: "none" }}
-                  onChange={(e) => {
-                    const files = e.target.files;
-                    if (files && files.length > 0) {
-                      const fullPath = files[0].webkitRelativePath || files[0].name;
-                      const folderName = fullPath.split("/")[0];
-                      setOutputPath(folderName);
-                    }
-                  }}
-                />
               </div>
 
-              {/* 加密进度条 */}
+              {/* 加密进度：由守护进程的真实字节进度驱动 */}
               {isEncrypting && (
                 <div style={{ marginTop: 32 }}>
-                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 8 }}>
-                    <span style={{ fontSize: "14px", color: "var(--text-label)" }}>加密进度</span>
-                    <span style={{ fontSize: "14px", color: "var(--text-label)" }}>{encryptProgress}%</span>
-                  </div>
-                  <div style={{
-                    width: "100%",
-                    height: 8,
-                    borderRadius: 4,
-                    background: "#f0f0f0",
-                    overflow: "hidden",
-                  }}>
-                    <div style={{
-                      width: `${encryptProgress}%`,
-                      height: "100%",
-                      borderRadius: 4,
-                      background: "var(--color-primary)",
-                      transition: "width 300ms ease-in-out",
-                    }} />
-                  </div>
+                  <ProgressBar value={jobPercent(encryptJob)} label="加密进度" />
                   <div style={{ marginTop: 20, display: "flex", justifyContent: "center" }}>
-                    <span style={{ fontSize: "14px", color: "#8c8c8c" }}>正在加密文件，请稍候...</span>
+                    <span style={{ fontSize: "14px", color: "#8c8c8c" }}>
+                      {encryptJob.total
+                        ? `已加密 ${formatBytes(encryptJob.processed)} / ${formatBytes(encryptJob.total)}`
+                        : "正在加密文件，请稍候..."}
+                    </span>
                   </div>
+                </div>
+              )}
+
+              {/* 失败：直接展示守护进程返回的原因 */}
+              {encryptJob.done && !encryptJob.ok && (
+                <div style={{
+                  marginTop: 24, padding: "10px 12px", borderRadius: 4,
+                  background: "var(--bg-error, #fef2f2)", color: "var(--text-error, #b91c1c)", fontSize: "13px",
+                }}>
+                  加密失败：{encryptJob.message || "未知错误"}
                 </div>
               )}
             </div>
@@ -2174,6 +2240,8 @@ export default function DomainDetailPage({
             {/* 弹窗底部 */}
             <div style={{ display: "flex", justifyContent: "flex-end", gap: 12 }}>
               <button
+                onClick={() => { if (!isEncrypting) closeEncryptModal(); }}
+                disabled={isEncrypting}
                 style={{
                   height: 36,
                   padding: "0 20px",
@@ -2187,66 +2255,56 @@ export default function DomainDetailPage({
                 }}
                 onMouseEnter={(e) => { if (!isEncrypting) e.currentTarget.style.backgroundColor = "#E8F0FE"; }}
                 onMouseLeave={(e) => { e.currentTarget.style.backgroundColor = "#FFFFFF"; }}
-              >查看加密记录</button>
+              >取消</button>
               <button
-                onClick={() => {
-                  if (isEncrypting) return;
-                  setIsEncrypting(true);
-                  setEncryptProgress(0);
-                  // 保存当前值到局部变量，避免闭包问题
-                  const currentFile = selectedFileName;
-                  const currentPath = outputPath;
-                  let completed = false;
-                  const timer = setInterval(() => {
-                    setEncryptProgress(prev => {
-                      if (completed) return prev;
-                      const next = prev + Math.random() * 8 + 2;
-                      if (next >= 100) {
-                        completed = true;
-                        clearInterval(timer);
-                        setTimeout(() => {
-                          setShowEncryptModal(false);
-                          setSelectedFileName("");
-                          setIsEncrypting(false);
-                          setEncryptProgress(0);
-                          setOutputPath("");
-                          const now = new Date();
-                          const timeStr = `${now.getFullYear()}-${now.getMonth() + 1}-${now.getDate()} ${now.getHours()}:${String(now.getMinutes()).padStart(2, "0")}`;
-                          setEncryptedFiles(prev => [
-                            ...prev,
-                            { name: currentFile, path: currentPath || `本地磁盘D:\\加密存储\\公共数据研究安全域\\encrypt`, time: timeStr, size: "922MB", status: "待接收" },
-                          ]);
-                          setShowEncryptSuccessModal(true);
-                        }, 600);
-                        return 100;
-                      }
-                      return Math.min(next, 99);
-                    });
-                  }, 400);
-                }}
-                disabled={!selectedFileName || isEncrypting}
+                onClick={() => { void startEncrypt(); }}
+                disabled={!encryptSrcPath || isEncrypting}
                 style={{
                   height: 36,
                   padding: "0 20px",
                   borderRadius: 4,
                   border: "none",
-                  background: (!selectedFileName || isEncrypting) ? "#cbd5e0" : "var(--color-primary)",
-                  color: (!selectedFileName || isEncrypting) ? "#FFFFFF" : "var(--color-primary-text)",
-                  cursor: (!selectedFileName || isEncrypting) ? "not-allowed" : "pointer",
+                  background: (!encryptSrcPath || isEncrypting) ? "#cbd5e0" : "var(--color-primary)",
+                  color: (!encryptSrcPath || isEncrypting) ? "#FFFFFF" : "var(--color-primary-text)",
+                  cursor: (!encryptSrcPath || isEncrypting) ? "not-allowed" : "pointer",
                   fontSize: "14px",
                   transition: "background-color 120ms",
                 }}
                 onMouseEnter={(e) => {
-                  if (selectedFileName && !isEncrypting) e.currentTarget.style.backgroundColor = "#2A6A9A";
+                  if (encryptSrcPath && !isEncrypting) e.currentTarget.style.backgroundColor = "#2A6A9A";
                 }}
                 onMouseLeave={(e) => {
-                  if (selectedFileName && !isEncrypting) e.currentTarget.style.backgroundColor = "var(--color-primary)";
+                  if (encryptSrcPath && !isEncrypting) e.currentTarget.style.backgroundColor = "var(--color-primary)";
                 }}
-              >加密文件</button>
+              >{isEncrypting ? "加密中…" : "加密文件"}</button>
             </div>
           </div>
         </div>
       )}
+
+      {/* 服务端文件/目录选择器：选的是数据安全柜服务所在主机上的真实路径 */}
+      <ServerFilePicker
+        open={showSrcPicker}
+        mode="file"
+        title="选择待加密的文件"
+        onPick={setEncryptSrcPath}
+        onClose={() => setShowSrcPicker(false)}
+      />
+      <ServerFilePicker
+        open={showOutPicker}
+        mode="directory"
+        title="选择加密输出目录"
+        onPick={setEncryptOutDir}
+        onClose={() => setShowOutPicker(false)}
+      />
+      <ServerFilePicker
+        open={showTransferPicker}
+        mode="file"
+        title="选择要发送的加密文件"
+        filter=".sealed"
+        onPick={(path) => { void startTransfer(path); }}
+        onClose={() => setShowTransferPicker(false)}
+      />
 
       {/* 加密文件至此安全域（成功状态）弹窗 */}
       {showEncryptSuccessModal && (
@@ -2305,15 +2363,25 @@ export default function DomainDetailPage({
               <div style={{ fontSize: "13px", color: "#8c8c8c", marginTop: 12, textAlign: "center", padding: "0 20px", lineHeight: 1.5 }}>
                 文件加密成功!您可将加密文件发送给使用方，对方将加密文件导入至安全域实例后即可正常使用。
               </div>
+              {/* 展示守护进程实际落盘的路径：重名时会带 " (N)" 后缀，用户需要知道
+                  真正生成的是哪个文件。原先这里是「查看加密记录」「查看本地文件」两个
+                  没有任何 onClick 的控件——没有加密历史存储，浏览器也打不开服务端目录。 */}
+              {encryptJob.resultPath && (
+                <div style={{
+                  marginTop: 16, padding: "10px 14px", borderRadius: 6, background: "#f8fafc",
+                  fontSize: "12px", color: "var(--text-label)", wordBreak: "break-all",
+                  fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace", maxWidth: "100%",
+                }}>
+                  {encryptJob.resultPath}
+                </div>
+              )}
             </div>
 
             {/* 弹窗底部 */}
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-              <span style={{ color: "var(--color-primary)", fontSize: "14px", textDecoration: "underline", cursor: "pointer" }}>
-                查看加密记录
-              </span>
+            <div style={{ display: "flex", justifyContent: "flex-end", alignItems: "center" }}>
               <div style={{ display: "flex", gap: 12 }}>
                 <button
+                  onClick={() => setShowEncryptSuccessModal(false)}
                   style={{
                     height: 36,
                     padding: "0 20px",
@@ -2327,13 +2395,12 @@ export default function DomainDetailPage({
                   }}
                   onMouseEnter={(e) => { e.currentTarget.style.backgroundColor = "#E8F0FE"; }}
                   onMouseLeave={(e) => { e.currentTarget.style.backgroundColor = "#FFFFFF"; }}
-                >查看本地文件</button>
+                >关闭</button>
                 <button
                   onClick={() => {
                     setShowEncryptSuccessModal(false);
-                    setTransferEndStatus("传输完成");
-                    setTransferStatus("传输中");
-                    setShowTransferModal(true);
+                    // 发送刚加密出来的那个文件（守护进程回传的真实落盘路径）。
+                    void startTransfer(encryptJob.resultPath ?? "");
                   }}
                   style={{
                     height: 36,
@@ -2430,11 +2497,8 @@ export default function DomainDetailPage({
                 onMouseLeave={(e) => { e.currentTarget.style.backgroundColor = "#FFFFFF"; }}
               >取消</button>
               <button
-                onClick={() => {
-                  setShowRemoveConfirmModal(false);
-                  onDeleteDomain?.(domain!.domainCode);
-                  navigate("/domains");
-                }}
+                onClick={() => { void handleDeleteDomain(); }}
+                disabled={actionPending}
                 style={{
                   height: 36,
                   padding: "0 20px",
@@ -2455,6 +2519,10 @@ export default function DomainDetailPage({
       )}
 
       {/* 文件传输弹窗 */}
+      {/* 文件传输（取件码）弹窗。
+          发送端在守护进程里跑 WebRTC 直传，接收端是 `dv transfer recv <取件码>`；
+          文件内容点对点传输，不经过服务器。关闭弹窗**不会**中断传输——取件码有效
+          期一小时，对方可能正要来取；中断只能点「取消传输」。 */}
       {showTransferModal && (
         <div
           onClick={() => setShowTransferModal(false)}
@@ -2489,69 +2557,45 @@ export default function DomainDetailPage({
               >×</button>
             </div>
 
-            {/* 弹窗内容 */}
             {(() => {
-              const statusConfig: Record<string, { color: string; icon: "dot" | "cross" }> = {
-                "传输完成": { color: "#52c41a", icon: "dot" },
-                "传输中": { color: "#1890ff", icon: "dot" },
-                "待接收": { color: "#fa8c16", icon: "dot" },
-                "已拒绝": { color: "#ff4d4f", icon: "dot" },
-                "传输中断": { color: "#ff4d4f", icon: "cross" },
-              };
-              const cfg = statusConfig[transferStatus] || statusConfig["待接收"];
-
-              const progressMap: Record<string, { pct: number; downloaded: string; remaining: string; speed: string }> = {
-                "传输完成": { pct: 100, downloaded: "922MB / 922MB", remaining: "00:00", speed: "--" },
-                "传输中": { pct: 45, downloaded: "415MB / 922MB", remaining: "00:32:15", speed: "2.3 MB/s" },
-                "待接收": { pct: 0, downloaded: "-- / 922MB", remaining: "--", speed: "--" },
-                "已拒绝": { pct: 0, downloaded: "-- / 922MB", remaining: "--", speed: "--" },
-                "传输中断": { pct: 65, downloaded: "600MB / 922MB", remaining: "--", speed: "0 B/s" },
-              };
-              // dynamic progress for "传输中" uses animated state
-              const isTransferring = transferStatus === "传输中";
-              const pct = isTransferring ? animProgress : (progressMap[transferStatus]?.pct ?? 0);
-              const remainingStr = isTransferring
-                ? `${String(Math.floor(animRemainingSec / 60)).padStart(2, "0")}:${String(animRemainingSec % 60).padStart(2, "0")}`
-                : (progressMap[transferStatus]?.remaining ?? "--");
-              const speedStr = isTransferring ? animSpeed : (progressMap[transferStatus]?.speed ?? "--");
-              const downloadedStr = isTransferring
-                ? `${Math.round(922 * pct / 100)}MB / 922MB`
-                : (progressMap[transferStatus]?.downloaded ?? "-- / 922MB");
-              const pctText = `${Math.round(pct)}%`;
-              const isTextOnFill = pct >= 50;
+              const failed = transferJob.done && !transferJob.ok;
+              const succeeded = transferJob.done && transferJob.ok;
+              const statusText = failed
+                ? "传输失败"
+                : succeeded
+                  ? "传输完成"
+                  : (transferJob.stageText || "申请取件码中");
+              const statusColor = failed ? "#ff4d4f" : succeeded ? "#52c41a" : "var(--color-primary)";
+              const recvCommand = pickupCode ? `dv transfer recv ${pickupCode}` : "";
+              const percent = jobPercent(transferJob);
 
               return (
-                <div style={{ display: "flex", flexDirection: "column", gap: 24 }}>
-                  {/* 第一行：取件码与状态 */}
-                  <div style={{ display: "flex", alignItems: "center", gap: 16 }}>
-                    <span style={{ fontSize: "14px", color: "var(--text-caption)" }}>取件码（30分钟内有效）</span>
-                    <span style={{ display: "flex", alignItems: "center", gap: 6, fontSize: "14px", color: cfg.color }}>
-                      {cfg.icon === "dot" ? (
-                        <span style={{ width: 8, height: 8, borderRadius: "50%", background: cfg.color, display: "inline-block" }} />
-                      ) : (
-                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke={cfg.color} strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" style={{ display: "block" }}>
-                          <line x1="18" y1="6" x2="6" y2="18" />
-                          <line x1="6" y1="6" x2="18" y2="18" />
-                        </svg>
-                      )}
-                      {transferStatus}
-                    </span>
+                <div style={{ display: "flex", flexDirection: "column", gap: 20 }}>
+                  {/* 第一行：取件码标题与状态 */}
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                    <span style={{ fontSize: "14px", color: "var(--text-caption)" }}>取件码（1 小时内有效，仅可使用一次）</span>
+                    <span style={{ fontSize: "14px", color: statusColor }}>{statusText}</span>
                   </div>
 
-                  {/* 第二行：取件码展示区 */}
+                  {/* 第二行：取件码本体 —— 由守护进程从信令服务取回的真码 */}
                   <div style={{ display: "flex", alignItems: "center", justifyContent: "center", gap: 16 }}>
-                    <div style={{ fontSize: "36px", fontWeight: "bold", color: "var(--text-heading)", letterSpacing: 12, borderBottom: "2px solid #1e3a8a", lineHeight: 1.2, paddingBottom: 4 }}>
-                      5 4 3 3 3 3
-                    </div>
-                    {copiedPickupCode ? (
-                      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#52c41a" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+                    <span style={{
+                      fontSize: "36px",
+                      fontWeight: "bold",
+                      letterSpacing: 12,
+                      color: pickupCode ? "var(--text-heading)" : "#c0c0c0",
+                      fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace",
+                    }}>
+                      {pickupCode ? pickupCode.split("").join(" ") : "· · · · · ·"}
+                    </span>
+                    {pickupCode && (copiedPickupCode ? (
+                      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#52c41a" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" style={{ flexShrink: 0 }}>
                         <polyline points="20 6 9 17 4 12" />
                       </svg>
                     ) : (
-                      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#8c8c8c" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"
-                        style={{ cursor: "pointer" }}
+                      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="var(--color-primary)" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ cursor: "pointer", flexShrink: 0 }}
                         onClick={() => {
-                          navigator.clipboard.writeText("543333").then(() => {
+                          navigator.clipboard.writeText(pickupCode).then(() => {
                             setCopiedPickupCode(true);
                             setTimeout(() => setCopiedPickupCode(false), 2000);
                           });
@@ -2560,17 +2604,15 @@ export default function DomainDetailPage({
                         <rect x="9" y="9" width="13" height="13" rx="2" ry="2" />
                         <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
                       </svg>
-                    )}
+                    ))}
                   </div>
 
                   {/* 第三行：操作提示 */}
                   <div style={{ fontSize: "14px", color: "var(--text-caption)", textAlign: "center" }}>
-                    接收方需在
-                    <span style={{ color: "var(--color-primary)", textDecoration: "underline", cursor: "pointer" }}>安全域实例</span>
-                    执行下述命令完成文件接收
+                    接收方执行下述命令完成文件接收
                   </div>
 
-                  {/* 第四行：命令行代码块 */}
+                  {/* 第四行：命令行代码块 —— 与上方展示的取件码同源 */}
                   <div style={{
                     background: "#1e293b",
                     borderRadius: 8,
@@ -2583,16 +2625,16 @@ export default function DomainDetailPage({
                     <span style={{ fontSize: "14px", fontFamily: "monospace", flex: 1 }}>
                       <span style={{ color: "#22c55e" }}>dv</span>
                       <span style={{ color: "#eab308" }}> transfer</span>
-                      <span style={{ color: "#FFFFFF" }}> recv A1B2C3</span>
+                      <span style={{ color: "#FFFFFF" }}> recv {pickupCode || "……"}</span>
                     </span>
-                    {copiedCommand ? (
+                    {recvCommand && (copiedCommand ? (
                       <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#52c41a" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" style={{ flexShrink: 0 }}>
                         <polyline points="20 6 9 17 4 12" />
                       </svg>
                     ) : (
                       <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ cursor: "pointer", flexShrink: 0 }}
                         onClick={() => {
-                          navigator.clipboard.writeText("dv transfer recv A1B2C3").then(() => {
+                          navigator.clipboard.writeText(recvCommand).then(() => {
                             setCopiedCommand(true);
                             setTimeout(() => setCopiedCommand(false), 2000);
                           });
@@ -2601,57 +2643,55 @@ export default function DomainDetailPage({
                         <rect x="9" y="9" width="13" height="13" rx="2" ry="2" />
                         <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
                       </svg>
-                    )}
+                    ))}
                   </div>
 
-                  {/* 第五行：文件传输进度卡片 */}
+                  {/* 第五行：真实传输进度 */}
                   <div style={{
                     border: "1px solid #e8e8e8",
                     borderRadius: 8,
                     padding: "16px 20px",
                     background: "#FFFFFF",
                   }}>
-                    {/* 文件名与大小 */}
                     <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 12 }}>
-                      <span style={{ fontSize: "16px", fontWeight: "bold", color: "var(--text-label)" }}>data.crypt</span>
-                      <span style={{ fontSize: "14px", color: "var(--text-caption)" }}>{downloadedStr}</span>
+                      <span style={{ fontSize: "16px", fontWeight: "bold", color: "var(--text-label)" }}>
+                        {transferJob.fileName || transferPath.split("/").pop() || "待发送文件"}
+                      </span>
+                      <span style={{ fontSize: "14px", color: "var(--text-caption)" }}>
+                        {transferJob.total
+                          ? `${formatBytes(transferJob.processed)} / ${formatBytes(transferJob.total)}`
+                          : "--"}
+                      </span>
                     </div>
 
-                    {/* 进度条 */}
-                    <div style={{ position: "relative", marginBottom: 8 }}>
-                      <div style={{
-                        width: "100%",
-                        height: 14,
-                        borderRadius: 7,
-                        background: "#f0f0f0",
-                        position: "relative",
-                        overflow: "hidden",
-                      }}>
-                        <div style={{
-                          width: `${pct}%`,
-                          height: "100%",
-                          borderRadius: 7,
-                          background: "var(--color-primary)",
-                          transition: "width 300ms",
-                        }} />
-                        <div style={{
-                          position: "absolute",
-                          inset: 0,
-                          display: "flex",
-                          alignItems: "center",
-                          justifyContent: "center",
-                          fontSize: "11px",
-                          color: isTextOnFill ? "#FFFFFF" : "var(--color-primary)",
-                          fontWeight: 600,
-                        }}>{pctText}</div>
-                      </div>
-                    </div>
+                    <ProgressBar value={percent} height={14} />
 
-                    {/* 状态信息 */}
-                    <div style={{ display: "flex", justifyContent: "space-between", fontSize: "14px", color: "var(--text-caption)" }}>
-                      <span>预计剩余 {remainingStr}</span>
-                      <span>下载速度 {speedStr}</span>
+                    <div style={{ display: "flex", justifyContent: "space-between", fontSize: "14px", color: "var(--text-caption)", marginTop: 8 }}>
+                      <span>{failed ? (transferJob.message || "传输失败") : statusText}</span>
+                      <span>{percent === null ? "" : `${percent}%`}</span>
                     </div>
+                  </div>
+
+                  {/* 底部：取消传输（唯一的中断入口；关闭弹窗不会中断） */}
+                  {!transferJob.done && (
+                    <div style={{ display: "flex", justifyContent: "flex-end" }}>
+                      <button
+                        onClick={() => { void cancelTransfer(); }}
+                        style={{
+                          height: 36,
+                          padding: "0 20px",
+                          borderRadius: 4,
+                          background: "#FFFFFF",
+                          color: "var(--text-label)",
+                          border: "1px solid var(--border-field)",
+                          cursor: "pointer",
+                          fontSize: "14px",
+                        }}
+                      >取消传输</button>
+                    </div>
+                  )}
+                  <div style={{ fontSize: "12px", color: "var(--text-caption)", textAlign: "center" }}>
+                    关闭本弹窗不会中断传输，取件码在有效期内仍可使用。
                   </div>
                 </div>
               );
@@ -2828,6 +2868,10 @@ export default function DomainDetailPage({
           </div>
         </div>
       )}
+
+      {/* 变更类操作的统一错误出口。接真实接口后每一次变更都可能被后端拒绝
+          （权限、状态非法、重名…），必须把 message 显示出来，而不是装作成功。 */}
+      <Toast message={actionError} onClose={() => setActionError("")} />
     </div>
   );
 }

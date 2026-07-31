@@ -408,15 +408,107 @@ void RegisterInstanceRoutes(httplib::Server* server, const cli_support::AppConte
 
 void RegisterAuditRoutes(httplib::Server* server, const cli_support::AppContext& ctx) {
   server->Get("/api/audits", [ctx](const httplib::Request& req, httplib::Response& res) {
-    Guarded(ctx, req, res, [&ctx, &req](const GuardOutcome&, httplib::Response& r) {
+    Guarded(ctx, req, res, [&ctx, &req](const GuardOutcome& guard, httplib::Response& r) {
       const QString type = Q(req.get_param_value("type"));
+      const QString domain_filter = Q(req.get_param_value("domain")).trimmed();
+      const bool pending_only = req.get_param_value("status") == "pending";
+
+      // 待审核的安全域集合：不给 domain 时聚合"本人创建的全部安全域"。
+      //
+      // 不能直接把空串透传给 ListAudits——SDK 侧是 `domain_code == ""` 的精确匹配
+      // （dscc/core/net/api/audit_list_api.cpp），永远匹配不到任何一行，全局审核页
+      // 会恒为空。dv audit list 本来就是逐域查询后再合并的，这里照做。
+      QList<dscc::DomainInfo> domains;
+      bridge::OpResult status;
+      if (domain_filter.isEmpty()) {
+        for (const dscc::DomainInfo& domain : ctx.bridge.ListDomains(&status)) {
+          if (bridge::IsDomainCreateFailed(domain)) {
+            continue;
+          }
+          // 审核是创建者的权限，非创建者查了也审不了。
+          if (domain.creator_user_id.trimmed() == guard.session.user_id.trimmed()) {
+            domains.append(domain);
+          }
+        }
+        if (!status.ok) {
+          SetError(&r, status.code == 0 ? 1 : status.code, status.error);
+          return;
+        }
+      } else {
+        const auto detail = ctx.bridge.DetailDomain(domain_filter);
+        if (!detail.has_value()) {
+          SetError(&r, 5, QStringLiteral("未找到安全域: ") + domain_filter);
+          return;
+        }
+        domains.append(*detail);
+      }
+
+      QJsonArray items;
+
+      // 实例化申请：dscc 没有把它归进 ListAudits，得从各域的实例列表里挑出待审的。
+      // 归一化成与白名单/导出同形状的条目，让前端只维护一张表。
+      if (type == QStringLiteral("instance")) {
+        for (const dscc::DomainInfo& domain : domains) {
+          const auto instances = ctx.bridge.ListInstances(domain.domain_code, &status);
+          if (!status.ok) {
+            SetError(&r, status.code == 0 ? 1 : status.code, status.error);
+            return;
+          }
+          for (const dscc::InstanceInfo& instance : instances) {
+            if (pending_only && instance.instance_status != bridge::kInstanceStatusPending) {
+              continue;
+            }
+            QJsonObject object;
+            object.insert(QStringLiteral("kind"), QStringLiteral("instance"));
+            // applyCode 用实例编号：审核动作走 POST /api/audits/instance/{instanceCode}。
+            object.insert(QStringLiteral("applyCode"), instance.instance_code);
+            object.insert(QStringLiteral("instanceCode"), instance.instance_code);
+            object.insert(QStringLiteral("fileName"), instance.instance_name);
+            object.insert(QStringLiteral("applicantUserId"), instance.creator_user_id);
+            object.insert(QStringLiteral("status"), static_cast<int>(instance.instance_status));
+            object.insert(QStringLiteral("statusText"),
+                          bridge::InstanceStatusText(instance.instance_status));
+            object.insert(QStringLiteral("expireAt"), static_cast<qint64>(instance.expire_at));
+            object.insert(QStringLiteral("createdAt"), static_cast<qint64>(instance.created_at));
+            object.insert(QStringLiteral("createdAtText"),
+                          bridge::FormatTimestamp(instance.created_at));
+            object.insert(QStringLiteral("domainCode"), domain.domain_code);
+            object.insert(QStringLiteral("domainName"), domain.domain_name);
+            items.append(object);
+          }
+        }
+        QJsonObject body;
+        body.insert(QLatin1String("audits"), items);
+        SetJson(&r, 200, Dump(body));
+        return;
+      }
+
       // 与 dv audit list --type 一致：whitelist=1、export=2。
       const uint32_t apply_type =
           type == QStringLiteral("export") ? bridge::kApplyTypeExport : bridge::kApplyTypeWhitelist;
-      bridge::OpResult status;
-      const auto audits =
-          ctx.bridge.ListAudits(Q(req.get_param_value("domain")), apply_type, &status);
-      SetQueryResult(&r, status, ToJsonArray(audits), "audits");
+      for (const dscc::DomainInfo& domain : domains) {
+        const auto audits = ctx.bridge.ListAudits(domain.domain_code, apply_type, &status);
+        if (!status.ok) {
+          SetError(&r, status.code == 0 ? 1 : status.code, status.error);
+          return;
+        }
+        for (const dscc::AuditInfo& audit : audits) {
+          if (pending_only && audit.status != bridge::kAuditStatusPending) {
+            continue;
+          }
+          QJsonObject object = ToJson(audit);
+          object.insert(QStringLiteral("kind"), type == QStringLiteral("export")
+                                                    ? QStringLiteral("export")
+                                                    : QStringLiteral("whitelist"));
+          // dscc::AuditInfo 不带域字段，而跨域聚合后前端必须能说清"这条是哪个域的"。
+          object.insert(QStringLiteral("domainCode"), domain.domain_code);
+          object.insert(QStringLiteral("domainName"), domain.domain_name);
+          items.append(object);
+        }
+      }
+      QJsonObject body;
+      body.insert(QLatin1String("audits"), items);
+      SetJson(&r, 200, Dump(body));
     });
   });
 
@@ -504,6 +596,40 @@ void RegisterMessageRoutes(httplib::Server* server, const cli_support::AppContex
   });
 }
 
+// ---- 服务端文件浏览 ----
+// Web 端"选择文件"选的是守护进程所在主机上的文件：浏览器的 <input type=file> 只
+// 拿得到文件名，而加密/导入/白名单全部按绝对路径工作。列目录由守护进程执行——
+// 本进程以 dvweb 用户 + ProtectSystem=strict 运行，看到的文件树并不完整。
+
+void RegisterFsRoutes(httplib::Server* server, const cli_support::AppContext& ctx) {
+  server->Get("/api/fs/list", [ctx](const httplib::Request& req, httplib::Response& res) {
+    Guarded(ctx, req, res, [&ctx, &req](const GuardOutcome&, httplib::Response& r) {
+      bridge::OpResult status;
+      const auto listing = ctx.bridge.ListDirectory(
+          Q(req.get_param_value("path")), req.get_param_value("hidden") == "1",
+          req.get_param_value("dirsOnly") == "1", Q(req.get_param_value("filter")), &status);
+      if (!listing.has_value()) {
+        SetError(&r, status.code == 0 ? 1 : status.code, status.error);
+        return;
+      }
+      QJsonObject body;
+      body.insert(QStringLiteral("path"), listing->path);
+      body.insert(QStringLiteral("parent"), listing->parent);
+      body.insert(QStringLiteral("truncated"), listing->truncated);
+      body.insert(QStringLiteral("entries"), ToJsonArray(listing->entries));
+      SetJson(&r, 200, Dump(body));
+    });
+  });
+
+  server->Get("/api/fs/disks", [ctx](const httplib::Request& req, httplib::Response& res) {
+    Guarded(ctx, req, res, [&ctx](const GuardOutcome&, httplib::Response& r) {
+      bridge::OpResult status;
+      const auto devices = ctx.bridge.ListBlockDevices(&status);
+      SetQueryResult(&r, status, ToJsonArray(devices), "devices");
+    });
+  });
+}
+
 }  // namespace
 
 void RegisterApiRoutes(httplib::Server* server, const cli_support::AppContext& ctx) {
@@ -513,6 +639,7 @@ void RegisterApiRoutes(httplib::Server* server, const cli_support::AppContext& c
   RegisterInstanceRoutes(server, ctx);
   RegisterAuditRoutes(server, ctx);
   RegisterMessageRoutes(server, ctx);
+  RegisterFsRoutes(server, ctx);
 }
 
 }  // namespace web

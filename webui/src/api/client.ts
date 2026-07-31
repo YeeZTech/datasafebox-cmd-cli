@@ -137,6 +137,76 @@ export interface AuditInfo {
   statusText: string;
   instanceCode: string;
   createdAtText: string;
+  /** "whitelist" | "export" | "instance"，跨域聚合时用于区分条目来源。 */
+  kind?: string;
+  /** 授权截止时刻（epoch 毫秒），0 = 永久。 */
+  expireAt?: number;
+  /** 已按 UTC+8 渲染并标注时区的期限文案，直接展示，不要在前端重新格式化。 */
+  expireAtText?: string;
+  /** 跨域聚合时注入：dscc 的审核条目本身不带安全域字段。 */
+  domainCode?: string;
+  domainName?: string;
+}
+
+/** 服务端（dvagentd 主机）上的一个目录项。 */
+export interface DirEntry {
+  name: string;
+  path: string;
+  isDir: boolean;
+  isSymlink: boolean;
+  size: number;
+  sizeText: string;
+  modifiedAt: number;
+  modifiedAtText: string;
+  readable: boolean;
+}
+
+export interface DirListing {
+  path: string;
+  parent: string;
+  truncated: boolean;
+  entries: DirEntry[];
+}
+
+/** 可作为 dv instance create --disk 目标的块设备。 */
+export interface BlockDevice {
+  path: string;
+  name: string;
+  sizeBytes: number;
+  sizeText: string;
+  fsType: string;
+  label: string;
+  model: string;
+  mountPoint: string;
+  removable: boolean;
+  eligible: boolean;
+  ineligibleReason: string;
+}
+
+/** 传输阶段，取值同守护进程的 TransferProgress.Stage。 */
+export const JOB_STAGE = {
+  creatingRoom: 0,
+  waitingPeer: 1,
+  connecting: 2,
+  transferring: 3,
+  finished: 4,
+} as const;
+
+/** /api/jobs/{id}/events 推送的一帧。 */
+export interface JobEvent {
+  processed: number;
+  total: number;
+  finished: boolean;
+  stage: number;
+  stageText: string;
+  /** 传输作业专有：6 位取件码。一经产生，之后每一帧都会重复携带。 */
+  roomCode?: string;
+  fileName?: string;
+  ok?: boolean;
+  code?: number;
+  message?: string;
+  /** 加密作业完成时：守护进程实际落盘的路径（可能带 " (N)" 后缀）。 */
+  resultPath?: string;
 }
 
 export interface MessageInfo {
@@ -180,10 +250,22 @@ export const domainApi = {
   detail: (code: string) => api.get<DomainInfo>(`/api/domains/${encodeURIComponent(code)}`),
   create: (payload: { name: string; payType: number; remarks?: string; users?: string[] }) =>
     api.post<{ ok: boolean; domainCode: string }>("/api/domains", payload),
+  /** 只能改描述（对应 dv domain update --desc）。 */
+  update: (code: string, remarks: string) =>
+    api.patch(`/api/domains/${encodeURIComponent(code)}`, { remarks }),
   close: (code: string) => api.post(`/api/domains/${encodeURIComponent(code)}/close`),
   archive: (code: string) => api.post(`/api/domains/${encodeURIComponent(code)}/archive`),
   unarchive: (code: string) => api.post(`/api/domains/${encodeURIComponent(code)}/unarchive`),
   remove: (code: string) => api.del(`/api/domains/${encodeURIComponent(code)}`),
+  /** user 传用户账号/用户名，由网关经 Casdoor 解析成 authUserId。 */
+  addUser: (code: string, user: string) =>
+    api.post(`/api/domains/${encodeURIComponent(code)}/users`, { user }),
+  /**
+   * 必须传 authUserId 而非 account：网关把 URL 段原样交给 RemoveUserFromDomain，
+   * 而它认的是 auth_user_id（dv domain remove-user 也是先把账号解析成 id 再调）。
+   */
+  removeUser: (code: string, authUserId: string) =>
+    api.del(`/api/domains/${encodeURIComponent(code)}/users/${encodeURIComponent(authUserId)}`),
 };
 
 export const instanceApi = {
@@ -191,6 +273,17 @@ export const instanceApi = {
     api.get<{ instances: InstanceInfo[] }>(
       `/api/instances${domainCode ? `?domain=${encodeURIComponent(domainCode)}` : ""}`),
   detail: (code: string) => api.get<InstanceInfo>(`/api/instances/${encodeURIComponent(code)}`),
+  /**
+   * expireDate 必填（形如 2026-07-30，表示该日 23:59:59 UTC+8 前有效）。
+   * 网关刻意不代填默认值：授权期限必须是用户看见并确认过的。
+   */
+  create: (payload: {
+    domainCode: string;
+    instanceName: string;
+    diskPartition: string;
+    whitelistPath?: string;
+    expireDate: string;
+  }) => api.post<{ ok: boolean; instanceCode: string }>("/api/instances", payload),
   start: (code: string) => api.post(`/api/instances/${encodeURIComponent(code)}/start`),
   remove: (code: string) => api.del(`/api/instances/${encodeURIComponent(code)}`),
   addWhitelist: (code: string, path: string, expireDate?: string) =>
@@ -202,9 +295,20 @@ export const instanceApi = {
 };
 
 export const auditApi = {
-  list: (type: "whitelist" | "export", domainCode?: string) =>
+  /**
+   * 不传 domainCode 时网关会跨"本人创建的全部安全域"聚合（对应 dv audit list）。
+   * type=instance 返回归一化后的实例化申请，applyCode 即实例编号。
+   */
+  list: (type: "whitelist" | "export" | "instance", domainCode?: string, pendingOnly = false) =>
     api.get<{ audits: AuditInfo[] }>(
-      `/api/audits?type=${type}${domainCode ? `&domain=${encodeURIComponent(domainCode)}` : ""}`),
+      `/api/audits?type=${type}` +
+        (domainCode ? `&domain=${encodeURIComponent(domainCode)}` : "") +
+        (pendingOnly ? "&status=pending" : "")),
+  /**
+   * reason 仅在 reject 时有意义（拒绝原因）。approve 不需要传任何凭据——
+   * approveSign 由 CoreLib 用安全域私钥对本地记录的 fileHash 现签，见
+   * dscc/core/ops/op_task_audit.cpp。
+   */
   decide: (applyCode: string, approved: boolean, fileCode?: string, reason?: string) =>
     api.post(`/api/audits/${encodeURIComponent(applyCode)}`, { approved, fileCode, reason }),
   decideInstance: (instanceCode: string, approved: boolean) =>
@@ -216,4 +320,40 @@ export const messageApi = {
   read: (code: string) => api.post(`/api/messages/${encodeURIComponent(code)}/read`),
   readAll: () => api.post("/api/messages/read-all"),
   remove: (code: string) => api.del(`/api/messages/${encodeURIComponent(code)}`),
+};
+
+export const userApi = {
+  detail: (authUserId: string) =>
+    api.get<VisibleUser>(`/api/users/${encodeURIComponent(authUserId)}`),
+};
+
+/**
+ * 服务端文件浏览。选的是 **dvagentd 所在主机** 上的文件——浏览器的 <input type=file>
+ * 只拿得到文件名，而加密/导入/白名单接口全部按绝对路径工作。
+ */
+export const fsApi = {
+  list: (options: { path?: string; hidden?: boolean; dirsOnly?: boolean; filter?: string } = {}) => {
+    const params = new URLSearchParams();
+    if (options.path) params.set("path", options.path);
+    if (options.hidden) params.set("hidden", "1");
+    if (options.dirsOnly) params.set("dirsOnly", "1");
+    if (options.filter) params.set("filter", options.filter);
+    return api.get<DirListing>(`/api/fs/list?${params.toString()}`);
+  },
+  disks: () => api.get<{ devices: BlockDevice[] }>("/api/fs/disks"),
+};
+
+/** 长耗时作业（加密 / 导入 / 传输发送）。进度经 SSE 订阅，见 api/jobs.ts。 */
+export const jobApi = {
+  /** 加密。dstFile 可省略，由守护进程推导 <源文件名>.sealed 并回传 resultPath。 */
+  encrypt: (payload: { srcFile: string; dstFile?: string; publicKey: string }) =>
+    api.post<{ jobId: string }>("/api/encrypt", payload),
+  importFile: (instanceCode: string, path: string) =>
+    api.post<{ jobId: string }>(`/api/instances/${encodeURIComponent(instanceCode)}/import`, {
+      path,
+    }),
+  /** 传输发送端。接收端是 `dv transfer recv <取件码>`。 */
+  transferSend: (path: string, domainCode?: string) =>
+    api.post<{ jobId: string }>("/api/transfer/send", { path, domainCode }),
+  cancel: (jobId: string) => api.post(`/api/jobs/${encodeURIComponent(jobId)}/cancel`),
 };

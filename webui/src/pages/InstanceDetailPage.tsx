@@ -10,21 +10,9 @@ import {
   MOCK_PROCESS_WHITELIST,
 } from "../api/mockData";
 import { usePreviewMode } from "../state/previewMode";
+import { formatBytes } from "../utils/format";
 import { Card, EmptyState } from "../components/ui";
 
-/** 字节数 → 人类可读大小（如 "12MB"/"1.1GB"），用于"文件导出申请"表的总文件大小列。 */
-function formatBytes(bytes: number): string {
-  if (!bytes || bytes <= 0) return "0B";
-  const units = ["B", "KB", "MB", "GB", "TB"];
-  let value = bytes;
-  let unitIndex = 0;
-  while (value >= 1024 && unitIndex < units.length - 1) {
-    value /= 1024;
-    unitIndex += 1;
-  }
-  const formatted = unitIndex === 0 || value >= 10 ? Math.round(value).toString() : value.toFixed(1);
-  return `${formatted}${units[unitIndex]}`;
-}
 
 function StatusBadge({ status }: { status: string }) {
   const isAuthorized = status === "已授权";

@@ -108,6 +108,16 @@ class DvAgentServiceImpl final : public dvagent::v1::DvAgent::Service {
   grpc::Status StreamInstanceStatus(grpc::ServerContext*, const dvagent::v1::InstanceRef*,
                                     grpc::ServerWriter<dvagent::v1::InstanceStatus>*) override;
 
+  // 点对点文件传输（发送端）。接收端是 dv transfer recv，不经过守护进程。
+  grpc::Status SendFile(grpc::ServerContext*, const dvagent::v1::SendFileRequest*,
+                        grpc::ServerWriter<dvagent::v1::TransferProgress>*) override;
+
+  // 服务端文件浏览（Web 端的文件/磁盘选择器）。
+  grpc::Status ListDirectory(grpc::ServerContext*, const dvagent::v1::ListDirectoryRequest*,
+                             dvagent::v1::ListDirectoryReply*) override;
+  grpc::Status ListBlockDevices(grpc::ServerContext*, const dvagent::v1::Empty*,
+                                dvagent::v1::BlockDeviceListReply*) override;
+
   // db (hidden maintenance: dump the encrypted local domain DB)
   grpc::Status ListDbTables(grpc::ServerContext*, const dvagent::v1::Empty*,
                             dvagent::v1::DbTableListReply*) override;
@@ -121,6 +131,14 @@ class DvAgentServiceImpl final : public dvagent::v1::DvAgent::Service {
   // Returns true and leaves the bridge ready when a session is active; on
   // failure fills `reply` with code 3 (not logged in) / 1 and returns false.
   bool EnsureSession(dvagent::v1::StatusReply* reply);
+
+  // EnsureSession 中不依赖 bridge 的那一半：只读本地 session.json 并校验 token
+  // 未过期，不初始化 UserAssets、不碰 WCDB。
+  //
+  // 给那些**不进 BridgeExecutor** 的处理器用（文件浏览、传输发送）：它们不触碰
+  // CoreLib 状态，却仍是浏览器可达的接口，必须鉴权；而走 executor_ 会让它们排在
+  // 一个可能长达数分钟的加密作业后面（op_mutex_ 全程持锁），文件选择器会直接卡死。
+  static bool HasLiveSession(dvagent::v1::StatusReply* reply);
 
   // Re-establishes the on-machine state (LUKS mount + kernel domain) of the
   // current user's still-"running" instances after it was lost to a machine
