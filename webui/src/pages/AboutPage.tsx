@@ -60,19 +60,29 @@ export default function AboutPage() {
         paddingBottom: 8,
       }}>
         <div style={{ marginBottom: 4 }}>
-          <span style={{
-            fontSize: "14px",
-            color: "var(--color-primary)",
-            textDecoration: "underline",
-            cursor: "pointer",
-          }}>用户协议</span>
+          <span
+            style={{
+              fontSize: "14px",
+              color: "var(--color-primary)",
+              textDecoration: "underline",
+              cursor: "pointer",
+              transition: "color 120ms",
+            }}
+            onMouseEnter={(e) => { e.currentTarget.style.color = "var(--link-hover)"; }}
+            onMouseLeave={(e) => { e.currentTarget.style.color = "var(--color-primary)"; }}
+          >用户协议</span>
           <span style={{ fontSize: "14px", color: "#ccc", margin: "0 4px" }}>|</span>
-          <span style={{
-            fontSize: "14px",
-            color: "var(--color-primary)",
-            textDecoration: "underline",
-            cursor: "pointer",
-          }}>历史版本</span>
+          <span
+            style={{
+              fontSize: "14px",
+              color: "var(--color-primary)",
+              textDecoration: "underline",
+              cursor: "pointer",
+              transition: "color 120ms",
+            }}
+            onMouseEnter={(e) => { e.currentTarget.style.color = "var(--link-hover)"; }}
+            onMouseLeave={(e) => { e.currentTarget.style.color = "var(--color-primary)"; }}
+          >历史版本</span>
         </div>
         <div style={{ fontSize: "12px", color: "#999", marginBottom: 2 }}>
           Copyright &copy; YeeZTech 北京熠智科技有限公司 版权所有

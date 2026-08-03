@@ -1042,7 +1042,9 @@ export default function DomainDetailPage({
                   key: "action", title: "操作", align: "right", render: (u) => (
                     <button
                       onClick={() => { void handleRemoveUser(u.authUserId); }}
-                      style={{ border: "none", background: "none", color: "#ff4d4f", cursor: "pointer", fontSize: "14px", padding: 0 }}
+                      style={{ border: "none", background: "none", color: "#ff4d4f", cursor: "pointer", fontSize: "14px", padding: 0, transition: "color 120ms" }}
+                      onMouseEnter={(e) => { e.currentTarget.style.color = "#d9363e"; e.currentTarget.style.textDecoration = "underline"; }}
+                      onMouseLeave={(e) => { e.currentTarget.style.color = "#ff4d4f"; e.currentTarget.style.textDecoration = "none"; }}
                     >移除</button>
                   ),
                 },
@@ -1086,8 +1088,10 @@ export default function DomainDetailPage({
                 key: "action", title: "操作", align: "right", render: (f) => (
                   f.ok ? (
                     <span
-                      style={{ color: "var(--color-primary)", cursor: "pointer", fontSize: "14px" }}
+                      style={{ color: "var(--color-primary)", cursor: "pointer", fontSize: "14px", transition: "color 120ms" }}
                       onClick={() => { void startTransfer(f.dstPath); }}
+                      onMouseEnter={(e) => { e.currentTarget.style.color = "var(--link-hover)"; e.currentTarget.style.textDecoration = "underline"; }}
+                      onMouseLeave={(e) => { e.currentTarget.style.color = "var(--color-primary)"; e.currentTarget.style.textDecoration = "none"; }}
                     >生成取件码</span>
                   ) : (
                     <span style={{ color: "#ff4d4f", fontSize: "14px" }} title={f.error}>加密失败</span>
@@ -1128,11 +1132,13 @@ export default function DomainDetailPage({
               {
                 key: "action", title: "操作", align: "right", render: (item) => (
                   <span
-                    style={{ color: "var(--color-primary)", cursor: "pointer", fontSize: "14px" }}
+                    style={{ color: "var(--color-primary)", cursor: "pointer", fontSize: "14px", transition: "color 120ms" }}
                     onClick={() => {
                       setSelectedInstance(item);
                       setShowInstanceModal(true);
                     }}
+                    onMouseEnter={(e) => { e.currentTarget.style.color = "var(--link-hover)"; e.currentTarget.style.textDecoration = "underline"; }}
+                    onMouseLeave={(e) => { e.currentTarget.style.color = "var(--color-primary)"; e.currentTarget.style.textDecoration = "none"; }}
                   >查看</span>
                 ),
               },
@@ -1168,7 +1174,9 @@ export default function DomainDetailPage({
               {
                 key: "action", title: "操作", align: "right", render: (item) => (
                   <span
-                    style={{ color: "var(--color-primary)", cursor: "pointer", fontSize: "14px" }}
+                    style={{ color: "var(--color-primary)", cursor: "pointer", fontSize: "14px", transition: "color 120ms" }}
+                    onMouseEnter={(e) => { e.currentTarget.style.color = "var(--link-hover)"; e.currentTarget.style.textDecoration = "underline"; }}
+                    onMouseLeave={(e) => { e.currentTarget.style.color = "var(--color-primary)"; e.currentTarget.style.textDecoration = "none"; }}
                     onClick={() => {
                       setSelectedWhitelist({
                         applyId: item.applyCode || "-",
@@ -1220,7 +1228,9 @@ export default function DomainDetailPage({
               {
                 key: "action", title: "操作", align: "right", render: (item) => (
                   <span
-                    style={{ color: "var(--color-primary)", cursor: "pointer", fontSize: "14px" }}
+                    style={{ color: "var(--color-primary)", cursor: "pointer", fontSize: "14px", transition: "color 120ms" }}
+                    onMouseEnter={(e) => { e.currentTarget.style.color = "var(--link-hover)"; e.currentTarget.style.textDecoration = "underline"; }}
+                    onMouseLeave={(e) => { e.currentTarget.style.color = "var(--color-primary)"; e.currentTarget.style.textDecoration = "none"; }}
                     onClick={() => {
                       setSelectedExport({
                         applyId: item.applyCode || "-",
@@ -1843,7 +1853,14 @@ export default function DomainDetailPage({
               </h2>
               <button
                 onClick={() => { if (!isEncrypting) closeEncryptModal(); }}
-                style={{ border: "none", background: "none", cursor: isEncrypting ? "not-allowed" : "pointer", fontSize: "24px", color: "#999", padding: "0 4px", lineHeight: 1 }}
+                style={{
+                  width: 24, height: 24, borderRadius: 12, border: "none", background: "transparent",
+                  color: "var(--text-label)", fontSize: "20px", cursor: isEncrypting ? "not-allowed" : "pointer",
+                  display: "flex", alignItems: "center", justifyContent: "center", padding: 0, lineHeight: 1,
+                  transition: "background-color 120ms, color 120ms",
+                }}
+                onMouseEnter={(e) => { if (!isEncrypting) { e.currentTarget.style.background = "var(--bg-gray)"; e.currentTarget.style.color = "var(--color-primary)"; } }}
+                onMouseLeave={(e) => { e.currentTarget.style.background = "transparent"; e.currentTarget.style.color = "var(--text-label)"; }}
               >×</button>
             </div>
 
@@ -2080,7 +2097,14 @@ export default function DomainDetailPage({
               </h2>
               <button
                 onClick={() => setShowEncryptSuccessModal(false)}
-                style={{ border: "none", background: "none", cursor: "pointer", fontSize: "24px", color: "#999", padding: "0 4px", lineHeight: 1 }}
+                style={{
+                  width: 24, height: 24, borderRadius: 12, border: "none", background: "transparent",
+                  color: "var(--text-label)", fontSize: "20px", cursor: "pointer",
+                  display: "flex", alignItems: "center", justifyContent: "center", padding: 0, lineHeight: 1,
+                  transition: "background-color 120ms, color 120ms",
+                }}
+                onMouseEnter={(e) => { e.currentTarget.style.background = "var(--bg-gray)"; e.currentTarget.style.color = "var(--color-primary)"; }}
+                onMouseLeave={(e) => { e.currentTarget.style.background = "transparent"; e.currentTarget.style.color = "var(--text-label)"; }}
               >×</button>
             </div>
 
@@ -2196,7 +2220,14 @@ export default function DomainDetailPage({
               </h2>
               <button
                 onClick={() => setShowRemoveConfirmModal(false)}
-                style={{ border: "none", background: "none", cursor: "pointer", fontSize: "24px", color: "#999", padding: "0 4px", lineHeight: 1 }}
+                style={{
+                  width: 24, height: 24, borderRadius: 12, border: "none", background: "transparent",
+                  color: "var(--text-label)", fontSize: "20px", cursor: "pointer",
+                  display: "flex", alignItems: "center", justifyContent: "center", padding: 0, lineHeight: 1,
+                  transition: "background-color 120ms, color 120ms",
+                }}
+                onMouseEnter={(e) => { e.currentTarget.style.background = "var(--bg-gray)"; e.currentTarget.style.color = "var(--color-primary)"; }}
+                onMouseLeave={(e) => { e.currentTarget.style.background = "transparent"; e.currentTarget.style.color = "var(--text-label)"; }}
               >×</button>
             </div>
 
@@ -2296,7 +2327,14 @@ export default function DomainDetailPage({
               </h2>
               <button
                 onClick={() => setShowTransferModal(false)}
-                style={{ border: "none", background: "none", cursor: "pointer", fontSize: "24px", color: "#999", padding: "0 4px", lineHeight: 1 }}
+                style={{
+                  width: 24, height: 24, borderRadius: 12, border: "none", background: "transparent",
+                  color: "var(--text-label)", fontSize: "20px", cursor: "pointer",
+                  display: "flex", alignItems: "center", justifyContent: "center", padding: 0, lineHeight: 1,
+                  transition: "background-color 120ms, color 120ms",
+                }}
+                onMouseEnter={(e) => { e.currentTarget.style.background = "var(--bg-gray)"; e.currentTarget.style.color = "var(--color-primary)"; }}
+                onMouseLeave={(e) => { e.currentTarget.style.background = "transparent"; e.currentTarget.style.color = "var(--text-label)"; }}
               >×</button>
             </div>
 
@@ -2336,13 +2374,15 @@ export default function DomainDetailPage({
                         <polyline points="20 6 9 17 4 12" />
                       </svg>
                     ) : (
-                      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="var(--color-primary)" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ cursor: "pointer", flexShrink: 0 }}
+                      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="var(--color-primary)" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ cursor: "pointer", flexShrink: 0, opacity: 0.75, transition: "opacity 120ms" }}
                         onClick={() => {
                           navigator.clipboard.writeText(pickupCode).then(() => {
                             setCopiedPickupCode(true);
                             setTimeout(() => setCopiedPickupCode(false), 2000);
                           });
                         }}
+                        onMouseEnter={(e) => { e.currentTarget.style.opacity = "1"; }}
+                        onMouseLeave={(e) => { e.currentTarget.style.opacity = "0.75"; }}
                       >
                         <rect x="9" y="9" width="13" height="13" rx="2" ry="2" />
                         <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
@@ -2375,13 +2415,15 @@ export default function DomainDetailPage({
                         <polyline points="20 6 9 17 4 12" />
                       </svg>
                     ) : (
-                      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ cursor: "pointer", flexShrink: 0 }}
+                      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ cursor: "pointer", flexShrink: 0, opacity: 0.75, transition: "opacity 120ms" }}
                         onClick={() => {
                           navigator.clipboard.writeText(recvCommand).then(() => {
                             setCopiedCommand(true);
                             setTimeout(() => setCopiedCommand(false), 2000);
                           });
                         }}
+                        onMouseEnter={(e) => { e.currentTarget.style.opacity = "1"; }}
+                        onMouseLeave={(e) => { e.currentTarget.style.opacity = "0.75"; }}
                       >
                         <rect x="9" y="9" width="13" height="13" rx="2" ry="2" />
                         <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
@@ -2429,7 +2471,12 @@ export default function DomainDetailPage({
                           border: "1px solid var(--border-field)",
                           cursor: "pointer",
                           fontSize: "14px",
+                          transition: "background-color 120ms",
                         }}
+                        onMouseEnter={(e) => { e.currentTarget.style.backgroundColor = "var(--btn-secondary-hover)"; }}
+                        onMouseLeave={(e) => { e.currentTarget.style.backgroundColor = "#FFFFFF"; }}
+                        onMouseDown={(e) => { e.currentTarget.style.backgroundColor = "var(--btn-secondary-pressed)"; }}
+                        onMouseUp={(e) => { e.currentTarget.style.backgroundColor = "var(--btn-secondary-hover)"; }}
                       >取消传输</button>
                     </div>
                   )}
@@ -2538,15 +2585,23 @@ export default function DomainDetailPage({
             justifyContent: "space-between",
             alignItems: "center",
           }}>
-            <label style={{
-              display: "flex",
-              alignItems: "center",
-              gap: 8,
-              cursor: "pointer",
-              fontSize: "14px",
-              color: "#FFFFFF",
-              userSelect: "none",
-            }}>
+            <label
+              style={{
+                display: "flex",
+                alignItems: "center",
+                gap: 8,
+                cursor: "pointer",
+                fontSize: "14px",
+                color: "#FFFFFF",
+                userSelect: "none",
+                padding: "4px 8px",
+                margin: "-4px -8px",
+                borderRadius: 4,
+                transition: "background-color 120ms",
+              }}
+              onMouseEnter={(e) => { e.currentTarget.style.background = "rgba(255,255,255,0.08)"; }}
+              onMouseLeave={(e) => { e.currentTarget.style.background = "transparent"; }}
+            >
               <input
                 type="checkbox"
                 checked={guideDontShowAgain}
@@ -2574,13 +2629,26 @@ export default function DomainDetailPage({
                     padding: "6px 16px",
                     borderRadius: 4,
                     background: "transparent",
-                    color: "#FFFFFF",
-                    border: "1px solid #FFFFFF",
+                    color: "rgba(255,255,255,0.75)",
+                    border: "1px solid rgba(255,255,255,0.3)",
                     cursor: "pointer",
                     fontSize: "14px",
                     fontWeight: 500,
                     whiteSpace: "nowrap",
+                    transition: "background-color 120ms, border-color 120ms, color 120ms",
                   }}
+                  onMouseEnter={(e) => {
+                    e.currentTarget.style.background = "rgba(255,255,255,0.08)";
+                    e.currentTarget.style.borderColor = "rgba(255,255,255,0.6)";
+                    e.currentTarget.style.color = "#FFFFFF";
+                  }}
+                  onMouseLeave={(e) => {
+                    e.currentTarget.style.background = "transparent";
+                    e.currentTarget.style.borderColor = "rgba(255,255,255,0.3)";
+                    e.currentTarget.style.color = "rgba(255,255,255,0.75)";
+                  }}
+                  onMouseDown={(e) => { e.currentTarget.style.background = "rgba(255,255,255,0.15)"; }}
+                  onMouseUp={(e) => { e.currentTarget.style.background = "rgba(255,255,255,0.08)"; }}
                 >上一个</button>
               )}
               <button
@@ -2605,7 +2673,12 @@ export default function DomainDetailPage({
                   fontSize: "14px",
                   fontWeight: 500,
                   whiteSpace: "nowrap",
+                  transition: "background-color 120ms",
                 }}
+                onMouseEnter={(e) => { e.currentTarget.style.background = "#e8f0f8"; }}
+                onMouseLeave={(e) => { e.currentTarget.style.background = "#FFFFFF"; }}
+                onMouseDown={(e) => { e.currentTarget.style.background = "#c8d8ea"; }}
+                onMouseUp={(e) => { e.currentTarget.style.background = "#e8f0f8"; }}
               >下一个</button>
             </div>
           </div>

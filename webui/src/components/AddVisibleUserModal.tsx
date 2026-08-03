@@ -61,7 +61,7 @@ export function AddVisibleUserModal({
       onClose={pending ? undefined : close}
       footer={
         <>
-          <Button onClick={close} disabled={pending}>取消</Button>
+          <Button accent onClick={close} disabled={pending}>取消</Button>
           <Button variant="primary" onClick={() => void handleAdd()} disabled={!account.trim() || pending}>
             {pending ? "校验中…" : "添加"}
           </Button>

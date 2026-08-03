@@ -164,7 +164,12 @@ export default function InstanceCreatePage({ domains }: { domains: DomainInfo[] 
                     borderTopLeftRadius: 0,
                     borderBottomLeftRadius: 0,
                     whiteSpace: "nowrap",
+                    transition: "background-color 120ms",
                   }}
+                  onMouseEnter={(e) => { e.currentTarget.style.backgroundColor = "var(--color-primary-hover)"; }}
+                  onMouseLeave={(e) => { e.currentTarget.style.backgroundColor = "var(--color-primary)"; }}
+                  onMouseDown={(e) => { e.currentTarget.style.backgroundColor = "var(--color-primary-pressed)"; }}
+                  onMouseUp={(e) => { e.currentTarget.style.backgroundColor = "var(--color-primary-hover)"; }}
                 >
                   选择磁盘
                 </button>
@@ -221,7 +226,12 @@ export default function InstanceCreatePage({ domains }: { domains: DomainInfo[] 
                     cursor: "pointer",
                     fontSize: "var(--font-body)",
                     whiteSpace: "nowrap",
+                    transition: "background-color 120ms",
                   }}
+                  onMouseEnter={(e) => { e.currentTarget.style.backgroundColor = "var(--btn-secondary-hover)"; }}
+                  onMouseLeave={(e) => { e.currentTarget.style.backgroundColor = "transparent"; }}
+                  onMouseDown={(e) => { e.currentTarget.style.backgroundColor = "var(--btn-secondary-pressed)"; }}
+                  onMouseUp={(e) => { e.currentTarget.style.backgroundColor = "var(--btn-secondary-hover)"; }}
                 >
                   添加进程
                 </button>
@@ -261,6 +271,10 @@ export default function InstanceCreatePage({ domains }: { domains: DomainInfo[] 
             fontWeight: 500,
             transition: "background-color 0.2s, cursor 0.2s",
           }}
+          onMouseEnter={(e) => { if (canSubmit) e.currentTarget.style.backgroundColor = "var(--color-primary-hover)"; }}
+          onMouseLeave={(e) => { if (canSubmit) e.currentTarget.style.backgroundColor = "var(--color-primary)"; }}
+          onMouseDown={(e) => { if (canSubmit) e.currentTarget.style.backgroundColor = "var(--color-primary-pressed)"; }}
+          onMouseUp={(e) => { if (canSubmit) e.currentTarget.style.backgroundColor = "var(--color-primary-hover)"; }}
         >
           {submitting ? "提交中…" : "提交申请"}
         </button>

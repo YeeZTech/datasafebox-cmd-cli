@@ -50,7 +50,7 @@ function MenuItem({ icon, label, active, to, onClick, onClose }: { icon: string;
         background: active ? "#E8F0FE" : "transparent",
         transition: "background-color 120ms",
       }}
-      onMouseEnter={(e) => { if (!active) e.currentTarget.style.backgroundColor = "#f5f5f5"; }}
+      onMouseEnter={(e) => { if (!active) e.currentTarget.style.backgroundColor = "var(--color-secondary)"; }}
       onMouseLeave={(e) => { if (!active) e.currentTarget.style.backgroundColor = "transparent"; }}
     >
       <span style={{ color: active ? "var(--color-primary)" : "#999", display: "flex" }}>
@@ -89,18 +89,24 @@ function byCreatedAtDesc(a: { createdAtText: string }, b: { createdAtText: strin
 // 预览模式开关：开启后各页面展示内置演示数据，关闭后从 dvagent 取真实数据。
 function PreviewToggle() {
   const [enabled, setEnabled] = usePreviewMode();
+  const [hovered, setHovered] = useState(false);
   return (
     <button
       onClick={() => setEnabled(!enabled)}
+      onMouseEnter={() => setHovered(true)}
+      onMouseLeave={() => setHovered(false)}
       title={enabled ? "预览模式已开启：当前展示演示数据，点击关闭以显示真实环境数据" : "点击开启预览模式，展示内置的演示数据"}
       style={{
         display: "flex",
         alignItems: "center",
         gap: 6,
         border: "none",
-        background: "transparent",
+        background: hovered ? "#eaf2fb" : "transparent",
         cursor: "pointer",
-        padding: 0,
+        padding: "4px 6px",
+        margin: "-4px -6px",
+        borderRadius: 6,
+        transition: "background-color 120ms",
         flexShrink: 0,
       }}
     >
@@ -152,23 +158,28 @@ function CollapsibleGroup({
   scrollable?: boolean;
 }) {
   const [isOpen, setIsOpen] = useState(defaultOpen);
+  const [hovered, setHovered] = useState(false);
 
   return (
     <div>
       <button
         onClick={() => setIsOpen(!isOpen)}
+        onMouseEnter={() => setHovered(true)}
+        onMouseLeave={() => setHovered(false)}
         style={{
           width: "100%",
           display: "flex",
           alignItems: "center",
           gap: 8,
           padding: "6px 10px",
-          background: "none",
+          background: hovered ? "#eaf2fb" : "none",
           border: "none",
+          borderRadius: 4,
           cursor: "pointer",
           color: "var(--text-menu)",
           fontSize: "var(--font-body)",
           fontWeight: 700,
+          transition: "background-color 120ms",
         }}
       >
         <span style={{ transition: "transform 0.2s", transform: isOpen ? "rotate(90deg)" : "rotate(0deg)", display: "flex" }}>
@@ -285,6 +296,7 @@ export default function Sidebar({
             <NavLink
               key={d.domainCode}
               to={`/domains/${d.domainCode}`}
+              className={({ isActive }) => `sidebar-nav-item${isActive ? " active" : ""}`}
               style={({ isActive }) => ({
                 display: "flex",
                 alignItems: "center",
@@ -311,7 +323,7 @@ export default function Sidebar({
                   background: getStatusColor(d.statusText),
                 }}
               />
-              <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+              <span title={d.domainName} style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
                 {d.domainName}
               </span>
             </NavLink>
@@ -324,6 +336,7 @@ export default function Sidebar({
                 <NavLink
                   key={d.domainCode}
                   to={`/domains/${d.domainCode}`}
+                  className={({ isActive }) => `sidebar-nav-item${isActive ? " active" : ""}`}
                   style={({ isActive }) => ({
                     display: "flex",
                     alignItems: "center",
@@ -350,7 +363,7 @@ export default function Sidebar({
                       background: getStatusColor(d.statusText),
                     }}
                   />
-                  <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                  <span title={d.domainName} style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
                     {d.domainName}
                   </span>
                 </NavLink>
@@ -364,6 +377,7 @@ export default function Sidebar({
             <NavLink
               key={i.instanceCode}
               to={`/instances/${i.instanceCode}`}
+              className={({ isActive }) => `sidebar-nav-item${isActive ? " active" : ""}`}
               style={({ isActive }) => ({
                 display: "flex",
                 alignItems: "center",
@@ -390,7 +404,7 @@ export default function Sidebar({
                   background: getStatusColor(i.statusText),
                 }}
               />
-              <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+              <span title={i.instanceName} style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
                 {i.instanceName}
               </span>
             </NavLink>
@@ -399,6 +413,7 @@ export default function Sidebar({
 
         <NavLink
           to="/file-transfer"
+          className={({ isActive }) => `sidebar-nav-item${isActive ? " active" : ""}`}
           style={({ isActive }) => ({
             display: "flex",
             alignItems: "center",

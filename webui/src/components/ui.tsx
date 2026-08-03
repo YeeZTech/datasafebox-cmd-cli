@@ -1,8 +1,23 @@
 // 基础组件，对应 Qt 端 Components/ 下的 BaseButton / Card / StatusBadge / EmptyState。
 // 形状与尺寸取自 Qt：按钮高 36 圆角 8，卡片圆角 14 内边距 24，徽标圆角 6。
-import { Fragment, forwardRef } from "react";
-import type { CSSProperties, ReactNode } from "react";
+import { Fragment, forwardRef, useState } from "react";
+import type { CSSProperties, MouseEventHandler, ReactNode } from "react";
 import { truncateMiddle } from "../utils/format";
+
+/**
+ * 圆形图标按钮的 hover/pressed 底色：对应 Qt BaseDialog 关闭按钮
+ * （radius 12，hover 用 backgroundGray，pressed 略深）。用于弹窗 ×、Toast ×
+ * 等图标按钮，行内 style 无法写 :hover，故用 onMouseEnter/Leave/Down/Up
+ * 直接改 DOM style（与 Sidebar.tsx 里创建按钮的既有写法一致）。
+ */
+export function iconButtonHoverHandlers(hoverBg = "var(--bg-gray)", pressedBg = "var(--border)") {
+  return {
+    onMouseEnter: ((e) => { e.currentTarget.style.backgroundColor = hoverBg; }) as MouseEventHandler<HTMLElement>,
+    onMouseLeave: ((e) => { e.currentTarget.style.backgroundColor = "transparent"; }) as MouseEventHandler<HTMLElement>,
+    onMouseDown: ((e) => { e.currentTarget.style.backgroundColor = pressedBg; }) as MouseEventHandler<HTMLElement>,
+    onMouseUp: ((e) => { e.currentTarget.style.backgroundColor = hoverBg; }) as MouseEventHandler<HTMLElement>,
+  };
+}
 
 export const Card = forwardRef<HTMLElement, {
   title?: ReactNode;
@@ -47,30 +62,49 @@ const buttonBase: CSSProperties = {
   transition: "background-color 120ms, border-color 120ms",
 };
 
-const variantStyle: Record<ButtonVariant, CSSProperties> = {
-  primary: { background: "var(--color-primary)", color: "var(--color-primary-text)", border: "none" },
-  secondary: {
-    background: "var(--btn-secondary-default)", color: "var(--text-label)",
-    border: "1px solid var(--border-field)",
-  },
-  danger: { background: "var(--btn-danger)", color: "#fff", border: "none" },
+// 三态背景色，逐值取自 Qt BaseButton.qml 的 color: { ... mouseArea.pressed / containsMouse ... }。
+const variantColors: Record<ButtonVariant, { idle: string; hover: string; pressed: string; text: string; border?: string }> = {
+  primary: { idle: "var(--color-primary)", hover: "var(--color-primary-hover)", pressed: "var(--color-primary-pressed)", text: "var(--color-primary-text)" },
+  secondary: { idle: "var(--btn-secondary-default)", hover: "var(--btn-secondary-hover)", pressed: "var(--btn-secondary-pressed)", text: "var(--text-label)", border: "1px solid var(--border-field)" },
+  danger: { idle: "var(--btn-danger)", hover: "var(--btn-danger-hover)", pressed: "var(--btn-danger-pressed)", text: "#fff" },
 };
 
-export function Button({ variant = "secondary", disabled, onClick, children, type }: {
+export function Button({ variant = "secondary", accent, disabled, onClick, children, type }: {
   variant?: ButtonVariant;
+  /**
+   * 仅对 secondary 生效：次要按钮挨着蓝色主按钮时（弹窗里"取消"配"确定/提交"）
+   * 用浅蓝 hover/pressed 而不是灰色，取自 Qt BaseButton.qml 的 accent 属性——
+   * 该控件库里"取消"类按钮几乎全部设了 accent: true（AddVisibleUserDialog /
+   * UpdateDialog / EncryptFileDialog 等），灰色 hover 只用于不挨着主按钮的
+   * 单独次要按钮。
+   */
+  accent?: boolean;
   disabled?: boolean;
   onClick?: () => void;
   children: ReactNode;
   type?: "button" | "submit";
 }) {
+  const [state, setState] = useState<"idle" | "hover" | "pressed">("idle");
+  const c = variantColors[variant];
+  const useAccent = accent && variant === "secondary";
+  const hoverBg = useAccent ? "var(--btn-secondary-accent-hover)" : c.hover;
+  const pressedBg = useAccent ? "var(--btn-secondary-accent-pressed)" : c.pressed;
+  const hoverBorder = useAccent ? "1px solid var(--btn-secondary-accent-border-hover)" : c.border;
+  const pressedBorder = useAccent ? "1px solid var(--btn-secondary-accent-border-pressed)" : c.border;
   return (
     <button
       type={type ?? "button"}
       disabled={disabled}
       onClick={onClick}
+      onMouseEnter={() => setState("hover")}
+      onMouseLeave={() => setState("idle")}
+      onMouseDown={() => setState("pressed")}
+      onMouseUp={() => setState("hover")}
       style={{
         ...buttonBase,
-        ...variantStyle[variant],
+        background: state === "pressed" ? pressedBg : state === "hover" ? hoverBg : c.idle,
+        color: c.text,
+        border: (state === "pressed" ? pressedBorder : state === "hover" ? hoverBorder : c.border) ?? "none",
         ...(disabled
           ? { background: "var(--btn-disabled)", color: "var(--btn-text-disabled)",
               border: "none", cursor: "not-allowed" }
@@ -152,7 +186,12 @@ export function DataTable<T>({ columns, rows, empty }: {
         </thead>
         <tbody>
           {rows.map((row, i) => (
-            <tr key={i}>
+            <tr
+              key={i}
+              style={{ transition: "background-color 120ms" }}
+              onMouseEnter={(e) => { e.currentTarget.style.backgroundColor = "#f2f7fd"; }}
+              onMouseLeave={(e) => { e.currentTarget.style.backgroundColor = "transparent"; }}
+            >
               {columns.map((c) => (
                 <td key={c.key} style={{
                   padding: "12px", borderBottom: "1px solid var(--border-separator)",
@@ -168,6 +207,42 @@ export function DataTable<T>({ columns, rows, empty }: {
 }
 
 // ---- 以下为从各页面提取的复用件。样式逐字取自原有实例，确保零视觉变化。----
+
+/**
+ * 弹窗/提示条的圆形 × 关闭按钮。尺寸与 hover 配色取自 Qt BaseDialog.qml 的关闭按钮
+ * （24x24，圆角 12，hover 底色 backgroundGray，hover 文字色变 primary）。
+ */
+export function ModalCloseButton({ onClick, size = 24, fontSize = "var(--font-h2)" }: {
+  onClick: () => void;
+  size?: number;
+  fontSize?: string;
+}) {
+  const [hovered, setHovered] = useState(false);
+  return (
+    <button
+      onClick={onClick}
+      onMouseEnter={() => setHovered(true)}
+      onMouseLeave={() => setHovered(false)}
+      style={{
+        width: size,
+        height: size,
+        borderRadius: size / 2,
+        border: "none",
+        background: hovered ? "var(--bg-gray)" : "transparent",
+        color: hovered ? "var(--color-primary)" : "var(--text-label)",
+        cursor: "pointer",
+        fontSize,
+        lineHeight: 1,
+        display: "flex",
+        alignItems: "center",
+        justifyContent: "center",
+        padding: 0,
+        transition: "background-color 120ms, color 120ms",
+        flexShrink: 0,
+      }}
+    >×</button>
+  );
+}
 
 /**
  * 弹窗外壳。DomainDetailPage / InstanceDetailPage 里 15 个自造弹窗形状完全一致
@@ -210,12 +285,7 @@ export function Modal({ open, title, width = 550, onClose, footer, children }: {
       >
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 24 }}>
           <h2 style={{ fontSize: "20px", fontWeight: "bold", color: "var(--text-heading)", margin: 0 }}>{title}</h2>
-          {onClose && (
-            <button
-              onClick={onClose}
-              style={{ border: "none", background: "none", cursor: "pointer", fontSize: "22px", color: "#999", padding: "0 4px", lineHeight: 1 }}
-            >×</button>
-          )}
+          {onClose && <ModalCloseButton onClick={onClose} />}
         </div>
         {children}
         {footer && (
@@ -358,12 +428,33 @@ export function GridTable<T>({ columns, rows, rowKey, gap = 24, style }: {
   gap?: number;
   style?: CSSProperties;
 }) {
-  const cellStyle = (c: GridTableColumn<T>): CSSProperties => ({
-    minWidth: 0,
-    maxWidth: c.width,
-    textAlign: c.align ?? "left",
-    padding: "11px 0",
-  });
+  // 行 hover 底色，对应 Qt 端表格行的 hovered ? "#f2f7fd" : "transparent"。
+  //
+  // 曾经用一个跨列的 position:absolute 背景条 + 显式 grid-row 行号定位来做"整行
+  // 无缝高亮"，结果两次踩坑：(1) 只给 grid-row 起始行、不给结束行时，缺省的
+  // auto 结束边会退化成网格容器的内边距边缘，背景条铺满了整张表剩余空间；
+  // (2) 即使起止都给了显式行号，浏览器仍可能因为这个 abspos 子项引入新的隐式
+  // 行，把后面的数据行整体往下顶出一条空白行。这两个坑都是 CSS Grid 对
+  // "绝对定位子项是否参与行/列生成"的实现细节，太不可控。
+  //
+  // 现在改用 box-shadow 在每个单元格左右各"复制"一份不带模糊、偏移量等于半个
+  // 列间距的阴影（如 12px 0 0 color / -12px 0 0 color）：box-shadow 纯属绘制，
+  // 完全不参与布局盒尺寸计算，因此不会影响 max-content 列宽算法；偏移量正好是
+  // 半个 columnGap，相邻两格各自的阴影在列间距正中点严丝合缝地拼上，看起来和
+  // 整行着色一样连续，同时上下不会溢出（未设置纵向偏移/扩散）不会污染相邻行。
+  const [hoveredRow, setHoveredRow] = useState(-1);
+  const halfGap = gap / 2;
+  const cellStyle = (c: GridTableColumn<T>, rowIndex?: number): CSSProperties => {
+    const hovered = rowIndex !== undefined && hoveredRow === rowIndex;
+    return {
+      minWidth: 0,
+      maxWidth: c.width,
+      textAlign: c.align ?? "left",
+      padding: "11px 0",
+      boxShadow: hovered ? `${halfGap}px 0 0 #f2f7fd, -${halfGap}px 0 0 #f2f7fd` : "none",
+      transition: "box-shadow 120ms",
+    };
+  };
   return (
     <div style={{
       display: "grid",
@@ -383,7 +474,12 @@ export function GridTable<T>({ columns, rows, rowKey, gap = 24, style }: {
       {rows.map((row, i) => (
         <Fragment key={rowKey(row, i)}>
           {columns.map((c) => (
-            <div key={c.key} style={cellStyle(c)}>
+            <div
+              key={c.key}
+              style={cellStyle(c, i)}
+              onMouseEnter={() => setHoveredRow(i)}
+              onMouseLeave={() => setHoveredRow(-1)}
+            >
               {c.value
                 ? <EllipsisText value={c.value(row)} style={{ fontSize: "14px", color: "var(--text-label)" }} />
                 : c.render?.(row)}
@@ -393,6 +489,27 @@ export function GridTable<T>({ columns, rows, rowKey, gap = 24, style }: {
         </Fragment>
       ))}
     </div>
+  );
+}
+
+/** 分页数字：hover 底色/边框取自 Qt PaginationControl.qml（hover #e3f2fd，选中态边框/hover 态字色 #1b5fa8）。 */
+function PageNumber({ n, current, onChange }: { n: number; current: boolean; onChange: (page: number) => void }) {
+  const [hovered, setHovered] = useState(false);
+  return (
+    <span
+      onClick={() => onChange(n)}
+      onMouseEnter={() => setHovered(true)}
+      onMouseLeave={() => setHovered(false)}
+      style={{
+        padding: "4px 10px",
+        background: current ? "var(--color-primary)" : hovered ? "#e3f2fd" : "transparent",
+        color: current ? "#fff" : hovered ? "#1b5fa8" : "var(--text-label)",
+        borderRadius: 4,
+        cursor: "pointer",
+        border: current ? "none" : "1px solid #e8e8e8",
+        transition: "background-color 120ms, color 120ms",
+      }}
+    >{n}</span>
   );
 }
 
@@ -407,21 +524,43 @@ export function Pagination({ page, pageCount, onChange }: {
     <div style={{ display: "flex", justifyContent: "center", marginTop: 16 }}>
       <div style={{ display: "flex", gap: 4, fontSize: "14px", alignItems: "center" }}>
         {Array.from({ length: pageCount }, (_, i) => (
-          <span
-            key={i}
-            onClick={() => onChange(i + 1)}
-            style={{
-              padding: "4px 10px",
-              background: page === i + 1 ? "var(--color-primary)" : "transparent",
-              color: page === i + 1 ? "#fff" : "var(--text-label)",
-              borderRadius: 4,
-              cursor: "pointer",
-              border: page === i + 1 ? "none" : "1px solid #e8e8e8",
-            }}
-          >{i + 1}</span>
+          <PageNumber key={i} n={i + 1} current={page === i + 1} onChange={onChange} />
         ))}
       </div>
     </div>
+  );
+}
+
+/**
+ * Toast 的圆形 × 关闭按钮。Qt 端没有 toast 这类组件，故沿用 ModalCloseButton
+ * 同款尺寸/交互（24x24 圆角，hover 变底色），底色改用 currentColor 的低透明度叠加，
+ * 以适配成功/错误两种提示条各自的文字色。
+ */
+function ToastCloseButton({ onClick }: { onClick: () => void }) {
+  const [hovered, setHovered] = useState(false);
+  return (
+    <button
+      onClick={onClick}
+      onMouseEnter={() => setHovered(true)}
+      onMouseLeave={() => setHovered(false)}
+      style={{
+        width: 24,
+        height: 24,
+        borderRadius: 12,
+        border: "none",
+        background: hovered ? "rgba(0,0,0,0.08)" : "transparent",
+        cursor: "pointer",
+        fontSize: "18px",
+        color: "inherit",
+        lineHeight: 1,
+        display: "flex",
+        alignItems: "center",
+        justifyContent: "center",
+        padding: 0,
+        transition: "background-color 120ms",
+        flexShrink: 0,
+      }}
+    >×</button>
   );
 }
 
@@ -460,12 +599,7 @@ export function Toast({ message, kind = "error", onClose }: {
       }}
     >
       <span style={{ flex: 1 }}>{message}</span>
-      {onClose && (
-        <button
-          onClick={onClose}
-          style={{ border: "none", background: "none", cursor: "pointer", fontSize: "18px", color: "inherit", lineHeight: 1 }}
-        >×</button>
-      )}
+      {onClose && <ToastCloseButton onClick={onClose} />}
     </div>
   );
 }

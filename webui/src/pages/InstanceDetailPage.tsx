@@ -464,7 +464,12 @@ function RunningPage({ instance, onChanged }: { instance: InstanceInfo; onChange
             display: "flex",
             alignItems: "center",
             gap: 8,
+            transition: "background-color 120ms",
           }}
+          onMouseEnter={(e) => { e.currentTarget.style.backgroundColor = "var(--color-primary-hover)"; }}
+          onMouseLeave={(e) => { e.currentTarget.style.backgroundColor = "var(--color-primary)"; }}
+          onMouseDown={(e) => { e.currentTarget.style.backgroundColor = "var(--color-primary-pressed)"; }}
+          onMouseUp={(e) => { e.currentTarget.style.backgroundColor = "var(--color-primary-hover)"; }}
         >
           <Upload size={16} />
           导入文件
@@ -564,7 +569,12 @@ function RunningPage({ instance, onChanged }: { instance: InstanceInfo; onChange
                 cursor: "pointer",
                 fontSize: "var(--font-body)",
                 fontWeight: 500,
+                transition: "background-color 120ms",
               }}
+              onMouseEnter={(e) => { e.currentTarget.style.backgroundColor = "#E8F0FE"; }}
+              onMouseLeave={(e) => { e.currentTarget.style.backgroundColor = "transparent"; }}
+              onMouseDown={(e) => { e.currentTarget.style.backgroundColor = "#D0E0FA"; }}
+              onMouseUp={(e) => { e.currentTarget.style.backgroundColor = "#E8F0FE"; }}
             >
               添加白名单
             </button>
@@ -591,7 +601,9 @@ function RunningPage({ instance, onChanged }: { instance: InstanceInfo; onChange
                     </td>
                     <td
                       onClick={() => setPendingRemoveCode(item.code)}
-                      style={{ padding: "12px 0", fontSize: "var(--font-body)", color: "#EF4444", cursor: "pointer" }}
+                      style={{ padding: "12px 0", fontSize: "var(--font-body)", color: "#EF4444", cursor: "pointer", transition: "color 120ms" }}
+                      onMouseEnter={(e) => { e.currentTarget.style.color = "#c0322c"; e.currentTarget.style.textDecoration = "underline"; }}
+                      onMouseLeave={(e) => { e.currentTarget.style.color = "#EF4444"; e.currentTarget.style.textDecoration = "none"; }}
                     >移除</td>
                   </tr>
                 ))}
@@ -623,7 +635,12 @@ function RunningPage({ instance, onChanged }: { instance: InstanceInfo; onChange
                 display: "flex",
                 alignItems: "center",
                 gap: 6,
+                transition: "background-color 120ms",
               }}
+              onMouseEnter={(e) => { e.currentTarget.style.backgroundColor = "#E8F0FE"; }}
+              onMouseLeave={(e) => { e.currentTarget.style.backgroundColor = "transparent"; }}
+              onMouseDown={(e) => { e.currentTarget.style.backgroundColor = "#D0E0FA"; }}
+              onMouseUp={(e) => { e.currentTarget.style.backgroundColor = "#E8F0FE"; }}
             >
               <Download size={14} />
               导出文件
@@ -677,7 +694,12 @@ function RunningPage({ instance, onChanged }: { instance: InstanceInfo; onChange
             display: "flex",
             alignItems: "center",
             gap: 6,
+            transition: "background-color 120ms",
           }}
+          onMouseEnter={(e) => { e.currentTarget.style.backgroundColor = "#fff1f0"; }}
+          onMouseLeave={(e) => { e.currentTarget.style.backgroundColor = "transparent"; }}
+          onMouseDown={(e) => { e.currentTarget.style.backgroundColor = "#ffd8d5"; }}
+          onMouseUp={(e) => { e.currentTarget.style.backgroundColor = "#fff1f0"; }}
         >
           <Trash2 size={16} />
           删除安全域实例
@@ -1085,7 +1107,9 @@ function RejectedPage({ instance, creatorName }: { instance: InstanceInfo; creat
         }}>
           <div
             onClick={handleReapply}
-            style={{ fontSize: "14px", color: "var(--color-primary)", textDecoration: "underline", cursor: "pointer" }}
+            style={{ fontSize: "14px", color: "var(--color-primary)", textDecoration: "underline", cursor: "pointer", transition: "color 120ms" }}
+            onMouseEnter={(e) => { e.currentTarget.style.color = "var(--link-hover)"; }}
+            onMouseLeave={(e) => { e.currentTarget.style.color = "var(--color-primary)"; }}
           >
             重新申请
           </div>
@@ -1157,7 +1181,12 @@ function AuthorizedPage({ instance, onStarted }: { instance: InstanceInfo; onSta
             display: "flex",
             alignItems: "center",
             gap: 8,
+            transition: "background-color 120ms",
           }}
+          onMouseEnter={(e) => { if (!starting) e.currentTarget.style.backgroundColor = "var(--color-primary-hover)"; }}
+          onMouseLeave={(e) => { if (!starting) e.currentTarget.style.backgroundColor = "var(--color-primary)"; }}
+          onMouseDown={(e) => { if (!starting) e.currentTarget.style.backgroundColor = "var(--color-primary-pressed)"; }}
+          onMouseUp={(e) => { if (!starting) e.currentTarget.style.backgroundColor = "var(--color-primary-hover)"; }}
         >
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
             <polygon points="5 3 19 12 5 21 5 3" />

@@ -151,7 +151,10 @@ export function ServerFilePicker({
                   background: isSelected ? "#E8F0FE" : "transparent",
                   color: entry.readable ? "var(--text-label)" : "#b0b0b0",
                   borderBottom: "1px solid var(--border-separator, #f2f2f2)",
+                  transition: "background-color 120ms",
                 }}
+                onMouseEnter={(e) => { if (!isSelected) e.currentTarget.style.backgroundColor = "#f2f7fd"; }}
+                onMouseLeave={(e) => { if (!isSelected) e.currentTarget.style.backgroundColor = "transparent"; }}
               >
                 <span style={{ width: 18 }}>{entry.isDir ? "📁" : "📄"}</span>
                 <span style={{ flex: 1, wordBreak: "break-all" }}>

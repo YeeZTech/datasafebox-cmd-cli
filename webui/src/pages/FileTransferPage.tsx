@@ -74,7 +74,12 @@ function TransferCard({ transferId, filePath, onFinished, onCancel }: {
               marginLeft: "auto", height: 30, padding: "0 12px", borderRadius: 4,
               border: "1px solid var(--color-primary)", background: "#FFFFFF",
               color: "var(--color-primary)", cursor: "pointer", fontSize: "13px",
+              transition: "background-color 120ms",
             }}
+            onMouseEnter={(e) => { e.currentTarget.style.backgroundColor = "#E8F8FF"; }}
+            onMouseLeave={(e) => { e.currentTarget.style.backgroundColor = "#FFFFFF"; }}
+            onMouseDown={(e) => { e.currentTarget.style.backgroundColor = "#BEDBFF"; }}
+            onMouseUp={(e) => { e.currentTarget.style.backgroundColor = "#E8F8FF"; }}
           >{copied ? "已复制" : "复制接收命令"}</button>
         )}
       </div>
@@ -212,7 +217,12 @@ export default function FileTransferPage() {
               </thead>
               <tbody>
                 {records.map((record) => (
-                  <tr key={record.id}>
+                  <tr
+                    key={record.id}
+                    style={{ transition: "background-color 120ms" }}
+                    onMouseEnter={(e) => { e.currentTarget.style.backgroundColor = "#f2f7fd"; }}
+                    onMouseLeave={(e) => { e.currentTarget.style.backgroundColor = "transparent"; }}
+                  >
                     <td style={{ padding: 12, borderBottom: "1px solid var(--border-separator)", color: "var(--text-label)" }}>
                       {record.directionText}
                     </td>

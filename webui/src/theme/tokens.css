@@ -39,6 +39,12 @@
   --btn-secondary-default: #ffffff;
   --btn-secondary-hover: #ebebeb;
   --btn-secondary-pressed: #cfcfcf;
+  /* "accent" 变体：次要按钮挨着蓝色主按钮时用（如弹窗里的"取消"），
+     取自 Qt BaseButton.qml 的 buttonSecondaryAccentHover 等。 */
+  --btn-secondary-accent-hover: #e8f8ff;
+  --btn-secondary-accent-pressed: #bedbff;
+  --btn-secondary-accent-border-hover: #79aecd;
+  --btn-secondary-accent-border-pressed: #add3e6;
   --btn-disabled: #e6e6e6;
   --btn-text-disabled: #90a1b9;
   --btn-danger: #fb2c36;
@@ -101,6 +107,16 @@ a:hover { color: var(--link-hover); text-decoration: underline; }
    不加这条会导致 input/textarea/button 的文字和周围文案用了不同字体。 */
 input, textarea, button, select {
   font-family: inherit;
+}
+
+/* 侧边栏导航行 hover：色值取自 Qt 端 Sidebar.qml 的 domainListItemDelegate
+   （hovered ? "#d6e8f5" : transparent，文字 hovered ? "#1e3a5f" : textCaption）。
+   内联 style 的优先级高于外部样式表，这里必须加 !important 才能覆盖非激活态
+   的 background/color；激活态（.active）保留原有内联底色，不参与 hover。 */
+.sidebar-nav-item { transition: background-color 120ms, color 120ms; }
+.sidebar-nav-item:hover:not(.active) {
+  background: #d6e8f5 !important;
+  color: #1e3a5f !important;
 }
 
 /* 细滚动条：默认的系统滚动条在侧边栏这种窄列表里显得又粗又抢眼。 */
