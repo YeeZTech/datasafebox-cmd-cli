@@ -144,6 +144,11 @@ void RegisterDomainRoutes(httplib::Server* server, const cli_support::AppContext
     Guarded(ctx, req, res, [&ctx, &req](const GuardOutcome&, httplib::Response& r) {
       bridge::OpResult status;
       QList<dscc::DomainInfo> domains = ctx.bridge.ListDomains(&status);
+      // 新建的排在前面，同 dv domain list。
+      std::sort(domains.begin(), domains.end(),
+                [](const dscc::DomainInfo& a, const dscc::DomainInfo& b) {
+                  return a.created_at > b.created_at;
+                });
       // 归档域默认不展示，与 dv domain list 的 --archived 语义一致。
       const bool include_archived = req.get_param_value("archived") == "true";
       QJsonArray items;

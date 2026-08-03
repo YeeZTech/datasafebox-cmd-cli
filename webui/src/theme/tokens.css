@@ -102,3 +102,19 @@ a:hover { color: var(--link-hover); text-decoration: underline; }
 input, textarea, button, select {
   font-family: inherit;
 }
+
+/* 细滚动条：默认的系统滚动条在侧边栏这种窄列表里显得又粗又抢眼。 */
+.thin-scrollbar {
+  scrollbar-width: thin;
+  scrollbar-color: var(--border-field) transparent;
+}
+.thin-scrollbar::-webkit-scrollbar {
+  width: 6px;
+}
+.thin-scrollbar::-webkit-scrollbar-track {
+  background: transparent;
+}
+.thin-scrollbar::-webkit-scrollbar-thumb {
+  background-color: var(--border-field);
+  border-radius: 3px;
+}

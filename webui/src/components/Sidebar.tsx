@@ -79,6 +79,13 @@ function getStatusColor(status: string): string {
   return STATUS_COLORS[status] || "#90a1b9";
 }
 
+// 按创建时间由近及远排序（最新的排在最前）。createdAtText 在真实数据和预览
+// 演示数据里格式不完全一致（"yyyy-MM-dd HH:mm:ss" vs "yyyy-M-d HH:mm"），
+// 但都能被 Date 正确解析，直接比较文本时间戳即可，不依赖各自的数值字段。
+function byCreatedAtDesc(a: { createdAtText: string }, b: { createdAtText: string }): number {
+  return new Date(b.createdAtText).getTime() - new Date(a.createdAtText).getTime();
+}
+
 // 预览模式开关：开启后各页面展示内置演示数据，关闭后从 dvagent 取真实数据。
 function PreviewToggle() {
   const [enabled, setEnabled] = usePreviewMode();
@@ -134,11 +141,15 @@ function CollapsibleGroup({
   icon: Icon,
   children,
   defaultOpen = true,
+  scrollable = true,
 }: {
   title: string;
   icon?: React.ReactNode;
   children: React.ReactNode;
   defaultOpen?: boolean;
+  // 嵌套的子分组（如「归档」）不单独滚动，避免和外层分组的滚动条叠在一起，
+  // 显示成两条滚动条；它的内容仍在外层分组的滚动区域内，照样会被裁剪。
+  scrollable?: boolean;
 }) {
   const [isOpen, setIsOpen] = useState(defaultOpen);
 
@@ -157,7 +168,7 @@ function CollapsibleGroup({
           cursor: "pointer",
           color: "var(--text-menu)",
           fontSize: "var(--font-body)",
-          fontWeight: 500,
+          fontWeight: 700,
         }}
       >
         <span style={{ transition: "transform 0.2s", transform: isOpen ? "rotate(90deg)" : "rotate(0deg)", display: "flex" }}>
@@ -169,7 +180,12 @@ function CollapsibleGroup({
         {title}
       </button>
       {isOpen && (
-        <div style={{ paddingLeft: 24, maxHeight: 288, overflowY: "auto" }}>{children}</div>
+        <div
+          className={scrollable ? "thin-scrollbar" : undefined}
+          style={{ paddingLeft: 24, ...(scrollable ? { maxHeight: 288, overflowY: "auto" as const } : {}) }}
+        >
+          {children}
+        </div>
       )}
     </div>
   );
@@ -263,9 +279,9 @@ export default function Sidebar({
         创建安全域
       </button>
 
-      <nav style={{ display: "flex", flexDirection: "column", gap: 4, flex: 1, overflowY: "auto" }}>
+      <nav className="thin-scrollbar" style={{ display: "flex", flexDirection: "column", gap: 4, flex: 1, overflowY: "auto" }}>
         <CollapsibleGroup title="安全域">
-          {domains.filter((d) => !d.isArchived).map((d) => (
+          {domains.filter((d) => !d.isArchived).sort(byCreatedAtDesc).map((d) => (
             <NavLink
               key={d.domainCode}
               to={`/domains/${d.domainCode}`}
@@ -303,8 +319,8 @@ export default function Sidebar({
 
           {/* 归档子分组 - 仅当有归档时显示 */}
           {domains.filter((d) => d.isArchived).length > 0 && (
-            <CollapsibleGroup title="归档" defaultOpen={false}>
-              {domains.filter((d) => d.isArchived).map((d) => (
+            <CollapsibleGroup title="归档" defaultOpen={false} scrollable={false}>
+              {domains.filter((d) => d.isArchived).sort(byCreatedAtDesc).map((d) => (
                 <NavLink
                   key={d.domainCode}
                   to={`/domains/${d.domainCode}`}
@@ -344,7 +360,7 @@ export default function Sidebar({
         </CollapsibleGroup>
 
         <CollapsibleGroup title="安全域实例">
-          {instances.map((i) => (
+          {instances.slice().sort(byCreatedAtDesc).map((i) => (
             <NavLink
               key={i.instanceCode}
               to={`/instances/${i.instanceCode}`}
@@ -394,7 +410,7 @@ export default function Sidebar({
             background: isActive ? "var(--color-secondary)" : "transparent",
             fontSize: "var(--font-body)",
             textDecoration: "none",
-            fontWeight: isActive ? 600 : 400,
+            fontWeight: 700,
           })}
         >
           <span style={{ color: "inherit", display: "flex" }}>

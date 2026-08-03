@@ -41,7 +41,9 @@ export default function App() {
       setUnread(MOCK_MESSAGES.filter((m) => m.unread).length);
       return;
     }
-    domainApi.list().then((r) => setDomains(r.domains)).catch(() => undefined);
+    // 传 true 取全量（含归档）：侧边栏自己按 isArchived 拆成「安全域」/「归档」两组，
+    // 若只取默认的未归档列表，归档分组会永远是空的。
+    domainApi.list(true).then((r) => setDomains(r.domains)).catch(() => undefined);
     instanceApi.list().then((r) => setInstances(r.instances)).catch(() => undefined);
     messageApi.list()
       .then((r) => setUnread(r.messages.filter((m) => m.unread).length))

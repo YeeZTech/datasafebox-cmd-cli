@@ -19,6 +19,7 @@ export default function DomainCreatePage({ onDomainCreated }: { onDomainCreated?
   const [nameFocused, setNameFocused] = useState(false);
   const [nameHovered, setNameHovered] = useState(false);
   const [payer, setPayer] = useState("使用方");
+  const [showPayerTooltip, setShowPayerTooltip] = useState(false);
   const [visibleUsers, setVisibleUsers] = useState<{ id: string; account: string; name: string }[]>([]);
   const [description, setDescription] = useState("");
   const [descFocused, setDescFocused] = useState(false);
@@ -154,10 +155,12 @@ export default function DomainCreatePage({ onDomainCreated }: { onDomainCreated?
               color: "var(--text-label)",
               paddingTop: 8,
               flexShrink: 0,
+              whiteSpace: "nowrap",
             }}>
               <span style={{ color: "var(--required-marker)" }}>*</span>费用承担方：
               <span
                 style={{
+                  position: "relative",
                   display: "inline-flex",
                   alignItems: "center",
                   justifyContent: "center",
@@ -169,10 +172,31 @@ export default function DomainCreatePage({ onDomainCreated }: { onDomainCreated?
                   fontSize: "12px",
                   marginLeft: 4,
                   cursor: "help",
-                  position: "relative",
                 }}
-                title="创建安全域实例将产生费用（1元/GB·月）。费用可由安全域创建者或实例使用者承担。"
-              >?</span>
+                onMouseEnter={() => setShowPayerTooltip(true)}
+                onMouseLeave={() => setShowPayerTooltip(false)}
+              >
+                ?
+                {showPayerTooltip && (
+                  <div style={{
+                    position: "absolute",
+                    top: "100%",
+                    left: 0,
+                    marginTop: 8,
+                    padding: "8px 12px",
+                    background: "var(--color-primary)",
+                    color: "var(--color-primary-text)",
+                    fontSize: "var(--font-caption)",
+                    borderRadius: 4,
+                    whiteSpace: "nowrap",
+                    textAlign: "left",
+                    zIndex: 100,
+                    boxShadow: "0 2px 8px rgba(0,0,0,0.15)",
+                  }}>
+                    创建安全域实例将产生费用（1元/GB·月）。费用可由安全域创建者或实例使用者承担。
+                  </div>
+                )}
+              </span>
             </label>
             <div style={{ flex: 1 }}>
               <div style={{ display: "flex", gap: 24, paddingTop: 4 }}>
