@@ -955,8 +955,8 @@ export default function DomainDetailPage({
               columns={[
                 // 认证名而不是 displayName：本地 visible_user 表没有 display_name 列，
                 // 读回来是空的，典枢号这一列此前一直是空白。
-                { key: "authName", title: "典枢号", width: "minmax(0, 240px)", value: (u) => resolveDisplayName(u.authUserId) },
-                { key: "account", title: "用户昵称", width: "minmax(0, 200px)", align: "center", value: (u) => u.account },
+                { key: "authName", title: "典枢号", value: (u) => resolveDisplayName(u.authUserId) },
+                { key: "account", title: "用户昵称", width: "minmax(0, 280px)", align: "center", value: (u) => u.account },
                 {
                   key: "action", title: "操作", align: "right", render: (u) => (
                     <button
@@ -1143,7 +1143,7 @@ export default function DomainDetailPage({
             rowKey={(f) => f.id}
             rows={encryptedFiles}
             columns={[
-              { key: "name", title: "文件名称", width: "minmax(0, 240px)", value: (f) => f.dstPath.split("/").pop() || f.dstPath },
+              { key: "name", title: "文件名称", width: "minmax(0, 320px)", value: (f) => f.dstPath.split("/").pop() || f.dstPath },
               {
                 key: "path", title: "文件保存目录", width: "minmax(0, 480px)", render: (f) => (
                   <div
@@ -1193,8 +1193,8 @@ export default function DomainDetailPage({
             rowKey={(_, i) => i}
             rows={mockInstances.slice((instancePage - 1) * pageSize, instancePage * pageSize)}
             columns={[
-              { key: "applicant", title: "申请人", width: "minmax(0, 220px)", value: (item) => item.applicant },
-              { key: "name", title: "实例名称", width: "minmax(0, 260px)", value: (item) => item.name },
+              { key: "applicant", title: "申请人", value: (item) => item.applicant },
+              { key: "name", title: "实例名称", width: "minmax(0, 320px)", value: (item) => item.name },
               { key: "created", title: "创建时间", value: (item) => item.created },
               { key: "status", title: "状态", render: (item) => <StatusTag status={item.status} /> },
               {
@@ -1231,10 +1231,10 @@ export default function DomainDetailPage({
             rowKey={(_, i) => i}
             rows={mockWhitelist.slice((whitelistPage - 1) * pageSize, whitelistPage * pageSize)}
             columns={[
-              { key: "applyId", title: "申请ID", width: "minmax(0, 220px)", value: (item) => item.applyCode || "-" },
-              { key: "applicant", title: "申请人", width: "minmax(0, 200px)", value: (item) => item.applicant },
-              { key: "app", title: "应用名称", width: "minmax(0, 200px)", value: (item) => item.app },
-              { key: "instance", title: "实例名称", width: "minmax(0, 260px)", value: (item) => item.instance },
+              { key: "applyId", title: "申请ID", value: (item) => item.applyCode || "-" },
+              { key: "applicant", title: "申请人", value: (item) => item.applicant },
+              { key: "app", title: "应用名称", width: "minmax(0, 320px)", value: (item) => item.app },
+              { key: "instance", title: "实例名称", width: "minmax(0, 320px)", value: (item) => item.instance },
               { key: "created", title: "申请时间", value: (item) => item.created },
               { key: "status", title: "状态", render: (item) => <StatusTag status={item.status} /> },
               {
@@ -1282,11 +1282,11 @@ export default function DomainDetailPage({
             rowKey={(_, i) => i}
             rows={mockExports.slice((exportPage - 1) * pageSize, exportPage * pageSize)}
             columns={[
-              { key: "applyId", title: "申请ID", width: "minmax(0, 220px)", value: (item) => item.applyCode || "-" },
-              { key: "applicant", title: "申请人", width: "minmax(0, 200px)", value: (item) => item.applicant },
-              { key: "fileName", title: "文件名称", width: "minmax(0, 220px)", value: (item) => item.fileName || "-" },
+              { key: "applyId", title: "申请ID", value: (item) => item.applyCode || "-" },
+              { key: "applicant", title: "申请人", value: (item) => item.applicant },
+              { key: "fileName", title: "文件名称", width: "minmax(0, 320px)", value: (item) => item.fileName || "-" },
               { key: "fileSize", title: "文件大小", value: (item) => item.fileSize },
-              { key: "instance", title: "实例名称", width: "minmax(0, 260px)", value: (item) => item.instance },
+              { key: "instance", title: "实例名称", width: "minmax(0, 320px)", value: (item) => item.instance },
               { key: "created", title: "申请时间", value: (item) => item.created },
               { key: "status", title: "状态", render: (item) => <StatusTag status={item.status} /> },
               {

@@ -337,11 +337,13 @@ export interface GridTableColumn<T> {
 /**
  * 用 CSS Grid 铺的表格：表头和所有数据行是同一个 grid 容器里的子项，浏览器按
  * "每一列里最宽的那格内容" 统一计算列宽，表头与数据行的列边界因此天然对齐；
- * 列间距（columnGap）对任何相邻两列都完全相等——不会像每行各自独立用 flex
- * 拉伸撑满那样，因为某一格内容短就多留一截空白、内容长就几乎贴边，导致各列间
- * 隔看起来有多有少。代价是整张表不强行撑满卡片宽度，而是贴着内容本身的宽度。
+ * 列间距用 justify-content: space-between 撑开——各列本身仍贴合自己的内容
+ * （不会因为某一格内容短就把整列拉得很宽），多出来的空间由浏览器**均分进每一
+ * 道列间隙**，而不是分给某一列内部，所以整张表照样能撑满卡片宽度，同时任何
+ * 相邻两列之间的间隔依旧完全相等；gap 参数只是这道间隙的下限（内容本身已经
+ * 撑满时不会挤到一起）。
  */
-export function GridTable<T>({ columns, rows, rowKey, gap = 28, style }: {
+export function GridTable<T>({ columns, rows, rowKey, gap = 24, style }: {
   columns: GridTableColumn<T>[];
   rows: T[];
   rowKey: (row: T, index: number) => string | number;
@@ -357,6 +359,7 @@ export function GridTable<T>({ columns, rows, rowKey, gap = 28, style }: {
     <div style={{
       display: "grid",
       gridTemplateColumns: columns.map((c) => c.width ?? "max-content").join(" "),
+      justifyContent: "space-between",
       columnGap: gap,
       rowGap: 0,
       padding: "0 16px",
