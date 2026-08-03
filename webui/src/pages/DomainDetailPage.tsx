@@ -565,15 +565,12 @@ export default function DomainDetailPage({
   useEffect(loadWhitelistTable, [preview, code, instances, domain, session]);
   useEffect(loadExportsTable, [preview, code, instances, domain, session]);
 
-  function StatusTag({ status }: { status: string }) {
-    const colorMap: Record<string, { bg: string; text: string; border: string }> = {
-      "运行中": { bg: "#ECFDF5", text: "#059669", border: "#86EFAC" },
-      "待审核": { bg: "#FFFBEB", text: "#D97706", border: "#FCD34D" },
-      "已结束": { bg: "#F5F5F5", text: "#999", border: "#d9d9d9" },
-      "已授权": { bg: "#E6F4FF", text: "var(--color-primary)", border: "#91CAFF" },
-      "已拒绝": { bg: "#FEF2F2", text: "#C10007", border: "#FFA2A2" },
-    };
-    const c = colorMap[status] || { bg: "#F5F5F5", text: "#999", border: "#d9d9d9" };
+  // 颜色取自 Colors.qml 的 statusColors；仅安全域实例表的"已授权"按
+  // getInstanceStatusColor 显示为蓝色，白名单/导出表的"已授权"保持绿色。
+  function StatusTag({ status, instance }: { status: string; instance?: boolean }) {
+    const c = (instance && status === "已授权")
+      ? DIALOG_INSTANCE_AUTHORIZED_COLOR
+      : (DIALOG_STATUS_COLORS[status] || DIALOG_STATUS_COLORS["已关闭"]);
     return (
       <span style={{
         display: "inline-flex",
@@ -1127,7 +1124,7 @@ export default function DomainDetailPage({
               { key: "applicant", title: "申请人", value: (item) => item.applicant },
               { key: "name", title: "实例名称", width: "320px", value: (item) => item.name },
               { key: "created", title: "创建时间", value: (item) => item.created },
-              { key: "status", title: "状态", render: (item) => <StatusTag status={item.status} /> },
+              { key: "status", title: "状态", render: (item) => <StatusTag status={item.status} instance /> },
               {
                 key: "action", title: "操作", align: "right", render: (item) => (
                   <span

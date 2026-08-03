@@ -1059,9 +1059,9 @@ QString PayerText(int pay_type) {
     case 0:
       return QStringLiteral("无需支付");
     case 2:
-      return QStringLiteral("使用者");
+      return QStringLiteral("使用方");
     default:
-      return QStringLiteral("创建者");
+      return QStringLiteral("创建方");
   }
 }
 

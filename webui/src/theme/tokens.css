@@ -96,3 +96,9 @@ body {
 
 a { color: var(--color-primary); text-decoration: none; }
 a:hover { color: var(--link-hover); text-decoration: underline; }
+
+/* 表单控件在多数浏览器里不继承 body 的 font-family（各自带 UA 默认字体），
+   不加这条会导致 input/textarea/button 的文字和周围文案用了不同字体。 */
+input, textarea, button, select {
+  font-family: inherit;
+}
