@@ -1,8 +1,9 @@
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { domainApi } from "../api/client";
+import { domainApi, userApi } from "../api/client";
 import { errorText } from "../api/useAsyncAction";
 import { Toast } from "../components/ui";
+import { AddVisibleUserModal } from "../components/AddVisibleUserModal";
 
 export default function DomainCreatePage({ onDomainCreated }: { onDomainCreated?: () => void }) {
   const navigate = useNavigate();
@@ -11,8 +12,6 @@ export default function DomainCreatePage({ onDomainCreated }: { onDomainCreated?
   const [visibleUsers, setVisibleUsers] = useState<{ id: string; account: string; name: string }[]>([]);
   const [description, setDescription] = useState("");
   const [showUserModal, setShowUserModal] = useState(false);
-  const [newAccount, setNewAccount] = useState("");
-  const [showUserError, setShowUserError] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState("");
 
@@ -46,23 +45,18 @@ export default function DomainCreatePage({ onDomainCreated }: { onDomainCreated?
     setVisibleUsers(visibleUsers.filter(user => user.id !== id));
   };
 
-  const handleAddUser = () => {
-    const trimmed = newAccount.trim();
-    if (!trimmed) return;
-    if (visibleUsers.some((user) => user.account === trimmed)) {
-      setShowUserError(true);
-      return;
-    }
-    // 账号真伪由后端在创建时经 Casdoor 解析并回报（"未找到用户: xxx"），
-    // 前端不做臆造的格式校验——之前那条"长度 > 15 即不存在"的规则是假的。
+  const handleAddUser = async (account: string) => {
+    // 账号是否存在必须现场经 Casdoor 核实（同安全域详情页"添加"按钮 /
+    // domainApi.addUser 走的 ResolveVisibleUser 校验路径），不能在前端臆造格式
+    // 规则——之前那条"长度 > 15 即不存在"的规则就是假的，也不能把校验推迟到
+    // 最终创建时才做，否则这个弹窗看起来"随便输入都能添加成功"。失败时直接
+    // throw，AddVisibleUserModal 会原样展示后端报错并保持弹窗打开。
+    const resolved = await userApi.resolve(account);
     setVisibleUsers([...visibleUsers, {
-      id: `${trimmed}-${visibleUsers.length}`,
-      account: trimmed,
-      name: trimmed,
+      id: `${account}-${visibleUsers.length}`,
+      account: resolved.account || account,
+      name: resolved.displayName || resolved.authUserName || account,
     }]);
-    setNewAccount("");
-    setShowUserModal(false);
-    setShowUserError(false);
   };
 
   return (
@@ -381,163 +375,12 @@ export default function DomainCreatePage({ onDomainCreated }: { onDomainCreated?
 
       <Toast message={submitError} onClose={() => setSubmitError("")} />
 
-      {showUserModal && (
-        <div style={{
-          position: "fixed",
-          inset: 0,
-          background: "rgba(0, 0, 0, 0.5)",
-          display: "flex",
-          alignItems: "center",
-          justifyContent: "center",
-          zIndex: 1000,
-        }}
-          onClick={() => { setShowUserModal(false); setShowUserError(false); }}>
-          <div onClick={(e) => e.stopPropagation()} style={{
-            width: 550,
-            background: "#FFFFFF",
-            borderRadius: 8,
-            padding: 32,
-            boxShadow: "0 4px 20px rgba(0,0,0,0.15)",
-          }}>
-            {/* Header */}
-            <div style={{
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "space-between",
-              marginBottom: 24,
-            }}>
-              <h3 style={{ fontSize: "20px", fontWeight: "bold", color: "var(--text-heading)", margin: 0 }}>
-                添加可见用户
-              </h3>
-              <button
-                onClick={() => { setShowUserModal(false); setShowUserError(false); }}
-                style={{
-                  border: "none",
-                  background: "none",
-                  cursor: "pointer",
-                  fontSize: "22px",
-                  color: "#999",
-                  padding: "0 4px",
-                  lineHeight: 1,
-                }}
-              >×</button>
-            </div>
-
-            {/* Body */}
-            <div style={{ marginBottom: 16 }}>
-              <label style={{ display: "block", fontSize: "16px", color: "var(--text-label)", fontWeight: 500, marginBottom: 8 }}>典枢号：</label>
-              <input
-                type="text"
-                value={newAccount}
-                onChange={(e) => { setNewAccount(e.target.value); setShowUserError(false); }}
-                placeholder="请输对方的典枢号以添加可见用户"
-                style={{
-                  width: "100%",
-                  height: 40,
-                  padding: "0 12px",
-                  borderRadius: 4,
-                  border: showUserError ? "1px solid #ff4d4f" : "1px solid var(--color-primary)",
-                  background: "#FFFFFF",
-                  fontSize: "14px",
-                  color: "var(--text-label)",
-                  outline: "none",
-                  boxSizing: "border-box",
-                }}
-              />
-              {/* 帮助链接 */}
-              <div style={{ display: "flex", alignItems: "center", gap: 6, marginTop: 8 }}>
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--color-primary)" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                  <circle cx="12" cy="12" r="10" />
-                  <path d="M12 16v-4" />
-                  <path d="M12 8h.01" />
-                </svg>
-                <a
-                  href="#"
-                  style={{ fontSize: "14px", color: "var(--color-primary)", textDecoration: "underline", cursor: "pointer" }}
-                  onClick={(e) => e.preventDefault()}
-                >
-                  什么是典枢号？
-                </a>
-              </div>
-              {/* 错误提示 */}
-              {showUserError && (
-                <div style={{
-                  display: "flex",
-                  alignItems: "center",
-                  gap: 6,
-                  marginTop: 8,
-                }}>
-                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#ff4d4f" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                    <circle cx="12" cy="12" r="10" />
-                    <line x1="12" y1="8" x2="12" y2="12" />
-                    <line x1="12" y1="16" x2="12.01" y2="16" />
-                  </svg>
-                  <span style={{ fontSize: "14px", color: "#ff4d4f" }}>该典枢号已在列表中</span>
-                </div>
-              )}
-            </div>
-
-            {/* Footer */}
-            <div style={{ display: "flex", justifyContent: "flex-end", gap: 12, paddingTop: 8 }}>
-              <button
-                onClick={() => { setShowUserModal(false); setShowUserError(false); }}
-                style={{
-                  height: 36,
-                  padding: "0 24px",
-                  borderRadius: 4,
-                  background: "#FFFFFF",
-                  color: "var(--text-label)",
-                  border: "1px solid #e8e8e8",
-                  cursor: "pointer",
-                  fontSize: "14px",
-                  transition: "background-color 120ms",
-                }}
-                onMouseEnter={(e) => { e.currentTarget.style.backgroundColor = "#E8F0FE"; }}
-                onMouseLeave={(e) => { e.currentTarget.style.backgroundColor = "#FFFFFF"; }}
-                onMouseDown={(e) => { e.currentTarget.style.backgroundColor = "#D0E0FA"; }}
-                onMouseUp={(e) => { e.currentTarget.style.backgroundColor = "#FFFFFF"; }}
-              >取消</button>
-
-              {/* 添加按钮 */}
-              <button
-                onClick={handleAddUser}
-                disabled={!newAccount.trim()}
-                style={{
-                  height: 36,
-                  padding: "0 24px",
-                  borderRadius: 4,
-                  border: "none",
-                  cursor: newAccount.trim() ? "pointer" : "not-allowed",
-                  fontSize: "14px",
-                  background: newAccount.trim() ? "var(--color-primary)" : "#a0aec0",
-                  color: "#FFFFFF",
-                  transition: "background-color 120ms",
-                }}
-                onMouseEnter={(e) => {
-                  if (newAccount.trim()) {
-                    e.currentTarget.style.backgroundColor = "#2A6A9A";
-                  }
-                }}
-                onMouseLeave={(e) => {
-                  if (newAccount.trim()) {
-                    e.currentTarget.style.backgroundColor = "var(--color-primary)";
-                  }
-                }}
-                onMouseDown={(e) => {
-                  if (newAccount.trim()) {
-                    e.currentTarget.style.backgroundColor = "#063367";
-                  }
-                }}
-                onMouseUp={(e) => {
-                  if (newAccount.trim()) {
-                    e.currentTarget.style.backgroundColor = "var(--color-primary)";
-                  }
-                }}
-              >添加</button>
-            </div>
-          </div>
-        </div>
-      )}
+      <AddVisibleUserModal
+        open={showUserModal}
+        existingAccounts={visibleUsers.map((u) => u.account)}
+        onAdd={handleAddUser}
+        onClose={() => setShowUserModal(false)}
+      />
     </div>
   );
 }

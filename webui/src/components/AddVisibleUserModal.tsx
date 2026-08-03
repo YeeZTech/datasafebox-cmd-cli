@@ -1,0 +1,116 @@
+import { useState } from "react";
+import { Modal, Button } from "./ui";
+import { errorText } from "../api/useAsyncAction";
+
+/**
+ * "添加可见用户"弹窗，创建安全域页与安全域详情页共用同一份实现。
+ * 两处唯一的差异是 onAdd：详情页传入真正落库的 domainApi.addUser，
+ * 创建页传入只读校验的 userApi.resolve——UI、校验时机、报错展示、
+ * pending 态必须完全一致，不能各写一套。
+ */
+export function AddVisibleUserModal({
+  open,
+  existingAccounts,
+  onAdd,
+  onClose,
+}: {
+  open: boolean;
+  /** 已在列表中的账号，用于本地去重提示，不需要打后端。 */
+  existingAccounts: string[];
+  /** 失败时 throw，错误信息（如"未找到用户: xxx"）会原样显示在弹窗里。 */
+  onAdd: (account: string) => Promise<void>;
+  onClose: () => void;
+}) {
+  const [account, setAccount] = useState("");
+  const [error, setError] = useState("");
+  const [pending, setPending] = useState(false);
+
+  const close = () => {
+    if (pending) return;
+    setAccount("");
+    setError("");
+    onClose();
+  };
+
+  const handleAdd = async () => {
+    const trimmed = account.trim();
+    if (!trimmed || pending) return;
+    if (existingAccounts.includes(trimmed)) {
+      setError("该典枢号已在列表中");
+      return;
+    }
+    setError("");
+    setPending(true);
+    try {
+      await onAdd(trimmed);
+      setAccount("");
+      onClose();
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      setPending(false);
+    }
+  };
+
+  return (
+    <Modal
+      open={open}
+      title="添加可见用户"
+      onClose={pending ? undefined : close}
+      footer={
+        <>
+          <Button onClick={close} disabled={pending}>取消</Button>
+          <Button variant="primary" onClick={() => void handleAdd()} disabled={!account.trim() || pending}>
+            {pending ? "校验中…" : "添加"}
+          </Button>
+        </>
+      }
+    >
+      <label style={{ display: "block", fontSize: "16px", color: "var(--text-label)", fontWeight: 500, marginBottom: 8 }}>
+        典枢号：
+      </label>
+      <input
+        type="text"
+        value={account}
+        onChange={(e) => { setAccount(e.target.value); setError(""); }}
+        placeholder="请输对方的典枢号以添加可见用户"
+        style={{
+          width: "100%",
+          height: 40,
+          padding: "0 12px",
+          borderRadius: 4,
+          border: error ? "1px solid #ff4d4f" : "1px solid var(--color-primary)",
+          background: "#FFFFFF",
+          fontSize: "14px",
+          color: "var(--text-label)",
+          outline: "none",
+          boxSizing: "border-box",
+        }}
+      />
+      <div style={{ display: "flex", alignItems: "center", gap: 6, marginTop: 8 }}>
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--color-primary)" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+          <circle cx="12" cy="12" r="10" />
+          <path d="M12 16v-4" />
+          <path d="M12 8h.01" />
+        </svg>
+        <a
+          href="#"
+          style={{ fontSize: "14px", color: "var(--color-primary)", textDecoration: "underline", cursor: "pointer" }}
+          onClick={(e) => e.preventDefault()}
+        >
+          什么是典枢号？
+        </a>
+      </div>
+      {error && (
+        <div style={{ display: "flex", alignItems: "center", gap: 6, marginTop: 8 }}>
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#ff4d4f" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+            <circle cx="12" cy="12" r="10" />
+            <line x1="12" y1="8" x2="12" y2="12" />
+            <line x1="12" y1="16" x2="12.01" y2="16" />
+          </svg>
+          <span style={{ fontSize: "14px", color: "#ff4d4f" }}>{error}</span>
+        </div>
+      )}
+    </Modal>
+  );
+}

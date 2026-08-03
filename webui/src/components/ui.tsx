@@ -324,8 +324,9 @@ export function EllipsisText({ value, beforeChars, afterChars, style }: {
 export interface GridTableColumn<T> {
   key: string;
   title: string;
-  /** 该列的 CSS grid 轨道尺寸，默认 "max-content"（贴合本列最宽的那格内容）。
-   * 内容长度没有上限的列传 "minmax(0, 240px)" 之类，超出上限再交给省略号处理。 */
+  /** 该列内容的最大宽度（如 "320px"），超出后交给省略号处理；不传则不设上限，
+   * 贴合本列最宽的那格内容。注意这是单元格上的 max-width，不是 grid 轨道尺寸——
+   * 轨道本身恒为 max-content，见下方函数注释。 */
   width?: string;
   align?: "left" | "center" | "right";
   /** 纯文本列：按列宽自适应省略（装得下就整条显示），悬停可见全文。 */
@@ -337,11 +338,18 @@ export interface GridTableColumn<T> {
 /**
  * 用 CSS Grid 铺的表格：表头和所有数据行是同一个 grid 容器里的子项，浏览器按
  * "每一列里最宽的那格内容" 统一计算列宽，表头与数据行的列边界因此天然对齐；
- * 列间距用 justify-content: space-between 撑开——各列本身仍贴合自己的内容
- * （不会因为某一格内容短就把整列拉得很宽），多出来的空间由浏览器**均分进每一
- * 道列间隙**，而不是分给某一列内部，所以整张表照样能撑满卡片宽度，同时任何
- * 相邻两列之间的间隔依旧完全相等；gap 参数只是这道间隙的下限（内容本身已经
- * 撑满时不会挤到一起）。
+ * 列间距用 justify-content: space-between 撑开，多出来的空间均分进每一道列
+ * 间隙，而不是分给某一列内部；gap 参数只是这道间隙的下限（内容本身已经撑满
+ * 时不会挤到一起）。
+ *
+ * 轨道尺寸函数固定用 max-content，不能按列传 minmax(0, Npx) 之类的显式上限——
+ * CSS Grid 的 Maximize Tracks 步骤会在对齐（justify-content）生效前，把任何
+ * 带定长 max 的轨道抢先撑到那个上限，哪怕该列实际内容很短，抢走的空间不再进入
+ * 各列间隙，导致有上限的列被强行拉宽、其余列反而挤在一起（表头间距肉眼可见不
+ * 均，行少或为空时最明显）。要限制某列过长内容（如文件路径）的宽度，改在该列
+ * 单元格自身设 max-width——它会正确地把该单元格对 max-content 轨道尺寸的贡献
+ * 钳制在上限内，短内容仍贴合自身宽度，长内容按 max-width 截断走省略号，不会
+ * 抢占本该分给各列间隙的空间。
  */
 export function GridTable<T>({ columns, rows, rowKey, gap = 24, style }: {
   columns: GridTableColumn<T>[];
@@ -350,15 +358,16 @@ export function GridTable<T>({ columns, rows, rowKey, gap = 24, style }: {
   gap?: number;
   style?: CSSProperties;
 }) {
-  const cellStyle = (align?: "left" | "center" | "right"): CSSProperties => ({
+  const cellStyle = (c: GridTableColumn<T>): CSSProperties => ({
     minWidth: 0,
-    textAlign: align ?? "left",
+    maxWidth: c.width,
+    textAlign: c.align ?? "left",
     padding: "11px 0",
   });
   return (
     <div style={{
       display: "grid",
-      gridTemplateColumns: columns.map((c) => c.width ?? "max-content").join(" "),
+      gridTemplateColumns: columns.map(() => "max-content").join(" "),
       justifyContent: "space-between",
       columnGap: gap,
       rowGap: 0,
@@ -366,7 +375,7 @@ export function GridTable<T>({ columns, rows, rowKey, gap = 24, style }: {
       ...style,
     }}>
       {columns.map((c) => (
-        <div key={`h-${c.key}`} style={{ ...cellStyle(c.align), fontSize: "14px", color: "#314158", fontWeight: 550, whiteSpace: "nowrap" }}>
+        <div key={`h-${c.key}`} style={{ ...cellStyle(c), fontSize: "14px", color: "#314158", fontWeight: 550, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
           {c.title}
         </div>
       ))}
@@ -374,7 +383,7 @@ export function GridTable<T>({ columns, rows, rowKey, gap = 24, style }: {
       {rows.map((row, i) => (
         <Fragment key={rowKey(row, i)}>
           {columns.map((c) => (
-            <div key={c.key} style={cellStyle(c.align)}>
+            <div key={c.key} style={cellStyle(c)}>
               {c.value
                 ? <EllipsisText value={c.value(row)} style={{ fontSize: "14px", color: "var(--text-label)" }} />
                 : c.render?.(row)}

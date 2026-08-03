@@ -653,6 +653,23 @@ void RegisterMessageRoutes(httplib::Server* server, const cli_support::AppContex
                    });
                  });
 
+  // 不落地任何变更的账号校验：供"添加可见用户"类弹窗在真正提交前就核实账号是否
+  // 存在，复用与 POST /api/domains、POST /api/domains/:code/users 相同的
+  // ResolveVisibleUser/Casdoor 校验，保证三处报错一致。必须注册在
+  // /api/users/([^/]+) 之前——httplib 按注册顺序匹配正则，"resolve" 否则会被
+  // 那条通配路由当成 authUserId 吃掉。
+  server->Get("/api/users/resolve", [ctx](const httplib::Request& req, httplib::Response& res) {
+    Guarded(ctx, req, res, [&ctx, &req](const GuardOutcome& guard, httplib::Response& r) {
+      dscc::VisibleUserInfo user;
+      QString error;
+      if (!ResolveVisibleUser(ctx, guard.session, Q(req.get_param_value("account")), &user, &error)) {
+        SetError(&r, 2, error);
+        return;
+      }
+      SetJson(&r, 200, Dump(ToJson(user)));
+    });
+  });
+
   server->Get(R"(/api/users/([^/]+))", [ctx](const httplib::Request& req, httplib::Response& res) {
     Guarded(ctx, req, res, [&ctx, &req](const GuardOutcome&, httplib::Response& r) {
       const auto user = ctx.bridge.DetailVisibleUser(Q(req.matches[1]));

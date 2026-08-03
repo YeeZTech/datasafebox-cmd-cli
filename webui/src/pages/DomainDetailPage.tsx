@@ -13,6 +13,7 @@ import { usePreviewMode } from "../state/previewMode";
 import { formatBytes } from "../utils/format";
 import { ServerFilePicker } from "../components/FilePicker";
 import { Card, ErrorNotice, GridTable, Pagination, ProgressBar, Toast } from "../components/ui";
+import { AddVisibleUserModal } from "../components/AddVisibleUserModal";
 
 function StatusBadge({ status }: { status: string }) {
   const isDeactivated = status === "已停用";
@@ -56,7 +57,6 @@ export default function DomainDetailPage({
   const [error, setError] = useState("");
   const [showTooltip, setShowTooltip] = useState(false);
   const [showUserModal, setShowUserModal] = useState(false);
-  const [newAccount, setNewAccount] = useState("");
   const [editingDescription, setEditingDescription] = useState(false);
   const [editDescriptionText, setEditDescriptionText] = useState("");
   const [showInstanceModal, setShowInstanceModal] = useState(false);
@@ -550,16 +550,13 @@ export default function DomainDetailPage({
     await runDomainAction(() => domainApi.close(domain.domainCode));
   };
 
-  const handleAddUser = async () => {
-    const account = newAccount.trim();
-    if (!account || !domain) return;
-    // 用户名由网关经 Casdoor 解析成 authUserId（同 dv domain add-user）；
-    // 账号不存在时后端会直接回"未找到用户: xxx"。
-    const ok = await runDomainAction(() => domainApi.addUser(domain.domainCode, account));
-    if (ok) {
-      setNewAccount("");
-      setShowUserModal(false);
-    }
+  const handleAddUser = async (account: string) => {
+    // 用户名由网关经 Casdoor 解析成 authUserId（同 dv domain add-user）；账号不
+    // 存在时后端会直接抛"未找到用户: xxx"，AddVisibleUserModal 会原样展示并
+    // 保持弹窗打开——同创建安全域页"添加可见用户"弹窗走的同一个组件。
+    if (!domain) return;
+    await domainApi.addUser(domain.domainCode, account);
+    await reloadDomain();
   };
 
   const handleRemoveUser = async (authUserId: string) => {
@@ -956,7 +953,7 @@ export default function DomainDetailPage({
                 // 认证名而不是 displayName：本地 visible_user 表没有 display_name 列，
                 // 读回来是空的，典枢号这一列此前一直是空白。
                 { key: "authName", title: "典枢号", value: (u) => resolveDisplayName(u.authUserId) },
-                { key: "account", title: "用户昵称", width: "minmax(0, 280px)", align: "center", value: (u) => u.account },
+                { key: "account", title: "用户昵称", width: "280px", align: "center", value: (u) => u.account },
                 {
                   key: "action", title: "操作", align: "right", render: (u) => (
                     <button
@@ -970,168 +967,15 @@ export default function DomainDetailPage({
           )}
         </Card>
 
-        {/* 添加可见用户弹窗 */}
-        {showUserModal && (
-          <div
-            onClick={() => { setShowUserModal(false); setNewAccount(""); }}
-            style={{
-              position: "fixed",
-              inset: 0,
-              background: "rgba(0, 0, 0, 0.5)",
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "center",
-              zIndex: 1000,
-            }}
-          >
-            <div
-              onClick={(e) => e.stopPropagation()}
-              style={{
-                width: 550,
-                background: "#FFFFFF",
-                borderRadius: 8,
-                padding: 32,
-                boxShadow: "0 4px 20px rgba(0,0,0,0.15)",
-              }}
-            >
-              {/* Header */}
-              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 24 }}>
-                <h2 style={{ fontSize: "20px", fontWeight: "bold", color: "var(--text-heading)", margin: 0 }}>添加可见用户</h2>
-                <button
-                  onClick={() => { setShowUserModal(false); setNewAccount(""); }}
-                  style={{ border: "none", background: "none", cursor: "pointer", fontSize: "22px", color: "#999", padding: "0 4px", lineHeight: 1 }}
-                >×</button>
-              </div>
-
-              {/* Body */}
-              <div style={{ marginBottom: 16 }}>
-                <label style={{ display: "block", fontSize: "16px", color: "var(--text-label)", fontWeight: 500, marginBottom: 8 }}>典枢号：</label>
-                <input
-                  type="text"
-                  value={newAccount}
-                  onChange={(e) => setNewAccount(e.target.value)}
-                  placeholder="请输对方的典枢号以添加可见用户"
-                  style={{
-                    width: "100%",
-                    height: 40,
-                    padding: "0 12px",
-                    borderRadius: 4,
-                    border: "1px solid var(--color-primary)",
-                    background: "#FFFFFF",
-                    fontSize: "14px",
-                    color: "var(--text-label)",
-                    outline: "none",
-                    boxSizing: "border-box",
-                  }}
-                />
-                {/* 帮助链接 */}
-                <div style={{ display: "flex", alignItems: "center", gap: 6, marginTop: 8 }}>
-                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--color-primary)" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                    <circle cx="12" cy="12" r="10" />
-                    <path d="M12 16v-4" />
-                    <path d="M12 8h.01" />
-                  </svg>
-                  <a
-                    href="#"
-                    style={{ fontSize: "14px", color: "var(--color-primary)", textDecoration: "underline", cursor: "pointer" }}
-                    onClick={(e) => e.preventDefault()}
-                  >
-                    什么是典枢号？
-                  </a>
-                </div>
-              </div>
-
-              {/* Footer */}
-              <div style={{ display: "flex", justifyContent: "flex-end", gap: 12, position: "relative", paddingTop: 8 }}>
-                <button
-                  onClick={() => { setShowUserModal(false); setNewAccount(""); }}
-                  style={{
-                    height: 36,
-                    padding: "0 16px",
-                    borderRadius: 4,
-                    background: "#FFFFFF",
-                    color: "var(--text-label)",
-                    border: "1px solid #e8e8e8",
-                    cursor: "pointer",
-                    fontSize: "14px",
-                    transition: "background-color 120ms",
-                  }}
-                  onMouseEnter={(e) => { e.currentTarget.style.backgroundColor = "#E8F0FE"; }}
-                  onMouseLeave={(e) => { e.currentTarget.style.backgroundColor = "#FFFFFF"; }}
-                  onMouseDown={(e) => { e.currentTarget.style.backgroundColor = "#D0E0FA"; }}
-                  onMouseUp={(e) => { e.currentTarget.style.backgroundColor = "#FFFFFF"; }}
-                >取消</button>
-
-                {/* 添加按钮 + Tooltip */}
-                <div
-                  style={{ position: "relative" }}
-                  onMouseEnter={(e) => {
-                    if (!isDeactivated) return;
-                    const tooltip = e.currentTarget.querySelector(".add-user-tooltip") as HTMLElement;
-                    if (tooltip) tooltip.style.display = "block";
-                  }}
-                  onMouseLeave={(e) => {
-                    const tooltip = e.currentTarget.querySelector(".add-user-tooltip") as HTMLElement;
-                    if (tooltip) tooltip.style.display = "none";
-                  }}
-                >
-                  {/* Tooltip */}
-                  {isDeactivated && (
-                    <div
-                      className="add-user-tooltip"
-                      style={{
-                        display: "none",
-                        position: "absolute",
-                        bottom: "100%",
-                        left: "50%",
-                        transform: "translateX(-50%)",
-                        marginBottom: 8,
-                        background: "#1e3a8a",
-                        color: "#FFFFFF",
-                        fontSize: "12px",
-                        padding: "6px 12px",
-                        borderRadius: 4,
-                        whiteSpace: "nowrap",
-                        pointerEvents: "none",
-                        zIndex: 10,
-                      }}
-                    >
-                      安全域已停用，暂不支持该操作
-                      {/* 三角箭头 */}
-                      <div
-                        style={{
-                          position: "absolute",
-                          top: "100%",
-                          left: "50%",
-                          transform: "translateX(-50%)",
-                          width: 0,
-                          height: 0,
-                          borderLeft: "6px solid transparent",
-                          borderRight: "6px solid transparent",
-                          borderTop: "6px solid #1e3a8a",
-                        }}
-                      />
-                    </div>
-                  )}
-                  <button
-                    disabled={isDeactivated || !newAccount.trim()}
-                    onClick={handleAddUser}
-                    style={{
-                      height: 36,
-                      padding: "0 16px",
-                      borderRadius: 4,
-                      border: "none",
-                      cursor: isDeactivated || !newAccount.trim() ? "not-allowed" : "pointer",
-                      fontSize: "14px",
-                      background: isDeactivated || !newAccount.trim() ? "#a0aec0" : "var(--color-primary)",
-                      color: "#FFFFFF",
-                    }}
-                  >添加</button>
-                </div>
-              </div>
-            </div>
-          </div>
-        )}
+        {/* 添加可见用户弹窗：与创建安全域页复用同一个组件，行为必须一致。触发
+            按钮已经在 isDeactivated 时不让打开弹窗（见上面"添加"按钮），弹窗内部
+            不需要再重复这条判断。 */}
+        <AddVisibleUserModal
+          open={showUserModal}
+          existingAccounts={(domain?.visibleUsers ?? []).map((u) => u.account)}
+          onAdd={handleAddUser}
+          onClose={() => setShowUserModal(false)}
+        />
 
         {/* 加密文件（本次会话内的真实结果；系统尚无加密历史的持久化存储） */}
         <Card>
@@ -1143,9 +987,9 @@ export default function DomainDetailPage({
             rowKey={(f) => f.id}
             rows={encryptedFiles}
             columns={[
-              { key: "name", title: "文件名称", width: "minmax(0, 320px)", value: (f) => f.dstPath.split("/").pop() || f.dstPath },
+              { key: "name", title: "文件名称", width: "320px", value: (f) => f.dstPath.split("/").pop() || f.dstPath },
               {
-                key: "path", title: "文件保存目录", width: "minmax(0, 480px)", render: (f) => (
+                key: "path", title: "文件保存目录", width: "480px", render: (f) => (
                   <div
                     title={f.dstPath}
                     style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", fontSize: "14px", color: "var(--color-primary)" }}
@@ -1194,7 +1038,7 @@ export default function DomainDetailPage({
             rows={mockInstances.slice((instancePage - 1) * pageSize, instancePage * pageSize)}
             columns={[
               { key: "applicant", title: "申请人", value: (item) => item.applicant },
-              { key: "name", title: "实例名称", width: "minmax(0, 320px)", value: (item) => item.name },
+              { key: "name", title: "实例名称", width: "320px", value: (item) => item.name },
               { key: "created", title: "创建时间", value: (item) => item.created },
               { key: "status", title: "状态", render: (item) => <StatusTag status={item.status} /> },
               {
@@ -1233,8 +1077,8 @@ export default function DomainDetailPage({
             columns={[
               { key: "applyId", title: "申请ID", value: (item) => item.applyCode || "-" },
               { key: "applicant", title: "申请人", value: (item) => item.applicant },
-              { key: "app", title: "应用名称", width: "minmax(0, 320px)", value: (item) => item.app },
-              { key: "instance", title: "实例名称", width: "minmax(0, 320px)", value: (item) => item.instance },
+              { key: "app", title: "应用名称", width: "320px", value: (item) => item.app },
+              { key: "instance", title: "实例名称", width: "320px", value: (item) => item.instance },
               { key: "created", title: "申请时间", value: (item) => item.created },
               { key: "status", title: "状态", render: (item) => <StatusTag status={item.status} /> },
               {
@@ -1284,9 +1128,9 @@ export default function DomainDetailPage({
             columns={[
               { key: "applyId", title: "申请ID", value: (item) => item.applyCode || "-" },
               { key: "applicant", title: "申请人", value: (item) => item.applicant },
-              { key: "fileName", title: "文件名称", width: "minmax(0, 320px)", value: (item) => item.fileName || "-" },
+              { key: "fileName", title: "文件名称", width: "320px", value: (item) => item.fileName || "-" },
               { key: "fileSize", title: "文件大小", value: (item) => item.fileSize },
-              { key: "instance", title: "实例名称", width: "minmax(0, 320px)", value: (item) => item.instance },
+              { key: "instance", title: "实例名称", width: "320px", value: (item) => item.instance },
               { key: "created", title: "申请时间", value: (item) => item.created },
               { key: "status", title: "状态", render: (item) => <StatusTag status={item.status} /> },
               {

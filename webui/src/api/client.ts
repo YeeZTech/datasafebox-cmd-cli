@@ -329,6 +329,12 @@ export const messageApi = {
 export const userApi = {
   detail: (authUserId: string) =>
     api.get<VisibleUser>(`/api/users/${encodeURIComponent(authUserId)}`),
+  /**
+   * 不落地任何变更，只经 Casdoor 核实账号是否存在（同 domainApi.addUser 内部
+   * 校验）。账号不存在时后端直接抛"未找到用户: xxx"。
+   */
+  resolve: (account: string) =>
+    api.get<VisibleUser>(`/api/users/resolve?account=${encodeURIComponent(account)}`),
 };
 
 /**
