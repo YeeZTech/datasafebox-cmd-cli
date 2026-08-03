@@ -129,31 +129,6 @@ function PreviewToggle() {
   );
 }
 
-/** 扁平导航项，样式与「文件传输」那条一致（无图标）。 */
-function FlatNavLink({ to, label }: { to: string; label: string }) {
-  return (
-    <NavLink
-      to={to}
-      style={({ isActive }) => ({
-        display: "flex",
-        alignItems: "center",
-        gap: 8,
-        height: 32,
-        padding: "0 10px",
-        borderRadius: 4,
-        color: isActive ? "var(--color-primary)" : "var(--text-menu)",
-        background: isActive ? "var(--color-secondary)" : "transparent",
-        fontSize: "var(--font-body)",
-        textDecoration: "none",
-        fontWeight: isActive ? 600 : 400,
-      })}
-    >
-      <span style={{ width: 10 }} />
-      {label}
-    </NavLink>
-  );
-}
-
 function CollapsibleGroup({
   title,
   icon: Icon,
@@ -432,13 +407,6 @@ export default function Sidebar({
           </span>
           文件传输
         </NavLink>
-
-        {/* 原本只能靠手输 URL 才能到达的几个页面。它们都对应真实的 dv 命令，
-            没有入口等于没实现。 */}
-        <FlatNavLink to="/domains" label="全部安全域" />
-        <FlatNavLink to="/instances" label="全部实例" />
-        <FlatNavLink to="/audits" label="待审核" />
-        <FlatNavLink to="/events" label="内核拦截事件" />
       </nav>
 
       {/* 底部用户栏 */}

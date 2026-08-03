@@ -4,8 +4,9 @@ import { Upload, ExternalLink, Download, Trash2 } from "lucide-react";
 
 import {
   ApiError, auditApi, EVENT_TYPE_TEXT, instanceApi, jobApi,
-  type AuditInfo, type InstanceInfo,
+  type AuditInfo, type InstanceInfo, type SessionInfo,
 } from "../api/client";
+import { userNameOr, warmUserNames } from "../api/userNames";
 import { MOCK_INSTANCE_PENDING, MOCK_INSTANCE_RUNNING } from "../api/mockData";
 import { useInstanceStatus, useKernelEvents } from "../api/instanceStatus";
 import { jobPercent, useJobStream } from "../api/jobs";
@@ -182,7 +183,7 @@ function AuthorizedStatusBadge({ status }: { status: string }) {
   );
 }
 
-function PendingPage({ instance }: { instance: InstanceInfo }) {
+function PendingPage({ instance, creatorName }: { instance: InstanceInfo; creatorName: string }) {
   return (
     <>
       <header style={{ marginBottom: 32 }}>
@@ -223,7 +224,7 @@ function PendingPage({ instance }: { instance: InstanceInfo }) {
             <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
               <span style={{ fontSize: "14px", color: "var(--text-caption)" }}>安全域创建方</span>
               <span style={{ fontSize: "16px", color: "var(--text-label)", fontWeight: 500 }}>
-                {instance.creatorUserId}
+                {creatorName}
               </span>
             </div>
           </div>
@@ -431,12 +432,12 @@ function RunningPage({ instance, onChanged }: { instance: InstanceInfo; onChange
   async function handleDeleteInstance() {
     setShowDeleteConfirm(false);
     if (preview) {
-      navigate("/instances");
+      navigate("/");
       return;
     }
     try {
       await instanceApi.remove(instance.instanceCode);
-      navigate("/instances");
+      navigate("/");
     } catch (e) {
       notify(errorText(e));
     }
@@ -907,7 +908,7 @@ function RunningPage({ instance, onChanged }: { instance: InstanceInfo; onChange
     </div>
   );
 }
-function EndedPage({ instance }: { instance: InstanceInfo }) {
+function EndedPage({ instance, creatorName }: { instance: InstanceInfo; creatorName: string }) {
   return (
     <>
       <header style={{ marginBottom: 32 }}>
@@ -949,7 +950,7 @@ function EndedPage({ instance }: { instance: InstanceInfo }) {
             <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
               <span style={{ fontSize: "14px", color: "var(--text-caption)" }}>安全域创建方</span>
               <span style={{ fontSize: "16px", color: "var(--text-label)", fontWeight: 500 }}>
-                {instance.creatorUserId}
+                {creatorName}
               </span>
             </div>
             <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
@@ -1002,7 +1003,7 @@ function EndedPage({ instance }: { instance: InstanceInfo }) {
   );
 }
 
-function RejectedPage({ instance }: { instance: InstanceInfo }) {
+function RejectedPage({ instance, creatorName }: { instance: InstanceInfo; creatorName: string }) {
   const navigate = useNavigate();
 
   const handleReapply = () => {
@@ -1050,7 +1051,7 @@ function RejectedPage({ instance }: { instance: InstanceInfo }) {
             <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
               <span style={{ fontSize: "14px", color: "var(--text-caption)" }}>安全域创建方</span>
               <span style={{ fontSize: "16px", color: "var(--text-label)", fontWeight: 500 }}>
-                {instance.creatorUserId}
+                {creatorName}
               </span>
             </div>
             <div></div>
@@ -1249,8 +1250,10 @@ function AuthorizedPage({ instance, onStarted }: { instance: InstanceInfo; onSta
   );
 }
 
-export default function InstanceDetailPage({ instances, onUpdateInstance }: {
+export default function InstanceDetailPage({ instances, session, onUpdateInstance }: {
   instances: InstanceInfo[];
+  /** 当前会话：创建方是本人时，认证名只能从这里取（后端不回填）。 */
+  session?: SessionInfo | null;
   /** 实例发生变更后通知外壳重新拉取列表。 */
   onUpdateInstance?: () => void;
 }) {
@@ -1258,6 +1261,7 @@ export default function InstanceDetailPage({ instances, onUpdateInstance }: {
   const [preview] = usePreviewMode();
   const [instance, setInstance] = useState<InstanceInfo | null>(null);
   const [loadError, setLoadError] = useState("");
+  const [creatorName, setCreatorName] = useState("");
 
   // 详情始终以服务端为准：实例状态会因审核、启动、内核事件而变，外壳里那份列表
   // 缓存只用来在首帧避免空白，随后立刻用真实详情覆盖。
@@ -1282,6 +1286,20 @@ export default function InstanceDetailPage({ instances, onUpdateInstance }: {
     reload();
   }, [instanceCode, instances, reload]);
 
+  // 把创建者的 auth_user_id 换成用户认证名。先给一个同步值（本人 / 已缓存过的），
+  // 问不到再落回 id，与 dv instance show 的「创建者」一列同口径。
+  const creatorUserId = instance?.creatorUserId ?? "";
+  useEffect(() => {
+    const source = { session: session ?? null };
+    setCreatorName(userNameOr(creatorUserId, source));
+    if (!creatorUserId) return;
+    let cancelled = false;
+    warmUserNames([creatorUserId], source).then(() => {
+      if (!cancelled) setCreatorName(userNameOr(creatorUserId, source));
+    });
+    return () => { cancelled = true; };
+  }, [creatorUserId, session]);
+
   const handleChanged = useCallback(() => {
     reload();
     onUpdateInstance?.();
@@ -1293,16 +1311,16 @@ export default function InstanceDetailPage({ instances, onUpdateInstance }: {
 
   switch (instance.statusText) {
     case "待审核":
-      return <PendingPage instance={instance} />;
+      return <PendingPage instance={instance} creatorName={creatorName} />;
     case "运行中":
       return <RunningPage instance={instance} onChanged={handleChanged} />;
     case "已结束":
-      return <EndedPage instance={instance} />;
+      return <EndedPage instance={instance} creatorName={creatorName} />;
     case "已拒绝":
-      return <RejectedPage instance={instance} />;
+      return <RejectedPage instance={instance} creatorName={creatorName} />;
     case "已授权":
       return <AuthorizedPage instance={instance} onStarted={handleChanged} />;
     default:
-      return <PendingPage instance={instance} />;
+      return <PendingPage instance={instance} creatorName={creatorName} />;
   }
 }

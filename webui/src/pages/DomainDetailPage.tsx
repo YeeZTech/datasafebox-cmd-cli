@@ -3,9 +3,10 @@ import { useNavigate, useParams } from "react-router-dom";
 
 import {
   ApiError, auditApi, domainApi, instanceApi, jobApi, recordApi, transferApi,
-  type AuditInfo, type DomainInfo, type EncryptRecord, type InstanceInfo,
+  type AuditInfo, type DomainInfo, type EncryptRecord, type InstanceInfo, type SessionInfo,
 } from "../api/client";
 import { jobPercent, useJobStream, useTransferStream } from "../api/jobs";
+import { userNameOr, warmUserNames } from "../api/userNames";
 import { errorText } from "../api/useAsyncAction";
 import { MOCK_DOMAIN_EXPORTS_TABLE, MOCK_DOMAIN_INSTANCES_TABLE, MOCK_DOMAIN_WHITELIST_TABLE } from "../api/mockData";
 import { usePreviewMode } from "../state/previewMode";
@@ -39,10 +40,13 @@ function StatusBadge({ status }: { status: string }) {
 export default function DomainDetailPage({
   domains,
   instances,
+  session,
   onDomainChanged,
 }: {
   domains: DomainInfo[];
   instances?: InstanceInfo[];
+  /** 当前会话：创建方/申请方是本人时，认证名只能从这里取（后端不回填）。 */
+  session?: SessionInfo | null;
   /** 任何安全域变更成功后调用，让外壳重新拉取（后端可能同时改了别的字段）。 */
   onDomainChanged?: () => void;
 }) {
@@ -342,13 +346,20 @@ export default function DomainDetailPage({
 
   const pageSize = 5;
 
-  // 用 domain 对象在本组件已有的信息把 userId 解析成展示名：真实后端没有独立的
-  // "userId -> 展示名" 接口，只能本地拼：创建方本人 / 域内可见用户列表 / 兜底原样返回。
+  // 页面上的"创建方""申请方"展示的是用户认证名（dsid_xxx），不是 auth_user_id。
+  // 解析顺序见 api/userNames.ts，与 dv 的 ResolveDisplayName 一致。
+  const nameSource = { session: session ?? null, visibleUsers: domain?.visibleUsers };
+
   function resolveDisplayName(userId: string): string {
     if (!userId) return userId;
-    if (domain && userId === domain.creatorUserId) return domain.creatorDisplayName || userId;
-    const matched = domain?.visibleUsers?.find(u => u.authUserId === userId);
-    return matched?.displayName || userId;
+    const name = userNameOr(userId, nameSource);
+    if (name !== userId) return name;
+    // 创建者兜底：本地库的 domain 表只存 auth_user_id，读回来的 creatorUserName /
+    // creatorDisplayName 通常是空的，但"刚在本页创建完"那一次是有值的，能用就用。
+    if (domain && userId === domain.creatorUserId) {
+      return domain.creatorUserName || domain.creatorDisplayName || userId;
+    }
+    return userId;
   }
 
   // 用 instances prop 把实例编号解析成实例名称，找不到就原样展示编号。
@@ -383,7 +394,10 @@ export default function DomainDetailPage({
     }
     if (!code) return;
     instanceApi.list(code)
-      .then(({ instances: domainInstances }) => {
+      // 先把这批创建者的认证名问齐，再一次性建表：resolveDisplayName 是同步的，
+      // 缓存没热就会把裸 id 写进行里，而行里的值之后不会再重算。
+      .then(async ({ instances: domainInstances }) => {
+        await warmUserNames(domainInstances.map(i => i.creatorUserId), nameSource);
         setMockInstances(domainInstances.map(i => ({
           applicant: resolveDisplayName(i.creatorUserId),
           name: i.instanceName,
@@ -407,7 +421,8 @@ export default function DomainDetailPage({
     }
     if (!code) return;
     auditApi.list("whitelist", code)
-      .then(({ audits }) => {
+      .then(async ({ audits }) => {
+        await warmUserNames(audits.map(a => a.applicantUserId), nameSource);
         const groups = new Map<string, AuditInfo[]>();
         audits.forEach(a => {
           const list = groups.get(a.applyCode);
@@ -443,7 +458,8 @@ export default function DomainDetailPage({
     }
     if (!code) return;
     auditApi.list("export", code)
-      .then(({ audits }) => {
+      .then(async ({ audits }) => {
+        await warmUserNames(audits.map(a => a.applicantUserId), nameSource);
         setMockExports(audits.map(a => ({
           applicant: resolveDisplayName(a.applicantUserId),
           instance: resolveInstanceName(a.instanceCode),
@@ -458,9 +474,9 @@ export default function DomainDetailPage({
       .catch((e: ApiError) => setError(e.message));
   }
 
-  useEffect(loadInstancesTable, [preview, code, instances, domain]);
-  useEffect(loadWhitelistTable, [preview, code, instances, domain]);
-  useEffect(loadExportsTable, [preview, code, instances, domain]);
+  useEffect(loadInstancesTable, [preview, code, instances, domain, session]);
+  useEffect(loadWhitelistTable, [preview, code, instances, domain, session]);
+  useEffect(loadExportsTable, [preview, code, instances, domain, session]);
 
   function StatusTag({ status }: { status: string }) {
     const colorMap: Record<string, { bg: string; text: string; border: string }> = {
@@ -568,7 +584,7 @@ export default function DomainDetailPage({
     );
     if (ok) {
       onDomainChanged?.();
-      navigate("/domains");
+      navigate("/");
     }
   };
 
@@ -578,7 +594,7 @@ export default function DomainDetailPage({
     if (ok) {
       setShowRemoveConfirmModal(false);
       onDomainChanged?.();
-      navigate("/domains");
+      navigate("/");
     }
   };
 
@@ -730,7 +746,7 @@ export default function DomainDetailPage({
             <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
               <span style={{ fontSize: "14px", color: "var(--text-caption)" }}>创建方</span>
               <span style={{ fontSize: "16px", color: "var(--text-label)", fontWeight: 500 }}>
-                {domain.creatorDisplayName || domain.creatorUserId}
+                {resolveDisplayName(domain.creatorUserId)}
               </span>
             </div>
             <div style={{ display: "flex", flexDirection: "column", gap: 4, alignItems: "flex-start" }}>
@@ -942,7 +958,9 @@ export default function DomainDetailPage({
               {domain.visibleUsers.map((user, idx) => (
                 <div key={user.authUserId || idx} style={{ display: "flex", alignItems: "center", minHeight: 40, borderBottom: "1px solid #f0f0f0", padding: "0 16px" }}>
                   <div style={{ flex: 1, fontSize: "14px", color: "var(--text-label)", textAlign: "left" }}>{user.account}</div>
-                  <div style={{ flex: 1, fontSize: "14px", color: "var(--text-label)", textAlign: "center" }}>{user.displayName}</div>
+                  {/* 认证名而不是 displayName：本地 visible_user 表没有 display_name 列，
+                      读回来是空的，这一列此前一直是空白。 */}
+                  <div style={{ flex: 1, fontSize: "14px", color: "var(--text-label)", textAlign: "center" }}>{resolveDisplayName(user.authUserId)}</div>
                   <div style={{ flex: 1, fontSize: "14px", textAlign: "right" }}>
                     <button
                       onClick={() => { void handleRemoveUser(user.authUserId); }}

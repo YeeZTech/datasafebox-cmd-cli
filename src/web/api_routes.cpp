@@ -5,6 +5,7 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QString>
+#include <algorithm>
 #include <cmath>
 #include <functional>
 
@@ -275,9 +276,47 @@ void RegisterDomainRoutes(httplib::Server* server, const cli_support::AppContext
 
 void RegisterInstanceRoutes(httplib::Server* server, const cli_support::AppContext& ctx) {
   server->Get("/api/instances", [ctx](const httplib::Request& req, httplib::Response& res) {
-    Guarded(ctx, req, res, [&ctx, &req](const GuardOutcome&, httplib::Response& r) {
+    Guarded(ctx, req, res, [&ctx, &req](const GuardOutcome& guard, httplib::Response& r) {
+      const QString domain_filter = Q(req.get_param_value("domain")).trimmed();
       bridge::OpResult status;
-      const auto instances = ctx.bridge.ListInstances(Q(req.get_param_value("domain")), &status);
+
+      // 指定安全域：原样查该域，不按创建者过滤——安全域详情页的"相关安全域实例"
+      // 要看到别人提交的实例申请才能审核。
+      if (!domain_filter.isEmpty()) {
+        const auto instances = ctx.bridge.ListInstances(domain_filter, &status);
+        SetQueryResult(&r, status, ToJsonArray(instances), "instances");
+        return;
+      }
+
+      // 不给 domain 时聚合"全部安全域下本人创建的实例"，语义同 dv instance list。
+      //
+      // 不能把空串透传给 ListInstances——SDK 侧是 domain_code 的精确匹配，本地库里
+      // 每条实例都挂在某个域下，空串永远匹配不到任何一行，侧边栏的实例下拉会恒为空。
+      // 同 /api/audits 不给 domain 时的处理，逐域查询后合并。
+      const QList<dscc::DomainInfo> domains = ctx.bridge.ListDomains(&status);
+      if (!status.ok) {
+        SetError(&r, status.code == 0 ? 1 : status.code, status.error);
+        return;
+      }
+      QList<dscc::InstanceInfo> instances;
+      for (const dscc::DomainInfo& domain : domains) {
+        for (const dscc::InstanceInfo& instance :
+             ctx.bridge.ListInstances(domain.domain_code, &status)) {
+          // 与 dv instance list 一致：默认只列当前账号创建的实例。
+          if (instance.creator_user_id.trimmed() == guard.session.user_id.trimmed()) {
+            instances.append(instance);
+          }
+        }
+        if (!status.ok) {
+          SetError(&r, status.code == 0 ? 1 : status.code, status.error);
+          return;
+        }
+      }
+      // 新建的排在前面，同 dv instance list。
+      std::sort(instances.begin(), instances.end(),
+                [](const dscc::InstanceInfo& a, const dscc::InstanceInfo& b) {
+                  return a.created_at > b.created_at;
+                });
       SetQueryResult(&r, status, ToJsonArray(instances), "instances");
     });
   });

@@ -1,10 +1,8 @@
 // 预览模式（见 ../state/previewMode.ts）下各页面展示的硬编码假数据。
 // 集中放在这里，方便各页面按同一份数据源渲染，也便于以后统一调整演示内容。
 import type {
-  AuditInfo,
   DomainInfo,
   InstanceInfo,
-  KernelEvent,
   MessageInfo,
 } from "./client";
 
@@ -290,23 +288,6 @@ export const MOCK_INSTANCES: InstanceInfo[] = [
   },
 ];
 
-// 与真实的 /api/audits?type=whitelist 一样，同一个 applyCode 下可能有多条文件记录
-// （一次应用白名单申请 = 可执行文件 + ldd 依赖），列表页/域详情页按 applyCode 分组展示。
-export const MOCK_AUDITS_WHITELIST: AuditInfo[] = [
-  { applyCode: "APPLY-WL-1001", applicantUserId: "user-002", fileCode: "FILE-WL-1001-1", fileName: "DataAnalyzer.exe", fileSize: 2048000, status: 0, statusText: "待审核", instanceCode: "instance-001", createdAtText: "2025-3-20 14:20" },
-  { applyCode: "APPLY-WL-1001", applicantUserId: "user-002", fileCode: "FILE-WL-1001-2", fileName: "libanalyzer.so", fileSize: 512000, status: 0, statusText: "待审核", instanceCode: "instance-001", createdAtText: "2025-3-20 14:20" },
-  { applyCode: "APPLY-WL-1001", applicantUserId: "user-002", fileCode: "FILE-WL-1001-3", fileName: "libdata.so", fileSize: 128000, status: 0, statusText: "待审核", instanceCode: "instance-001", createdAtText: "2025-3-20 14:20" },
-  { applyCode: "APPLY-WL-1002", applicantUserId: "熠智科技", fileCode: "FILE-WL-1002-1", fileName: "UserProfiler.exe", fileSize: 3072000, status: 1, statusText: "已授权", instanceCode: "instance-002", createdAtText: "2025-4-15 10:00" },
-  { applyCode: "APPLY-WL-1002", applicantUserId: "熠智科技", fileCode: "FILE-WL-1002-2", fileName: "libprofile.so", fileSize: 256000, status: 1, statusText: "已授权", instanceCode: "instance-002", createdAtText: "2025-4-15 10:00" },
-  { applyCode: "APPLY-WL-1003", applicantUserId: "user-002", fileCode: "FILE-WL-1003-1", fileName: "RiskEngine.exe", fileSize: 1536000, status: 2, statusText: "已拒绝", instanceCode: "instance-003", createdAtText: "2025-2-28 16:30" },
-];
-
-export const MOCK_AUDITS_EXPORT: AuditInfo[] = [
-  { applyCode: "APPLY-EX-2001", applicantUserId: "user-002", fileCode: "FILE-EX-2001-1", fileName: "result_summary.csv", fileSize: 157286400, status: 0, statusText: "待审核", instanceCode: "instance-001", createdAtText: "2025-5-7 14:38" },
-  { applyCode: "APPLY-EX-2002", applicantUserId: "熠智科技", fileCode: "FILE-EX-2002-1", fileName: "risk_report.pdf", fileSize: 83886080, status: 1, statusText: "已授权", instanceCode: "instance-002", createdAtText: "2025-4-15 10:00" },
-  { applyCode: "APPLY-EX-2003", applicantUserId: "user-002", fileCode: "FILE-EX-2003-1", fileName: "raw_dump.tar.gz", fileSize: 2469396480, status: 2, statusText: "已拒绝", instanceCode: "instance-003", createdAtText: "2025-2-28 16:30" },
-];
-
 export const MOCK_MESSAGES: MessageInfo[] = [
   { messageCode: "MSG-001", content: "您创建的安全域「公共数据研究安全域」已生效。", type: 0, readStatus: 1, unread: false, createdAtText: "2025-1-15 10:35" },
   { messageCode: "MSG-002", content: "「熠智科技」申请实例化「用户行为分析实例」，请尽快审核。", type: 1, readStatus: 0, unread: true, createdAtText: "2025-3-25 15:31" },
@@ -314,25 +295,6 @@ export const MOCK_MESSAGES: MessageInfo[] = [
   { messageCode: "MSG-004", content: "文件导出申请 APPLY-EX-2002 已授权。", type: 2, readStatus: 1, unread: false, createdAtText: "2025-4-15 10:05" },
   { messageCode: "MSG-005", content: "实例「金融风控实例」已结束运行。", type: 0, readStatus: 1, unread: false, createdAtText: "2025-2-28 17:00" },
 ];
-
-// 内核拦截事件的演示流：预览模式下 EventsPage 用它定时“吐”出一条假事件，
-// 代替真实的 /api/events SSE 订阅。
-const MOCK_EVENT_TEMPLATES: Omit<KernelEvent, "timestamp">[] = [
-  { type: 0, pid: 10234, domainId: 1, isRead: false, execPath: "/usr/bin/scp", filePath: "/mnt/domain-001/data.csv" },
-  { type: 1, pid: 10456, domainId: 1, isRead: false, execPath: "/usr/bin/curl", filePath: "/mnt/domain-001/export/result.zip" },
-  { type: 2, pid: 10789, domainId: 3, isRead: false, execPath: "/usr/bin/nc", filePath: "" },
-  { type: 3, pid: 11002, domainId: 3, isRead: false, execPath: "/usr/bin/python3", filePath: "" },
-  { type: 4, pid: 11245, domainId: 8, isRead: false, execPath: "/usr/bin/gdb", filePath: "" },
-];
-
-let mockEventCursor = 0;
-
-/** 依次（循环）生成一条演示内核事件，时间戳取当前时间。 */
-export function nextMockKernelEvent(): KernelEvent {
-  const template = MOCK_EVENT_TEMPLATES[mockEventCursor % MOCK_EVENT_TEMPLATES.length];
-  mockEventCursor += 1;
-  return { ...template, timestamp: Date.now() };
-}
 
 // ---- 域详情页 / 实例详情页内嵌子表格的演示数据 ----
 // 这些子表格目前没有独立的“域内实例/白名单/导出”后端接口，域详情页改为在
