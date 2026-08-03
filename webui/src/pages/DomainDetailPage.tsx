@@ -38,6 +38,93 @@ function StatusBadge({ status }: { status: string }) {
   );
 }
 
+/**
+ * 安全域实例/白名单/导出这三个详情弹窗专用的状态徽标：与 Qt 端 BaseDialog 系
+ * 弹窗内联样式一致（26px 高、圆角 8、无小圆点），颜色取自 Colors.qml 的
+ * statusColors；仅安全域实例弹窗的"已授权"按 getInstanceStatusColor 显示为蓝色，
+ * 白名单/导出弹窗的"已授权"保持绿色。不复用页面表格里的 StatusTag，避免牵动
+ * 已经调整好的表格样式。
+ */
+const DIALOG_STATUS_COLORS: Record<string, { bg: string; border: string; text: string }> = {
+  "待审核": { bg: "#fef3c6", border: "#fee685", text: "#bb4d00" },
+  "已授权": { bg: "#dcfce7", border: "#b9f8cf", text: "#008236" },
+  "已拒绝": { bg: "#ffe2e2", border: "#ffc9c9", text: "#c10007" },
+  "创建失败": { bg: "#ffe2e2", border: "#ffc9c9", text: "#c10007" },
+  "正常": { bg: "#dcfce7", border: "#b9f8cf", text: "#008236" },
+  "运行中": { bg: "#dcfce7", border: "#b9f8cf", text: "#008236" },
+  "已关闭": { bg: "#f1f5f9", border: "#e2e8f0", text: "#314158" },
+  "停用": { bg: "#ffe2e2", border: "#ffc9c9", text: "#c10007" },
+  "已停用": { bg: "#ffe2e2", border: "#ffc9c9", text: "#c10007" },
+  "已结束": { bg: "#f1f5f9", border: "#e2e8f0", text: "#314158" },
+  "已过期": { bg: "#f1f5f9", border: "#e2e8f0", text: "#314158" },
+};
+const DIALOG_INSTANCE_AUTHORIZED_COLOR = { bg: "#dbeafe", border: "#bedbff", text: "#1447e6" };
+
+function DialogStatusBadge({ status, instance }: { status: string; instance?: boolean }) {
+  const c = (instance && status === "已授权")
+    ? DIALOG_INSTANCE_AUTHORIZED_COLOR
+    : (DIALOG_STATUS_COLORS[status] || DIALOG_STATUS_COLORS["已关闭"]);
+  return (
+    <span style={{
+      display: "inline-flex", alignItems: "center", justifyContent: "center",
+      height: 26, padding: "0 9px", borderRadius: 8, fontSize: "14px", fontWeight: 500,
+      background: c.bg, border: `1px solid ${c.border}`, color: c.text, whiteSpace: "nowrap",
+    }}>{status}</span>
+  );
+}
+
+/** 三个详情弹窗共用的头部：20px 粗标题 + 圆形悬浮态关闭按钮，取自 Qt BaseDialog。 */
+function DialogHeader({ title, onClose }: { title: string; onClose: () => void }) {
+  return (
+    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 16 }}>
+      <h2 style={{ fontSize: "18px", fontWeight: "bold", color: "var(--text-heading)", margin: 0 }}>{title}</h2>
+      <button
+        onClick={onClose}
+        style={{
+          width: 24, height: 24, borderRadius: 12, border: "none", background: "transparent",
+          color: "var(--text-label)", fontSize: "18px", cursor: "pointer", display: "flex",
+          alignItems: "center", justifyContent: "center", padding: 0, lineHeight: 1,
+          transition: "background-color 120ms, color 120ms",
+        }}
+        onMouseEnter={(e) => { e.currentTarget.style.background = "var(--bg-gray)"; e.currentTarget.style.color = "var(--color-primary)"; }}
+        onMouseLeave={(e) => { e.currentTarget.style.background = "transparent"; e.currentTarget.style.color = "var(--text-label)"; }}
+      >×</button>
+    </div>
+  );
+}
+
+/** 三个详情弹窗共用的"拒绝/同意"操作按钮：颜色、圆角取自 Qt SecondaryButton(accent)/PrimaryButton。 */
+function DialogAuditActions({ onReject, onApprove }: { onReject: () => void; onApprove: () => void }) {
+  return (
+    <div style={{ display: "flex", justifyContent: "flex-end", gap: 8, marginTop: 12 }}>
+      <button
+        onClick={onReject}
+        style={{
+          height: 36, minWidth: 88, padding: "0 16px", borderRadius: "var(--radius-button)",
+          background: "#FFFFFF", color: "var(--text-label)", border: "1px solid var(--border-field)",
+          cursor: "pointer", fontSize: "14px", transition: "background-color 120ms, border-color 120ms",
+        }}
+        onMouseEnter={(e) => { e.currentTarget.style.background = "#E8F8FF"; e.currentTarget.style.borderColor = "#79AECD"; }}
+        onMouseLeave={(e) => { e.currentTarget.style.background = "#FFFFFF"; e.currentTarget.style.borderColor = "var(--border-field)"; }}
+        onMouseDown={(e) => { e.currentTarget.style.background = "#BEDBFF"; e.currentTarget.style.borderColor = "#ADD3E6"; }}
+        onMouseUp={(e) => { e.currentTarget.style.background = "#E8F8FF"; e.currentTarget.style.borderColor = "#79AECD"; }}
+      >拒绝</button>
+      <button
+        onClick={onApprove}
+        style={{
+          height: 36, minWidth: 88, padding: "0 16px", borderRadius: "var(--radius-button)",
+          border: "none", background: "var(--color-primary)", color: "var(--color-primary-text)",
+          cursor: "pointer", fontSize: "14px", transition: "background-color 120ms",
+        }}
+        onMouseEnter={(e) => { e.currentTarget.style.background = "#2A6A9A"; }}
+        onMouseLeave={(e) => { e.currentTarget.style.background = "var(--color-primary)"; }}
+        onMouseDown={(e) => { e.currentTarget.style.background = "#063367"; }}
+        onMouseUp={(e) => { e.currentTarget.style.background = "#2A6A9A"; }}
+      >同意</button>
+    </div>
+  );
+}
+
 export default function DomainDetailPage({
   domains,
   instances,
@@ -1251,7 +1338,7 @@ export default function DomainDetailPage({
         </button>
       </div>
 
-      {/* 安全域实例申请弹窗 */}
+      {/* 安全域实例申请详情弹窗：字段布局与文案取自 Qt InstanceDetailDialog.qml */}
       {showInstanceModal && selectedInstance && (
         <div
           onClick={() => { setShowInstanceModal(false); setSelectedInstance(null); }}
@@ -1268,168 +1355,116 @@ export default function DomainDetailPage({
           <div
             onClick={(e) => e.stopPropagation()}
             style={{
-              width: 530,
+              width: 500,
               background: "#FFFFFF",
-              borderRadius: 8,
-              padding: 32,
+              borderRadius: 10,
+              border: "1px solid rgba(0,0,0,0.1)",
+              padding: 24,
               boxShadow: "0 4px 20px rgba(0,0,0,0.15)",
+              boxSizing: "border-box",
             }}
           >
-            {/* 弹窗头部 */}
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 32 }}>
-              <h2 style={{ fontSize: "22px", fontWeight: "bold", color: "var(--text-heading)", margin: 0 }}>
-                安全域实例申请
-              </h2>
-              <button
-                onClick={() => { setShowInstanceModal(false); setSelectedInstance(null); }}
-                style={{ border: "none", background: "none", cursor: "pointer", fontSize: "24px", color: "#999", padding: "0 4px", lineHeight: 1 }}
-              >×</button>
-            </div>
+            <DialogHeader
+              title="安全域实例申请详情"
+              onClose={() => { setShowInstanceModal(false); setSelectedInstance(null); }}
+            />
 
-            {/* 弹窗内容 Grid 两列布局 */}
+            {/* 字段区：实例编号/状态、创建者/安全域实例大小、申请时间/申请授权有效期至 */}
             <div style={{
               display: "grid",
               gridTemplateColumns: "1fr 1fr",
-              gap: "32px 90px",
-              marginBottom: 40,
+              columnGap: 16,
+              rowGap: 12,
             }}>
-              {/* 左列第一行：实例化费用 */}
-              <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-                <span style={{ fontSize: "14px", color: "var(--text-caption)" }}>实例化费用</span>
-                <span style={{ fontSize: "26px", color: "#FF5736", fontWeight: "bold" }}>
-                  {selectedInstance.fee}
-                </span>
+              <div style={{ display: "flex", flexDirection: "column", gap: 4, minWidth: 0 }}>
+                <span style={{ fontSize: "14px", color: "var(--text-caption)" }}>实例编号</span>
+                <span
+                  style={{ fontSize: "16px", color: "#000", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}
+                  title={selectedInstance.instanceCode}
+                >{selectedInstance.instanceCode}</span>
               </div>
 
-              {/* 右列第一行：状态 */}
               <div style={{ display: "flex", flexDirection: "column", gap: 4, alignItems: "flex-start" }}>
                 <span style={{ fontSize: "14px", color: "var(--text-caption)" }}>状态</span>
-                <StatusTag status={selectedInstance.status} />
+                <DialogStatusBadge status={selectedInstance.status} instance />
               </div>
 
-              {/* 左列第二行：实例编号 */}
-              <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-                <span style={{ fontSize: "14px", color: "var(--text-caption)" }}>实例编号</span>
-                <span style={{ fontSize: "18px", color: "var(--text-label)" }}>
-                  {selectedInstance.instanceCode}
-                </span>
+              <div style={{ display: "flex", flexDirection: "column", gap: 4, minWidth: 0 }}>
+                <span style={{ fontSize: "14px", color: "var(--text-caption)" }}>创建者</span>
+                <span
+                  style={{ fontSize: "16px", color: "#000", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}
+                  title={selectedInstance.applicant}
+                >{selectedInstance.applicant}</span>
               </div>
 
-              {/* 右列第二行：安全域实例大小 */}
               <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
                 <span style={{ fontSize: "14px", color: "var(--text-caption)" }}>安全域实例大小</span>
-                <span style={{ fontSize: "18px", color: "var(--text-label)" }}>
-                  {selectedInstance.size}
-                </span>
+                <span style={{ fontSize: "16px", color: "#000" }}>{selectedInstance.size}</span>
               </div>
 
-              {/* 左列第三行：申请时间 */}
               <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
                 <span style={{ fontSize: "14px", color: "var(--text-caption)" }}>申请时间</span>
-                <span style={{ fontSize: "18px", color: "var(--text-label)" }}>
-                  {selectedInstance.created}
-                </span>
+                <span style={{ fontSize: "16px", color: "#000" }}>{selectedInstance.created}</span>
               </div>
 
-              {/* 左列第四行：创建方 */}
               <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-                <span style={{ fontSize: "14px", color: "var(--text-caption)" }}>创建方</span>
-                <span style={{ fontSize: "18px", color: "var(--text-label)" }}>
-                  {selectedInstance.applicant}
-                </span>
-              </div>
-
-              {/* 右列第三行：授权有效期 */}
-              <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-                <span style={{ fontSize: "14px", color: "var(--text-caption)" }}>授权有效期</span>
-                <span style={{ fontSize: "18px", color: "var(--text-label)" }}>
-                  {selectedInstance.expiry}
-                </span>
+                <span style={{ fontSize: "14px", color: "var(--text-caption)" }}>申请授权有效期至</span>
+                <span style={{ fontSize: "16px", color: "#000" }}>{selectedInstance.expiry}</span>
               </div>
             </div>
 
             {/* 弹窗底部：仅待审核状态显示操作按钮 */}
             {selectedInstance.status === "待审核" && (
-              <div style={{ display: "flex", justifyContent: "flex-end", gap: 12 }}>
-                <button
-                  onClick={async () => {
-                    if (preview) {
-                      setMockInstances(prev => prev.map(item =>
-                        item.instanceCode === selectedInstance.instanceCode
-                          ? { ...item, status: "已拒绝" }
-                          : item
-                      ));
-                      setShowInstanceModal(false);
-                      setSelectedInstance(null);
-                      return;
-                    }
-                    try {
-                      await auditApi.decideInstance(selectedInstance.instanceCode, false);
-                      setShowInstanceModal(false);
-                      setSelectedInstance(null);
-                      loadInstancesTable();
-                      onDomainChanged?.();
-                    } catch (e) {
-                      setActionError(errorText(e));
-                    }
-                  }}
-                  style={{
-                    height: 36,
-                    padding: "0 20px",
-                    borderRadius: 4,
-                    background: "#FFFFFF",
-                    color: "var(--text-label)",
-                    border: "1px solid var(--border-field)",
-                    cursor: "pointer",
-                    fontSize: "14px",
-                    transition: "background-color 120ms",
-                  }}
-                  onMouseEnter={(e) => { e.currentTarget.style.backgroundColor = "#E8F0FE"; }}
-                  onMouseLeave={(e) => { e.currentTarget.style.backgroundColor = "#FFFFFF"; }}
-                >拒绝</button>
-                <button
-                  onClick={async () => {
-                    if (preview) {
-                      setMockInstances(prev => prev.map(item =>
-                        item.name === selectedInstance.name && item.applicant === selectedInstance.applicant
-                          ? { ...item, status: "已授权" }
-                          : item
-                      ));
-                      setShowInstanceModal(false);
-                      setSelectedInstance(null);
-                      return;
-                    }
-                    try {
-                      await auditApi.decideInstance(selectedInstance.instanceCode, true);
-                      setShowInstanceModal(false);
-                      setSelectedInstance(null);
-                      loadInstancesTable();
-                      onDomainChanged?.();
-                    } catch (e) {
-                      setActionError(errorText(e));
-                    }
-                  }}
-                  style={{
-                    height: 36,
-                    padding: "0 20px",
-                    borderRadius: 4,
-                    border: "none",
-                    background: "var(--color-primary)",
-                    color: "var(--color-primary-text)",
-                    cursor: "pointer",
-                    fontSize: "14px",
-                    transition: "background-color 120ms",
-                  }}
-                  onMouseEnter={(e) => { e.currentTarget.style.backgroundColor = "#2A6A9A"; }}
-                  onMouseLeave={(e) => { e.currentTarget.style.backgroundColor = "var(--color-primary)"; }}
-                >同意</button>
-              </div>
+              <DialogAuditActions
+                onReject={async () => {
+                  if (preview) {
+                    setMockInstances(prev => prev.map(item =>
+                      item.instanceCode === selectedInstance.instanceCode
+                        ? { ...item, status: "已拒绝" }
+                        : item
+                    ));
+                    setShowInstanceModal(false);
+                    setSelectedInstance(null);
+                    return;
+                  }
+                  try {
+                    await auditApi.decideInstance(selectedInstance.instanceCode, false);
+                    setShowInstanceModal(false);
+                    setSelectedInstance(null);
+                    loadInstancesTable();
+                    onDomainChanged?.();
+                  } catch (e) {
+                    setActionError(errorText(e));
+                  }
+                }}
+                onApprove={async () => {
+                  if (preview) {
+                    setMockInstances(prev => prev.map(item =>
+                      item.name === selectedInstance.name && item.applicant === selectedInstance.applicant
+                        ? { ...item, status: "已授权" }
+                        : item
+                    ));
+                    setShowInstanceModal(false);
+                    setSelectedInstance(null);
+                    return;
+                  }
+                  try {
+                    await auditApi.decideInstance(selectedInstance.instanceCode, true);
+                    setShowInstanceModal(false);
+                    setSelectedInstance(null);
+                    loadInstancesTable();
+                    onDomainChanged?.();
+                  } catch (e) {
+                    setActionError(errorText(e));
+                  }
+                }}
+              />
             )}
           </div>
         </div>
       )}
 
-      {/* 应用白名单申请弹窗 */}
+      {/* 应用白名单申请/详情弹窗：字段布局与文案取自 Qt AppWhitelistDetailDialog.qml */}
       {showWhitelistModal && selectedWhitelist && (
         <div
           onClick={() => { setShowWhitelistModal(false); setSelectedWhitelist(null); }}
@@ -1446,217 +1481,184 @@ export default function DomainDetailPage({
           <div
             onClick={(e) => e.stopPropagation()}
             style={{
-              width: 530,
+              width: 500,
               background: "#FFFFFF",
-              borderRadius: 8,
-              padding: 32,
+              borderRadius: 10,
+              border: "1px solid rgba(0,0,0,0.1)",
+              padding: 24,
               boxShadow: "0 4px 20px rgba(0,0,0,0.15)",
+              boxSizing: "border-box",
             }}
           >
-            {/* 弹窗头部 */}
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 32 }}>
-              <h2 style={{ fontSize: "22px", fontWeight: "bold", color: "var(--text-heading)", margin: 0 }}>
-                应用白名单申请
-              </h2>
-              <button
-                onClick={() => { setShowWhitelistModal(false); setSelectedWhitelist(null); }}
-                style={{ border: "none", background: "none", cursor: "pointer", fontSize: "24px", color: "#999", padding: "0 4px", lineHeight: 1 }}
-              >×</button>
-            </div>
+            <DialogHeader
+              title={selectedWhitelist.status === "待审核" ? "应用白名单申请" : "应用白名单详情"}
+              onClose={() => { setShowWhitelistModal(false); setSelectedWhitelist(null); }}
+            />
 
-            {/* 基本信息 Grid 两列布局 */}
+            {/* 字段区：申请编号/状态、申请人/安全域实例名称、申请时间/应用名称、申请授权有效期至 */}
             <div style={{
               display: "grid",
               gridTemplateColumns: "1fr 1fr",
-              gap: "32px 90px",
-              marginBottom: 32,
+              columnGap: 16,
+              rowGap: 12,
+              marginBottom: 12,
             }}>
-              {/* 左列第一行：申请编号 */}
-              <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+              <div style={{ display: "flex", flexDirection: "column", gap: 4, minWidth: 0 }}>
                 <span style={{ fontSize: "14px", color: "var(--text-caption)" }}>申请编号</span>
-                <span style={{ fontSize: "18px", color: "var(--text-label)" }}>
-                  {selectedWhitelist.applyId}
-                </span>
+                <span
+                  style={{ fontSize: "16px", color: "#000", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}
+                  title={selectedWhitelist.applyId}
+                >{selectedWhitelist.applyId}</span>
               </div>
 
-              {/* 右列第一行：状态 */}
               <div style={{ display: "flex", flexDirection: "column", gap: 4, alignItems: "flex-start" }}>
                 <span style={{ fontSize: "14px", color: "var(--text-caption)" }}>状态</span>
-                <StatusTag status={selectedWhitelist.status} />
+                <DialogStatusBadge status={selectedWhitelist.status} />
               </div>
 
-              {/* 左列第二行：申请方 */}
-              <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-                <span style={{ fontSize: "14px", color: "var(--text-caption)" }}>申请方</span>
-                <span style={{ fontSize: "18px", color: "var(--text-label)" }}>
-                  {selectedWhitelist.applicant}
-                </span>
+              <div style={{ display: "flex", flexDirection: "column", gap: 4, minWidth: 0 }}>
+                <span style={{ fontSize: "14px", color: "var(--text-caption)" }}>申请人</span>
+                <span
+                  style={{ fontSize: "16px", color: "#000", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}
+                  title={selectedWhitelist.applicant}
+                >{selectedWhitelist.applicant}</span>
               </div>
 
-              {/* 右列第二行：安全域实例名称 */}
-              <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+              <div style={{ display: "flex", flexDirection: "column", gap: 4, minWidth: 0 }}>
                 <span style={{ fontSize: "14px", color: "var(--text-caption)" }}>安全域实例名称</span>
-                <span style={{
-                  fontSize: "18px",
-                  color: "var(--text-label)",
-                  overflow: "hidden",
-                  textOverflow: "ellipsis",
-                  whiteSpace: "nowrap",
-                  maxWidth: "100%",
-                }} title={selectedWhitelist.instance}>
-                  {selectedWhitelist.instance}
-                </span>
+                <span
+                  style={{ fontSize: "16px", color: "#000", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}
+                  title={selectedWhitelist.instance}
+                >{selectedWhitelist.instance}</span>
               </div>
 
-              {/* 左列第三行：申请时间 */}
               <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
                 <span style={{ fontSize: "14px", color: "var(--text-caption)" }}>申请时间</span>
-                <span style={{ fontSize: "18px", color: "var(--text-label)" }}>
-                  {selectedWhitelist.created}
-                </span>
+                <span style={{ fontSize: "16px", color: "#000" }}>{selectedWhitelist.created}</span>
               </div>
 
-              {/* 右列第三行：应用名称 */}
-              <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+              <div style={{ display: "flex", flexDirection: "column", gap: 4, minWidth: 0 }}>
                 <span style={{ fontSize: "14px", color: "var(--text-caption)" }}>应用名称</span>
-                <span style={{ fontSize: "18px", color: "var(--text-label)" }}>
-                  {selectedWhitelist.app}
-                </span>
+                <span
+                  style={{ fontSize: "16px", color: "#000", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}
+                  title={selectedWhitelist.app}
+                >{selectedWhitelist.app}</span>
               </div>
 
-              {/* 左列第四行：申请授权有效期至（占满左列） */}
               <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
                 <span style={{ fontSize: "14px", color: "var(--text-caption)" }}>申请授权有效期至</span>
-                <span style={{ fontSize: "18px", color: "var(--text-label)" }}>
-                  {selectedWhitelist.expiry}
-                </span>
+                <span style={{ fontSize: "16px", color: "#000" }}>{selectedWhitelist.expiry}</span>
               </div>
             </div>
 
-            {/* 下半部分：依赖文件表格 */}
-            <div style={{ marginBottom: 40 }}>
-              <div style={{ fontSize: "15px", color: "var(--text-caption)", marginBottom: 12 }}>
-                应用白名单依赖文件
+            {/* 依赖文件表格 */}
+            <div style={{ fontSize: "14px", color: "var(--text-caption)", marginBottom: 8 }}>
+              应用白名单依赖文件
+            </div>
+            <div style={{ border: "1px solid var(--border-separator)", borderRadius: 8, overflow: "hidden" }}>
+              <div style={{
+                display: "flex",
+                background: "var(--bg-sidebar)",
+                borderBottom: "1px solid var(--border-separator)",
+                height: 40,
+                alignItems: "center",
+                padding: "0 8px",
+              }}>
+                <div style={{ flex: 1, fontSize: "14px", color: "var(--text-caption)", textAlign: "center" }}>可执行文件名</div>
+                <div style={{ flex: 1, fontSize: "14px", color: "var(--text-caption)", textAlign: "center" }}>哈希值</div>
               </div>
-              <div style={{ border: "1px solid #e8e8e8", borderRadius: 4, overflow: "hidden" }}>
-                <div style={{
-                  display: "flex",
-                  background: "#fafafa",
-                  borderBottom: "1px solid #e8e8e8",
-                  minHeight: 36,
-                  alignItems: "center",
-                  padding: "0 16px",
-                }}>
-                  <div style={{ flex: 1, fontSize: "14px", color: "#314158", fontWeight: 550, textAlign: "center" }}>文件名</div>
-                  <div style={{ flex: 1, fontSize: "14px", color: "#314158", fontWeight: 550, textAlign: "center" }}>哈希值</div>
-                </div>
-                <div style={{ maxHeight: 200, overflowY: "auto" }}>
-                  {selectedWhitelist.dependencyFiles.map((file, i) => (
-                    <div key={i} style={{
-                      display: "flex",
-                      alignItems: "center",
-                      minHeight: 40,
-                      borderBottom: i < selectedWhitelist.dependencyFiles.length - 1 ? "1px solid #f0f0f0" : "none",
-                      padding: "0 16px",
-                    }}>
-                      <div style={{ flex: 1, fontSize: "14px", color: "var(--text-label)", textAlign: "center" }}>{file.name}</div>
-                      <div style={{ flex: 1, fontSize: "14px", color: "var(--text-label)", fontFamily: "monospace", textAlign: "center" }}>{file.hash}</div>
+              <div style={{ maxHeight: 36 * 5, overflowY: "auto" }}>
+                {selectedWhitelist.dependencyFiles.length === 0 ? (
+                  <div style={{ height: 40, display: "flex", alignItems: "center", justifyContent: "center", fontSize: "14px", color: "var(--text-counter)" }}>
+                    无数据
+                  </div>
+                ) : (
+                  selectedWhitelist.dependencyFiles.map((file, i) => (
+                    <div
+                      key={i}
+                      style={{
+                        display: "flex",
+                        alignItems: "center",
+                        height: 36,
+                        borderBottom: i < selectedWhitelist.dependencyFiles.length - 1 ? "1px solid rgba(0,0,0,0.1)" : "none",
+                        padding: "0 8px",
+                      }}
+                    >
+                      <div
+                        style={{ flex: 1, fontSize: "14px", color: "#000", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", padding: "0 8px" }}
+                        title={file.name}
+                      >{file.name}</div>
+                      <div
+                        style={{ flex: 1, fontSize: "14px", color: "#000", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", padding: "0 8px" }}
+                        title={file.hash}
+                      >{file.hash}</div>
                     </div>
-                  ))}
-                </div>
+                  ))
+                )}
               </div>
             </div>
 
             {/* 弹窗底部：仅待审核状态显示操作按钮 */}
             {selectedWhitelist.status === "待审核" && (
-              <div style={{ display: "flex", justifyContent: "flex-end", gap: 12 }}>
-                <button
-                  onClick={async () => {
-                    if (preview) {
-                      setMockWhitelist(prev => prev.map(item =>
-                        item.applicant === selectedWhitelist.applicant && item.instance === selectedWhitelist.instance && item.app === selectedWhitelist.app
-                          ? { ...item, status: "已拒绝" }
-                          : item
-                      ));
-                      setShowWhitelistModal(false);
-                      setSelectedWhitelist(null);
-                      return;
-                    }
-                    if (!selectedWhitelist.applyCode) {
-                      setShowWhitelistModal(false);
-                      setSelectedWhitelist(null);
-                      return;
-                    }
-                    try {
-                      await auditApi.decide(selectedWhitelist.applyCode, false);
-                      setShowWhitelistModal(false);
-                      setSelectedWhitelist(null);
-                      loadWhitelistTable();
-                    } catch (e) {
-                      setError(e instanceof ApiError ? e.message : String(e));
-                    }
-                  }}
-                  style={{
-                    height: 36,
-                    padding: "0 20px",
-                    borderRadius: 4,
-                    background: "#FFFFFF",
-                    color: "var(--text-label)",
-                    border: "1px solid var(--border-field)",
-                    cursor: "pointer",
-                    fontSize: "14px",
-                    transition: "background-color 120ms",
-                  }}
-                  onMouseEnter={(e) => { e.currentTarget.style.backgroundColor = "#E8F0FE"; }}
-                  onMouseLeave={(e) => { e.currentTarget.style.backgroundColor = "#FFFFFF"; }}
-                >拒绝</button>
-                <button
-                  onClick={async () => {
-                    if (preview) {
-                      setMockWhitelist(prev => prev.map(item =>
-                        item.applicant === selectedWhitelist.applicant && item.instance === selectedWhitelist.instance && item.app === selectedWhitelist.app
-                          ? { ...item, status: "已授权" }
-                          : item
-                      ));
-                      setShowWhitelistModal(false);
-                      setSelectedWhitelist(null);
-                      return;
-                    }
-                    if (!selectedWhitelist.applyCode) {
-                      setShowWhitelistModal(false);
-                      setSelectedWhitelist(null);
-                      return;
-                    }
-                    try {
-                      await auditApi.decide(selectedWhitelist.applyCode, true);
-                      setShowWhitelistModal(false);
-                      setSelectedWhitelist(null);
-                      loadWhitelistTable();
-                    } catch (e) {
-                      setError(e instanceof ApiError ? e.message : String(e));
-                    }
-                  }}
-                  style={{
-                    height: 36,
-                    padding: "0 20px",
-                    borderRadius: 4,
-                    border: "none",
-                    background: "var(--color-primary)",
-                    color: "var(--color-primary-text)",
-                    cursor: "pointer",
-                    fontSize: "14px",
-                    transition: "background-color 120ms",
-                  }}
-                  onMouseEnter={(e) => { e.currentTarget.style.backgroundColor = "#2A6A9A"; }}
-                  onMouseLeave={(e) => { e.currentTarget.style.backgroundColor = "var(--color-primary)"; }}
-                >同意</button>
-              </div>
+              <DialogAuditActions
+                onReject={async () => {
+                  if (preview) {
+                    setMockWhitelist(prev => prev.map(item =>
+                      item.applicant === selectedWhitelist.applicant && item.instance === selectedWhitelist.instance && item.app === selectedWhitelist.app
+                        ? { ...item, status: "已拒绝" }
+                        : item
+                    ));
+                    setShowWhitelistModal(false);
+                    setSelectedWhitelist(null);
+                    return;
+                  }
+                  if (!selectedWhitelist.applyCode) {
+                    setShowWhitelistModal(false);
+                    setSelectedWhitelist(null);
+                    return;
+                  }
+                  try {
+                    await auditApi.decide(selectedWhitelist.applyCode, false);
+                    setShowWhitelistModal(false);
+                    setSelectedWhitelist(null);
+                    loadWhitelistTable();
+                  } catch (e) {
+                    setError(e instanceof ApiError ? e.message : String(e));
+                  }
+                }}
+                onApprove={async () => {
+                  if (preview) {
+                    setMockWhitelist(prev => prev.map(item =>
+                      item.applicant === selectedWhitelist.applicant && item.instance === selectedWhitelist.instance && item.app === selectedWhitelist.app
+                        ? { ...item, status: "已授权" }
+                        : item
+                    ));
+                    setShowWhitelistModal(false);
+                    setSelectedWhitelist(null);
+                    return;
+                  }
+                  if (!selectedWhitelist.applyCode) {
+                    setShowWhitelistModal(false);
+                    setSelectedWhitelist(null);
+                    return;
+                  }
+                  try {
+                    await auditApi.decide(selectedWhitelist.applyCode, true);
+                    setShowWhitelistModal(false);
+                    setSelectedWhitelist(null);
+                    loadWhitelistTable();
+                  } catch (e) {
+                    setError(e instanceof ApiError ? e.message : String(e));
+                  }
+                }}
+              />
             )}
           </div>
         </div>
       )}
 
-      {/* 文件导出申请弹窗 */}
+      {/* 文件导出详情弹窗：字段布局与文案取自 Qt ExportDetailDialog.qml（标题固定为
+          "文件导出详情"，不像应用白名单弹窗那样随状态切换成"申请"） */}
       {showExportModal && selectedExport && (
         <div
           onClick={() => { setShowExportModal(false); setSelectedExport(null); }}
@@ -1673,189 +1675,141 @@ export default function DomainDetailPage({
           <div
             onClick={(e) => e.stopPropagation()}
             style={{
-              width: 530,
+              width: 500,
               background: "#FFFFFF",
-              borderRadius: 8,
-              padding: 32,
+              borderRadius: 10,
+              border: "1px solid rgba(0,0,0,0.1)",
+              padding: 24,
               boxShadow: "0 4px 20px rgba(0,0,0,0.15)",
+              boxSizing: "border-box",
             }}
           >
-            {/* 弹窗头部 */}
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 32 }}>
-              <h2 style={{ fontSize: "22px", fontWeight: "bold", color: "var(--text-heading)", margin: 0 }}>
-                文件导出申请
-              </h2>
-              <button
-                onClick={() => { setShowExportModal(false); setSelectedExport(null); }}
-                style={{ border: "none", background: "none", cursor: "pointer", fontSize: "24px", color: "#999", padding: "0 4px", lineHeight: 1 }}
-              >×</button>
-            </div>
+            <DialogHeader
+              title="文件导出详情"
+              onClose={() => { setShowExportModal(false); setSelectedExport(null); }}
+            />
 
-            {/* 基本信息 Grid 两列布局 */}
+            {/* 字段区：申请编号/状态、申请人/申请时间、文件数量/文件大小 */}
             <div style={{
               display: "grid",
               gridTemplateColumns: "1fr 1fr",
-              gap: "32px 90px",
-              marginBottom: 32,
+              columnGap: 16,
+              rowGap: 12,
+              marginBottom: 12,
             }}>
-              {/* 左列第一行：申请编号 */}
-              <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+              <div style={{ display: "flex", flexDirection: "column", gap: 4, minWidth: 0 }}>
                 <span style={{ fontSize: "14px", color: "var(--text-caption)" }}>申请编号</span>
-                <span style={{ fontSize: "18px", color: "var(--text-label)" }}>
-                  {selectedExport.applyId}
-                </span>
+                <span
+                  style={{ fontSize: "16px", color: "#000", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}
+                  title={selectedExport.applyId}
+                >{selectedExport.applyId}</span>
               </div>
 
-              {/* 右列第一行：状态 */}
               <div style={{ display: "flex", flexDirection: "column", gap: 4, alignItems: "flex-start" }}>
                 <span style={{ fontSize: "14px", color: "var(--text-caption)" }}>状态</span>
-                <StatusTag status={selectedExport.status} />
+                <DialogStatusBadge status={selectedExport.status} />
               </div>
 
-              {/* 左列第二行：申请方 */}
-              <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-                <span style={{ fontSize: "14px", color: "var(--text-caption)" }}>申请方</span>
-                <span style={{ fontSize: "18px", color: "var(--text-label)" }}>
-                  {selectedExport.applicant}
-                </span>
+              <div style={{ display: "flex", flexDirection: "column", gap: 4, minWidth: 0 }}>
+                <span style={{ fontSize: "14px", color: "var(--text-caption)" }}>申请人</span>
+                <span
+                  style={{ fontSize: "16px", color: "#000", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}
+                  title={selectedExport.applicant}
+                >{selectedExport.applicant}</span>
               </div>
 
-              {/* 右列第二行：申请时间 */}
               <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
                 <span style={{ fontSize: "14px", color: "var(--text-caption)" }}>申请时间</span>
-                <span style={{ fontSize: "18px", color: "var(--text-label)" }}>
-                  {selectedExport.created}
-                </span>
+                <span style={{ fontSize: "16px", color: "#000" }}>{selectedExport.created}</span>
               </div>
 
-              {/* 左列第三行：文件数量 */}
               <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
                 <span style={{ fontSize: "14px", color: "var(--text-caption)" }}>文件数量</span>
-                <span style={{ fontSize: "18px", color: "var(--text-label)" }}>
-                  {selectedExport.files}
-                </span>
+                <span style={{ fontSize: "16px", color: "#000" }}>{selectedExport.files}</span>
               </div>
 
-              {/* 右列第三行：文件大小 */}
               <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
                 <span style={{ fontSize: "14px", color: "var(--text-caption)" }}>文件大小</span>
-                <span style={{ fontSize: "18px", color: "var(--text-label)" }}>
-                  {selectedExport.fileSize}
-                </span>
+                <span style={{ fontSize: "16px", color: "#000" }}>{selectedExport.fileSize}</span>
               </div>
             </div>
 
-            {/* 下半部分：文件展示 */}
-            <div style={{ marginBottom: 40 }}>
-              <div style={{ fontSize: "15px", color: "var(--text-caption)", marginBottom: 12 }}>
-                申请导出的文件
-              </div>
-              <div style={{
-                border: "1px solid #e8e8e8",
-                borderRadius: 4,
-                background: "#FFFFFF",
-                padding: 16,
-                display: "flex",
-                alignItems: "center",
-                gap: 12,
-              }}>
-                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="var(--color-primary)" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                  <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
-                  <polyline points="14 2 14 8 20 8" />
-                  <line x1="16" y1="13" x2="8" y2="13" />
-                  <line x1="16" y1="17" x2="8" y2="17" />
-                  <polyline points="10 9 9 9 8 9" />
-                </svg>
-                <span style={{ fontSize: "16px", color: "var(--text-label)" }}>
-                  {selectedExport.fileName}
-                </span>
-              </div>
+            {/* 申请导出的文件 */}
+            <div style={{ fontSize: "14px", color: "var(--text-caption)", marginBottom: 8 }}>
+              申请导出的文件
+            </div>
+            <div style={{
+              border: "1px solid var(--border-field)",
+              borderRadius: 8,
+              padding: 13,
+              display: "flex",
+              alignItems: "center",
+              gap: 8,
+            }}>
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#000" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ flexShrink: 0 }}>
+                <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+                <polyline points="14 2 14 8 20 8" />
+              </svg>
+              <span
+                style={{ fontSize: "14px", color: "#000", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}
+                title={selectedExport.fileName}
+              >{selectedExport.fileName}</span>
             </div>
 
             {/* 弹窗底部：仅待审核状态显示操作按钮 */}
             {selectedExport.status === "待审核" && (
-              <div style={{ display: "flex", justifyContent: "flex-end", gap: 12 }}>
-                <button
-                  onClick={async () => {
-                    if (preview) {
-                      setMockExports(prev => prev.map(item =>
-                        item.applicant === selectedExport.applicant && item.instance === selectedExport.instance
-                          ? { ...item, status: "已拒绝" }
-                          : item
-                      ));
-                      setShowExportModal(false);
-                      setSelectedExport(null);
-                      return;
-                    }
-                    if (!selectedExport.applyCode || !selectedExport.fileCode) {
-                      setShowExportModal(false);
-                      setSelectedExport(null);
-                      return;
-                    }
-                    try {
-                      await auditApi.decide(selectedExport.applyCode, false, selectedExport.fileCode);
-                      setShowExportModal(false);
-                      setSelectedExport(null);
-                      loadExportsTable();
-                    } catch (e) {
-                      setError(e instanceof ApiError ? e.message : String(e));
-                    }
-                  }}
-                  style={{
-                    height: 36,
-                    padding: "0 20px",
-                    borderRadius: 4,
-                    background: "#FFFFFF",
-                    color: "var(--text-label)",
-                    border: "1px solid var(--border-field)",
-                    cursor: "pointer",
-                    fontSize: "14px",
-                    transition: "background-color 120ms",
-                  }}
-                  onMouseEnter={(e) => { e.currentTarget.style.backgroundColor = "#E8F0FE"; }}
-                  onMouseLeave={(e) => { e.currentTarget.style.backgroundColor = "#FFFFFF"; }}
-                >拒绝</button>
-                <button
-                  onClick={async () => {
-                    if (preview) {
-                      setMockExports(prev => prev.map(item =>
-                        item.applicant === selectedExport.applicant && item.instance === selectedExport.instance
-                          ? { ...item, status: "已授权" }
-                          : item
-                      ));
-                      setShowExportModal(false);
-                      setSelectedExport(null);
-                      return;
-                    }
-                    if (!selectedExport.applyCode || !selectedExport.fileCode) {
-                      setShowExportModal(false);
-                      setSelectedExport(null);
-                      return;
-                    }
-                    try {
-                      await auditApi.decide(selectedExport.applyCode, true, selectedExport.fileCode);
-                      setShowExportModal(false);
-                      setSelectedExport(null);
-                      loadExportsTable();
-                    } catch (e) {
-                      setError(e instanceof ApiError ? e.message : String(e));
-                    }
-                  }}
-                  style={{
-                    height: 36,
-                    padding: "0 20px",
-                    borderRadius: 4,
-                    border: "none",
-                    background: "var(--color-primary)",
-                    color: "var(--color-primary-text)",
-                    cursor: "pointer",
-                    fontSize: "14px",
-                    transition: "background-color 120ms",
-                  }}
-                  onMouseEnter={(e) => { e.currentTarget.style.backgroundColor = "#2A6A9A"; }}
-                  onMouseLeave={(e) => { e.currentTarget.style.backgroundColor = "var(--color-primary)"; }}
-                >同意</button>
-              </div>
+              <DialogAuditActions
+                onReject={async () => {
+                  if (preview) {
+                    setMockExports(prev => prev.map(item =>
+                      item.applicant === selectedExport.applicant && item.instance === selectedExport.instance
+                        ? { ...item, status: "已拒绝" }
+                        : item
+                    ));
+                    setShowExportModal(false);
+                    setSelectedExport(null);
+                    return;
+                  }
+                  if (!selectedExport.applyCode || !selectedExport.fileCode) {
+                    setShowExportModal(false);
+                    setSelectedExport(null);
+                    return;
+                  }
+                  try {
+                    await auditApi.decide(selectedExport.applyCode, false, selectedExport.fileCode);
+                    setShowExportModal(false);
+                    setSelectedExport(null);
+                    loadExportsTable();
+                  } catch (e) {
+                    setError(e instanceof ApiError ? e.message : String(e));
+                  }
+                }}
+                onApprove={async () => {
+                  if (preview) {
+                    setMockExports(prev => prev.map(item =>
+                      item.applicant === selectedExport.applicant && item.instance === selectedExport.instance
+                        ? { ...item, status: "已授权" }
+                        : item
+                    ));
+                    setShowExportModal(false);
+                    setSelectedExport(null);
+                    return;
+                  }
+                  if (!selectedExport.applyCode || !selectedExport.fileCode) {
+                    setShowExportModal(false);
+                    setSelectedExport(null);
+                    return;
+                  }
+                  try {
+                    await auditApi.decide(selectedExport.applyCode, true, selectedExport.fileCode);
+                    setShowExportModal(false);
+                    setSelectedExport(null);
+                    loadExportsTable();
+                  } catch (e) {
+                    setError(e instanceof ApiError ? e.message : String(e));
+                  }
+                }}
+              />
             )}
           </div>
         </div>

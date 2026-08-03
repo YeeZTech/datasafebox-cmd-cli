@@ -24,6 +24,8 @@ export function AddVisibleUserModal({
   const [account, setAccount] = useState("");
   const [error, setError] = useState("");
   const [pending, setPending] = useState(false);
+  const [focused, setFocused] = useState(false);
+  const [hovered, setHovered] = useState(false);
 
   const close = () => {
     if (pending) return;
@@ -66,51 +68,57 @@ export function AddVisibleUserModal({
         </>
       }
     >
-      <label style={{ display: "block", fontSize: "16px", color: "var(--text-label)", fontWeight: 500, marginBottom: 8 }}>
+      <label style={{ display: "block", fontSize: "14px", color: "var(--text-label)", fontWeight: 500, marginBottom: 8 }}>
         典枢号：
       </label>
       <input
         type="text"
         value={account}
         onChange={(e) => { setAccount(e.target.value); setError(""); }}
-        placeholder="请输对方的典枢号以添加可见用户"
+        onFocus={() => setFocused(true)}
+        onBlur={() => setFocused(false)}
+        onMouseEnter={() => setHovered(true)}
+        onMouseLeave={() => setHovered(false)}
+        placeholder="请输入对方的典枢号以添加可见用户"
         style={{
           width: "100%",
-          height: 40,
+          height: 36,
           padding: "0 12px",
-          borderRadius: 4,
-          border: error ? "1px solid #ff4d4f" : "1px solid var(--color-primary)",
-          background: "#FFFFFF",
+          borderRadius: 8,
+          border: error ? "1px solid #c10007" : "1px solid var(--border-field)",
+          background: focused || account.length > 0 ? "#FFFFFF" : (hovered ? "#e9eef6" : "#FFFFFF"),
           fontSize: "14px",
           color: "var(--text-label)",
           outline: "none",
           boxSizing: "border-box",
+          transition: "background-color 150ms, border-color 180ms",
         }}
       />
-      <div style={{ display: "flex", alignItems: "center", gap: 6, marginTop: 8 }}>
-        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--color-primary)" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      {error && (
+        <div style={{ display: "flex", alignItems: "center", gap: 4, marginTop: 8 }}>
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--text-error)" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+            <circle cx="12" cy="12" r="10" />
+            <line x1="12" y1="8" x2="12" y2="12" />
+            <line x1="12" y1="16" x2="12.01" y2="16" />
+          </svg>
+          <span style={{ fontSize: "14px", color: "var(--text-error)" }}>{error}</span>
+        </div>
+      )}
+      <div style={{ display: "flex", alignItems: "center", gap: 4, marginTop: 8 }}>
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--text-caption)" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
           <circle cx="12" cy="12" r="10" />
           <path d="M12 16v-4" />
           <path d="M12 8h.01" />
         </svg>
         <a
-          href="#"
-          style={{ fontSize: "14px", color: "var(--color-primary)", textDecoration: "underline", cursor: "pointer" }}
-          onClick={(e) => e.preventDefault()}
+          href="https://help.yeez.tech/docs/dian-shu-hao"
+          target="_blank"
+          rel="noreferrer"
+          style={{ fontSize: "var(--font-caption)", color: "var(--color-primary)", textDecoration: "underline", cursor: "pointer" }}
         >
           什么是典枢号？
         </a>
       </div>
-      {error && (
-        <div style={{ display: "flex", alignItems: "center", gap: 6, marginTop: 8 }}>
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#ff4d4f" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-            <circle cx="12" cy="12" r="10" />
-            <line x1="12" y1="8" x2="12" y2="12" />
-            <line x1="12" y1="16" x2="12.01" y2="16" />
-          </svg>
-          <span style={{ fontSize: "14px", color: "#ff4d4f" }}>{error}</span>
-        </div>
-      )}
     </Modal>
   );
 }

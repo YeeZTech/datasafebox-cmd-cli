@@ -5,17 +5,31 @@ import { errorText } from "../api/useAsyncAction";
 import { Toast } from "../components/ui";
 import { AddVisibleUserModal } from "../components/AddVisibleUserModal";
 
+/** 名称校验规则与错误文案取自 Qt 端 SecurityDomainForm.qml 的 domainNameError。 */
+function domainNameError(trimmed: string): string {
+  if (trimmed.length === 0) return "";
+  if (trimmed.length < 2 || trimmed.length > 32) return "名称必须介于2到32个字符之间";
+  if (!/^[A-Za-z0-9_\-一-鿿]+$/.test(trimmed)) return "名称包含非法字符，仅支持中文、英文、数字、_和-";
+  return "";
+}
+
 export default function DomainCreatePage({ onDomainCreated }: { onDomainCreated?: () => void }) {
   const navigate = useNavigate();
   const [domainName, setDomainName] = useState("");
-  const [payer, setPayer] = useState("使用者");
+  const [nameFocused, setNameFocused] = useState(false);
+  const [nameHovered, setNameHovered] = useState(false);
+  const [payer, setPayer] = useState("使用方");
   const [visibleUsers, setVisibleUsers] = useState<{ id: string; account: string; name: string }[]>([]);
   const [description, setDescription] = useState("");
+  const [descFocused, setDescFocused] = useState(false);
+  const [descHovered, setDescHovered] = useState(false);
   const [showUserModal, setShowUserModal] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState("");
 
-  const isDisabled = !domainName.trim() || submitting;
+  const trimmedName = domainName.trim();
+  const nameError = domainNameError(trimmedName);
+  const isDisabled = !trimmedName || !!nameError || submitting;
 
   const handleSubmit = async () => {
     if (isDisabled) return;
@@ -26,7 +40,7 @@ export default function DomainCreatePage({ onDomainCreated }: { onDomainCreated?
       // src/cli/commands/domain/create_command.cpp 与 bridge::PayerText）。
       const result = await domainApi.create({
         name: domainName.trim(),
-        payType: payer === "使用者" ? 2 : 1,
+        payType: payer === "使用方" ? 2 : 1,
         remarks: description.trim() || undefined,
         users: visibleUsers.map((u) => u.account),
       });
@@ -59,6 +73,9 @@ export default function DomainCreatePage({ onDomainCreated }: { onDomainCreated?
     }]);
   };
 
+  const nameBoxBackground = nameFocused || domainName.length > 0 ? "#FFFFFF" : (nameHovered ? "#e9eef6" : "#FFFFFF");
+  const descBoxBackground = descFocused || description.length > 0 ? "#FFFFFF" : (descHovered ? "#e9eef6" : "#FFFFFF");
+
   return (
     <div style={{
       margin: "-32px",
@@ -72,7 +89,7 @@ export default function DomainCreatePage({ onDomainCreated }: { onDomainCreated?
       </h1>
 
       <div style={{
-        maxWidth: 900,
+        maxWidth: 680,
         margin: "0 auto",
       }}>
         <div style={{
@@ -83,54 +100,62 @@ export default function DomainCreatePage({ onDomainCreated }: { onDomainCreated?
           <div style={{
             display: "flex",
             alignItems: "flex-start",
-            gap: 24,
+            gap: 40,
           }}>
             <label style={{
-              width: 140,
+              width: 110,
               textAlign: "right",
               fontSize: "14px",
               color: "var(--text-label)",
               paddingTop: 8,
               flexShrink: 0,
             }}>
-              <span style={{ color: "#ff4d4f" }}>*</span>安全域名称：
+              <span style={{ color: "var(--required-marker)" }}>*</span>名称：
             </label>
             <div style={{ flex: 1 }}>
               <input
                 type="text"
                 value={domainName}
                 onChange={(e) => setDomainName(e.target.value)}
+                onFocus={() => setNameFocused(true)}
+                onBlur={() => setNameFocused(false)}
+                onMouseEnter={() => setNameHovered(true)}
+                onMouseLeave={() => setNameHovered(false)}
                 placeholder="请输入安全域名称"
                 style={{
                   width: "100%",
                   height: 36,
                   padding: "0 12px",
-                  borderRadius: 4,
-                  border: "1px solid #e8e8e8",
-                  background: "#FFFFFF",
+                  borderRadius: 8,
+                  border: `1px solid ${nameError ? "var(--required-marker)" : "var(--border-field)"}`,
+                  background: nameBoxBackground,
                   fontSize: "14px",
                   color: "var(--text-label)",
                   outline: "none",
                   boxSizing: "border-box",
+                  transition: "background-color 180ms, border-color 180ms",
                 }}
               />
+              {nameError && (
+                <div style={{ fontSize: "12px", color: "var(--text-error)", marginTop: 4 }}>{nameError}</div>
+              )}
             </div>
           </div>
 
           <div style={{
             display: "flex",
             alignItems: "flex-start",
-            gap: 24,
+            gap: 40,
           }}>
             <label style={{
-              width: 140,
+              width: 110,
               textAlign: "right",
               fontSize: "14px",
               color: "var(--text-label)",
               paddingTop: 8,
               flexShrink: 0,
             }}>
-              <span style={{ color: "#ff4d4f" }}>*</span>费用承担方：
+              <span style={{ color: "var(--required-marker)" }}>*</span>费用承担方：
               <span
                 style={{
                   display: "inline-flex",
@@ -146,7 +171,7 @@ export default function DomainCreatePage({ onDomainCreated }: { onDomainCreated?
                   cursor: "help",
                   position: "relative",
                 }}
-                title="安全域实例化后产生的费用由谁支付"
+                title="创建安全域实例将产生费用（1元/GB·月）。费用可由安全域创建者或实例使用者承担。"
               >?</span>
             </label>
             <div style={{ flex: 1 }}>
@@ -162,8 +187,8 @@ export default function DomainCreatePage({ onDomainCreated }: { onDomainCreated?
                   <input
                     type="radio"
                     name="payer"
-                    value="创建者"
-                    checked={payer === "创建者"}
+                    value="创建方"
+                    checked={payer === "创建方"}
                     onChange={(e) => setPayer(e.target.value)}
                     style={{
                       width: 16,
@@ -171,7 +196,7 @@ export default function DomainCreatePage({ onDomainCreated }: { onDomainCreated?
                       accentColor: "var(--color-primary)",
                     }}
                   />
-                  创建者
+                  创建方
                 </label>
                 <label style={{
                   display: "flex",
@@ -184,8 +209,8 @@ export default function DomainCreatePage({ onDomainCreated }: { onDomainCreated?
                   <input
                     type="radio"
                     name="payer"
-                    value="使用者"
-                    checked={payer === "使用者"}
+                    value="使用方"
+                    checked={payer === "使用方"}
                     onChange={(e) => setPayer(e.target.value)}
                     style={{
                       width: 16,
@@ -193,7 +218,7 @@ export default function DomainCreatePage({ onDomainCreated }: { onDomainCreated?
                       accentColor: "var(--color-primary)",
                     }}
                   />
-                  使用者
+                  使用方
                 </label>
               </div>
             </div>
@@ -202,89 +227,97 @@ export default function DomainCreatePage({ onDomainCreated }: { onDomainCreated?
           <div style={{
             display: "flex",
             alignItems: "flex-start",
-            gap: 24,
+            gap: 40,
           }}>
             <label style={{
-              width: 140,
+              width: 110,
               textAlign: "right",
               fontSize: "14px",
               color: "var(--text-label)",
               paddingTop: 8,
               flexShrink: 0,
             }}>
-              安全域可见用户：
+              可见用户：
             </label>
             <div style={{ flex: 1 }}>
-              <div style={{ border: "1px solid #e8e8e8", borderRadius: 4, overflow: "hidden" }}>
-                <div style={{ display: "flex", background: "#f5f7fa", borderBottom: "1px solid #e8e8e8", minHeight: 40, alignItems: "center", padding: "0 16px" }}>
-                  <div style={{ flex: 1, fontSize: "14px", color: "#666", fontWeight: 500, textAlign: "left" }}>账号</div>
-                  <div style={{ flex: 1, fontSize: "14px", color: "#666", fontWeight: 500, textAlign: "center" }}>名称</div>
-                  <div style={{ flex: 1, fontSize: "14px", color: "#666", fontWeight: 500, textAlign: "right" }}>操作</div>
-                </div>
-                {visibleUsers.length > 0 && (
-                  visibleUsers.map((user) => (
-                    <div key={user.id} style={{ display: "flex", alignItems: "center", minHeight: 40, borderBottom: "1px solid #f0f0f0", padding: "0 16px" }}>
-                      <div style={{ flex: 1, fontSize: "14px", color: "var(--text-label)", textAlign: "left" }}>{user.account}</div>
-                      <div style={{ flex: 1, fontSize: "14px", color: "var(--text-label)", textAlign: "center" }}>{user.name}</div>
-                      <div style={{ flex: 1, fontSize: "14px", textAlign: "right" }}>
-                        <button
-                          onClick={() => handleRemoveUser(user.id)}
-                          style={{
-                            border: "none",
-                            background: "none",
-                            color: "#ff4d4f",
-                            cursor: "pointer",
-                            fontSize: "14px",
-                            padding: 0,
-                          }}
-                        >移除</button>
-                      </div>
-                    </div>
-                  ))
-                )}
-              </div>
               <button
                 onClick={() => setShowUserModal(true)}
                 style={{
                   width: "100%",
                   height: 36,
-                  marginTop: 8,
                   padding: "0 12px",
-                  borderRadius: 4,
-                  border: "1px solid #e8e8e8",
+                  borderRadius: 6,
+                  border: "1px solid var(--border-field)",
                   background: "#FFFFFF",
-                  fontSize: "14px",
-                  color: "var(--text-label)",
+                  fontSize: "16px",
+                  fontWeight: 500,
+                  color: "var(--text-secondary)",
                   cursor: "pointer",
-                  transition: "border-color 120ms, background-color 120ms",
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "center",
+                  gap: 6,
+                  transition: "background-color 180ms",
                 }}
-                onMouseEnter={(e) => {
-                  e.currentTarget.style.borderColor = "var(--color-primary)";
-                  e.currentTarget.style.backgroundColor = "#E8F0FE";
-                }}
-                onMouseLeave={(e) => {
-                  e.currentTarget.style.borderColor = "#e8e8e8";
-                  e.currentTarget.style.backgroundColor = "#FFFFFF";
-                }}
-                onMouseDown={(e) => {
-                  e.currentTarget.style.backgroundColor = "#D0E0FA";
-                }}
-                onMouseUp={(e) => {
-                  e.currentTarget.style.backgroundColor = "#FFFFFF";
-                }}
+                onMouseEnter={(e) => { e.currentTarget.style.backgroundColor = "#e9eef6"; }}
+                onMouseLeave={(e) => { e.currentTarget.style.backgroundColor = "#FFFFFF"; }}
               >
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" />
+                  <circle cx="9" cy="7" r="4" />
+                  <line x1="19" y1="8" x2="19" y2="14" />
+                  <line x1="16" y1="11" x2="22" y2="11" />
+                </svg>
                 添加可见用户
               </button>
+
+              {visibleUsers.length > 0 && (
+                <div style={{ border: "1px solid var(--border-field)", borderRadius: 6, overflow: "hidden", marginTop: 8 }}>
+                  <div style={{ display: "flex", minHeight: 40, alignItems: "center", padding: "0 8px", borderBottom: "1px solid rgba(0,0,0,0.1)" }}>
+                    <div style={{ flex: 1, fontSize: "16px", color: "var(--text-label)", fontWeight: 500, textAlign: "left", paddingLeft: 8 }}>账号</div>
+                    <div style={{ flex: 1, fontSize: "16px", color: "var(--text-label)", fontWeight: 500, textAlign: "left", paddingLeft: 48 }}>名称</div>
+                    <div style={{ width: 96, fontSize: "16px", color: "var(--text-label)", fontWeight: 500, textAlign: "right" }}>操作</div>
+                  </div>
+                  {visibleUsers.map((user, i) => (
+                    <div
+                      key={user.id}
+                      style={{
+                        display: "flex", alignItems: "center", minHeight: 37, padding: "0 8px",
+                        borderBottom: i < visibleUsers.length - 1 ? "1px solid rgba(0,0,0,0.1)" : "none",
+                      }}
+                    >
+                      <div style={{ flex: 1, fontSize: "16px", color: "var(--text-label)", textAlign: "left", paddingLeft: 8 }}>{user.account}</div>
+                      <div style={{ flex: 1, fontSize: "16px", color: "var(--text-label)", textAlign: "left", paddingLeft: 48 }}>{user.name}</div>
+                      <div style={{ width: 96, textAlign: "right" }}>
+                        <span
+                          onClick={() => handleRemoveUser(user.id)}
+                          style={{
+                            display: "inline-block",
+                            color: "var(--required-marker)",
+                            cursor: "pointer",
+                            fontSize: "16px",
+                            padding: "2px 4px",
+                            borderRadius: 4,
+                            transition: "background-color 180ms, color 180ms",
+                          }}
+                          onMouseEnter={(e) => { e.currentTarget.style.backgroundColor = "rgba(251,44,54,0.1)"; }}
+                          onMouseLeave={(e) => { e.currentTarget.style.backgroundColor = "transparent"; }}
+                        >移除</span>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
           </div>
 
           <div style={{
             display: "flex",
             alignItems: "flex-start",
-            gap: 24,
+            gap: 40,
           }}>
             <label style={{
-              width: 140,
+              width: 110,
               textAlign: "right",
               fontSize: "14px",
               color: "var(--text-label)",
@@ -297,20 +330,25 @@ export default function DomainCreatePage({ onDomainCreated }: { onDomainCreated?
               <textarea
                 value={description}
                 onChange={(e) => setDescription(e.target.value)}
-                placeholder="请输入安全域描述"
+                onFocus={() => setDescFocused(true)}
+                onBlur={() => setDescFocused(false)}
+                onMouseEnter={() => setDescHovered(true)}
+                onMouseLeave={() => setDescHovered(false)}
+                placeholder="请描述安全域的用途等信息，以便其他用户了解该安全域的用途。"
                 maxLength={500}
                 style={{
                   width: "100%",
                   height: 200,
                   padding: "8px 12px",
-                  borderRadius: 4,
-                  border: "1px solid #e8e8e8",
-                  background: "#FFFFFF",
+                  borderRadius: 6,
+                  border: "1px solid var(--border-field)",
+                  background: descBoxBackground,
                   fontSize: "14px",
                   color: "var(--text-label)",
                   outline: "none",
                   resize: "none",
                   boxSizing: "border-box",
+                  transition: "background-color 180ms",
                 }}
               />
               <div style={{
@@ -339,8 +377,8 @@ export default function DomainCreatePage({ onDomainCreated }: { onDomainCreated?
               height: 36,
               padding: "0 48px",
               borderRadius: "var(--radius-button)",
-              background: isDisabled ? "#f5f5f5" : "var(--color-primary)",
-              color: isDisabled ? "#8c8c8c" : "var(--color-primary-text)",
+              background: isDisabled ? "var(--btn-disabled)" : "var(--color-primary)",
+              color: isDisabled ? "var(--btn-text-disabled)" : "var(--color-primary-text)",
               border: "none",
               cursor: isDisabled ? "not-allowed" : "pointer",
               fontSize: "var(--font-body)",
