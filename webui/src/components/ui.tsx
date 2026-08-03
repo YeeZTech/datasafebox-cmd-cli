@@ -513,40 +513,115 @@ export function GridTable<T>({ columns, rows, rowKey, gap = 24, style }: {
   );
 }
 
-/** 分页数字：hover 底色/边框取自 Qt PaginationControl.qml（hover #e3f2fd，选中态边框/hover 态字色 #1b5fa8）。 */
+/**
+ * 页码可见范围：逐值对应 Qt PaginationControl.qml 的 getVisiblePages()。
+ * 总页数 <=7 时全部展示；否则按当前页位置截断为「前 5 + … + 末页」/
+ * 「首页 + … + 后 5」/「首页 + … + 当前页前后各一 + … + 末页」三种形态之一。
+ */
+function getVisiblePages(page: number, pageCount: number): (number | "...")[] {
+  if (pageCount <= 7) {
+    return Array.from({ length: pageCount }, (_, i) => i + 1);
+  }
+  if (page <= 4) {
+    return [1, 2, 3, 4, 5, "...", pageCount];
+  }
+  if (page >= pageCount - 3) {
+    return [1, "...", pageCount - 4, pageCount - 3, pageCount - 2, pageCount - 1, pageCount];
+  }
+  return [1, "...", page - 1, page, page + 1, "...", pageCount];
+}
+
+/**
+ * 分页数字：22x22 方块，逐值取自 Qt PaginationControl.qml——选中态白底 + 蓝边
+ * （#1b5fa8）+ 蓝字，未选中态白底灰边（#dfe3e8）+ 深灰字（#212b36），
+ * hover 态浅蓝底（#e3f2fd）+ 蓝字，按下态蓝底白字。
+ */
 function PageNumber({ n, current, onChange }: { n: number; current: boolean; onChange: (page: number) => void }) {
-  const [hovered, setHovered] = useState(false);
+  const [state, setState] = useState<"idle" | "hover" | "pressed">("idle");
+  const background = state === "pressed" ? "#1b5fa8" : state === "hover" ? "#e3f2fd" : "#ffffff";
+  const color = state === "pressed" ? "#ffffff" : current || state === "hover" ? "#1b5fa8" : "#212b36";
   return (
     <span
       onClick={() => onChange(n)}
-      onMouseEnter={() => setHovered(true)}
-      onMouseLeave={() => setHovered(false)}
+      onMouseEnter={() => setState("hover")}
+      onMouseLeave={() => setState("idle")}
+      onMouseDown={() => setState("pressed")}
+      onMouseUp={() => setState("hover")}
       style={{
-        padding: "4px 10px",
-        background: current ? "var(--color-primary)" : hovered ? "#e3f2fd" : "transparent",
-        color: current ? "#fff" : hovered ? "#1b5fa8" : "var(--text-label)",
-        borderRadius: 4,
+        display: "inline-flex",
+        alignItems: "center",
+        justifyContent: "center",
+        width: 22,
+        height: 22,
+        borderRadius: 3,
+        border: `1px solid ${current ? "#1b5fa8" : "#dfe3e8"}`,
+        background,
+        color,
+        fontSize: 12,
         cursor: "pointer",
-        border: current ? "none" : "1px solid #e8e8e8",
         transition: "background-color 120ms, color 120ms",
       }}
     >{n}</span>
   );
 }
 
-/** 分页条。原本在 DomainDetailPage / MessagesPage 里有 4 份完全相同的实现。 */
+function PageEllipsis() {
+  return (
+    <span style={{
+      display: "inline-flex", alignItems: "center", justifyContent: "center",
+      width: 22, height: 22, fontSize: 12, color: "#212b36",
+    }}>...</span>
+  );
+}
+
+/** 上/下一页箭头：无边框，hover 浅蓝底、按下蓝底白字，到边界时置灰不可点。 */
+function PageArrow({ direction, disabled, onClick }: { direction: "prev" | "next"; disabled: boolean; onClick: () => void }) {
+  const [state, setState] = useState<"idle" | "hover" | "pressed">("idle");
+  const background = !disabled && state === "pressed" ? "#1b5fa8" : !disabled && state === "hover" ? "#e3f2fd" : "transparent";
+  const color = disabled ? "#919eab" : state === "pressed" ? "#ffffff" : state === "hover" ? "#1b5fa8" : "#314158";
+  return (
+    <span
+      onClick={() => { if (!disabled) onClick(); }}
+      onMouseEnter={() => !disabled && setState("hover")}
+      onMouseLeave={() => setState("idle")}
+      onMouseDown={() => !disabled && setState("pressed")}
+      onMouseUp={() => !disabled && setState("hover")}
+      style={{
+        display: "inline-flex",
+        alignItems: "center",
+        justifyContent: "center",
+        width: 22,
+        height: 22,
+        borderRadius: 3,
+        background,
+        color,
+        fontSize: 14,
+        cursor: disabled ? "default" : "pointer",
+        transition: "background-color 120ms, color 120ms",
+      }}
+    >{direction === "prev" ? "<" : ">"}</span>
+  );
+}
+
+/**
+ * 分页条。原本在 DomainDetailPage / MessagesPage 里有 4 份完全相同的实现，
+ * 现逐值对齐桌面端 PaginationControl.qml：前后箭头 + 智能省略号页码。
+ */
 export function Pagination({ page, pageCount, onChange }: {
   page: number;
   pageCount: number;
   onChange: (page: number) => void;
 }) {
   if (pageCount <= 1) return null;
+  const visible = getVisiblePages(page, pageCount);
   return (
     <div style={{ display: "flex", justifyContent: "center", marginTop: 16 }}>
-      <div style={{ display: "flex", gap: 4, fontSize: "14px", alignItems: "center" }}>
-        {Array.from({ length: pageCount }, (_, i) => (
-          <PageNumber key={i} n={i + 1} current={page === i + 1} onChange={onChange} />
+      <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
+        <PageArrow direction="prev" disabled={page <= 1} onClick={() => onChange(page - 1)} />
+        {visible.map((p, i) => (
+          p === "..." ? <PageEllipsis key={`e-${i}`} /> : <PageNumber key={p} n={p} current={page === p} onChange={onChange} />
         ))}
+        <PageArrow direction="next" disabled={page >= pageCount} onClick={() => onChange(page + 1)} />
       </div>
     </div>
   );

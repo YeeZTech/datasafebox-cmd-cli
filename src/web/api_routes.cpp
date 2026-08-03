@@ -16,6 +16,10 @@
 #include "web/runtime_guard.h"
 #include "web/web_session.h"
 
+#ifndef DV_VERSION
+#define DV_VERSION "unknown"
+#endif
+
 namespace web {
 namespace {
 
@@ -667,7 +671,8 @@ void RegisterMessageRoutes(httplib::Server* server, const cli_support::AppContex
     Guarded(ctx, req, res, [&ctx, &req](const GuardOutcome& guard, httplib::Response& r) {
       dscc::VisibleUserInfo user;
       QString error;
-      if (!ResolveVisibleUser(ctx, guard.session, Q(req.get_param_value("account")), &user, &error)) {
+      if (!ResolveVisibleUser(ctx, guard.session, Q(req.get_param_value("account")), &user,
+                              &error)) {
         SetError(&r, 2, error);
         return;
       }
@@ -766,11 +771,25 @@ void RegisterRecordRoutes(httplib::Server* server, const cli_support::AppContext
   });
 }
 
+// ---- 版本信息 ----
+// 供 webui「关于」页展示当前版本，与 dv 命令行的 `dv version`/桌面客户端
+// UpdateManager::currentVersion() 同源：都读自本次编译注入的 DV_VERSION
+// （CMakeLists.txt 的 project(dv VERSION ...)），不在前端手写版本号。
+// 静态信息，无需登录态，不接入 Guarded。
+void RegisterVersionRoute(httplib::Server* server) {
+  server->Get("/api/version", [](const httplib::Request&, httplib::Response& res) {
+    QJsonObject body;
+    body.insert(QStringLiteral("version"), QStringLiteral(DV_VERSION));
+    SetJson(&res, 200, Dump(body));
+  });
+}
+
 }  // namespace
 
 void RegisterApiRoutes(httplib::Server* server, const cli_support::AppContext& ctx) {
   // 注意注册顺序：cpp-httplib 按注册先后匹配，静态路径必须先于同前缀的正则路径，
   // 否则 /api/messages/read-all 会被 /api/messages/([^/]+) 抢先吃掉。
+  RegisterVersionRoute(server);
   RegisterDomainRoutes(server, ctx);
   RegisterInstanceRoutes(server, ctx);
   RegisterAuditRoutes(server, ctx);

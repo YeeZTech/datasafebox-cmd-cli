@@ -119,6 +119,7 @@ CasdoorClient::AccountResult CasdoorClient::ResolveAccount(const QString& token)
     result.display_name = claims.value(QStringLiteral("displayName")).toString().trimmed();
     result.phone = claims.value(QStringLiteral("phone")).toString().trimmed();
     result.email = claims.value(QStringLiteral("email")).toString().trimmed();
+    result.avatar = claims.value(QStringLiteral("avatar")).toString().trimmed();
     return result;
   }
 
@@ -169,6 +170,7 @@ CasdoorClient::AccountResult CasdoorClient::FetchAccount(const QString& token) c
   result.display_name = data.value(QStringLiteral("displayName")).toString().trimmed();
   result.phone = data.value(QStringLiteral("phone")).toString().trimmed();
   result.email = data.value(QStringLiteral("email")).toString().trimmed();
+  result.avatar = data.value(QStringLiteral("avatar")).toString().trimmed();
   if (result.auth_user_id.isEmpty() || result.auth_user_name.isEmpty() || result.owner.isEmpty()) {
     result.auth_user_id.clear();
     result.error = QStringLiteral("用户信息缺少必要字段");

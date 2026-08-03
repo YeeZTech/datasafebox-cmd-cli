@@ -91,6 +91,7 @@ LoginResult CompleteLogin(const cli_support::AppContext& ctx, const QString& aut
   session.user_id = info.auth_user_id;
   session.user_name = info.auth_user_name;
   session.display_name = info.display_name;
+  session.avatar = info.avatar;
   // owner(casdoor 组织)缺失会导致后续按用户名检索用户失败，登录时就必须带上。
   session.owner = info.owner;
   session.access_token = login_result.token;
@@ -123,6 +124,7 @@ QJsonObject SessionJson(const bridge::Session& session) {
   object.insert(QStringLiteral("userId"), session.user_id);
   object.insert(QStringLiteral("userName"), session.user_name);
   object.insert(QStringLiteral("displayName"), session.display_name);
+  object.insert(QStringLiteral("avatar"), session.avatar);
   object.insert(QStringLiteral("loginTime"), session.login_time);
   object.insert(QStringLiteral("env"), cli_config::CurrentEnvId());
   return object;

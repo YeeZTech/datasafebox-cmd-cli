@@ -21,6 +21,7 @@ class CasdoorClient {
     QString owner;  // casdoor 组织；检索用户时用于拼 id=owner/name
     QString phone;
     QString email;
+    QString avatar;  // 头像 URL，可能为空（casdoor 默认用户无头像）
   };
 
   struct UserSearchResult {

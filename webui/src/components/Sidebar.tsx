@@ -3,6 +3,7 @@ import { NavLink, useLocation, useNavigate } from "react-router-dom";
 
 import type { DomainInfo, InstanceInfo, SessionInfo } from "../api/client";
 import { usePreviewMode } from "../state/previewMode";
+import { HELP_DOCS_URL, userCenterUrl, walletUrl } from "../config/appLinks";
 
 // 菜单项图标组件
 function MenuIcon({ icon }: { icon: string }) {
@@ -20,6 +21,8 @@ function MenuIcon({ icon }: { icon: string }) {
       return <svg {...props} viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" /><polyline points="14 2 14 8 20 8" /><line x1="16" y1="13" x2="8" y2="13" /><line x1="16" y1="17" x2="8" y2="17" /><polyline points="10 9 9 9 8 9" /></svg>;
     case "logout":
       return <svg {...props} viewBox="0 0 24 24"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" /><polyline points="16 17 21 12 16 7" /><line x1="21" y1="12" x2="9" y2="12" /></svg>;
+    case "bill":
+      return <svg {...props} viewBox="0 0 24 24"><rect x="2" y="5" width="20" height="14" rx="2" /><line x1="2" y1="10" x2="22" y2="10" /><line x1="6" y1="15" x2="10" y2="15" /></svg>;
     case "transfer":
       return <svg {...props} viewBox="0 0 24 24"><polyline points="17 1 21 5 17 9" /><path d="M3 11V9a4 4 0 0 1 4-4h14" /><polyline points="7 23 3 19 7 15" /><path d="M21 13v2a4 4 0 0 1-4 4H3" /></svg>;
     default:
@@ -27,8 +30,68 @@ function MenuIcon({ icon }: { icon: string }) {
   }
 }
 
+// 用户头像：有真实 avatar URL（casdoor 头像）时显示图片，加载失败或为空时
+// 回退到占位图标，与桌面端 SidebarNav.qml 的 currentUserAvatar 逻辑一致
+// （avatar 为空显示 icon-user-avatar.svg 占位，非空则加载真实图片）。
+function UserAvatar({ avatar, size = 36, iconSize = 18 }: { avatar?: string; size?: number; iconSize?: number }) {
+  const [failed, setFailed] = useState(false);
+  const showImage = !!avatar && !failed;
+  return (
+    <div style={{
+      width: size,
+      height: size,
+      borderRadius: "50%",
+      background: "#E8F0FE",
+      display: "flex",
+      alignItems: "center",
+      justifyContent: "center",
+      flexShrink: 0,
+      overflow: "hidden",
+    }}>
+      {showImage ? (
+        <img
+          src={avatar}
+          alt=""
+          onError={() => setFailed(true)}
+          style={{ width: "100%", height: "100%", objectFit: "cover" }}
+        />
+      ) : (
+        <svg width={iconSize} height={iconSize} viewBox="0 0 24 24" fill="none" stroke="var(--color-primary)" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+          <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2" />
+          <circle cx="12" cy="7" r="4" />
+        </svg>
+      )}
+    </div>
+  );
+}
+
+// 未读消息数徽标，逐值对应桌面端 BadgeIndicator.qml：高 16 的圆角药丸，
+// count>9 时变宽（24px），count>99 时最宽（32px）并显示"99+"；count<=0 不渲染。
+function BadgeIndicator({ count }: { count: number }) {
+  if (count <= 0) return null;
+  const width = count > 99 ? 32 : count > 9 ? 24 : 16;
+  return (
+    <span style={{
+      display: "inline-flex",
+      alignItems: "center",
+      justifyContent: "center",
+      width,
+      height: 16,
+      borderRadius: 8,
+      background: "var(--notification-red)",
+      color: "#FFFFFF",
+      fontSize: 10,
+      fontWeight: 500,
+      lineHeight: 1,
+      flexShrink: 0,
+    }}>
+      {count > 99 ? "99+" : count}
+    </span>
+  );
+}
+
 // 菜单项组件
-function MenuItem({ icon, label, active, to, onClick, onClose }: { icon: string; label: string; active?: boolean; to?: string; onClick?: () => void; onClose?: () => void }) {
+function MenuItem({ icon, label, active, to, onClick, onClose, badge }: { icon: string; label: string; active?: boolean; to?: string; onClick?: () => void; onClose?: () => void; badge?: number }) {
   const navigate = useNavigate();
   const content = (
     <div
@@ -56,7 +119,8 @@ function MenuItem({ icon, label, active, to, onClick, onClose }: { icon: string;
       <span style={{ color: active ? "var(--color-primary)" : "#999", display: "flex" }}>
         <MenuIcon icon={icon} />
       </span>
-      {label}
+      <span style={{ flex: 1 }}>{label}</span>
+      <BadgeIndicator count={badge ?? 0} />
     </div>
   );
   return content;
@@ -455,27 +519,14 @@ export default function Sidebar({
             userSelect: "none",
           }}
         >
-          <div style={{
-            width: 36,
-            height: 36,
-            borderRadius: "50%",
-            background: "#E8F0FE",
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "center",
-            flexShrink: 0,
-          }}>
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="var(--color-primary)" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-              <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2" />
-              <circle cx="12" cy="7" r="4" />
-            </svg>
-          </div>
+          <UserAvatar avatar={session?.avatar} />
           <div style={{ flex: 1, minWidth: 0 }}>
             <div style={{ fontSize: "var(--font-body)", color: "var(--text-label)", fontWeight: 500, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}
               title={session?.userName ?? ""}>
               {session?.displayName || session?.userName || "未登录"}
             </div>
           </div>
+          {!isMenuOpen && <BadgeIndicator count={unread} />}
           <svg
             width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#999999" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"
             style={{ transition: "transform 0.2s", transform: isMenuOpen ? "rotate(180deg)" : "rotate(0deg)", flexShrink: 0 }}
@@ -501,15 +552,26 @@ export default function Sidebar({
               zIndex: 100,
             }}
           >
-            {/* 菜单项。「用户信息」「设置」暂无对应页面，故不列出——放一个点了没反应
-                的入口，和放一份假数据是同一类问题。 */}
-            <MenuItem icon="message" label={unread > 0 ? `消息 (${unread})` : "消息"}
+            {/* 菜单项，顺序/文案/跳转目标与数据安全柜控制台（QT）左下角用户菜单对齐。
+                「设置」在桌面端管理的是本地解密文件缓存路径，web 端没有对应的本地
+                文件系统功能，故暂不列出这一项——放一个点了没反应的入口，和放一份
+                假数据是同一类问题。 */}
+            <MenuItem icon="user" label="用户信息"
+              onClick={() => window.open(userCenterUrl(session?.env), "_blank", "noopener,noreferrer")}
+              onClose={() => setIsMenuOpen(false)} />
+            <MenuItem icon="bill" label="我的账单"
+              onClick={() => window.open(walletUrl(session?.env), "_blank", "noopener,noreferrer")}
+              onClose={() => setIsMenuOpen(false)} />
+            <MenuItem icon="message" label="消息" badge={unread}
               active={location.pathname === "/messages"} to="/messages" onClose={() => setIsMenuOpen(false)} />
+            <MenuItem icon="question" label="查看文档"
+              onClick={() => window.open(HELP_DOCS_URL, "_blank", "noopener,noreferrer")}
+              onClose={() => setIsMenuOpen(false)} />
             <MenuItem icon="file" label="关于" active={location.pathname === "/about"} to="/about" onClose={() => setIsMenuOpen(false)} />
 
-            {/* 分割线 + 退出登入 */}
+            {/* 分割线 + 退出登录 */}
             <div style={{ borderTop: "1px solid #f0f0f0", margin: "4px 0" }} />
-            <MenuItem icon="logout" label="退出登入" onClick={onLogout} onClose={() => setIsMenuOpen(false)} />
+            <MenuItem icon="logout" label="退出登录" onClick={onLogout} onClose={() => setIsMenuOpen(false)} />
           </div>
         )}
       </div>

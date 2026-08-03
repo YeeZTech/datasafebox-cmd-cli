@@ -1,6 +1,14 @@
+import { useEffect, useState } from "react";
 import logoSvg from "../assets/数据安全柜icon.png";
+import { versionApi } from "../api/client";
+import { USER_AGREEMENT_URL, VERSION_HISTORY_URL } from "../config/appLinks";
 
 export default function AboutPage() {
+  const [version, setVersion] = useState("");
+  useEffect(() => {
+    versionApi.get().then((r) => setVersion(r.version)).catch(() => undefined);
+  }, []);
+
   return (
     <div style={{ display: "flex", flexDirection: "column", height: "100%" }}>
       {/* 顶部标题 */}
@@ -28,29 +36,11 @@ export default function AboutPage() {
           数据安全柜控制台
         </div>
 
-        {/* 版本号 */}
-        <div style={{ fontSize: "18px", color: "#000", marginBottom: 24 }}>
-          当前版本：1.0.2
+        {/* 版本号取自 /api/version（编译期注入的 DV_VERSION），不再手写死数字。
+            web 应用打开即最新版本，没有安装包版本概念，故不放"检查更新"按钮。 */}
+        <div style={{ fontSize: "18px", color: "#000" }}>
+          当前版本：{version || "…"}
         </div>
-
-        {/* 检查更新按钮 */}
-        <button
-          style={{
-            height: 40,
-            padding: "0 24px",
-            borderRadius: 4,
-            border: "none",
-            background: "var(--color-primary)",
-            color: "#FFFFFF",
-            fontSize: "15px",
-            cursor: "pointer",
-            transition: "background-color 120ms",
-          }}
-          onMouseEnter={(e) => { e.currentTarget.style.backgroundColor = "#2A6A9A"; }}
-          onMouseLeave={(e) => { e.currentTarget.style.backgroundColor = "var(--color-primary)"; }}
-        >
-          检查更新
-        </button>
       </div>
 
       {/* 底部页脚 */}
@@ -61,6 +51,7 @@ export default function AboutPage() {
       }}>
         <div style={{ marginBottom: 4 }}>
           <span
+            onClick={() => window.open(USER_AGREEMENT_URL, "_blank", "noopener,noreferrer")}
             style={{
               fontSize: "14px",
               color: "var(--color-primary)",
@@ -73,6 +64,7 @@ export default function AboutPage() {
           >用户协议</span>
           <span style={{ fontSize: "14px", color: "#ccc", margin: "0 4px" }}>|</span>
           <span
+            onClick={() => window.open(VERSION_HISTORY_URL, "_blank", "noopener,noreferrer")}
             style={{
               fontSize: "14px",
               color: "var(--color-primary)",

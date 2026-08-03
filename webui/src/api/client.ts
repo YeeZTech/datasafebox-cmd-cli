@@ -68,6 +68,7 @@ export interface SessionInfo {
   userId: string;
   userName: string;
   displayName: string;
+  avatar: string;
   loginTime: string;
   env: string;
 }
@@ -242,6 +243,12 @@ export const authApi = {
   loginUrl: () => api.get<{ authUrl: string; mode: "paste" | "redirect" }>("/api/auth/login-url"),
   submitCode: (code: string) => api.post<SessionInfo>("/api/auth/code", { code }),
   logout: () => api.post<{ ok: boolean }>("/api/auth/logout"),
+};
+
+// dv 二进制的编译期版本号（CMakeLists.txt 的 project(dv VERSION ...)），
+// 与桌面客户端 UpdateManager::currentVersion() 同源，不在前端手写。
+export const versionApi = {
+  get: () => api.get<{ version: string }>("/api/version"),
 };
 
 export const domainApi = {

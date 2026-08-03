@@ -12,7 +12,8 @@ struct Session {
   QString user_id;
   QString user_name;
   QString display_name;
-  QString owner;  // casdoor 组织，用于按用户名检索用户 (id=owner/name)
+  QString avatar;  // casdoor 头像 URL，可能为空
+  QString owner;   // casdoor 组织，用于按用户名检索用户 (id=owner/name)
   QString access_token;
   QString refresh_token;
   QString server_url;
