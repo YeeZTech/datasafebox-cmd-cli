@@ -430,31 +430,39 @@ export function GridTable<T>({ columns, rows, rowKey, gap = 24, style }: {
 }) {
   // 行 hover 底色，对应 Qt 端表格行的 hovered ? "#f2f7fd" : "transparent"。
   //
-  // 曾经用一个跨列的 position:absolute 背景条 + 显式 grid-row 行号定位来做"整行
-  // 无缝高亮"，结果两次踩坑：(1) 只给 grid-row 起始行、不给结束行时，缺省的
-  // auto 结束边会退化成网格容器的内边距边缘，背景条铺满了整张表剩余空间；
-  // (2) 即使起止都给了显式行号，浏览器仍可能因为这个 abspos 子项引入新的隐式
-  // 行，把后面的数据行整体往下顶出一条空白行。这两个坑都是 CSS Grid 对
-  // "绝对定位子项是否参与行/列生成"的实现细节，太不可控。
+  // 曾经在每个单元格上用 box-shadow 左右各"复制"一份半个列间距宽的阴影来拼出整
+  // 行底色，两处都不成立：(1) 外阴影只画在 border-box 之外（规范要求阴影在元素
+  // 自身盒子区域内被裁掉），而单元格本身没有背景色，画面上就只剩每列左右各一条
+  // 色带、列内容处反而是白的；(2) justify-content: space-between 会把富余空间摊
+  // 进各道列间隙，真实间隙远大于 gap（gap 只是下限），半个 gap 的偏移量根本接不上。
   //
-  // 现在改用 box-shadow 在每个单元格左右各"复制"一份不带模糊、偏移量等于半个
-  // 列间距的阴影（如 12px 0 0 color / -12px 0 0 color）：box-shadow 纯属绘制，
-  // 完全不参与布局盒尺寸计算，因此不会影响 max-content 列宽算法；偏移量正好是
-  // 半个 columnGap，相邻两格各自的阴影在列间距正中点严丝合缝地拼上，看起来和
-  // 整行着色一样连续，同时上下不会溢出（未设置纵向偏移/扩散）不会污染相邻行。
+  // 改回"整行一条底色"，但不再用 position:absolute（旧实现的坑：缺省的 auto 结束
+  // 边会让背景条铺满全表；abspos 子项还可能引入隐式行把数据行顶下去）。现在底色条
+  // 就是一个普通 grid 子项：gridColumn 跨 1 / -1（含被 space-between 撑开的列间隙），
+  // 与本行单元格显式落在同一 grid 行，因此天生等高、连续。两个前提必须一起满足：
+  //   * 一旦有子项写了显式行号，就得给所有子项都写显式行号——自动放置算法会绕开
+  //     已被占用的格子，只给一部分子项定位会把单元格整体挤到下一行；
+  //   * 底色条要排在同行单元格之前——网格子项按文档顺序绘制（等同 inline-block 的
+  //     Z 轴规则），排在前面才垫在底下，不需要 position/z-index。
+  // 空底色条对 max-content 列宽算法没有影响（跨列子项的贡献按 0 摊给各列）。
   const [hoveredRow, setHoveredRow] = useState(-1);
-  const halfGap = gap / 2;
-  const cellStyle = (c: GridTableColumn<T>, rowIndex?: number): CSSProperties => {
-    const hovered = rowIndex !== undefined && hoveredRow === rowIndex;
-    return {
-      minWidth: 0,
-      maxWidth: c.width,
-      textAlign: c.align ?? "left",
-      padding: "11px 0",
-      boxShadow: hovered ? `${halfGap}px 0 0 #f2f7fd, -${halfGap}px 0 0 #f2f7fd` : "none",
-      transition: "box-shadow 120ms",
-    };
-  };
+  // 离开时只清掉自己那一行：指针从单元格移到列间隙（底色条）时会先 mouseleave
+  // 再 mouseenter，无条件清零会把刚设上的行号又抹掉。
+  const hoverProps = (i: number) => ({
+    onMouseEnter: () => setHoveredRow(i),
+    onMouseLeave: () => setHoveredRow((prev) => (prev === i ? -1 : prev)),
+  });
+  // 表格自身的左右内边距。底色条和分隔线都用等值负外边距抵消掉它，铺满整个表宽，
+  // 文字则保持这段留白——即底色条左右边界与分隔线严丝合缝对齐。
+  const padX = 16;
+  const fullWidthStyle: CSSProperties = { gridColumn: "1 / -1", marginLeft: -padX, marginRight: -padX };
+  const cellStyle = (c: GridTableColumn<T>, gridRow: number): CSSProperties => ({
+    gridRow,
+    minWidth: 0,
+    maxWidth: c.width,
+    textAlign: c.align ?? "left",
+    padding: "11px 0",
+  });
   return (
     <div style={{
       display: "grid",
@@ -462,32 +470,45 @@ export function GridTable<T>({ columns, rows, rowKey, gap = 24, style }: {
       justifyContent: "space-between",
       columnGap: gap,
       rowGap: 0,
-      padding: "0 16px",
+      padding: `0 ${padX}px`,
       ...style,
     }}>
-      {columns.map((c) => (
-        <div key={`h-${c.key}`} style={{ ...cellStyle(c), fontSize: "14px", color: "#314158", fontWeight: 550, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+      {/* 显式行号：表头占第 1 行，表头分隔线第 2 行，第 i 条数据占第 3 + 2i 行、
+          它下面的分隔线占第 4 + 2i 行。 */}
+      {columns.map((c, j) => (
+        <div key={`h-${c.key}`} style={{ ...cellStyle(c, 1), gridColumn: j + 1, fontSize: "14px", color: "#314158", fontWeight: 550, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
           {c.title}
         </div>
       ))}
-      <div style={{ gridColumn: "1 / -1", height: 1, background: "#e8e8e8" }} />
-      {rows.map((row, i) => (
-        <Fragment key={rowKey(row, i)}>
-          {columns.map((c) => (
+      <div style={{ ...fullWidthStyle, gridRow: 2, height: 1, background: "#e8e8e8" }} />
+      {rows.map((row, i) => {
+        const gridRow = 3 + 2 * i;
+        return (
+          <Fragment key={rowKey(row, i)}>
             <div
-              key={c.key}
-              style={cellStyle(c, i)}
-              onMouseEnter={() => setHoveredRow(i)}
-              onMouseLeave={() => setHoveredRow(-1)}
-            >
-              {c.value
-                ? <EllipsisText value={c.value(row)} style={{ fontSize: "14px", color: "var(--text-label)" }} />
-                : c.render?.(row)}
-            </div>
-          ))}
-          <div style={{ gridColumn: "1 / -1", height: 1, background: "#f0f0f0" }} />
-        </Fragment>
-      ))}
+              style={{
+                ...fullWidthStyle,
+                gridRow,
+                background: hoveredRow === i ? "#f2f7fd" : "transparent",
+                transition: "background-color 120ms",
+              }}
+              {...hoverProps(i)}
+            />
+            {columns.map((c, j) => (
+              <div
+                key={c.key}
+                style={{ ...cellStyle(c, gridRow), gridColumn: j + 1 }}
+                {...hoverProps(i)}
+              >
+                {c.value
+                  ? <EllipsisText value={c.value(row)} style={{ fontSize: "14px", color: "var(--text-label)" }} />
+                  : c.render?.(row)}
+              </div>
+            ))}
+            <div style={{ ...fullWidthStyle, gridRow: gridRow + 1, height: 1, background: "#f0f0f0" }} />
+          </Fragment>
+        );
+      })}
     </div>
   );
 }
