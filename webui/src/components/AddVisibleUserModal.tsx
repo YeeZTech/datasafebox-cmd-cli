@@ -114,7 +114,9 @@ export function AddVisibleUserModal({
           href="https://help.yeez.tech/docs/dian-shu-hao"
           target="_blank"
           rel="noreferrer"
-          style={{ fontSize: "var(--font-caption)", color: "var(--color-primary)", textDecoration: "underline", cursor: "pointer" }}
+          style={{ fontSize: "var(--font-caption)", color: "var(--color-primary)", textDecoration: "none", cursor: "pointer", transition: "color 120ms" }}
+          onMouseEnter={(e) => { e.currentTarget.style.color = "var(--link-hover)"; e.currentTarget.style.textDecoration = "underline"; }}
+          onMouseLeave={(e) => { e.currentTarget.style.color = "var(--color-primary)"; e.currentTarget.style.textDecoration = "none"; }}
         >
           什么是典枢号？
         </a>

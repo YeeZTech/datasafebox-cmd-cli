@@ -692,7 +692,9 @@ export default function DomainDetailPage({
           <a
             href="#"
             onClick={(e) => { e.preventDefault(); setShowGuide(true); setGuideStep(1); }}
-            style={{ fontSize: "var(--font-body)", color: "var(--color-primary)", textDecoration: "none" }}
+            style={{ fontSize: "var(--font-body)", color: "var(--color-primary)", textDecoration: "none", transition: "color 120ms" }}
+            onMouseEnter={(e) => { e.currentTarget.style.color = "var(--link-hover)"; e.currentTarget.style.textDecoration = "underline"; }}
+            onMouseLeave={(e) => { e.currentTarget.style.color = "var(--color-primary)"; e.currentTarget.style.textDecoration = "none"; }}
           >
             查看功能介绍
           </a>
@@ -901,7 +903,9 @@ export default function DomainDetailPage({
                     setEditDescriptionText(domain.remarks || "");
                     setEditingDescription(true);
                   }}
-                  style={{ display: "flex", alignItems: "center", gap: 4, fontSize: "var(--font-body)", color: "var(--color-primary)", textDecoration: "none" }}
+                  style={{ display: "flex", alignItems: "center", gap: 4, fontSize: "var(--font-body)", color: "var(--color-primary)", textDecoration: "none", transition: "color 120ms" }}
+                  onMouseEnter={(e) => { e.currentTarget.style.color = "var(--link-hover)"; e.currentTarget.style.textDecoration = "underline"; }}
+                  onMouseLeave={(e) => { e.currentTarget.style.color = "var(--color-primary)"; e.currentTarget.style.textDecoration = "none"; }}
                 >
                   <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                     <path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z" />
