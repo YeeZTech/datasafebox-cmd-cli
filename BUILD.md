@@ -230,3 +230,30 @@ sudo dnf install ./dist/datasafebox-cmd-cli-*.rpm
 EL9 默认仓库不带 `dkms`。构建机除 EPEL 外还需启用 CRB（CodeReady Builder，Rocky/Alma
 上是 `dnf config-manager --set-enabled crb`）才能装到 `protobuf-devel`/`protobuf-compiler`
 /`cryptsetup-devel`。
+
+## 9. web 端增量部署（改完就看效果，不打包）
+
+前提：本机已经装过包并跑着 `dvweb.service`（首次安装仍走 §8）。之后只改 `webui/` 或
+`src/web/` 的话，不需要重新打包、重装或重启机器：
+
+```bash
+sudo ./tools/deploy_web.sh              # 前端 + 网关；网关二进制没变就不重启
+sudo ./tools/deploy_web.sh --webui      # 只改了 webui/，只同步静态产物
+sudo ./tools/deploy_web.sh --gateway    # 只改了 src/web/，只重编替换网关
+sudo ./tools/deploy_web.sh --dry-run    # 先看它打算做什么
+```
+
+部署的是**当前工作区**（含未提交的改动），不碰 git。它做两件事：
+
+- `npm run build` 后把 `webui/dist/` 同步到单元里 `--static-root` 指向的目录。静态文件由
+  httplib 按请求读盘，换完立刻生效，**不需要重启网关**；浏览器侧硬刷新一次即可
+  （`index.html` 不带内容哈希）。
+- `cmake --build --target dvwebd` 后与线上二进制比对，**变了才**替换并重启，重启后探
+  `/api/healthz`，起不来自动回滚上一版。
+
+改到 `src/bridge`、`src/cli`、内核模块或 `dvagentd` 时本脚本不适用——那些同时编进
+`dv`/`dvagentd`，只换 `dvwebd` 会造成版本分叉，请走 `tools/reinstall_dv.sh` 或重新装包。
+
+另有 `tools/dvweb_autodeploy.sh`：给 systemd timer 用的无人值守版本，轮询
+`origin/feature/dvweb` 并 `git reset --hard` 后部署，供产品经理提交即见效的场景使用。
+开发期在本地反复验证请用 `deploy_web.sh`，别用它——它会覆盖工作区。

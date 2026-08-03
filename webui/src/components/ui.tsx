@@ -1,7 +1,8 @@
 // 基础组件，对应 Qt 端 Components/ 下的 BaseButton / Card / StatusBadge / EmptyState。
 // 形状与尺寸取自 Qt：按钮高 36 圆角 8，卡片圆角 14 内边距 24，徽标圆角 6。
-import { forwardRef } from "react";
+import { Fragment, forwardRef } from "react";
 import type { CSSProperties, ReactNode } from "react";
+import { truncateMiddle } from "../utils/format";
 
 export const Card = forwardRef<HTMLElement, {
   title?: ReactNode;
@@ -284,6 +285,101 @@ export function ProgressBar({ value, height = 8, label }: {
           transition: "width 300ms ease-in-out",
         }} />
       </div>
+    </div>
+  );
+}
+
+/**
+ * 表格单元格省略文本：默认按列的实际渲染宽度自适应省略（内容装得下就整条显示，
+ * 装不下才截断），只有显式传了 beforeChars/afterChars 才改用固定字符数从中间截断
+ * （如 "A178…0065"，两端各留几位方便辨认同一条 ID——用于列宽再怎么调也放不下
+ * 全文的场景）。两种模式都把完整值放进 title，悬停可见全文。
+ *
+ * minWidth: 0 是必须的：这些格子是 flex 子项，flex 子项默认 min-width: auto，
+ * 会按内容撑开、无视 flex-shrink，text-overflow 就永远等不到触发的机会。
+ */
+export function EllipsisText({ value, beforeChars, afterChars, style }: {
+  value: string;
+  beforeChars?: number;
+  afterChars?: number;
+  style?: CSSProperties;
+}) {
+  const fixed = beforeChars !== undefined && afterChars !== undefined;
+  return (
+    <div
+      title={value}
+      style={{
+        minWidth: 0,
+        overflow: "hidden",
+        textOverflow: fixed ? "clip" : "ellipsis",
+        whiteSpace: "nowrap",
+        ...style,
+      }}
+    >
+      {fixed ? truncateMiddle(value, beforeChars, afterChars) : value}
+    </div>
+  );
+}
+
+export interface GridTableColumn<T> {
+  key: string;
+  title: string;
+  /** 该列的 CSS grid 轨道尺寸，默认 "max-content"（贴合本列最宽的那格内容）。
+   * 内容长度没有上限的列传 "minmax(0, 240px)" 之类，超出上限再交给省略号处理。 */
+  width?: string;
+  align?: "left" | "center" | "right";
+  /** 纯文本列：按列宽自适应省略（装得下就整条显示），悬停可见全文。 */
+  value?: (row: T) => string;
+  /** 自定义列（徽标、按钮等），原样渲染，不做省略处理。 */
+  render?: (row: T) => ReactNode;
+}
+
+/**
+ * 用 CSS Grid 铺的表格：表头和所有数据行是同一个 grid 容器里的子项，浏览器按
+ * "每一列里最宽的那格内容" 统一计算列宽，表头与数据行的列边界因此天然对齐；
+ * 列间距（columnGap）对任何相邻两列都完全相等——不会像每行各自独立用 flex
+ * 拉伸撑满那样，因为某一格内容短就多留一截空白、内容长就几乎贴边，导致各列间
+ * 隔看起来有多有少。代价是整张表不强行撑满卡片宽度，而是贴着内容本身的宽度。
+ */
+export function GridTable<T>({ columns, rows, rowKey, gap = 28, style }: {
+  columns: GridTableColumn<T>[];
+  rows: T[];
+  rowKey: (row: T, index: number) => string | number;
+  gap?: number;
+  style?: CSSProperties;
+}) {
+  const cellStyle = (align?: "left" | "center" | "right"): CSSProperties => ({
+    minWidth: 0,
+    textAlign: align ?? "left",
+    padding: "11px 0",
+  });
+  return (
+    <div style={{
+      display: "grid",
+      gridTemplateColumns: columns.map((c) => c.width ?? "max-content").join(" "),
+      columnGap: gap,
+      rowGap: 0,
+      padding: "0 16px",
+      ...style,
+    }}>
+      {columns.map((c) => (
+        <div key={`h-${c.key}`} style={{ ...cellStyle(c.align), fontSize: "14px", color: "#314158", fontWeight: 550, whiteSpace: "nowrap" }}>
+          {c.title}
+        </div>
+      ))}
+      <div style={{ gridColumn: "1 / -1", height: 1, background: "#e8e8e8" }} />
+      {rows.map((row, i) => (
+        <Fragment key={rowKey(row, i)}>
+          {columns.map((c) => (
+            <div key={c.key} style={cellStyle(c.align)}>
+              {c.value
+                ? <EllipsisText value={c.value(row)} style={{ fontSize: "14px", color: "var(--text-label)" }} />
+                : c.render?.(row)}
+            </div>
+          ))}
+          <div style={{ gridColumn: "1 / -1", height: 1, background: "#f0f0f0" }} />
+        </Fragment>
+      ))}
     </div>
   );
 }

@@ -313,22 +313,22 @@ export const MOCK_DOMAIN_INSTANCES_TABLE = [
 ];
 
 export const MOCK_DOMAIN_WHITELIST_TABLE = [
-  { applicant: "熠智科技", instance: "公共数据集共享实例", app: "DataAnalyzer.exe", files: 3, created: "2025-3-20 14:20", status: "待审核" },
-  { applicant: "腾讯科技", instance: "用户行为分析实例", app: "UserProfiler.exe", files: 5, created: "2025-4-15 10:00", status: "已授权" },
-  { applicant: "阿里云", instance: "金融风控实例", app: "RiskEngine.exe", files: 2, created: "2025-2-28 16:30", status: "已拒绝" },
-  { applicant: "百度智能", instance: "图像识别实例", app: "ImageProcessor.exe", files: 8, created: "2025-5-7 14:38", status: "待审核" },
-  { applicant: "华为云", instance: "AI训练实例", app: "TrainWorker.exe", files: 1, created: "2025-1-10 09:00", status: "已授权" },
-  { applicant: "字节跳动", instance: "推荐算法实例", app: "Recommender.exe", files: 4, created: "2025-6-1 11:20", status: "待审核" },
-  { applicant: "网易", instance: "数据分析实例", app: "StatsCollector.exe", files: 6, created: "2025-3-15 13:45", status: "已拒绝" },
+  { applicant: "熠智科技", instance: "公共数据集共享实例", app: "DataAnalyzer.exe", files: 3, created: "2025-3-20 14:20", status: "待审核", applyCode: "APPLY-WL-1001" },
+  { applicant: "腾讯科技", instance: "用户行为分析实例", app: "UserProfiler.exe", files: 5, created: "2025-4-15 10:00", status: "已授权", applyCode: "APPLY-WL-1002" },
+  { applicant: "阿里云", instance: "金融风控实例", app: "RiskEngine.exe", files: 2, created: "2025-2-28 16:30", status: "已拒绝", applyCode: "APPLY-WL-1003" },
+  { applicant: "百度智能", instance: "图像识别实例", app: "ImageProcessor.exe", files: 8, created: "2025-5-7 14:38", status: "待审核", applyCode: "APPLY-WL-1004" },
+  { applicant: "华为云", instance: "AI训练实例", app: "TrainWorker.exe", files: 1, created: "2025-1-10 09:00", status: "已授权", applyCode: "APPLY-WL-1005" },
+  { applicant: "字节跳动", instance: "推荐算法实例", app: "Recommender.exe", files: 4, created: "2025-6-1 11:20", status: "待审核", applyCode: "APPLY-WL-1006" },
+  { applicant: "网易", instance: "数据分析实例", app: "StatsCollector.exe", files: 6, created: "2025-3-15 13:45", status: "已拒绝", applyCode: "APPLY-WL-1007" },
 ];
 
 export const MOCK_DOMAIN_EXPORTS_TABLE = [
-  { applicant: "熠智科技", instance: "公共数据集共享实例", fileSize: "150MB", created: "2025-3-20 14:20", status: "待审核" },
-  { applicant: "腾讯科技", instance: "用户行为分析实例", fileSize: "80MB", created: "2025-4-15 10:00", status: "已授权" },
-  { applicant: "阿里云", instance: "金融风控实例", fileSize: "2.3GB", created: "2025-2-28 16:30", status: "已拒绝" },
-  { applicant: "百度智能", instance: "图像识别实例", fileSize: "500MB", created: "2025-5-7 14:38", status: "待审核" },
-  { applicant: "华为云", instance: "AI训练实例", fileSize: "1.1GB", created: "2025-1-10 09:00", status: "已授权" },
-  { applicant: "字节跳动", instance: "推荐算法实例", fileSize: "320MB", created: "2025-6-1 11:20", status: "待审核" },
+  { applicant: "熠智科技", instance: "公共数据集共享实例", fileSize: "150MB", created: "2025-3-20 14:20", status: "待审核", applyCode: "APPLY-EX-2001", fileName: "result_summary.csv" },
+  { applicant: "腾讯科技", instance: "用户行为分析实例", fileSize: "80MB", created: "2025-4-15 10:00", status: "已授权", applyCode: "APPLY-EX-2002", fileName: "risk_report.pdf" },
+  { applicant: "阿里云", instance: "金融风控实例", fileSize: "2.3GB", created: "2025-2-28 16:30", status: "已拒绝", applyCode: "APPLY-EX-2003", fileName: "raw_dump.tar.gz" },
+  { applicant: "百度智能", instance: "图像识别实例", fileSize: "500MB", created: "2025-5-7 14:38", status: "待审核", applyCode: "APPLY-EX-2004", fileName: "feature_vectors.parquet" },
+  { applicant: "华为云", instance: "AI训练实例", fileSize: "1.1GB", created: "2025-1-10 09:00", status: "已授权", applyCode: "APPLY-EX-2005", fileName: "model_checkpoint.pt" },
+  { applicant: "字节跳动", instance: "推荐算法实例", fileSize: "320MB", created: "2025-6-1 11:20", status: "待审核", applyCode: "APPLY-EX-2006", fileName: "click_logs.csv" },
 ];
 
 export const MOCK_INSTANCE_PENDING: InstanceInfo = {

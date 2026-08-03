@@ -13,6 +13,9 @@ set -euo pipefail
 #   其余（dvagentd/内核模块/CLI）     -> 拒绝自动部署，留给人工走 reinstall_dv.sh
 # 最后一档刻意"全有或全无"：一个提交同时碰了 webui 与 daemon 时不做半吊子部署，
 # 那会让线上代码与二进制不一致，比不部署更难排查。
+#
+# 注意本脚本会 `git reset --hard` 到远端分支，会覆盖工作区。开发期在本地反复验证请用
+# tools/deploy_web.sh —— 那个不碰 git，部署的就是当前工作区（见 BUILD.md §9）。
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 

@@ -12,7 +12,7 @@ import { MOCK_DOMAIN_EXPORTS_TABLE, MOCK_DOMAIN_INSTANCES_TABLE, MOCK_DOMAIN_WHI
 import { usePreviewMode } from "../state/previewMode";
 import { formatBytes } from "../utils/format";
 import { ServerFilePicker } from "../components/FilePicker";
-import { Card, ErrorNotice, ProgressBar, Toast } from "../components/ui";
+import { Card, ErrorNotice, GridTable, Pagination, ProgressBar, Toast } from "../components/ui";
 
 function StatusBadge({ status }: { status: string }) {
   const isDeactivated = status === "已停用";
@@ -738,13 +738,13 @@ export default function DomainDetailPage({
             gap: "24px 32px",
           }}>
             <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-              <span style={{ fontSize: "14px", color: "var(--text-caption)" }}>名称</span>
+              <span style={{ fontSize: "14px", color: "var(--text-caption)" }}>编号</span>
               <span style={{ fontSize: "16px", color: "var(--text-label)", fontWeight: 500 }}>
-                {domain.domainName}
+                {domain.domainCode}
               </span>
             </div>
             <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-              <span style={{ fontSize: "14px", color: "var(--text-caption)" }}>创建方</span>
+              <span style={{ fontSize: "14px", color: "var(--text-caption)" }}>创建方典枢号</span>
               <span style={{ fontSize: "16px", color: "var(--text-label)", fontWeight: 500 }}>
                 {resolveDisplayName(domain.creatorUserId)}
               </span>
@@ -949,34 +949,24 @@ export default function DomainDetailPage({
             </button>
           </div>
           {domain.visibleUsers && domain.visibleUsers.length > 0 && (
-            <div style={{ overflow: "hidden" }}>
-              <div style={{ display: "flex", borderBottom: "1px solid #e8e8e8", minHeight: 40, alignItems: "center", padding: "0 16px" }}>
-                <div style={{ flex: 1, fontSize: "14px", color: "#314158", fontWeight: 550, textAlign: "left" }}>账号</div>
-                <div style={{ flex: 1, fontSize: "14px", color: "#314158", fontWeight: 550, textAlign: "center" }}>名称</div>
-                <div style={{ flex: 1, fontSize: "14px", color: "#314158", fontWeight: 550, textAlign: "right" }}>操作</div>
-              </div>
-              {domain.visibleUsers.map((user, idx) => (
-                <div key={user.authUserId || idx} style={{ display: "flex", alignItems: "center", minHeight: 40, borderBottom: "1px solid #f0f0f0", padding: "0 16px" }}>
-                  <div style={{ flex: 1, fontSize: "14px", color: "var(--text-label)", textAlign: "left" }}>{user.account}</div>
-                  {/* 认证名而不是 displayName：本地 visible_user 表没有 display_name 列，
-                      读回来是空的，这一列此前一直是空白。 */}
-                  <div style={{ flex: 1, fontSize: "14px", color: "var(--text-label)", textAlign: "center" }}>{resolveDisplayName(user.authUserId)}</div>
-                  <div style={{ flex: 1, fontSize: "14px", textAlign: "right" }}>
+            <GridTable
+              rowKey={(user, idx) => user.authUserId || idx}
+              rows={domain.visibleUsers}
+              columns={[
+                // 认证名而不是 displayName：本地 visible_user 表没有 display_name 列，
+                // 读回来是空的，典枢号这一列此前一直是空白。
+                { key: "authName", title: "典枢号", width: "minmax(0, 240px)", value: (u) => resolveDisplayName(u.authUserId) },
+                { key: "account", title: "用户昵称", width: "minmax(0, 200px)", align: "center", value: (u) => u.account },
+                {
+                  key: "action", title: "操作", align: "right", render: (u) => (
                     <button
-                      onClick={() => { void handleRemoveUser(user.authUserId); }}
-                      style={{
-                        border: "none",
-                        background: "none",
-                        color: "#ff4d4f",
-                        cursor: "pointer",
-                        fontSize: "14px",
-                        padding: 0,
-                      }}
+                      onClick={() => { void handleRemoveUser(u.authUserId); }}
+                      style={{ border: "none", background: "none", color: "#ff4d4f", cursor: "pointer", fontSize: "14px", padding: 0 }}
                     >移除</button>
-                  </div>
-                </div>
-              ))}
-            </div>
+                  ),
+                },
+              ]}
+            />
           )}
         </Card>
 
@@ -1149,38 +1139,40 @@ export default function DomainDetailPage({
             <h3 style={{ fontSize: "var(--font-body)", color: "var(--text-heading)", margin: 0 }}>加密文件</h3>
             <span style={{ fontSize: "12px", color: "var(--text-caption)" }}>本安全域的加密记录</span>
           </div>
-          <div style={{ overflow: "hidden" }}>
-            <div style={{ display: "flex", borderBottom: "1px solid #e8e8e8", minHeight: 40, alignItems: "center", padding: "0 16px" }}>
-              <div style={{ flex: 1.5, fontSize: "14px", color: "#314158", fontWeight: 550 }}>文件名称</div>
-              <div style={{ flex: 2, fontSize: "14px", color: "#314158", fontWeight: 550 }}>文件保存目录</div>
-              <div style={{ flex: 1, fontSize: "14px", color: "#314158", fontWeight: 550 }}>加密时间</div>
-              <div style={{ flex: 0.8, fontSize: "14px", color: "#314158", fontWeight: 550 }}>文件大小</div>
-              <div style={{ flex: 0.8, fontSize: "14px", color: "#314158", fontWeight: 550, textAlign: "right" }}>操作</div>
-            </div>
-            {encryptedFiles.length === 0 && (
-              <div style={{ padding: "28px 0", textAlign: "center", color: "var(--text-caption)", fontSize: "13px" }}>
-                暂无记录。点击右上角「加密文件至此安全域」开始。
-              </div>
-            )}
-            {encryptedFiles.map((file, i) => (
-              <div key={file.id} style={{ display: "flex", alignItems: "center", minHeight: 40, borderBottom: i < encryptedFiles.length - 1 ? "1px solid #f0f0f0" : "none", padding: "0 16px" }}>
-                <div style={{ flex: 1.5, fontSize: "14px", color: "var(--text-label)" }}>{file.dstPath.split("/").pop() || file.dstPath}</div>
-                <div style={{ flex: 2, fontSize: "14px", color: "var(--color-primary)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }} title={file.dstPath}>{file.dstPath}</div>
-                <div style={{ flex: 1, fontSize: "14px", color: "var(--text-label)" }}>{file.createdAtText}</div>
-                <div style={{ flex: 0.8, fontSize: "14px", color: "var(--text-label)" }}>{file.sizeText}</div>
-                <div style={{ flex: 0.8, fontSize: "14px", textAlign: "right" }}>
-                  {file.ok ? (
+          <GridTable
+            rowKey={(f) => f.id}
+            rows={encryptedFiles}
+            columns={[
+              { key: "name", title: "文件名称", width: "minmax(0, 240px)", value: (f) => f.dstPath.split("/").pop() || f.dstPath },
+              {
+                key: "path", title: "文件保存目录", width: "minmax(0, 480px)", render: (f) => (
+                  <div
+                    title={f.dstPath}
+                    style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", fontSize: "14px", color: "var(--color-primary)" }}
+                  >{f.dstPath}</div>
+                ),
+              },
+              { key: "time", title: "加密时间", value: (f) => f.createdAtText },
+              { key: "size", title: "文件大小", value: (f) => f.sizeText },
+              {
+                key: "action", title: "操作", align: "right", render: (f) => (
+                  f.ok ? (
                     <span
-                      style={{ color: "var(--color-primary)", cursor: "pointer" }}
-                      onClick={() => { void startTransfer(file.dstPath); }}
+                      style={{ color: "var(--color-primary)", cursor: "pointer", fontSize: "14px" }}
+                      onClick={() => { void startTransfer(f.dstPath); }}
                     >生成取件码</span>
                   ) : (
-                    <span style={{ color: "#ff4d4f" }} title={file.error}>加密失败</span>
-                  )}
-                </div>
-              </div>
-            ))}
-          </div>
+                    <span style={{ color: "#ff4d4f", fontSize: "14px" }} title={f.error}>加密失败</span>
+                  )
+                ),
+              },
+            ]}
+          />
+          {encryptedFiles.length === 0 && (
+            <div style={{ padding: "28px 0", textAlign: "center", color: "var(--text-caption)", fontSize: "13px" }}>
+              暂无记录。点击右上角「加密文件至此安全域」开始。
+            </div>
+          )}
         </Card>
 
         {/* 相关安全域实例 */}
@@ -1197,51 +1189,28 @@ export default function DomainDetailPage({
           <div style={{ display: "flex", alignItems: "center", marginBottom: 16 }}>
             <h3 style={{ fontSize: "var(--font-body)", color: "var(--text-heading)", margin: 0 }}>相关安全域实例</h3>
           </div>
-          <div style={{ overflow: "hidden" }}>
-            <div style={{ display: "flex", borderBottom: "1px solid #e8e8e8", minHeight: 40, alignItems: "center", padding: "0 16px" }}>
-              <div style={{ flex: 1, fontSize: "14px", color: "#314158", fontWeight: 550 }}>申请方</div>
-              <div style={{ flex: 1.5, fontSize: "14px", color: "#314158", fontWeight: 550 }}>安全域实例名称</div>
-              <div style={{ flex: 1, fontSize: "14px", color: "#314158", fontWeight: 550 }}>创建时间</div>
-              <div style={{ flex: 1, fontSize: "14px", color: "#314158", fontWeight: 550 }}>授权有效期</div>
-              <div style={{ flex: 0.7, fontSize: "14px", color: "#314158", fontWeight: 550 }}>状态</div>
-              <div style={{ flex: 0.5, fontSize: "14px", color: "#314158", fontWeight: 550, textAlign: "right" }}>操作</div>
-            </div>
-            {mockInstances.slice((instancePage - 1) * pageSize, instancePage * pageSize).map((item, i) => (
-              <div key={i} style={{ display: "flex", alignItems: "center", minHeight: 40, borderBottom: "1px solid #f0f0f0", padding: "0 16px" }}>
-                <div style={{ flex: 1, fontSize: "14px", color: "var(--text-label)" }}>{item.applicant}</div>
-                <div style={{ flex: 1.5, fontSize: "14px", color: "var(--text-label)" }}>{item.name}</div>
-                <div style={{ flex: 1, fontSize: "14px", color: "var(--text-label)" }}>{item.created}</div>
-                <div style={{ flex: 1, fontSize: "14px", color: "var(--text-label)" }}>{item.expiry}</div>
-                <div style={{ flex: 0.7, fontSize: "14px" }}><StatusTag status={item.status} /></div>
-                <div style={{ flex: 0.5, fontSize: "14px", textAlign: "right" }}>
+          <GridTable
+            rowKey={(_, i) => i}
+            rows={mockInstances.slice((instancePage - 1) * pageSize, instancePage * pageSize)}
+            columns={[
+              { key: "applicant", title: "申请人", width: "minmax(0, 220px)", value: (item) => item.applicant },
+              { key: "name", title: "实例名称", width: "minmax(0, 260px)", value: (item) => item.name },
+              { key: "created", title: "创建时间", value: (item) => item.created },
+              { key: "status", title: "状态", render: (item) => <StatusTag status={item.status} /> },
+              {
+                key: "action", title: "操作", align: "right", render: (item) => (
                   <span
-                    style={{ color: "var(--color-primary)", cursor: "pointer" }}
+                    style={{ color: "var(--color-primary)", cursor: "pointer", fontSize: "14px" }}
                     onClick={() => {
                       setSelectedInstance(item);
                       setShowInstanceModal(true);
                     }}
                   >查看</span>
-                </div>
-              </div>
-            ))}
-          </div>
-          <div style={{ display: "flex", justifyContent: "center", marginTop: 16 }}>
-            <div style={{ display: "flex", gap: 4, fontSize: "14px", alignItems: "center" }}>
-              {Array.from({ length: Math.ceil(mockInstances.length / pageSize) }, (_, i) => (
-                <span key={i}
-                  onClick={() => setInstancePage(i + 1)}
-                  style={{
-                    padding: "4px 10px",
-                    background: instancePage === i + 1 ? "var(--color-primary)" : "transparent",
-                    color: instancePage === i + 1 ? "#fff" : "var(--text-label)",
-                    borderRadius: 4,
-                    cursor: "pointer",
-                    border: instancePage === i + 1 ? "none" : "1px solid #e8e8e8",
-                  }}
-                >{i + 1}</span>
-              ))}
-            </div>
-          </div>
+                ),
+              },
+            ]}
+          />
+          <Pagination page={instancePage} pageCount={Math.ceil(mockInstances.length / pageSize)} onChange={setInstancePage} />
         </Card>
 
         {/* 应用白名单审核 */}
@@ -1258,27 +1227,20 @@ export default function DomainDetailPage({
           <div style={{ display: "flex", alignItems: "center", marginBottom: 16 }}>
             <h3 style={{ fontSize: "var(--font-body)", color: "var(--text-heading)", margin: 0 }}>应用白名单审核</h3>
           </div>
-          <div style={{ overflow: "hidden" }}>
-            <div style={{ display: "flex", borderBottom: "1px solid #e8e8e8", minHeight: 40, alignItems: "center", padding: "0 16px" }}>
-              <div style={{ flex: 1, fontSize: "14px", color: "#314158", fontWeight: 550 }}>申请方</div>
-              <div style={{ flex: 1.5, fontSize: "14px", color: "#314158", fontWeight: 550 }}>安全域实例名称</div>
-              <div style={{ flex: 1, fontSize: "14px", color: "#314158", fontWeight: 550 }}>应用名称</div>
-              <div style={{ flex: 0.6, fontSize: "14px", color: "#314158", fontWeight: 550 }}>文件数量</div>
-              <div style={{ flex: 1, fontSize: "14px", color: "#314158", fontWeight: 550 }}>创建时间</div>
-              <div style={{ flex: 0.7, fontSize: "14px", color: "#314158", fontWeight: 550 }}>状态</div>
-              <div style={{ flex: 0.5, fontSize: "14px", color: "#314158", fontWeight: 550, textAlign: "right" }}>操作</div>
-            </div>
-            {mockWhitelist.slice((whitelistPage - 1) * pageSize, whitelistPage * pageSize).map((item, i) => (
-              <div key={i} style={{ display: "flex", alignItems: "center", minHeight: 40, borderBottom: "1px solid #f0f0f0", padding: "0 16px" }}>
-                <div style={{ flex: 1, fontSize: "14px", color: "var(--text-label)" }}>{item.applicant}</div>
-                <div style={{ flex: 1.5, fontSize: "14px", color: "var(--text-label)" }}>{item.instance}</div>
-                <div style={{ flex: 1, fontSize: "14px", color: "var(--text-label)" }}>{item.app}</div>
-                <div style={{ flex: 0.6, fontSize: "14px", color: "var(--text-label)" }}>{item.files}</div>
-                <div style={{ flex: 1, fontSize: "14px", color: "var(--text-label)" }}>{item.created}</div>
-                <div style={{ flex: 0.7, fontSize: "14px" }}><StatusTag status={item.status} /></div>
-                <div style={{ flex: 0.5, fontSize: "14px", textAlign: "right" }}>
+          <GridTable
+            rowKey={(_, i) => i}
+            rows={mockWhitelist.slice((whitelistPage - 1) * pageSize, whitelistPage * pageSize)}
+            columns={[
+              { key: "applyId", title: "申请ID", width: "minmax(0, 220px)", value: (item) => item.applyCode || "-" },
+              { key: "applicant", title: "申请人", width: "minmax(0, 200px)", value: (item) => item.applicant },
+              { key: "app", title: "应用名称", width: "minmax(0, 200px)", value: (item) => item.app },
+              { key: "instance", title: "实例名称", width: "minmax(0, 260px)", value: (item) => item.instance },
+              { key: "created", title: "申请时间", value: (item) => item.created },
+              { key: "status", title: "状态", render: (item) => <StatusTag status={item.status} /> },
+              {
+                key: "action", title: "操作", align: "right", render: (item) => (
                   <span
-                    style={{ color: "var(--color-primary)", cursor: "pointer" }}
+                    style={{ color: "var(--color-primary)", cursor: "pointer", fontSize: "14px" }}
                     onClick={() => {
                       setSelectedWhitelist({
                         applyId: item.applyCode || "-",
@@ -1295,27 +1257,11 @@ export default function DomainDetailPage({
                       setShowWhitelistModal(true);
                     }}
                   >查看</span>
-                </div>
-              </div>
-            ))}
-          </div>
-          <div style={{ display: "flex", justifyContent: "center", marginTop: 16 }}>
-            <div style={{ display: "flex", gap: 4, fontSize: "14px", alignItems: "center" }}>
-              {Array.from({ length: Math.ceil(mockWhitelist.length / pageSize) }, (_, i) => (
-                <span key={i}
-                  onClick={() => setWhitelistPage(i + 1)}
-                  style={{
-                    padding: "4px 10px",
-                    background: whitelistPage === i + 1 ? "var(--color-primary)" : "transparent",
-                    color: whitelistPage === i + 1 ? "#fff" : "var(--text-label)",
-                    borderRadius: 4,
-                    cursor: "pointer",
-                    border: whitelistPage === i + 1 ? "none" : "1px solid #e8e8e8",
-                  }}
-                >{i + 1}</span>
-              ))}
-            </div>
-          </div>
+                ),
+              },
+            ]}
+          />
+          <Pagination page={whitelistPage} pageCount={Math.ceil(mockWhitelist.length / pageSize)} onChange={setWhitelistPage} />
         </Card>
 
         {/* 文件导出审核 */}
@@ -1332,25 +1278,21 @@ export default function DomainDetailPage({
           <div style={{ display: "flex", alignItems: "center", marginBottom: 16 }}>
             <h3 style={{ fontSize: "var(--font-body)", color: "var(--text-heading)", margin: 0 }}>文件导出审核</h3>
           </div>
-          <div style={{ overflow: "hidden" }}>
-            <div style={{ display: "flex", borderBottom: "1px solid #e8e8e8", minHeight: 40, alignItems: "center", padding: "0 16px" }}>
-              <div style={{ flex: 1, fontSize: "14px", color: "#314158", fontWeight: 550 }}>申请方</div>
-              <div style={{ flex: 1.5, fontSize: "14px", color: "#314158", fontWeight: 550 }}>安全域实例名称</div>
-              <div style={{ flex: 0.8, fontSize: "14px", color: "#314158", fontWeight: 550 }}>文件大小</div>
-              <div style={{ flex: 1, fontSize: "14px", color: "#314158", fontWeight: 550 }}>创建时间</div>
-              <div style={{ flex: 0.7, fontSize: "14px", color: "#314158", fontWeight: 550 }}>状态</div>
-              <div style={{ flex: 0.5, fontSize: "14px", color: "#314158", fontWeight: 550, textAlign: "right" }}>操作</div>
-            </div>
-            {mockExports.slice((exportPage - 1) * pageSize, exportPage * pageSize).map((item, i) => (
-              <div key={i} style={{ display: "flex", alignItems: "center", minHeight: 40, borderBottom: "1px solid #f0f0f0", padding: "0 16px" }}>
-                <div style={{ flex: 1, fontSize: "14px", color: "var(--text-label)" }}>{item.applicant}</div>
-                <div style={{ flex: 1.5, fontSize: "14px", color: "var(--text-label)" }}>{item.instance}</div>
-                <div style={{ flex: 0.8, fontSize: "14px", color: "var(--text-label)" }}>{item.fileSize}</div>
-                <div style={{ flex: 1, fontSize: "14px", color: "var(--text-label)" }}>{item.created}</div>
-                <div style={{ flex: 0.7, fontSize: "14px" }}><StatusTag status={item.status} /></div>
-                <div style={{ flex: 0.5, fontSize: "14px", textAlign: "right" }}>
+          <GridTable
+            rowKey={(_, i) => i}
+            rows={mockExports.slice((exportPage - 1) * pageSize, exportPage * pageSize)}
+            columns={[
+              { key: "applyId", title: "申请ID", width: "minmax(0, 220px)", value: (item) => item.applyCode || "-" },
+              { key: "applicant", title: "申请人", width: "minmax(0, 200px)", value: (item) => item.applicant },
+              { key: "fileName", title: "文件名称", width: "minmax(0, 220px)", value: (item) => item.fileName || "-" },
+              { key: "fileSize", title: "文件大小", value: (item) => item.fileSize },
+              { key: "instance", title: "实例名称", width: "minmax(0, 260px)", value: (item) => item.instance },
+              { key: "created", title: "申请时间", value: (item) => item.created },
+              { key: "status", title: "状态", render: (item) => <StatusTag status={item.status} /> },
+              {
+                key: "action", title: "操作", align: "right", render: (item) => (
                   <span
-                    style={{ color: "var(--color-primary)", cursor: "pointer" }}
+                    style={{ color: "var(--color-primary)", cursor: "pointer", fontSize: "14px" }}
                     onClick={() => {
                       setSelectedExport({
                         applyId: item.applyCode || "-",
@@ -1367,27 +1309,11 @@ export default function DomainDetailPage({
                       setShowExportModal(true);
                     }}
                   >查看</span>
-                </div>
-              </div>
-            ))}
-          </div>
-          <div style={{ display: "flex", justifyContent: "center", marginTop: 16 }}>
-            <div style={{ display: "flex", gap: 4, fontSize: "14px", alignItems: "center" }}>
-              {Array.from({ length: Math.ceil(mockExports.length / pageSize) }, (_, i) => (
-                <span key={i}
-                  onClick={() => setExportPage(i + 1)}
-                  style={{
-                    padding: "4px 10px",
-                    background: exportPage === i + 1 ? "var(--color-primary)" : "transparent",
-                    color: exportPage === i + 1 ? "#fff" : "var(--text-label)",
-                    borderRadius: 4,
-                    cursor: "pointer",
-                    border: exportPage === i + 1 ? "none" : "1px solid #e8e8e8",
-                  }}
-                >{i + 1}</span>
-              ))}
-            </div>
-          </div>
+                ),
+              },
+            ]}
+          />
+          <Pagination page={exportPage} pageCount={Math.ceil(mockExports.length / pageSize)} onChange={setExportPage} />
         </Card>
       </div>
 
