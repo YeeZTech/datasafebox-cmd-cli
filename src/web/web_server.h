@@ -23,9 +23,14 @@ struct ServerConfig {
   std::string static_root;
   std::string tls_cert_file;
   std::string tls_key_file;
-  // 非空则启用 OAuth 重定向回调登录；为空时只提供"粘贴授权码"登录。
-  // 该地址必须已在 Casdoor 应用配置中注册，否则 Casdoor 会拒绝回调。
-  std::string redirect_uri;
+  // 登录成功后 Casdoor 账号中心把授权码转发回来的地址（网关自己的
+  // /api/auth/callback）。为空时按 http(s)://<listen>:<port>/api/auth/callback
+  // 自动推断（仅回环监听时可推断，非回环必须显式指定）。
+  // 注意：这不是 OAuth 的 redirect_uri（那个始终固定为已在 Casdoor 登记过的
+  // 账号中心地址，不随部署变化，因而无需在 Casdoor 额外注册），而是塞进
+  // state 参数、由账号中心按 state 转发的地址——沿用 dv auth login 现有的
+  // "state 转发"机制，见 auth_routes.cpp 的 BuildAuthUrl 注释。
+  std::string callback_url;
 
   bool TlsEnabled() const { return !tls_cert_file.empty() && !tls_key_file.empty(); }
   // 仅回环地址时可豁免 TLS：此时流量不出本机，信任模型与 dv 经 Unix 域套接字
@@ -37,7 +42,7 @@ struct ServerConfig {
 // 出现的字段，其余保留调用方传入的值不变；文件不存在时视为无覆盖，直接返回
 // true。调用方应在此之后再解析命令行参数并覆盖同名字段，以保证
 // "命令行 > config.ini > 内置默认值" 的优先级。
-// 支持的键: listen / port / static_root / tls_cert / tls_key / redirect_uri。
+// 支持的键: listen / port / static_root / tls_cert / tls_key / callback_url。
 // 仅当文件中的值本身不合法（如 port 非数字）时返回 false 并写 error。
 bool LoadServerConfigFromFile(ServerConfig* config, QString* error = nullptr);
 

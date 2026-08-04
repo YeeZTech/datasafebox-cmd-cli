@@ -62,7 +62,7 @@ export default function App() {
   if (!session) {
     // 登录后进首页欢迎页，与数据安全柜控制台（QT）一致：安全域/实例都从左侧边栏
     // 的下拉列表进入，没有单独的"全部安全域"列表页。
-    return <LoginPage onLoggedIn={(s) => { setSession(s); navigate("/"); }} />;
+    return <LoginPage />;
   }
 
   return (

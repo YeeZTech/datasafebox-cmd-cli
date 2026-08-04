@@ -240,8 +240,7 @@ export const EVENT_TYPE_TEXT: Record<number, string> = {
 
 export const authApi = {
   session: () => api.get<SessionInfo>("/api/auth/session"),
-  loginUrl: () => api.get<{ authUrl: string; mode: "paste" | "redirect" }>("/api/auth/login-url"),
-  submitCode: (code: string) => api.post<SessionInfo>("/api/auth/code", { code }),
+  loginUrl: () => api.get<{ authUrl: string }>("/api/auth/login-url"),
   logout: () => api.post<{ ok: boolean }>("/api/auth/logout"),
 };
 

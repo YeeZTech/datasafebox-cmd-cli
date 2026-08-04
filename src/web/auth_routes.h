@@ -8,10 +8,10 @@ namespace httplib {
 class Server;
 }
 
-// 登录/登出路由。业务流程与 dv auth login 完全一致（换 token -> 解析账户 ->
-// 写 session.json -> Login RPC 交给守护进程），差别只在交互形式：
-//   - 默认「粘贴授权码」：与 CLI 相同，浏览器拿到授权链接后回填授权码。零外部依赖。
-//   - 可选「重定向回调」：需 redirect_uri 已在 Casdoor 注册，体验更自然。
+// 登录/登出路由。授权码换会话的业务流程与 dv auth login 完全一致（换 token ->
+// 解析账户 -> 写 session.json -> Login RPC 交给守护进程），差别只在授权码怎么
+// 拿到手：CLI 让用户手动粘贴，网关则把 state 换成自己的 /api/auth/callback，
+// 由 Casdoor 账号中心按现有的 state 转发机制自动送回来，全程不用用户插手。
 namespace web {
 
 void RegisterAuthRoutes(httplib::Server* server, const cli_support::AppContext& ctx,

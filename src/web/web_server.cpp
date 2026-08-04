@@ -35,6 +35,14 @@ void SetGuardFailure(httplib::Response* res, const GuardOutcome& outcome) {
   SetJsonBody(res, outcome.http_status, ErrorBody(outcome.code, outcome.message));
 }
 
+// IPv6 字面地址在 URL 里必须加方括号（如 http://[::1]:8080/...），IPv4/域名不用。
+std::string FormatHost(const std::string& address) {
+  if (address.find(':') != std::string::npos) {
+    return "[" + address + "]";
+  }
+  return address;
+}
+
 }  // namespace
 
 bool ServerConfig::IsLoopbackOnly() const { return IsLoopbackAddress(listen_address); }
@@ -73,8 +81,8 @@ bool LoadServerConfigFromFile(ServerConfig* config, QString* error) {
   if (settings.contains(QStringLiteral("tls_key"))) {
     config->tls_key_file = settings.value(QStringLiteral("tls_key")).toString().toStdString();
   }
-  if (settings.contains(QStringLiteral("redirect_uri"))) {
-    config->redirect_uri = settings.value(QStringLiteral("redirect_uri")).toString().toStdString();
+  if (settings.contains(QStringLiteral("callback_url"))) {
+    config->callback_url = settings.value(QStringLiteral("callback_url")).toString().toStdString();
   }
 
   settings.endGroup();
@@ -103,6 +111,19 @@ bool WebServer::Start(QString* error) {
                                "--tls-cert/--tls-key，或改为监听 127.0.0.1 并用 SSH "
                                "端口转发访问。")
                     .arg(QString::fromStdString(config_.listen_address)));
+  }
+
+  // 登录回调地址：未显式配置时按监听地址推断，仅在回环监听下可靠——非回环
+  // 意味着浏览器很可能通过别的主机名/反向代理访问，本机猜不出那个地址。
+  if (config_.callback_url.empty()) {
+    if (!config_.IsLoopbackOnly()) {
+      return fail(
+          QStringLiteral("非回环监听地址下必须显式指定 --callback-url"
+                         "（浏览器可达的登录回调地址），本机无法自动推断。"));
+    }
+    const char* scheme = config_.TlsEnabled() ? "https" : "http";
+    config_.callback_url = std::string(scheme) + "://" + FormatHost(config_.listen_address) + ":" +
+                           std::to_string(config_.port) + "/api/auth/callback";
   }
 
   if (config_.TlsEnabled()) {

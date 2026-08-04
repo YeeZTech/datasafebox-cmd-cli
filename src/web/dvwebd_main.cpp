@@ -22,16 +22,17 @@ void PrintHelp() {
             << "  --static-root <目录> 前端构建产物目录；省略则只提供 API\n"
             << "  --tls-cert <文件>    TLS 证书（监听非回环地址时必需）\n"
             << "  --tls-key <文件>     TLS 私钥\n"
-            << "  --redirect-uri <URL> 启用 OAuth 重定向回调登录；该地址须已在\n"
-            << "                       Casdoor 应用配置中注册。省略则使用粘贴授权码登录\n"
+            << "  --callback-url <URL> 登录回调地址（浏览器可达的 /api/auth/callback）；\n"
+            << "                       省略则按 --listen/--port 自动推断，仅回环监听时可推断，\n"
+            << "                       监听非回环地址必须显式指定\n"
             << "  --env <test|prod>    覆盖本次运行的环境\n"
             << "  -h, --help           显示本帮助\n\n"
             << "配置文件:\n"
             << "  以上除 --env 外均可写入 config.ini 的 [web] 节（键名去掉前导 --、\n"
-            << "  连字符换下划线，如 tls-cert -> tls_cert），路径与环境选择共用同一个\n"
-            << "  文件（DV_DATA_DIR 下的 config.ini，未设置 DV_DATA_DIR 时为\n"
-            << "  ~/.local/share/dv/config.ini）。优先级: 命令行参数 > config.ini >\n"
-            << "  内置默认值。示例:\n"
+            << "  连字符换下划线，如 tls-cert -> tls_cert、callback-url -> callback_url），\n"
+            << "  路径与环境选择共用同一个文件（DV_DATA_DIR 下的 config.ini，未设置\n"
+            << "  DV_DATA_DIR 时为 ~/.local/share/dv/config.ini）。优先级: 命令行参数 >\n"
+            << "  config.ini > 内置默认值。示例:\n"
             << "    [web]\n"
             << "    listen=0.0.0.0\n"
             << "    port=9090\n"
@@ -102,8 +103,8 @@ int main(int argc, char* argv[]) {
     } else if (arg == "--tls-key") {
       if (!NeedValue(argc, argv, i, "--tls-key", &config.tls_key_file)) return 2;
       ++i;
-    } else if (arg == "--redirect-uri") {
-      if (!NeedValue(argc, argv, i, "--redirect-uri", &config.redirect_uri)) return 2;
+    } else if (arg == "--callback-url") {
+      if (!NeedValue(argc, argv, i, "--callback-url", &config.callback_url)) return 2;
       ++i;
     } else if (arg.rfind("--env=", 0) == 0) {
       env_override = arg.substr(6);

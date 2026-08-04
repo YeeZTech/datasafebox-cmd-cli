@@ -1,37 +1,34 @@
-// 登录页。默认走"粘贴授权码"：与 dv auth login 完全相同的流程——网关给出
-// Casdoor 授权链接，用户在浏览器完成登录后把授权码回填。
-// 若部署时配置了 --redirect-uri（该地址须已在 Casdoor 注册），网关会返回
-// mode="redirect"，此时直接跳转即可，无需回填。
+// 登录页。与数据安全柜控制台（QT）一致：打开页面即自动跳转到三方登录，
+// 登录完账号中心按 state 把授权码送回网关的 /api/auth/callback，网关换好
+// session、种上 cookie 后整页跳回首页——全程不需要用户手动填写授权码。
 import { useEffect, useState } from "react";
 
-import { ApiError, authApi, type SessionInfo } from "../api/client";
+import { ApiError, authApi } from "../api/client";
 import { Button, Card, ErrorNotice } from "../components/ui";
 import logo from "../assets/SafeLogoRounded.svg";
 
-export default function LoginPage({ onLoggedIn }: { onLoggedIn: (s: SessionInfo) => void }) {
-  const [authUrl, setAuthUrl] = useState("");
-  const [mode, setMode] = useState<"paste" | "redirect">("paste");
-  const [code, setCode] = useState("");
+export default function LoginPage() {
   const [error, setError] = useState("");
-  const [busy, setBusy] = useState(false);
+
+  function startLogin() {
+    setError("");
+    authApi.loginUrl()
+      .then((r) => { window.location.assign(r.authUrl); })
+      .catch((e: ApiError) => setError(e.message));
+  }
 
   useEffect(() => {
-    authApi.loginUrl()
-      .then((r) => { setAuthUrl(r.authUrl); setMode(r.mode); })
-      .catch((e: ApiError) => setError(e.message));
-  }, []);
-
-  async function submit() {
-    setBusy(true);
-    setError("");
-    try {
-      onLoggedIn(await authApi.submitCode(code.trim()));
-    } catch (e) {
-      setError(e instanceof ApiError ? e.message : String(e));
-    } finally {
-      setBusy(false);
+    // 回调失败时网关会跳回 /?error=...；此时不再自动重试，避免和用户之间
+    // 反复弹回三方登录页。
+    const callbackError = new URLSearchParams(window.location.search).get("error");
+    if (callbackError) {
+      setError(callbackError);
+      window.history.replaceState(null, "", window.location.pathname);
+      return;
     }
-  }
+    startLogin();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   return (
     <div style={{
@@ -46,35 +43,15 @@ export default function LoginPage({ onLoggedIn }: { onLoggedIn: (s: SessionInfo)
           </h1>
         </div>
         <Card>
-          {error && <ErrorNotice message={error} />}
-          {!authUrl && !error && <p style={{ color: "var(--text-caption)" }}>正在获取登录链接…</p>}
-          {authUrl && (
+          {error ? (
             <>
-              <p style={{ color: "var(--text-label)", marginTop: 0 }}>
-                请点击下方链接完成三方登录
-                {mode === "paste" ? "，并将页面给出的授权码回填到此处：" : "："}
-              </p>
-              <p style={{ wordBreak: "break-all" }}>
-                <a href={authUrl} target="_blank" rel="noreferrer">{authUrl}</a>
-              </p>
-              {mode === "paste" && (
-                <>
-                  <input
-                    value={code}
-                    onChange={(e) => setCode(e.target.value)}
-                    placeholder="授权码"
-                    style={{
-                      width: "100%", height: 36, padding: "0 12px", marginBottom: 16,
-                      border: "1px solid var(--border-field)",
-                      borderRadius: "var(--radius-button)", fontSize: "var(--font-body)",
-                    }}
-                  />
-                  <Button variant="primary" disabled={busy || !code.trim()} onClick={submit}>
-                    {busy ? "登录中…" : "登录"}
-                  </Button>
-                </>
-              )}
+              <ErrorNotice message={error} />
+              <Button variant="primary" onClick={startLogin}>重试登录</Button>
             </>
+          ) : (
+            <p style={{ color: "var(--text-caption)", textAlign: "center", margin: 0 }}>
+              正在跳转到登录页…
+            </p>
           )}
         </Card>
       </div>
