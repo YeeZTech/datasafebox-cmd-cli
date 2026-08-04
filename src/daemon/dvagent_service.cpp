@@ -19,50 +19,14 @@
 #include "config/cli_config.h"
 #include "daemon/fs_browser.h"
 #include "daemon/proto_convert.h"
-#include "daemon/record_store.h"
 #include "daemon/transfer_manager.h"
+#include "dscc/core/crypto/sealed_path.h"
 
 namespace daemon_rt {
 namespace {
 
 using daemon_convert::Fill;
 using dvagent::v1::StatusReply;
-
-// 加密输出路径的推导：默认 <源文件名>.sealed 落在输出目录（缺省为源文件所在目录），
-// 重名时追加 " (N)"。与 `dv domain encrypt` 的 ResolveTargetFilePath 同一套规则——
-// 两个入口对同一次加密必须给出同一个文件名。
-//
-// 之所以在守护进程侧做：重名判定要 stat 目标目录，而 Web 端的调用方（浏览器、
-// dvwebd）都看不到这台机器的文件系统，只能把这件事交给真正会写文件的进程。
-// `output` 可以是目录、完整目标文件路径，或空串。
-QString ResolveEncryptTargetPath(const QString& source_file, const QString& output) {
-  const QFileInfo source_info(source_file.trimmed());
-  const QString source_name = source_info.fileName().trimmed();
-  if (source_name.isEmpty()) {
-    return QString();
-  }
-
-  const QString trimmed_output = output.trimmed();
-  if (!trimmed_output.isEmpty() && !QFileInfo(trimmed_output).isDir()) {
-    return QDir::cleanPath(trimmed_output);
-  }
-
-  const QString target_dir_path =
-      trimmed_output.isEmpty() ? source_info.absolutePath() : trimmed_output;
-  QDir target_dir(target_dir_path);
-  QString candidate = QDir::cleanPath(target_dir.filePath(source_name + QStringLiteral(".sealed")));
-  if (!QFileInfo::exists(candidate)) {
-    return candidate;
-  }
-  for (int i = 1; i < 10000; ++i) {
-    candidate =
-        QDir::cleanPath(target_dir.filePath(source_name + QStringLiteral(" (%1).sealed").arg(i)));
-    if (!QFileInfo::exists(candidate)) {
-      return candidate;
-    }
-  }
-  return QString();
-}
 
 void SetOk(StatusReply* s) {
   s->set_code(0);
@@ -848,8 +812,9 @@ grpc::Status DvAgentServiceImpl::EncryptFile(grpc::ServerContext*,
       writer->Write(p);
     };
     // dst_file 可留空（Web 端就不填）：重名判定要 stat 目标目录，只有本进程做得到。
-    const QString target = ResolveEncryptTargetPath(QString::fromStdString(req->src_file()),
-                                                    QString::fromStdString(req->dst_file()));
+    // 命名规则本身归 CoreLib，命令行/Web/控制台对同一次加密给出同一个文件名。
+    const QString target = dscc::crypto::ResolveSealedTargetPath(
+        QString::fromStdString(req->src_file()), QString::fromStdString(req->dst_file()));
     if (target.isEmpty()) {
       dvagent::v1::Progress p;
       p.set_finished(true);
@@ -863,17 +828,16 @@ grpc::Status DvAgentServiceImpl::EncryptFile(grpc::ServerContext*,
 
     // 落一条本地加密流水（成败都记）。这是"记录加密文件"功能的唯一写入点：
     // 加密由守护进程执行，只有它知道真实的源/目标路径与产物大小。
-    EncryptRecord record;
-    const auto session = bridge::session_store::Load();
-    record.user_id = session.has_value() ? session->user_id : QString();
+    // 已在 executor_ 线程上，直接写 CoreLib 的 domain.db。
+    dscc::EncryptRecordInfo record;
     record.domain_code = QString::fromStdString(req->domain_code());
     record.src_path = QString::fromStdString(req->src_file());
     record.dst_path = target;
     record.size = static_cast<uint64_t>(std::max<qint64>(0, QFileInfo(target).size()));
-    record.created_at = QDateTime::currentSecsSinceEpoch();
+    record.created_at = static_cast<uint64_t>(QDateTime::currentSecsSinceEpoch());
     record.ok = result.ok;
     record.error = result.ok ? QString() : result.error;
-    RecordStore::Instance().AddEncryptRecord(record);
+    bridge_.AddEncryptRecord(record);
 
     dvagent::v1::Progress fin;
     fin.set_finished(true);
@@ -1026,8 +990,6 @@ grpc::Status DvAgentServiceImpl::StartTransfer(grpc::ServerContext*,
   if (!HasLiveSession(reply->mutable_status())) {
     return grpc::Status::OK;
   }
-  const auto session = bridge::session_store::Load();
-  const QString user_id = session.has_value() ? session->user_id : QString();
 
   const QString signaling_url =
       QString::fromStdString(cli_config::CurrentProfile().transfer_signal_url);
@@ -1046,7 +1008,7 @@ grpc::Status DvAgentServiceImpl::StartTransfer(grpc::ServerContext*,
 
   QString error;
   const std::string transfer_id = TransferManager::Instance().Start(
-      file_path, QString::fromStdString(req->domain_code()), user_id, signaling_url,
+      file_path, QString::fromStdString(req->domain_code()), signaling_url,
       // 自签名信令服务只在 test 环境容忍，prod 必须校验证书。
       cli_config::CurrentEnvId() == QStringLiteral("test"), &error);
   if (transfer_id.empty()) {
@@ -1146,103 +1108,136 @@ grpc::Status DvAgentServiceImpl::ListActiveTransfers(grpc::ServerContext*,
 
 // ---- 本地操作记录 ----
 
+// 流水现在住在 CoreLib 的 domain.db 里（见 dscc/core/db/table/record_ops.h），
+// 因此这几个处理器与其它业务查询一样必须进 executor_ + op_mutex_——它们不再是
+// 从一个独立 SQLite 库里直接读。代价是会排在一个正在跑的加密作业后面，收益是
+// 流水与安全域/实例同库同事务语义，且控制台复用同一份实现。
+
 grpc::Status DvAgentServiceImpl::ListEncryptRecords(
     grpc::ServerContext*, const dvagent::v1::ListEncryptRecordsRequest* req,
     dvagent::v1::EncryptRecordListReply* reply) {
-  if (!HasLiveSession(reply->mutable_status())) {
+  std::lock_guard<std::mutex> lock(op_mutex_);
+  return executor_.Run([&]() -> grpc::Status {
+    if (!EnsureSession(reply->mutable_status())) {
+      return grpc::Status::OK;
+    }
+    for (const dscc::EncryptRecordInfo& record :
+         bridge_.ListEncryptRecords(QString::fromStdString(req->domain_code()), req->limit())) {
+      dvagent::v1::EncryptRecordInfo* out = reply->add_records();
+      out->set_id(record.id);
+      out->set_domain_code(record.domain_code.toStdString());
+      out->set_src_path(record.src_path.toStdString());
+      out->set_dst_path(record.dst_path.toStdString());
+      out->set_size(record.size);
+      out->set_created_at(record.created_at);
+      out->set_ok(record.ok);
+      out->set_error(record.error.toStdString());
+    }
+    SetOk(reply->mutable_status());
     return grpc::Status::OK;
-  }
-  const auto session = bridge::session_store::Load();
-  const QString user_id = session.has_value() ? session->user_id : QString();
-  for (const EncryptRecord& record : RecordStore::Instance().ListEncryptRecords(
-           user_id, QString::fromStdString(req->domain_code()), req->limit())) {
-    dvagent::v1::EncryptRecordInfo* out = reply->add_records();
-    out->set_id(record.id);
-    out->set_domain_code(record.domain_code.toStdString());
-    out->set_src_path(record.src_path.toStdString());
-    out->set_dst_path(record.dst_path.toStdString());
-    out->set_size(record.size);
-    out->set_created_at(record.created_at);
-    out->set_ok(record.ok);
-    out->set_error(record.error.toStdString());
-  }
-  SetOk(reply->mutable_status());
-  return grpc::Status::OK;
+  });
 }
 
 grpc::Status DvAgentServiceImpl::ListTransferRecords(
     grpc::ServerContext*, const dvagent::v1::ListTransferRecordsRequest* req,
     dvagent::v1::TransferRecordListReply* reply) {
-  if (!HasLiveSession(reply->mutable_status())) {
+  std::lock_guard<std::mutex> lock(op_mutex_);
+  return executor_.Run([&]() -> grpc::Status {
+    if (!EnsureSession(reply->mutable_status())) {
+      return grpc::Status::OK;
+    }
+    for (const dscc::TransferRecordInfo& record : bridge_.ListTransferRecords(req->limit())) {
+      dvagent::v1::TransferRecordInfo* out = reply->add_records();
+      out->set_id(record.id);
+      out->set_transfer_id(record.transfer_id.toStdString());
+      out->set_direction(record.direction);
+      out->set_file_path(record.file_path.toStdString());
+      out->set_file_name(record.file_name.toStdString());
+      out->set_size(record.size);
+      out->set_bytes(record.bytes);
+      out->set_room_code(record.room_code.toStdString());
+      out->set_domain_code(record.domain_code.toStdString());
+      out->set_instance_code(record.instance_code.toStdString());
+      out->set_started_at(record.started_at);
+      out->set_finished_at(record.finished_at);
+      out->set_status(record.status);
+      out->set_error(record.error.toStdString());
+    }
+    SetOk(reply->mutable_status());
     return grpc::Status::OK;
-  }
-  const auto session = bridge::session_store::Load();
-  const QString user_id = session.has_value() ? session->user_id : QString();
-  for (const TransferRecord& record :
-       RecordStore::Instance().ListTransferRecords(user_id, req->limit())) {
-    dvagent::v1::TransferRecordInfo* out = reply->add_records();
-    out->set_id(record.id);
-    out->set_transfer_id(record.transfer_id.toStdString());
-    out->set_direction(record.direction);
-    out->set_file_path(record.file_path.toStdString());
-    out->set_file_name(record.file_name.toStdString());
-    out->set_size(record.size);
-    out->set_bytes(record.bytes);
-    out->set_room_code(record.room_code.toStdString());
-    out->set_domain_code(record.domain_code.toStdString());
-    out->set_instance_code(record.instance_code.toStdString());
-    out->set_started_at(record.started_at);
-    out->set_finished_at(record.finished_at);
-    out->set_status(record.status);
-    out->set_error(record.error.toStdString());
-  }
-  SetOk(reply->mutable_status());
-  return grpc::Status::OK;
+  });
 }
 
 grpc::Status DvAgentServiceImpl::DeleteTransferRecord(grpc::ServerContext*,
                                                       const dvagent::v1::TransferRecordRef* req,
                                                       dvagent::v1::StatusReply* reply) {
-  if (!HasLiveSession(reply)) {
+  std::lock_guard<std::mutex> lock(op_mutex_);
+  return executor_.Run([&]() -> grpc::Status {
+    if (!EnsureSession(reply)) {
+      return grpc::Status::OK;
+    }
+    if (!bridge_.DeleteTransferRecord(req->id())) {
+      reply->set_code(5);
+      reply->set_message("未找到传输记录");
+      return grpc::Status::OK;
+    }
+    SetOk(reply);
     return grpc::Status::OK;
-  }
-  const auto session = bridge::session_store::Load();
-  const QString user_id = session.has_value() ? session->user_id : QString();
-  if (!RecordStore::Instance().DeleteTransferRecord(user_id, req->id())) {
-    reply->set_code(5);
-    reply->set_message("未找到传输记录");
-    return grpc::Status::OK;
-  }
-  SetOk(reply);
-  return grpc::Status::OK;
+  });
+}
+
+bool DvAgentServiceImpl::WriteTransferRecord(const TransferRecordUpdate& update) {
+  std::lock_guard<std::mutex> lock(op_mutex_);
+  return executor_.Run([&]() -> bool {
+    // 刻意不走 EnsureSession：那会在没有会话时去做一次完整的登录态重建，而这里
+    // 只是补一条流水。会话没就绪就直接放弃这一条。
+    if (!bridge_.Ready()) {
+      return false;
+    }
+    dscc::TransferRecordInfo record;
+    record.transfer_id = update.transfer_id;
+    record.direction = dscc::kTransferDirectionSend;
+    record.file_path = update.file_path;
+    record.file_name = update.file_name;
+    record.size = update.size;
+    record.bytes = update.bytes;
+    record.room_code = update.room_code;
+    record.domain_code = update.domain_code;
+    record.started_at = static_cast<uint64_t>(std::max<int64_t>(0, update.started_at));
+    record.finished_at = static_cast<uint64_t>(std::max<int64_t>(0, update.finished_at));
+    record.status = static_cast<uint32_t>(update.status);
+    record.error = update.error;
+    return bridge_.UpsertTransferRecord(record);
+  });
 }
 
 grpc::Status DvAgentServiceImpl::RecordTransfer(grpc::ServerContext*,
                                                 const dvagent::v1::RecordTransferRequest* req,
                                                 dvagent::v1::StatusReply* reply) {
-  if (!HasLiveSession(reply)) {
+  std::lock_guard<std::mutex> lock(op_mutex_);
+  return executor_.Run([&]() -> grpc::Status {
+    if (!EnsureSession(reply)) {
+      return grpc::Status::OK;
+    }
+    dscc::TransferRecordInfo record;
+    // 接收端没有 transfer_id：取件全程在 dv 进程内完成，守护进程并未参与，只是事后
+    // 收到这条回填。空 transfer_id 不参与 Upsert 的合并，每次都是新行。
+    record.direction = dscc::kTransferDirectionRecv;
+    record.file_path = QString::fromStdString(req->file_path());
+    record.file_name = QString::fromStdString(req->file_name());
+    record.size = req->size();
+    record.bytes = req->ok() ? req->size() : 0;
+    record.room_code = QString::fromStdString(req->room_code());
+    record.instance_code = QString::fromStdString(req->instance_code());
+    const uint64_t now = static_cast<uint64_t>(QDateTime::currentSecsSinceEpoch());
+    record.started_at = now;
+    record.finished_at = now;
+    record.status = req->ok() ? dscc::kTransferStatusOk : dscc::kTransferStatusFailed;
+    record.error = QString::fromStdString(req->error());
+    bridge_.UpsertTransferRecord(record);
+    SetOk(reply);
     return grpc::Status::OK;
-  }
-  const auto session = bridge::session_store::Load();
-  TransferRecord record;
-  record.user_id = session.has_value() ? session->user_id : QString();
-  // 接收端没有 transfer_id：取件全程在 dv 进程内完成，守护进程并未参与，只是事后
-  // 收到这条回填。
-  record.direction = kTransferDirectionRecv;
-  record.file_path = QString::fromStdString(req->file_path());
-  record.file_name = QString::fromStdString(req->file_name());
-  record.size = req->size();
-  record.bytes = req->ok() ? req->size() : 0;
-  record.room_code = QString::fromStdString(req->room_code());
-  record.instance_code = QString::fromStdString(req->instance_code());
-  const int64_t now = QDateTime::currentSecsSinceEpoch();
-  record.started_at = now;
-  record.finished_at = now;
-  record.status = req->ok() ? kTransferStatusOk : kTransferStatusFailed;
-  record.error = QString::fromStdString(req->error());
-  RecordStore::Instance().UpsertTransferRecord(record);
-  SetOk(reply);
-  return grpc::Status::OK;
+  });
 }
 
 // ---- 服务端文件浏览（不碰 CoreLib，直接在 gRPC 线程上跑）----

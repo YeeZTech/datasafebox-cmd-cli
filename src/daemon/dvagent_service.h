@@ -8,6 +8,7 @@
 #include "daemon/bridge_executor.h"
 #include "daemon/event_dispatcher.h"
 #include "daemon/instance_monitor.h"
+#include "daemon/transfer_manager.h"
 #include "dvagent.grpc.pb.h"
 
 namespace daemon_rt {
@@ -145,6 +146,11 @@ class DvAgentServiceImpl final : public dvagent::v1::DvAgent::Service {
 
   // Restore a previously persisted session at daemon startup (best-effort).
   void RestoreSession();
+
+  // TransferManager 的流水写入口（由守护进程装成 RecordSink）。负责把调用从传输
+  // 工作线程切到 bridge 线程，并与其它 CoreLib 操作串行化。返回 false 表示没写进去
+  // （无会话或库出错）——调用方只该记日志，不该据此改写传输结果。
+  bool WriteTransferRecord(const TransferRecordUpdate& update);
 
  private:
   // Returns true and leaves the bridge ready when a session is active; on

@@ -6,7 +6,6 @@
 #include <thread>
 #include <utility>
 
-#include "daemon/record_store.h"
 #include "dscc/transfer/file_transfer.h"
 #include "dscc/transfer/transfer_types.h"
 
@@ -41,7 +40,6 @@ int ToStage(dscc::transfer::Stage stage) {
 
 struct TransferManager::Transfer {
   std::string id;
-  QString user_id;
   QString file_path;
   QString domain_code;
 
@@ -103,9 +101,27 @@ void TransferManager::EvictLocked() {
   }
 }
 
+void TransferManager::SetRecordSink(RecordSink sink) {
+  std::lock_guard<std::mutex> lock(sink_mutex_);
+  record_sink_ = std::move(sink);
+}
+
+void TransferManager::EmitRecord(const TransferRecordUpdate& update) const {
+  RecordSink sink;
+  {
+    // 取出副本再调用：sink 内部要进 BridgeExecutor 阻塞等待，攥着锁调它会把
+    // 后续所有流水写入串在同一把锁上。
+    std::lock_guard<std::mutex> lock(sink_mutex_);
+    sink = record_sink_;
+  }
+  if (sink) {
+    sink(update);
+  }
+}
+
 std::string TransferManager::Start(const QString& file_path, const QString& domain_code,
-                                   const QString& user_id, const QString& signaling_url,
-                                   bool tls_insecure, QString* error) {
+                                   const QString& signaling_url, bool tls_insecure,
+                                   QString* error) {
   auto transfer = std::make_shared<Transfer>();
   {
     std::lock_guard<std::mutex> lock(mutex_);
@@ -125,7 +141,6 @@ std::string TransferManager::Start(const QString& file_path, const QString& doma
     }
     transfer->id = "TR_" + std::to_string(QDateTime::currentSecsSinceEpoch()) + "_" +
                    std::to_string(next_id_++);
-    transfer->user_id = user_id;
     transfer->file_path = file_path;
     transfer->domain_code = domain_code;
     transfer->file_name = QFileInfo(file_path).fileName();
@@ -135,17 +150,16 @@ std::string TransferManager::Start(const QString& file_path, const QString& doma
   }
 
   // 先落一条"进行中"的流水：即便守护进程随后崩溃，用户也能看到这次传输发生过。
-  TransferRecord record;
-  record.user_id = user_id;
+  // 收尾时按同一个 transfer_id 更新这一行（见 record_ops.cpp 的 Upsert）。
+  TransferRecordUpdate record;
   record.transfer_id = QString::fromStdString(transfer->id);
-  record.direction = kTransferDirectionSend;
   record.file_path = file_path;
   record.file_name = transfer->file_name;
   record.size = transfer->total;
   record.domain_code = domain_code;
   record.started_at = transfer->started_at;
   record.status = kTransferStatusRunning;
-  RecordStore::Instance().UpsertTransferRecord(record);
+  EmitRecord(record);
 
   dscc::transfer::Config config;
   config.signaling_url = signaling_url.toStdString();
@@ -186,10 +200,10 @@ std::string TransferManager::Start(const QString& file_path, const QString& doma
 
   // 工作线程持有 shared_ptr，因此传输对象与状态一定活到 SendFile 返回之后；
   // detach 之后没有任何 RPC 生命周期能牵制它。
-  std::thread([transfer, callbacks]() {
+  std::thread([this, transfer, callbacks]() {
     const dscc::transfer::Result result =
         transfer->file_transfer->SendFile(transfer->file_path.toStdString(), callbacks);
-    TransferRecord done;
+    TransferRecordUpdate done;
     {
       std::lock_guard<std::mutex> lock(transfer->mutex);
       transfer->finished = true;
@@ -204,9 +218,7 @@ std::string TransferManager::Start(const QString& file_path, const QString& doma
       }
       ++transfer->version;
 
-      done.user_id = transfer->user_id;
       done.transfer_id = QString::fromStdString(transfer->id);
-      done.direction = kTransferDirectionSend;
       done.file_path = transfer->file_path;
       done.file_name = transfer->file_name;
       done.size = transfer->total;
@@ -220,8 +232,10 @@ std::string TransferManager::Start(const QString& file_path, const QString& doma
                         : (transfer->canceled ? kTransferStatusCanceled : kTransferStatusFailed);
       done.error = transfer->error;
     }
-    RecordStore::Instance().UpsertTransferRecord(done);
+    // 先唤醒观察者再写流水：写流水要进 BridgeExecutor 排队，可能被一个正在跑的
+    // 加密作业挡上几分钟，而 WatchTransfer 的订阅者此刻就该看到终态。
     transfer->cv.notify_all();
+    EmitRecord(done);
   }).detach();
 
   return transfer->id;

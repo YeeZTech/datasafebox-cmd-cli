@@ -16,7 +16,6 @@
 
 #include "bridge/app_paths.h"
 #include "config/cli_config.h"
-#include "daemon/record_store.h"
 
 namespace daemon_rt {
 namespace {
@@ -135,17 +134,21 @@ bool DvAgentDaemon::Start(const std::string& socket_path, std::string* error) {
               << (ev.exec_path.empty() ? "" : " 进程=" + ev.exec_path)
               << (ev.file_path.empty() ? "" : " 文件=" + ev.file_path) << std::endl;
   });
-  // 本地操作记录库（加密/传输流水）。打不开只记日志、不阻止启动：记录是辅助能力，
-  // 不该让它的故障连累加密、传输这些主线功能。
-  QString record_error;
-  if (!RecordStore::Instance().Open(&record_error)) {
-    std::cerr << "dvagentd: 本地记录库不可用（加密/传输流水将不被记录）: "
-              << record_error.toStdString() << std::endl;
-  }
-
   service_ =
       std::make_unique<DvAgentServiceImpl>(executor_, *bridge_, *backend_, dispatcher_, monitor_);
   service_->RestoreSession();
+
+  // 传输流水的写入口。TransferManager 跑在传输工作线程上，而流水现在落在 CoreLib
+  // 的 domain.db 里——线程亲和，且必须与其它 CoreLib 操作串行化。因此这里装一个
+  // 会自己进 executor_ 的 sink，把线程切换与串行化留在守护进程侧，管理器本身仍
+  // 不认识 CoreLib。
+  //
+  // 写不进去只记日志：流水是事后审计用的，传输本身已经完成或失败，不该被它改写。
+  TransferManager::Instance().SetRecordSink([this](const TransferRecordUpdate& update) {
+    if (!service_->WriteTransferRecord(update)) {
+      std::cerr << "dvagentd: 传输流水未写入: " << update.file_name.toStdString() << std::endl;
+    }
+  });
 
   // Event face: join the kernel netlink "events" group. Best-effort — the
   // daemon still serves RPCs when the kernel module is absent.

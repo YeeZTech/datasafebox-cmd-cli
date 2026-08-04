@@ -123,9 +123,6 @@ message(STATUS "WCDB include: ${WCDB_INCLUDE_DIR}")
 message(STATUS "WCDB library: ${WCDB_LIBRARY}")
 
 find_package(Qt5 5.12 REQUIRED COMPONENTS Core Network)
-# Sql 仅 dvagentd 需要：本地加密/传输流水存在一个独立的 SQLite 库里
-# （见 src/daemon/record_store.h）。瘦客户端与网关都不直接读写它。
-find_package(Qt5 5.12 REQUIRED COMPONENTS Sql)
 
 # ---- gRPC / protobuf (dv <-> dvagentd IPC) ----
 # Discovered via pkg-config; the daemon (dvagentd) and the thin client (dv) both
@@ -177,6 +174,10 @@ set(DV_SHARED_SOURCES
     # 授权截止日期的解析/展示。共享层而非命令层：dv 与 dvwebd 必须对"2026-07-30
     # 覆盖到当天几点"给出同一个答案，否则两个入口申请出来的期限会不一致。
     src/utils/expire_date.cpp
+    # 输入校验（安全域名字符集、描述长度）。同理放进共享层：`dv domain create`
+    # 会拒绝的名字，`POST /api/domains` 也必须拒绝。权威规则在 CoreLib 的
+    # ops::ValidateDomainName 并由 OpTask 强制执行，这里只是瘦客户端的前置副本。
+    src/utils/utils.cpp
     ${PROTO_SRCS}
 )
 
@@ -242,7 +243,6 @@ set(CLI_CORE_SOURCES
     src/cli/commands/message/read_all_command.cpp
     src/cli/commands/message/delete_command.cpp
     src/utils/table_printer.cpp
-    src/utils/utils.cpp
 )
 
 set(BACKEND_COMPILE_DEFINITIONS DV_VERSION="${PROJECT_VERSION}")
@@ -319,7 +319,6 @@ set(DAEMON_SOURCES
     src/daemon/dvagent_daemon.cpp
     src/daemon/dvagent_service.cpp
     src/daemon/fs_browser.cpp
-    src/daemon/record_store.cpp
     src/daemon/transfer_manager.cpp
     src/daemon/kernel_channel.cpp
     src/daemon/instance_monitor.cpp
@@ -345,7 +344,6 @@ target_link_libraries(dvagentd PRIVATE
     ${WCDB_LIBRARY}
     Qt5::Core
     Qt5::Network
-    Qt5::Sql          # 本地加密/传输流水库（records.db）
     PkgConfig::GRPCPP
     PkgConfig::PROTOBUF
     PkgConfig::LIBNL_GENL
@@ -431,24 +429,9 @@ target_link_libraries(fs_browser_contract PRIVATE
 )
 add_test(NAME fs_browser_contract COMMAND fs_browser_contract)
 
-# 本地操作记录库的契约（按用户隔离 + 发送端流水的 Upsert 语义）。
-add_executable(record_store_contract
-    test/record_store_contract.cpp
-    src/daemon/record_store.cpp
-    src/bridge/app_paths.cpp
-    src/config/cli_config.cpp
-)
-target_compile_definitions(record_store_contract PRIVATE ${BACKEND_COMPILE_DEFINITIONS})
-target_include_directories(record_store_contract PRIVATE
-    ${CMAKE_CURRENT_SOURCE_DIR}/src
-)
-target_link_libraries(record_store_contract PRIVATE
-    Qt5::Core
-    Qt5::Network
-    Qt5::Sql
-    pthread
-)
-add_test(NAME record_store_contract COMMAND record_store_contract)
+# 本地操作流水的契约测试已随 record_store 一并迁入 CoreLib
+# （data-safebox-core/test/core/db/gtest_record_ops.cpp）：流水现在是 domain.db
+# 的两张表，读写语义归 CoreLib，客户端这侧只剩转调。
 
 # Install target
 install(TARGETS ${PROJECT_NAME}

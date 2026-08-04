@@ -46,6 +46,16 @@ root 常驻，LUKS 解锁/挂载、trammel ioctl 等特权操作都在其内执�
 （`UserAssets::SyncData`，超时则使用本地缓存并提示）→ 读取/提交操作 → 返回结果。`dv` 与
 `dvagentd` 共享同一会话/数据目录，故守护进程持有登录态。
 
+### 0.1 什么该写在这里，什么该写进核心库
+
+CoreLib 由本项目、数据安全柜控制台（`DataSafeboxClientQT`）、Web 前端三方共用。**新增功能前
+先按 CoreLib 仓库的 `docs/ownership.md` 判定归属**：产品行为（校验规则、加密产物命名、日期
+语义、磁盘可用性、状态语义）和一切持久状态归核心库；进程形态（gRPC/HTTP 路由、socket、
+systemd、cookie）与呈现（表格、JSON、终端交互）归这里。
+
+"放在守护进程里最省事"永远成立——它有 root、有 CoreLib 句柄、有 Qt 事件循环——所以它
+不是判据。判据是：换一个客户端要做同一件事时，是复用还是重写。
+
 ## 1. 命令结构
 
 ```bash

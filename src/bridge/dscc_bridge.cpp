@@ -375,6 +375,28 @@ std::optional<dscc::VisibleUserInfo> DsccBridge::DetailVisibleUser(
   return assets_->DetailVisibleUserInfo(auth_user_id.trimmed());
 }
 
+bool DsccBridge::AddEncryptRecord(const dscc::EncryptRecordInfo& record) {
+  return assets_ != nullptr && assets_->AddEncryptRecord(record);
+}
+
+QList<dscc::EncryptRecordInfo> DsccBridge::ListEncryptRecords(const QString& domain_code,
+                                                              int limit) const {
+  return assets_ ? assets_->ListEncryptRecords(domain_code, limit)
+                 : QList<dscc::EncryptRecordInfo>();
+}
+
+bool DsccBridge::UpsertTransferRecord(const dscc::TransferRecordInfo& record) {
+  return assets_ != nullptr && assets_->UpsertTransferRecord(record);
+}
+
+QList<dscc::TransferRecordInfo> DsccBridge::ListTransferRecords(int limit) const {
+  return assets_ ? assets_->ListTransferRecords(limit) : QList<dscc::TransferRecordInfo>();
+}
+
+bool DsccBridge::DeleteTransferRecord(qint64 id) {
+  return assets_ != nullptr && assets_->DeleteTransferRecord(id);
+}
+
 QStringList DsccBridge::ListDbTables() {
   QStringList tables;
   if (!assets_) {

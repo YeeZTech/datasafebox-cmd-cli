@@ -68,6 +68,9 @@ int main() {
         "ValidateMaxUtf8Length over limit should fail");
   }
 
+  // 这一组用例与 CoreLib 的 test/core/ops/gtest_validation.cpp 是**同一份规则的
+  // 两个副本**：瘦客户端不链接 CoreLib，只能自带一份前置校验（见 utils.h 的注释）。
+  // 改规则时两边一起改，这里的边界值负责让"只改了一边"当场失败。
   {
     std::string error;
     CHECK_OR_FAIL(utils::ValidateDomainName("研发数据域", &error), "domain name chinese ok");
@@ -75,6 +78,32 @@ int main() {
     CHECK_OR_FAIL(!utils::ValidateDomainName("a", &error), "domain name too short");
     CHECK_OR_FAIL(!utils::ValidateDomainName("bad name", &error),
                   "domain name with space should fail");
+
+    // 长度边界按码点计：2 与 32 合法，1 与 33 不合法；汉字同样一个算一个。
+    CHECK_OR_FAIL(utils::ValidateDomainName("ab", &error), "domain name min length ok");
+    CHECK_OR_FAIL(utils::ValidateDomainName(std::string(32, 'a'), &error),
+                  "domain name max length ok");
+    CHECK_OR_FAIL(!utils::ValidateDomainName(std::string(33, 'a'), &error),
+                  "domain name over max length");
+    std::string cjk32;
+    for (int i = 0; i < 32; ++i) {
+      cjk32 += "中";
+    }
+    CHECK_OR_FAIL(utils::ValidateDomainName(cjk32, &error),
+                  "32 cjk chars ok (counted by code point)");
+    CHECK_OR_FAIL(!utils::ValidateDomainName(cjk32 + "中", &error), "33 cjk chars rejected");
+
+    // 字符集：仅中英文、数字、下划线、连字符。
+    for (const char* bad : {"a.b", "a/b", "a@b", "a b"}) {
+      CHECK_OR_FAIL(!utils::ValidateDomainName(bad, &error),
+                    "domain name charset rejects punctuation");
+    }
+
+    // 描述/原因上限 500，同样按码点计。
+    CHECK_OR_FAIL(utils::ValidateMaxUtf8Length(std::string(500, 'x'), 500, "too long", &error),
+                  "description at limit ok");
+    CHECK_OR_FAIL(!utils::ValidateMaxUtf8Length(std::string(501, 'x'), 500, "too long", &error),
+                  "description over limit rejected");
   }
 
   std::cout << "utils_contract passed" << std::endl;

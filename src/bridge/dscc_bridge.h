@@ -106,6 +106,19 @@ class DsccBridge {
   OpResult ImportFileToInstance(const QString& instance_code, const QString& file_path,
                                 const ProgressFn& progress = nullptr);
 
+  // ---- 本地操作流水 ----
+  //
+  // 直接透传给 CoreLib（dscc/core/db/table/record_ops.h）：流水与安全域/实例
+  // 同住一个 domain.db，schema、迁移与加密凭据都归 CoreLib，客户端不再自建库。
+  // 因此这些调用与其它查询一样是**线程亲和**的，必须经 BridgeExecutor 进入。
+  //
+  // 会话未就绪时写入静默失败、读取返回空：流水记不上不该让加密或传输本身失败。
+  bool AddEncryptRecord(const dscc::EncryptRecordInfo& record);
+  QList<dscc::EncryptRecordInfo> ListEncryptRecords(const QString& domain_code, int limit) const;
+  bool UpsertTransferRecord(const dscc::TransferRecordInfo& record);
+  QList<dscc::TransferRecordInfo> ListTransferRecords(int limit) const;
+  bool DeleteTransferRecord(qint64 id);
+
   // ---- 隐藏维护：读取加密的本地域数据库 (domain.db) ----
   // domain.db 由 WCDB 加密，凭证仅由 CoreLib 在初始化时经 OpenBao 解出并保持
   // DomainDb 打开。这里直接复用那条已解密的活动句柄 dump 原始表，供 `dv db` 排障，

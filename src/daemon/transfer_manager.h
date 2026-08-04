@@ -28,6 +28,30 @@ class FileTransfer;
 // 这替代了阶段一那版把传输绑在一次 gRPC 流上的廉价实现。
 namespace daemon_rt {
 
+// 与 dscc::kTransferStatus*（dscc/core/interface/user_assets.h）取值一致。
+constexpr int kTransferStatusRunning = 0;
+constexpr int kTransferStatusOk = 1;
+constexpr int kTransferStatusFailed = 2;
+constexpr int kTransferStatusCanceled = 3;
+
+// 一条待写入的发送端流水。字段与 dscc::TransferRecordInfo 对应，但这里刻意
+// 不引 CoreLib 的头：TransferManager 跑在传输工作线程上，而 CoreLib 是线程亲和的，
+// 直接调用会绕过守护进程的 op_mutex_ + BridgeExecutor 串行化。写入改由守护进程
+// 装上的 RecordSink 完成——它知道怎么安全地进 CoreLib。
+struct TransferRecordUpdate {
+  QString transfer_id;
+  QString file_path;
+  QString file_name;
+  uint64_t size = 0;
+  uint64_t bytes = 0;
+  QString room_code;
+  QString domain_code;
+  int64_t started_at = 0;
+  int64_t finished_at = 0;  // 0 = 未结束
+  int status = 0;           // 0 进行中，1 成功，2 失败，3 已取消
+  QString error;
+};
+
 struct TransferSnapshot {
   std::string id;
   QString file_path;
@@ -51,9 +75,15 @@ class TransferManager {
  public:
   static TransferManager& Instance();
 
+  // 流水写入口。守护进程启动时装一次；未装时不记流水（传输照常进行）。
+  // 会在 gRPC 线程（开始）与传输工作线程（收尾）上被调用，实现必须自己负责
+  // 串行化与线程切换。
+  using RecordSink = std::function<void(const TransferRecordUpdate&)>;
+  void SetRecordSink(RecordSink sink);
+
   // 启动一次发送。成功返回非空 transfer_id；失败填 *error 并返回空串。
-  // user_id 用于流水归属：守护进程是单一全局会话，但换账号后不该看到别人的记录。
-  std::string Start(const QString& file_path, const QString& domain_code, const QString& user_id,
+  // 流水归属不再需要 user_id：记录落在当前用户自己的 domain.db 里。
+  std::string Start(const QString& file_path, const QString& domain_code,
                     const QString& signaling_url, bool tls_insecure, QString* error);
 
   // 挂载观察。on_update 每次状态变化时被调用（含挂载瞬间的当前状态）；返回 false
@@ -74,7 +104,7 @@ class TransferManager {
   // 600s 的等待窗口，不设限会在信令服务侧攒下大量空房间。
   static constexpr int kMaxConcurrent = 4;
   // 已结束的传输在内存里保留多久（供收尾后仍挂着的观察者读到终态）。
-  // 永久记录在 RecordStore 里，这里只是短期缓存。
+  // 永久流水在 CoreLib 的 domain.db 里，这里只是短期缓存。
   static constexpr int64_t kRetainFinishedSeconds = 10 * 60;
 
  private:
@@ -85,9 +115,15 @@ class TransferManager {
   // 调用方须持有 mutex_。
   void EvictLocked();
 
+  // 把一条流水交给已装上的 sink；未装时静默丢弃。
+  void EmitRecord(const TransferRecordUpdate& update) const;
+
   mutable std::mutex mutex_;
   std::map<std::string, std::shared_ptr<Transfer>> transfers_;
   uint64_t next_id_ = 1;
+  // 独立于 mutex_：收尾写流水时不该还攥着传输表的锁。
+  mutable std::mutex sink_mutex_;
+  RecordSink record_sink_;
 };
 
 }  // namespace daemon_rt

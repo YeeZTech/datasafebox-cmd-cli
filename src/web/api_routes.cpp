@@ -12,6 +12,7 @@
 #include <httplib.h>
 
 #include "utils/expire_date.h"
+#include "utils/utils.h"
 #include "web/json_mapper.h"
 #include "web/runtime_guard.h"
 #include "web/web_session.h"
@@ -182,6 +183,19 @@ void RegisterDomainRoutes(httplib::Server* server, const cli_support::AppContext
         SetError(&r, 2, QStringLiteral("安全域名称不能为空"));
         return;
       }
+      // 与 `dv domain create` 用同一套前置校验。守护进程侧的 CoreLib 无论如何都会
+      // 再拦一道（ops::ValidateDomainName），这里做只是为了给出中文的即时反馈，
+      // 而不是让浏览器提交一轮才拿回一句英文 Notification。
+      std::string validation_error;
+      if (!utils::ValidateDomainName(info.domain_name.toStdString(), &validation_error)) {
+        SetError(&r, 2, QString::fromStdString(validation_error));
+        return;
+      }
+      if (!utils::ValidateMaxUtf8Length(info.remarks.toStdString(), 500,
+                                        "安全域描述不能超过500个字符", &validation_error)) {
+        SetError(&r, 2, QString::fromStdString(validation_error));
+        return;
+      }
       for (const auto value : body.value(QStringLiteral("users")).toArray()) {
         dscc::VisibleUserInfo user;
         if (!ResolveVisibleUser(ctx, guard.session, value.toString(), &user, &error)) {
@@ -220,8 +234,14 @@ void RegisterDomainRoutes(httplib::Server* server, const cli_support::AppContext
             SetError(&r, 2, error);
             return;
           }
-          SetOpResult(&r, ctx.bridge.UpdateDomainDesc(
-                              Q(req.matches[1]), body.value(QStringLiteral("remarks")).toString()));
+          const QString remarks = body.value(QStringLiteral("remarks")).toString();
+          std::string validation_error;
+          if (!utils::ValidateMaxUtf8Length(remarks.toStdString(), 500,
+                                            "安全域描述不能超过500个字符", &validation_error)) {
+            SetError(&r, 2, QString::fromStdString(validation_error));
+            return;
+          }
+          SetOpResult(&r, ctx.bridge.UpdateDomainDesc(Q(req.matches[1]), remarks));
         });
       });
 
@@ -736,8 +756,9 @@ void RegisterFsRoutes(httplib::Server* server, const cli_support::AppContext& ct
 }
 
 // ---- 本地操作记录与进行中的传输 ----
-// 记录落在守护进程的 records.db 里（见 src/daemon/record_store.h）：本进程写不进
-// 那个数据根，写入点也本来就在守护进程侧。
+// 流水是 CoreLib 里 domain.db 的两张表（dscc/core/db/table/record_ops.h），由守护
+// 进程读写：本进程以 dvweb 用户 + ProtectSystem=strict 运行，既进不去数据根，也
+// 不链接 CoreLib。写入点（加密收尾、传输收尾）本来就在守护进程侧。
 
 void RegisterRecordRoutes(httplib::Server* server, const cli_support::AppContext& ctx) {
   // 进行中的传输。注册在 /api/transfers/([^/]+)/... 之前——cpp-httplib 按注册顺序
