@@ -1,13 +1,5 @@
 #include "cli/commands/instance/common.h"
 
-#include <QDir>
-#include <climits>
-#include <cstdlib>
-#include <fstream>
-#include <sstream>
-#include <stdexcept>
-#include <vector>
-
 #include "cli/sdk_facade.h"
 #include "utils/expire_date.h"
 #include "utils/table_printer.h"
@@ -18,105 +10,20 @@ namespace instance_commands {
 using cli_support::ToQ;
 using cli_support::ToStd;
 
-namespace {
-
-// mountinfo 字段的八进制转义还原（\040 空格、\011 制表、\012 换行、\134 反斜杠）。
-std::string UnescapeMountField(const std::string& field) {
-  std::string result;
-  result.reserve(field.size());
-  for (size_t i = 0; i < field.size(); ++i) {
-    if (field[i] == '\\' && i + 3 < field.size() && field[i + 1] >= '0' && field[i + 1] <= '7' &&
-        field[i + 2] >= '0' && field[i + 2] <= '7' && field[i + 3] >= '0' && field[i + 3] <= '7') {
-      result += static_cast<char>((field[i + 1] - '0') * 64 + (field[i + 2] - '0') * 8 +
-                                  (field[i + 3] - '0'));
-      i += 3;
-    } else {
-      result += field[i];
-    }
+std::string InstanceCodeFromPathShape(const std::string& canonical_path) {
+  const std::string prefix(kInstanceMountRoot);
+  if (canonical_path.rfind(prefix, 0) != 0) {
+    return std::string();
   }
-  return result;
-}
-
-}  // namespace
-
-std::string CanonicalizePath(const std::string& raw) {
-  const QString absolute = QDir::cleanPath(QDir::current().absoluteFilePath(ToQ(raw)));
-  std::string head = ToStd(absolute);
-  std::string tail;
-  char buf[PATH_MAX];
-  while (true) {
-    if (::realpath(head.c_str(), buf) != nullptr) {
-      std::string canonical(buf);
-      if (!tail.empty()) {
-        if (canonical == "/") {
-          canonical.clear();
-        }
-        canonical += tail;
-      }
-      return canonical;
-    }
-    const size_t slash = head.find_last_of('/');
-    if (slash == std::string::npos || head == "/") {
-      return ToStd(absolute);
-    }
-    tail = "/" + head.substr(slash + 1) + tail;
-    head = slash == 0 ? "/" : head.substr(0, slash);
-  }
-}
-
-std::optional<MountEntry> FindCoveringMount(const std::string& canonical_path) {
-  std::ifstream mountinfo("/proc/self/mountinfo");
-  if (!mountinfo.is_open()) {
-    return std::nullopt;
-  }
-  std::optional<MountEntry> best;
-  std::string line;
-  while (std::getline(mountinfo, line)) {
-    // 格式: id parent major:minor root mount_point options... - fstype source super_options
-    std::istringstream iss(line);
-    std::vector<std::string> fields;
-    std::string field;
-    while (iss >> field) {
-      fields.push_back(field);
-    }
-    if (fields.size() < 5) {
-      continue;
-    }
-    size_t sep = 0;
-    for (size_t i = 5; i < fields.size(); ++i) {
-      if (fields[i] == "-") {
-        sep = i;
-        break;
-      }
-    }
-    if (sep == 0 || sep + 2 >= fields.size()) {
-      continue;
-    }
-    const std::string mount_point = UnescapeMountField(fields[4]);
-    const std::string source = UnescapeMountField(fields[sep + 2]);
-    const bool covers = mount_point == "/" || canonical_path == mount_point ||
-                        canonical_path.rfind(mount_point + "/", 0) == 0;
-    if (!covers) {
-      continue;
-    }
-    if (!best.has_value() || mount_point.size() > best->mount_point.size()) {
-      best = MountEntry{mount_point, source};
-    }
-  }
-  return best;
-}
-
-bool IsInstanceMounted(const std::string& instance_code) {
-  const std::string mount_point = "/mnt/" + instance_code;
-  const std::optional<MountEntry> mount = FindCoveringMount(CanonicalizePath(mount_point));
-  return mount.has_value() && mount->mount_point == mount_point &&
-         mount->source == "/dev/mapper/dv-" + instance_code;
+  const std::string rest = canonical_path.substr(prefix.size());
+  const size_t slash = rest.find('/');
+  return slash == std::string::npos ? rest : rest.substr(0, slash);
 }
 
 std::string InstanceStatusDisplayText(const dscc::InstanceInfo& info) {
   std::string text = ToStd(bridge::InstanceStatusText(info.instance_status));
-  if (info.instance_status == bridge::kInstanceStatusRunning &&
-      !IsInstanceMounted(ToStd(info.instance_code))) {
+  // mounted 由守护进程按 CoreLib 的命名约定查挂载表得出，随 InstanceInfo 下发。
+  if (info.instance_status == bridge::kInstanceStatusRunning && !info.mounted) {
     text += "（未挂载）";
   }
   return text;

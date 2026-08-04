@@ -4,6 +4,8 @@
 #include <iomanip>
 #include <sstream>
 
+#include "utils.h"
+
 TablePrinter::TablePrinter() : color_enabled_(true) {}
 
 void TablePrinter::SetHeaders(const std::vector<std::string>& headers) { headers_ = headers; }
@@ -329,22 +331,8 @@ void PrintDetailBox(const std::string& title,
 }
 
 std::string FormatFileSize(long long bytes) {
-  const char* units[] = {"B", "KB", "MB", "GB", "TB"};
-  int unit_index = 0;
-  double size = static_cast<double>(bytes);
-
-  while (size >= 1024 && unit_index < 4) {
-    size /= 1024;
-    unit_index++;
-  }
-
-  std::stringstream ss;
-  if (unit_index == 0) {
-    ss << bytes << " " << units[unit_index];
-  } else {
-    ss << std::fixed << std::setprecision(1) << size << " " << units[unit_index];
-  }
-  return ss.str();
+  // 只此一份实现（utils::FormatBytes），与网关的 sizeText 同源。
+  return ::utils::FormatBytes(bytes < 0 ? 0ULL : static_cast<unsigned long long>(bytes));
 }
 
 bool Confirm(const std::string& message, bool default_yes) {

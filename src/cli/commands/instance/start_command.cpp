@@ -44,10 +44,9 @@ int StartCommand::Run(const cli_support::AppContext& ctx, const CommandOptions& 
   }
 
   if (instance->instance_status == bridge::kInstanceStatusRunning) {
-    const std::string code = ToStd(instance->instance_code);
-    if (IsInstanceMounted(code)) {
+    if (instance->mounted) {
       output::PrintInfo("实例已经在运行中。");
-      std::cout << "挂载点: /mnt/" << code << std::endl;
+      std::cout << "挂载点: " << ToStd(instance->mount_point) << std::endl;
       return 0;
     }
     // 运行中但挂载丢失（机器重启后）：start 幂等地恢复实机状态（重挂载 +
@@ -68,7 +67,7 @@ int StartCommand::Run(const cli_support::AppContext& ctx, const CommandOptions& 
       return cli_support::kGeneralErrorCode;
     }
     output::PrintSuccess("安全域实例 \"" + ToStd(instance->instance_name) + "\" 挂载已恢复！");
-    std::cout << "挂载点: /mnt/" << code << std::endl;
+    std::cout << "挂载点: " << ToStd(instance->mount_point) << std::endl;
     return 0;
   }
   if (instance->instance_status != bridge::kInstanceStatusApproved) {

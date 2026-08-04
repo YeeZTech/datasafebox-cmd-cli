@@ -41,6 +41,8 @@ int WaitDianshuAuthorizeAndStart(const cli_support::CommandRuntime& runtime,
     output::PrintInfo("已提交应用白名单申请: " + whitelist);
   }
 
+  // 挂载点由守护进程随实例数据下发（按 CoreLib 的命名约定算出），不在这里拼。
+  QString mount_point;
   const auto make_box = [&](const char* status_text,
                             bool with_mount) -> std::vector<std::pair<std::string, std::string>> {
     std::vector<std::pair<std::string, std::string>> items = {
@@ -52,7 +54,7 @@ int WaitDianshuAuthorizeAndStart(const cli_support::CommandRuntime& runtime,
         {"磁盘分区", disk},
         {"授权期限", utils::FormatExpireDate(expire_date_ms)}};
     if (with_mount) {
-      items.push_back({"挂载点", "/mnt/" + ToStd(instance_code)});
+      items.push_back({"挂载点", ToStd(mount_point)});
     }
     return items;
   };
@@ -106,6 +108,10 @@ int WaitDianshuAuthorizeAndStart(const cli_support::CommandRuntime& runtime,
     }
   }
 
+  // 启动后重新取一次：挂载点此刻才真正存在。
+  if (const auto started = runtime.bridge.DetailInstance(instance_code); started.has_value()) {
+    mount_point = started->mount_point;
+  }
   output::PrintSuccess("安全域实例 \"" + name + "\" 已创建并自动启动，进入运行中状态！");
   output::PrintDetailBox("实例详情", make_box("运行中", true));
   return 0;
@@ -161,7 +167,10 @@ int CreateCommand::Run(const cli_support::AppContext& ctx, const CommandOptions&
   if (!domain.has_value()) {
     return rc;
   }
-  if (bridge::DomainStatusText(*domain) != QStringLiteral("运行中")) {
+  // 按状态**枚举**判定，不按展示文案——文案是给人看的，改一次措辞就会静默改掉
+  // 这里的业务判定。IsDomainInactive 与原先的 `StatusText != "运行中"` 等价
+  // （已关闭 或 创建失败），但不再依赖那串中文。
+  if (bridge::IsDomainInactive(*domain)) {
     output::PrintError("安全域 \"" + ToStd(domain->domain_name) + "\" 不在运行状态，无法创建实例");
     return cli_support::kInvalidStateErrorCode;
   }

@@ -22,26 +22,29 @@ bool EnsureInstanceCreator(const cli_support::CommandRuntime& runtime,
 // 实例必须处于“运行中”才能执行的操作校验；不满足时打印错误。
 bool EnsureInstanceRunning(const dscc::InstanceInfo& info, const std::string& action_text);
 
-// ---- 挂载探测（读 /proc/self/mountinfo，本进程内完成，无需守护进程）----
+// 实例挂载根。**这是 CoreLib 约定的镜像**，权威定义在
+// dscc::storage::MountPointForInstance / LuksMapperPathForInstance。
+//
+// 瘦客户端不链接 CoreLib，拿不到那个函数；而 `dv instance resolve` 对"普通路径"
+// 必须做到零开销——不登录、不连守护进程就能分类（典枢客户端每次普通下载都会
+// 调它，见 test/cli_contract_smoke.cpp 的契约）。因此这里保留唯一一份镜像，
+// 仅用于**快速排除**明显无关的路径；一旦形状匹配，真正的判定仍交给守护进程的
+// ResolvePath（它走 CoreLib）。
+//
+// 改 CoreLib 的挂载布局时这里必须同步改，contract 测试负责让"只改了一边"失败。
+inline constexpr const char* kInstanceMountRoot = "/mnt/";
 
-struct MountEntry {
-  std::string mount_point;
-  std::string source;
-};
-
-// 规范化路径但不要求路径存在：对最深的已存在祖先做 realpath（解符号链接）
-// 后再拼回不存在的尾段。
-std::string CanonicalizePath(const std::string& raw);
-
-// 返回覆盖该路径的最长挂载点（按路径分量前缀匹配）。
-std::optional<MountEntry> FindCoveringMount(const std::string& canonical_path);
-
-// 实例分区是否真实挂载：/mnt/<实例编号> 是挂载根、且来源是对应的
-// /dev/mapper/dv-<实例编号> 映射。状态"运行中"但此处为 false 即机器重启后
-// 的割裂状态（挂载与内核域丢失），可由 dv instance start 恢复。
-bool IsInstanceMounted(const std::string& instance_code);
+// 路径形状上是否可能属于某个实例；返回候选实例编号，不匹配返回空串。
+// 只看字符串，不查挂载表、不连守护进程。
+std::string InstanceCodeFromPathShape(const std::string& canonical_path);
 
 // 实例状态展示文本；运行中但未挂载时标注"（未挂载）"。
+//
+// 挂载探测已不在这里做：挂载点的命名（/mnt/<编号> ← /dev/mapper/dv-<编号>）是
+// CoreLib 的约定，由它创建、也只该由它解释。守护进程用 dscc::storage 算好后随
+// InstanceInfo 一起下发（mount_point / mounted 两个字段），瘦客户端直接读——
+// 此前这里手写了一份 /proc/self/mountinfo 解析 + 字符串前缀反推，约定一变就
+// 静默失配（把"运行中"的实例显示成"未挂载"）。
 std::string InstanceStatusDisplayText(const dscc::InstanceInfo& info);
 
 // ---- 授权期限展示 ----

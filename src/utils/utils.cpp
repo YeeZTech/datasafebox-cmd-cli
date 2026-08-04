@@ -2,8 +2,10 @@
 
 #include <algorithm>
 #include <cerrno>
+#include <climits>
 #include <cstdint>
 #include <cstdlib>
+#include <iomanip>
 #include <iostream>
 #include <limits>
 #include <sstream>
@@ -251,6 +253,57 @@ bool ValidateDomainName(const std::string& name, std::string* error) {
   }
 
   return true;
+}
+
+std::string CanonicalizePath(const std::string& raw) {
+  // 先转成绝对路径（相对路径按当前工作目录展开），再对最深的已存在祖先做
+  // realpath。不用 Qt：本文件同时编进不链接 Qt 的 utils_contract。
+  std::string absolute = raw;
+  if (absolute.empty() || absolute.front() != '/') {
+    char cwd[PATH_MAX];
+    if (::getcwd(cwd, sizeof(cwd)) != nullptr) {
+      absolute = std::string(cwd) + "/" + absolute;
+    }
+  }
+  std::string head = absolute;
+  std::string tail;
+  char buf[PATH_MAX];
+  while (true) {
+    if (::realpath(head.c_str(), buf) != nullptr) {
+      std::string canonical(buf);
+      if (!tail.empty()) {
+        if (canonical == "/") {
+          canonical.clear();
+        }
+        canonical += tail;
+      }
+      return canonical;
+    }
+    const size_t slash = head.find_last_of('/');
+    if (slash == std::string::npos || head == "/") {
+      return absolute;
+    }
+    tail = "/" + head.substr(slash + 1) + tail;
+    head = slash == 0 ? "/" : head.substr(0, slash);
+  }
+}
+
+std::string FormatBytes(unsigned long long bytes) {
+  static const char* const kUnits[] = {"B", "KB", "MB", "GB", "TB", "PB"};
+  constexpr size_t kUnitCount = sizeof(kUnits) / sizeof(kUnits[0]);
+  double value = static_cast<double>(bytes);
+  size_t unit = 0;
+  while (value >= 1024.0 && unit + 1 < kUnitCount) {
+    value /= 1024.0;
+    ++unit;
+  }
+  std::stringstream ss;
+  if (unit == 0) {
+    ss << bytes << " " << kUnits[0];
+  } else {
+    ss << std::fixed << std::setprecision(1) << value << " " << kUnits[unit];
+  }
+  return ss.str();
 }
 
 std::string ReadPassword(const std::string& prompt) {

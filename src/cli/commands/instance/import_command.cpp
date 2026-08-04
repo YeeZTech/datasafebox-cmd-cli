@@ -7,6 +7,7 @@
 #include "cli/commands/instance/common.h"
 #include "cli/sdk_facade.h"
 #include "utils/table_printer.h"
+#include "utils/utils.h"
 
 namespace instance_commands {
 namespace {
@@ -39,7 +40,7 @@ int ImportFileCommand::Run(const cli_support::AppContext& ctx, const CommandOpti
   // daemon), not the user's shell cwd. Resolve the path to an absolute one here
   // — while we still have the caller's cwd — so a relative "-f file.sealed"
   // does not turn into "/file.sealed" and fail as "invalid file" in dvagentd.
-  const std::string absolute_file_path = CanonicalizePath(file_path);
+  const std::string absolute_file_path = utils::CanonicalizePath(file_path);
 
   cli_support::CommandRuntime runtime(ctx);
   int runtime_rc = cli_support::PrepareRuntime(&runtime);

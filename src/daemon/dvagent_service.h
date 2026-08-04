@@ -8,6 +8,7 @@
 #include "daemon/bridge_executor.h"
 #include "daemon/event_dispatcher.h"
 #include "daemon/instance_monitor.h"
+#include "daemon/proto_convert.h"
 #include "daemon/transfer_manager.h"
 #include "dvagent.grpc.pb.h"
 
@@ -137,6 +138,8 @@ class DvAgentServiceImpl final : public dvagent::v1::DvAgent::Service {
                              dvagent::v1::ListDirectoryReply*) override;
   grpc::Status ListBlockDevices(grpc::ServerContext*, const dvagent::v1::Empty*,
                                 dvagent::v1::BlockDeviceListReply*) override;
+  grpc::Status ResolvePath(grpc::ServerContext*, const dvagent::v1::ResolvePathRequest*,
+                           dvagent::v1::ResolvePathReply*) override;
 
   // db (hidden maintenance: dump the encrypted local domain DB)
   grpc::Status ListDbTables(grpc::ServerContext*, const dvagent::v1::Empty*,
@@ -156,6 +159,10 @@ class DvAgentServiceImpl final : public dvagent::v1::DvAgent::Service {
   // Returns true and leaves the bridge ready when a session is active; on
   // failure fills `reply` with code 3 (not logged in) / 1 and returns false.
   bool EnsureSession(dvagent::v1::StatusReply* reply);
+
+  // 下发安全域/实例前的补充上下文（can_manage / creator_name / 挂载状态）。
+  // 必须在 bridge 线程上调用：creator_name 的解析要读 CoreLib 的本地可见用户表。
+  daemon_convert::FillContext MakeFillContext() const;
 
   // EnsureSession 中不依赖 bridge 的那一半：只读本地 session.json 并校验 token
   // 未过期，不初始化 UserAssets、不碰 WCDB。

@@ -142,8 +142,8 @@ int ListCommand::Run(const cli_support::AppContext& ctx, const CommandOptions& o
       row.push_back(ToStd(instance.domain_code));
       row.push_back(std::to_string(instance.instance_status));
       row.push_back(std::to_string(domain_type));
-      row.push_back(running ? "/mnt/" + ToStd(instance.instance_code) : "");
-      row.push_back(running && IsInstanceMounted(ToStd(instance.instance_code)) ? "true" : "false");
+      row.push_back(running ? ToStd(instance.mount_point) : "");
+      row.push_back(running && instance.mounted ? "true" : "false");
     }
     table.AddRow(row);
   }

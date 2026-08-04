@@ -57,7 +57,7 @@ int AddWhitelistCommand::Run(const cli_support::AppContext& ctx, const CommandOp
   // 规范化可执行文件路径：解开符号链接（如 /usr/bin/python3 -> /usr/bin/python3.8），
   // 使提交/审批/内核白名单里的路径与内核运行时 d_path(exe_file) 一致，否则符号链接程序
   // 会因 strcmp 不等而不被识别为白名单免疫进程。
-  const std::string canonical_app_path = CanonicalizePath(app_path);
+  const std::string canonical_app_path = utils::CanonicalizePath(app_path);
   const QFileInfo app_info(ToQ(canonical_app_path));
   if (!app_info.exists() || !app_info.isFile()) {
     output::PrintError("应用程序不存在或不是普通文件: " + canonical_app_path);

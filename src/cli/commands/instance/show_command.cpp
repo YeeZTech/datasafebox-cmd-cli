@@ -62,10 +62,11 @@ int ShowCommand::Run(const cli_support::AppContext& ctx, const CommandOptions& o
         {"创建时间", ToStd(bridge::FormatTimestamp(instance->created_at))}};
     if (instance->instance_status == bridge::kInstanceStatusRunning) {
       const std::string code = ToStd(instance->instance_code);
-      items.insert(items.begin() + 4,
-                   {"挂载点", IsInstanceMounted(code)
-                                  ? "/mnt/" + code
-                                  : "未挂载（可执行 dv instance start " + code + " 恢复）"});
+      // 挂载点与是否挂载都由守护进程按 CoreLib 的约定算好下发。
+      items.insert(
+          items.begin() + 4,
+          {"挂载点", instance->mounted ? ToStd(instance->mount_point)
+                                       : "未挂载（可执行 dv instance start " + code + " 恢复）"});
     }
     std::cout << std::endl;
     output::PrintDetailBox("基本信息", items);

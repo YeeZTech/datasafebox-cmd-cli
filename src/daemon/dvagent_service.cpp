@@ -21,6 +21,8 @@
 #include "daemon/proto_convert.h"
 #include "daemon/transfer_manager.h"
 #include "dscc/core/crypto/sealed_path.h"
+#include "dscc/core/storage/instance_paths.h"
+#include "dscc/transfer/transfer_types.h"
 
 namespace daemon_rt {
 namespace {
@@ -44,13 +46,21 @@ void SetFromOp(StatusReply* s, const bridge::OpResult& r) {
 
 constexpr const char* kSessionExpiredMessage = "登录已过期，请使用 'dv auth login' 重新登录。";
 
-// 删除实例成功后，SDK 已卸载加密分区，但挂载点目录 /mnt/<实例编号> 仍残留。
+// 阶段文案一律取自 CoreLib：接收端（dv transfer recv）直接调 dscc::transfer::StageText，
+// 发送端经这里下发同一份文本，两个入口因此对同一阶段说同样的话。网关与浏览器
+// 只负责显示，不再自带一套措辞。
+std::string StageTextFor(int stage) {
+  return dscc::transfer::StageText(static_cast<dscc::transfer::Stage>(stage));
+}
+
+// 删除实例成功后，SDK 已卸载加密分区，但挂载点目录仍残留。
 // 尽力清理：rmdir 仅删除空目录，若仍挂载或非空则原样保留，绝不误删数据。
+// 挂载点一律问 CoreLib 要，不在这里拼字符串。
 void RemoveMountPointDir(const std::string& instance_code) {
   if (instance_code.empty()) {
     return;
   }
-  QDir().rmdir(QStringLiteral("/mnt/%1").arg(QString::fromStdString(instance_code)));
+  QDir().rmdir(QString::fromStdString(dscc::storage::MountPointForInstance(instance_code)));
 }
 
 }  // namespace
@@ -106,6 +116,35 @@ bool DvAgentServiceImpl::EnsureSession(StatusReply* reply) {
   return true;
 }
 
+daemon_convert::FillContext DvAgentServiceImpl::MakeFillContext() const {
+  daemon_convert::FillContext ctx;
+  const auto session = bridge::session_store::Load();
+  if (session.has_value()) {
+    ctx.current_user_id = session->user_id;
+  }
+  // 认证名 > 显示名 > 账号，解析不出交回空串由 FillContext 回落到 auth_user_id。
+  // 与命令行 cli_support::ResolveDisplayName 同一套顺序——现在只此一处，网关与
+  // 浏览器不再各写一遍。
+  ctx.resolve_name = [this, session](const QString& auth_user_id) -> QString {
+    if (session.has_value() && auth_user_id.trimmed() == session->user_id.trimmed()) {
+      const QString name = !session->user_name.trimmed().isEmpty()
+                               ? session->user_name.trimmed()
+                               : session->display_name.trimmed();
+      if (!name.isEmpty()) {
+        return name;
+      }
+    }
+    const auto info = bridge_.DetailVisibleUser(auth_user_id);
+    if (!info.has_value()) {
+      return QString();
+    }
+    if (!info->auth_user_name.trimmed().isEmpty()) return info->auth_user_name.trimmed();
+    if (!info->display_name.trimmed().isEmpty()) return info->display_name.trimmed();
+    return info->account.trimmed();
+  };
+  return ctx;
+}
+
 void DvAgentServiceImpl::ReconcileRunningInstances() {
   if (reconciled_ || !bridge_.Ready()) {
     return;
@@ -133,7 +172,7 @@ void DvAgentServiceImpl::ReconcileRunningInstances() {
       }
       if (domain_id > 0) {
         monitor_.Register(inst.instance_code.toStdString(), domain_id,
-                          QStringLiteral("/mnt/%1").arg(inst.instance_code).toStdString());
+                          dscc::storage::MountPointForInstance(inst.instance_code.toStdString()));
       }
     }
   }
@@ -317,7 +356,7 @@ grpc::Status DvAgentServiceImpl::ListDomains(grpc::ServerContext*,
     }
     // 读本地缓存即可：CoreDaemon 每 10s 周期同步维护新鲜度，读路径不再阻塞同步。
     for (const auto& d : bridge_.ListDomains()) {
-      Fill(reply->add_domains(), d);
+      Fill(reply->add_domains(), d, MakeFillContext());
     }
     SetOk(reply->mutable_status());
     return grpc::Status::OK;
@@ -338,7 +377,7 @@ grpc::Status DvAgentServiceImpl::GetDomain(grpc::ServerContext*, const dvagent::
       reply->mutable_status()->set_message("未找到安全域");
       return grpc::Status::OK;
     }
-    Fill(reply->mutable_domain(), *domain);
+    Fill(reply->mutable_domain(), *domain, MakeFillContext());
     SetOk(reply->mutable_status());
     return grpc::Status::OK;
   });
@@ -371,7 +410,7 @@ grpc::Status DvAgentServiceImpl::CreateDomain(grpc::ServerContext*,
       bridge_.SyncData();
       const auto created = bridge_.DetailDomain(domain_code);
       if (created.has_value()) {
-        Fill(reply->mutable_domain(), *created);
+        Fill(reply->mutable_domain(), *created, MakeFillContext());
       } else {
         reply->mutable_domain()->set_domain_code(domain_code.toStdString());
       }
@@ -486,7 +525,7 @@ grpc::Status DvAgentServiceImpl::ListInstances(grpc::ServerContext*,
     }
     // 读本地缓存即可：CoreDaemon 每 10s 周期同步维护新鲜度，读路径不再阻塞同步。
     for (const auto& i : bridge_.ListInstances(QString::fromStdString(req->domain_code()))) {
-      Fill(reply->add_instances(), i);
+      Fill(reply->add_instances(), i, MakeFillContext());
     }
     SetOk(reply->mutable_status());
     return grpc::Status::OK;
@@ -507,7 +546,7 @@ grpc::Status DvAgentServiceImpl::GetInstance(grpc::ServerContext*,
       reply->mutable_status()->set_message("未找到实例");
       return grpc::Status::OK;
     }
-    Fill(reply->mutable_instance(), *inst);
+    Fill(reply->mutable_instance(), *inst, MakeFillContext());
     SetOk(reply->mutable_status());
     return grpc::Status::OK;
   });
@@ -530,7 +569,7 @@ grpc::Status DvAgentServiceImpl::CreateInstance(grpc::ServerContext*,
       bridge_.SyncData();
       const auto created = bridge_.DetailInstance(instance_code);
       if (created.has_value()) {
-        Fill(reply->mutable_instance(), *created);
+        Fill(reply->mutable_instance(), *created, MakeFillContext());
       } else {
         reply->mutable_instance()->set_instance_code(instance_code.toStdString());
       }
@@ -561,11 +600,11 @@ grpc::Status DvAgentServiceImpl::StartInstance(grpc::ServerContext*,
       if (result.ok) {
         if (domain_id > 0) {
           monitor_.Register(instance_code.toStdString(), domain_id,
-                            QStringLiteral("/mnt/%1").arg(instance_code).toStdString());
+                            dscc::storage::MountPointForInstance(instance_code.toStdString()));
         }
         const auto inst = bridge_.DetailInstance(instance_code);
         if (inst.has_value()) {
-          Fill(reply->mutable_instance(), *inst);
+          Fill(reply->mutable_instance(), *inst, MakeFillContext());
         }
       }
       return grpc::Status::OK;
@@ -577,12 +616,13 @@ grpc::Status DvAgentServiceImpl::StartInstance(grpc::ServerContext*,
       bridge_.SyncData();
       const auto inst = bridge_.DetailInstance(instance_code);
       if (inst.has_value()) {
-        Fill(reply->mutable_instance(), *inst);
+        Fill(reply->mutable_instance(), *inst, MakeFillContext());
         // Register the running instance so kernel events (which carry the
         // kernel domain_id) can be attributed to it by InstanceMonitor.
         if (inst->domain_id > 0) {
-          monitor_.Register(inst->instance_code.toStdString(), inst->domain_id,
-                            QStringLiteral("/mnt/%1").arg(inst->instance_code).toStdString());
+          monitor_.Register(
+              inst->instance_code.toStdString(), inst->domain_id,
+              dscc::storage::MountPointForInstance(inst->instance_code.toStdString()));
         }
       }
     }
@@ -1040,6 +1080,7 @@ grpc::Status DvAgentServiceImpl::WatchTransfer(
         // 每一帧都重复带上 stage 与 room_code：中途挂载的观察者靠下一帧就能拿回
         // 取件码，不需要回放缓冲。
         frame.set_stage(static_cast<dvagent::v1::TransferProgress::Stage>(snapshot.stage));
+        frame.set_stage_text(StageTextFor(snapshot.stage));
         frame.set_room_code(snapshot.room_code.toStdString());
         frame.set_file_name(snapshot.file_name.toStdString());
         frame.set_processed_bytes(snapshot.processed);
@@ -1098,6 +1139,7 @@ grpc::Status DvAgentServiceImpl::ListActiveTransfers(grpc::ServerContext*,
     out->set_room_code(snapshot.room_code.toStdString());
     out->set_domain_code(snapshot.domain_code.toStdString());
     out->set_stage(static_cast<dvagent::v1::TransferProgress::Stage>(snapshot.stage));
+    out->set_stage_text(StageTextFor(snapshot.stage));
     out->set_processed_bytes(snapshot.processed);
     out->set_total_bytes(snapshot.total);
     out->set_started_at(snapshot.started_at);
@@ -1241,6 +1283,25 @@ grpc::Status DvAgentServiceImpl::RecordTransfer(grpc::ServerContext*,
 }
 
 // ---- 服务端文件浏览（不碰 CoreLib，直接在 gRPC 线程上跑）----
+
+// 路径归属判定。与文件浏览同类：纯文件系统查询，不碰 CoreLib 的会话状态，
+// 因此不进 executor_/op_mutex_——否则一次路径解析会排在可能长达数分钟的加密
+// 作业后面。判定本身走 dscc::storage（那是挂载命名约定的主人）。
+grpc::Status DvAgentServiceImpl::ResolvePath(grpc::ServerContext*,
+                                             const dvagent::v1::ResolvePathRequest* req,
+                                             dvagent::v1::ResolvePathReply* reply) {
+  if (!HasLiveSession(reply->mutable_status())) {
+    return grpc::Status::OK;
+  }
+  const auto info = dscc::storage::ResolveInstancePath(req->path());
+  reply->set_canonical_path(info.canonical_path);
+  reply->set_instance_code(info.instance_code);
+  reply->set_mount_point(info.mount_point);
+  reply->set_mounted(info.mounted);
+  reply->set_is_mount_root(info.is_mount_root);
+  SetOk(reply->mutable_status());
+  return grpc::Status::OK;
+}
 
 grpc::Status DvAgentServiceImpl::ListDirectory(grpc::ServerContext*,
                                                const dvagent::v1::ListDirectoryRequest* req,

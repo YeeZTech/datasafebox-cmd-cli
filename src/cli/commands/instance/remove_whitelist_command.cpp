@@ -8,6 +8,7 @@
 #include "cli/commands/instance/common.h"
 #include "cli/sdk_facade.h"
 #include "utils/table_printer.h"
+#include "utils/utils.h"
 
 namespace instance_commands {
 namespace {
@@ -58,7 +59,7 @@ int RemoveWhitelistCommand::Run(const cli_support::AppContext& ctx, const Comman
   // 兼容三种输入：规范化真实路径（命中新条目，如 /usr/bin/python3.8）、原始符号链接路径
   //（命中历史遗留条目，如 /usr/bin/python3）、以及应用名（如 python3.8）。
   const QString target = ToQ(app_path);
-  const QString canonical_target = ToQ(CanonicalizePath(app_path));
+  const QString canonical_target = ToQ(utils::CanonicalizePath(app_path));
   QString file_code;
   for (const dscc::InstanceApplyFileInfo& file : instance->instance_apply_files) {
     if (file.file_path == canonical_target || file.file_path == target ||

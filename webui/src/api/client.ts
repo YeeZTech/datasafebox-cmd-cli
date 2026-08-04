@@ -94,6 +94,15 @@ export interface DomainInfo {
   creatorUserId: string;
   creatorUserName: string;
   creatorDisplayName: string;
+  /**
+   * 当前登录用户能否管理它。由守护进程用 dscc::ops::IsDomainManager 算好下发，
+   * 前端**不要**再自己比 creatorUserId===session.userId——那份判定此前在
+   * CLI/网关/本前端/Qt 控制台各有一套，会漂移。
+   * 注意这只是界面口径：真正的裁决在后端，它对每个变更操作都校验创建者。
+   */
+  canManage: boolean;
+  /** 创建者可展示名（认证名>显示名>账号，兜底 auth_user_id），网关已解析好。 */
+  creatorName: string;
   visibleUsers: VisibleUser[];
   createdAt: number;
   createdAtText: string;
@@ -117,6 +126,14 @@ export interface InstanceInfo {
   volumnSize: number;
   diskPartition: string;
   creatorUserId: string;
+  /** 同 DomainInfo.canManage。 */
+  canManage: boolean;
+  /** 同 DomainInfo.creatorName。 */
+  creatorName: string;
+  /** 挂载点，由守护进程按 CoreLib 的命名约定算出；前端不要拼 "/mnt/"+编号。 */
+  mountPoint?: string;
+  /** 挂载表里确实挂着；instanceStatus 为运行中但此处 false = 重启后未恢复。 */
+  mounted?: boolean;
   instanceStatus: number;
   statusText: string;
   domainId: number;

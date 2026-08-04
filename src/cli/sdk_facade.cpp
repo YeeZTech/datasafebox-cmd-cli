@@ -55,6 +55,8 @@ dscc::DomainInfo FromProto(const dvagent::v1::DomainInfo& p) {
   o.creator_display_name = Q(p.creator_display_name());
   o.created_at = p.created_at();
   o.updated_at = p.updated_at();
+  o.can_manage = p.can_manage();
+  o.creator_name = Q(p.creator_name());
   return o;
 }
 
@@ -73,6 +75,10 @@ dscc::InstanceInfo FromProto(const dvagent::v1::InstanceInfo& p) {
   o.created_at = p.created_at();
   o.domain_id = p.domain_id();
   o.expire_at = p.expire_at();
+  o.mount_point = Q(p.mount_point());
+  o.mounted = p.mounted();
+  o.can_manage = p.can_manage();
+  o.creator_name = Q(p.creator_name());
   for (const auto& f : p.instance_apply_files()) {
     dscc::InstanceApplyFileInfo fi;
     fi.file_name = Q(f.file_name());
@@ -968,6 +974,28 @@ std::optional<DirListing> DsccBridge::ListDirectory(const QString& path, bool sh
     listing.entries.append(entry);
   }
   return listing;
+}
+
+std::optional<DsccBridge::PathResolution> DsccBridge::ResolvePath(const QString& path,
+                                                                  OpResult* status) const {
+  dvagent::v1::ResolvePathRequest req;
+  req.set_path(path.toStdString());
+  dvagent::v1::ResolvePathReply reply;
+  auto ctx = Impl::Context(kOpTimeoutMs);
+  const auto st = impl_->stub->ResolvePath(ctx.get(), req, &reply);
+  if (status) {
+    *status = st.ok() ? FromStatus(reply.status()) : Unreachable(st);
+  }
+  if (!st.ok() || reply.status().code() != 0) {
+    return std::nullopt;
+  }
+  PathResolution out;
+  out.canonical_path = Q(reply.canonical_path());
+  out.instance_code = Q(reply.instance_code());
+  out.mount_point = Q(reply.mount_point());
+  out.mounted = reply.mounted();
+  out.is_mount_root = reply.is_mount_root();
+  return out;
 }
 
 QList<BlockDeviceInfo> DsccBridge::ListBlockDevices(OpResult* status) const {

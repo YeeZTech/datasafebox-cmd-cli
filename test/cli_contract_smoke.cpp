@@ -125,6 +125,22 @@ int main(int argc, char* argv[]) {
   }
 
   {
+    // 挂载根是 CoreLib 约定的镜像（瘦客户端不链接 CoreLib，只能自带一份，见
+    // instance/common.h 的 kInstanceMountRoot）。这里钉住它与
+    // dscc::storage::MountPointForInstance 一致——改了 CoreLib 却忘了改这边时，
+    // 症状是"运行中的实例被判成普通路径"，不报错、很难查。
+    // CoreLib 侧对应的用例：test/core/storage/gtest_instance_paths.cpp。
+    CHECK_OR_FAIL(std::string(instance_commands::kInstanceMountRoot) == "/mnt/",
+                  "instance mount root must mirror dscc::storage::MountPointForInstance");
+    CHECK_OR_FAIL(instance_commands::InstanceCodeFromPathShape("/mnt/INS_1") == "INS_1",
+                  "shape check should extract instance code");
+    CHECK_OR_FAIL(instance_commands::InstanceCodeFromPathShape("/mnt/INS_1/sub/f.txt") == "INS_1",
+                  "shape check should cover sub-paths");
+    CHECK_OR_FAIL(instance_commands::InstanceCodeFromPathShape("/home/u/f.txt").empty(),
+                  "shape check should ignore unrelated paths");
+  }
+
+  {
     // 未登录时业务命令组要求先登录（不触发任何网络/SDK 初始化）。
     ArgvBuilder args({"domain", "list"});
     CommandParser parser(args.argc(), args.argv());

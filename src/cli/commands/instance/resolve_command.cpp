@@ -11,36 +11,13 @@
 #include "cli/commands/instance/common.h"
 #include "cli/sdk_facade.h"
 #include "utils/table_printer.h"
+#include "utils/utils.h"
 
 namespace instance_commands {
 namespace {
 
 using cli_support::ToQ;
 using cli_support::ToStd;
-
-// 从挂载信息/路径模式中提取候选实例编号。运行中实例以 mapper 设备名
-// /dev/mapper/dv-<编号> 为准；挂载点 /mnt/<编号> 次之；路径前缀 /mnt/<编号>
-// 兜底（实例停止时无挂载，只剩残留目录）。
-std::string ExtractCandidateCode(const std::optional<MountEntry>& mount,
-                                 const std::string& canonical_path) {
-  static const std::string kMapperPrefix = "/dev/mapper/dv-";
-  static const std::string kMntPrefix = "/mnt/";
-  if (mount.has_value()) {
-    if (mount->source.rfind(kMapperPrefix, 0) == 0) {
-      return mount->source.substr(kMapperPrefix.size());
-    }
-    if (mount->mount_point.rfind(kMntPrefix, 0) == 0 &&
-        mount->mount_point.find('/', kMntPrefix.size()) == std::string::npos) {
-      return mount->mount_point.substr(kMntPrefix.size());
-    }
-  }
-  if (canonical_path.rfind(kMntPrefix, 0) == 0) {
-    const size_t end = canonical_path.find('/', kMntPrefix.size());
-    return canonical_path.substr(
-        kMntPrefix.size(), end == std::string::npos ? std::string::npos : end - kMntPrefix.size());
-  }
-  return "";
-}
 
 struct ResolveOutput {
   bool resolved = false;
@@ -125,12 +102,12 @@ int ResolveCommand::Run(const cli_support::AppContext& ctx, const CommandOptions
 
   ResolveOutput out;
   out.requested_path = path;
-  out.canonical_path = CanonicalizePath(path);
+  out.canonical_path = utils::CanonicalizePath(path);
 
-  const std::optional<MountEntry> mount = FindCoveringMount(out.canonical_path);
-  out.candidate_code = ExtractCandidateCode(mount, out.canonical_path);
+  // 快速排除：普通路径是最常见情形（典枢客户端每次普通下载都会调一次），必须
+  // 零开销——不登录、不连守护进程。只做字符串形状判定，见 kInstanceMountRoot。
+  out.candidate_code = InstanceCodeFromPathShape(out.canonical_path);
   if (out.candidate_code.empty()) {
-    // 普通路径是最常见情形，在此提前返回，不要求登录或守护进程可用。
     out.reason = "not_instance_path";
     Emit(out, json, "路径不是安全域实例挂载路径: " + out.canonical_path);
     return cli_support::kNotFoundErrorCode;
@@ -140,6 +117,19 @@ int ResolveCommand::Run(const cli_support::AppContext& ctx, const CommandOptions
   int runtime_rc = cli_support::PrepareRuntime(&runtime);
   if (runtime_rc != 0) {
     return runtime_rc;
+  }
+
+  // 形状匹配之后，真正的判定（挂载点、是否真挂着）交给守护进程——它走 CoreLib
+  // 的 dscc::storage::ResolveInstancePath，以 dm 映射源为准，比路径前缀可靠。
+  const auto resolution = runtime.bridge.ResolvePath(ToQ(path));
+  if (resolution.has_value()) {
+    out.canonical_path = ToStd(resolution->canonical_path);
+    out.candidate_code = ToStd(resolution->instance_code);
+    if (out.candidate_code.empty()) {
+      out.reason = "not_instance_path";
+      Emit(out, json, "路径不是安全域实例挂载路径: " + out.canonical_path);
+      return cli_support::kNotFoundErrorCode;
+    }
   }
 
   const QString candidate = ToQ(out.candidate_code);
@@ -166,9 +156,11 @@ int ResolveCommand::Run(const cli_support::AppContext& ctx, const CommandOptions
     return cli_support::kNotFoundErrorCode;
   }
   out.instance = instance;
-  out.mount_point = "/mnt/" + ToStd(instance->instance_code);
-  out.path_is_mount_root = out.canonical_path == out.mount_point;
-  out.mounted = IsInstanceMounted(ToStd(instance->instance_code));
+  if (resolution.has_value()) {
+    out.mount_point = ToStd(resolution->mount_point);
+    out.path_is_mount_root = resolution->is_mount_root;
+    out.mounted = resolution->mounted;
+  }
   out.domain = runtime.bridge.DetailDomain(instance->domain_code);
 
   if (!out.domain.has_value() || out.domain->domain_type != bridge::kDomainTypeDianshu) {

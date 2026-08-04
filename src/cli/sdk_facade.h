@@ -44,6 +44,9 @@ struct DomainInfo {
   QString creator_display_name;
   uint64_t created_at = 0;
   uint64_t updated_at = 0;
+  // 同 InstanceInfo：由守护进程统一算好下发。
+  bool can_manage = false;
+  QString creator_name;
 };
 
 struct InstanceApplyFileInfo {
@@ -71,6 +74,14 @@ struct InstanceInfo {
   int domain_id = 0;
   // 实例授权截止时刻（服务端时钟，epoch 毫秒），0 = 永久。仅用于展示。
   uint64_t expire_at = 0;
+  // 以下三项由守护进程算好下发，瘦客户端不再自行推导（见 proto 注释）：
+  // 挂载点按 CoreLib 的命名约定得出；mounted 是查挂载表的结果；
+  // can_manage 是"当前用户是不是创建者"的统一口径。
+  QString mount_point;
+  bool mounted = false;
+  bool can_manage = false;
+  // 创建者的可展示名称（认证名>显示名>账号，兜底为 auth_user_id）。
+  QString creator_name;
 };
 
 struct AuditInfo {
@@ -371,6 +382,17 @@ class DsccBridge {
                                           const QString& name_filter,
                                           OpResult* status = nullptr) const;
   QList<BlockDeviceInfo> ListBlockDevices(OpResult* status = nullptr) const;
+
+  // 路径 -> 它落在哪个实例上。判定由守护进程按 CoreLib 的挂载命名约定完成，
+  // 客户端不再自己解析 /proc/self/mountinfo、也不再用 "/mnt/" 前缀反推。
+  struct PathResolution {
+    QString canonical_path;
+    QString instance_code;  // 空 = 与实例布局无关
+    QString mount_point;
+    bool mounted = false;
+    bool is_mount_root = false;
+  };
+  std::optional<PathResolution> ResolvePath(const QString& path, OpResult* status = nullptr) const;
 
   static constexpr int kSyncTimeoutMs = 20 * 1000;
   static constexpr int kOpTimeoutMs = 120 * 1000;

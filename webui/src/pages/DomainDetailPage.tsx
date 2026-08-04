@@ -611,7 +611,10 @@ export default function DomainDetailPage({
   // 同上：真实状态文案是 "已关闭"，不是 "已停用"（后端从不返回后者），
   // 否则点了"停用此安全域"以后 statusText 已经变了，这里却永远判不出来。
   const isDeactivated = domain?.statusText === "已关闭";
-  const isCreator = !!domain && !!session && domain.creatorUserId === session.userId;
+  // canManage 由守护进程用 dscc::ops::IsDomainManager 算好下发（见 proto 注释）。
+  // 不再在前端比 creatorUserId===userId——CLI/网关/浏览器/控制台此前各写一遍，
+  // 口径会漂移（一个入口显示按钮、另一个不显示，点了又被后端 403 拒绝）。
+  const isCreator = !!domain && domain.canManage === true;
 
   // 变更成功后重新拉一次详情，而不是就地改本地对象：后端会连带更新
   // updatedAt、状态等字段，本地拼出来的必然与真实记录有出入。

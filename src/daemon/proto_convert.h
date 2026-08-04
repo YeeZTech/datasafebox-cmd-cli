@@ -6,13 +6,44 @@
 // copy. Used only on the daemon side (the only side that links CoreLib).
 
 #include <QString>
+#include <functional>
 
 #include "dscc/core/interface/user_assets.h"
+#include "dscc/core/ops/validation.h"
+#include "dscc/core/storage/instance_paths.h"
 #include "dvagent.pb.h"
 
 namespace daemon_convert {
 
 inline std::string S(const QString& v) { return v.toStdString(); }
+
+// 下发安全域/实例时要补的那几个字段，都**不在** CoreLib 的数据结构里——它们是
+// "针对当前登录用户"和"针对这台机器此刻的状态"算出来的：
+//   can_manage   : 当前用户是不是创建者（dscc::ops::IsDomainManager）
+//   creator_name : auth_user_id 解析成人看得懂的名字
+//   mount_point / mounted : 按 CoreLib 的命名约定算出挂载点，再查挂载表
+//
+// 算在守护进程一处、随数据一起下发，是为了让 dv / dvwebd / 浏览器三方拿到同一个
+// 答案。此前它们各自计算，口径不一致（同一个账号在一个入口看得到按钮、另一个
+// 看不到），且都在用字符串前缀反推 CoreLib 的挂载命名。
+struct FillContext {
+  QString current_user_id;
+  // auth_user_id -> 可展示名；解析不出返回空串（Fill 会回落到 auth_user_id）。
+  std::function<QString(const QString&)> resolve_name;
+
+  QString NameOf(const QString& auth_user_id) const {
+    if (auth_user_id.trimmed().isEmpty()) {
+      return QString();
+    }
+    if (resolve_name) {
+      const QString resolved = resolve_name(auth_user_id).trimmed();
+      if (!resolved.isEmpty()) {
+        return resolved;
+      }
+    }
+    return auth_user_id;
+  }
+};
 
 inline void Fill(dvagent::v1::VisibleUserInfo* out, const dscc::VisibleUserInfo& in) {
   out->set_account(S(in.account));
@@ -21,7 +52,7 @@ inline void Fill(dvagent::v1::VisibleUserInfo* out, const dscc::VisibleUserInfo&
   out->set_display_name(S(in.display_name));
 }
 
-inline void Fill(dvagent::v1::DomainInfo* out, const dscc::DomainInfo& in) {
+inline void Fill(dvagent::v1::DomainInfo* out, const dscc::DomainInfo& in, const FillContext& ctx) {
   out->set_domain_code(S(in.domain_code));
   out->set_domain_name(S(in.domain_name));
   out->set_domain_pub_key(S(in.domain_pub_key));
@@ -40,6 +71,8 @@ inline void Fill(dvagent::v1::DomainInfo* out, const dscc::DomainInfo& in) {
   out->set_creator_display_name(S(in.creator_display_name));
   out->set_created_at(in.created_at);
   out->set_updated_at(in.updated_at);
+  out->set_can_manage(dscc::ops::IsDomainManager(in.creator_user_id, ctx.current_user_id));
+  out->set_creator_name(S(ctx.NameOf(in.creator_user_id)));
 }
 
 inline void Fill(dvagent::v1::InstanceApplyFileInfo* out, const dscc::InstanceApplyFileInfo& in) {
@@ -51,7 +84,8 @@ inline void Fill(dvagent::v1::InstanceApplyFileInfo* out, const dscc::InstanceAp
   out->set_is_master(in.is_master);
 }
 
-inline void Fill(dvagent::v1::InstanceInfo* out, const dscc::InstanceInfo& in) {
+inline void Fill(dvagent::v1::InstanceInfo* out, const dscc::InstanceInfo& in,
+                 const FillContext& ctx) {
   out->set_instance_code(S(in.instance_code));
   out->set_domain_code(S(in.domain_code));
   out->set_instance_name(S(in.instance_name));
@@ -68,6 +102,13 @@ inline void Fill(dvagent::v1::InstanceInfo* out, const dscc::InstanceInfo& in) {
   for (const auto& f : in.instance_apply_files) {
     Fill(out->add_instance_apply_files(), f);
   }
+  out->set_can_manage(dscc::ops::IsInstanceManager(in.creator_user_id, ctx.current_user_id));
+  out->set_creator_name(S(ctx.NameOf(in.creator_user_id)));
+  // 挂载点按 CoreLib 的命名约定算，是否真挂着查挂载表——两者都不再由客户端拼。
+  const std::string code = S(in.instance_code);
+  out->set_mount_point(dscc::storage::MountPointForInstance(code));
+  out->set_mounted(
+      dscc::storage::ResolveInstancePath(dscc::storage::MountPointForInstance(code)).mounted);
 }
 
 inline void Fill(dvagent::v1::AuditInfo* out, const dscc::AuditInfo& in) {

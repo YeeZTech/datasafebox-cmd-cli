@@ -332,7 +332,9 @@ void RegisterInstanceRoutes(httplib::Server* server, const cli_support::AppConte
         for (const dscc::InstanceInfo& instance :
              ctx.bridge.ListInstances(domain.domain_code, &status)) {
           // 与 dv instance list 一致：默认只列当前账号创建的实例。
-          if (instance.creator_user_id.trimmed() == guard.session.user_id.trimmed()) {
+          // can_manage 由守护进程用 dscc::ops::IsInstanceManager 算好下发，
+          // 不在这里重新比一遍 creator_user_id——三端口径必须一致。
+          if (instance.can_manage) {
             instances.append(instance);
           }
         }
@@ -523,8 +525,8 @@ void RegisterAuditRoutes(httplib::Server* server, const cli_support::AppContext&
           if (bridge::IsDomainCreateFailed(domain)) {
             continue;
           }
-          // 审核是创建者的权限，非创建者查了也审不了。
-          if (domain.creator_user_id.trimmed() == guard.session.user_id.trimmed()) {
+          // 审核是创建者的权限，非创建者查了也审不了。同上，用下发的 can_manage。
+          if (domain.can_manage) {
             domains.append(domain);
           }
         }

@@ -94,6 +94,10 @@ service DvAgent {
   rpc ListDirectory(ListDirectoryRequest) returns (ListDirectoryReply);
   rpc ListBlockDevices(Empty) returns (BlockDeviceListReply);
 
+  // 路径 -> 它落在哪个安全域实例上。判定用的是 CoreLib 的挂载命名约定
+  // （dscc::storage::ResolveInstancePath），客户端不再用 "/mnt/" 前缀去反推。
+  rpc ResolvePath(ResolvePathRequest) returns (ResolvePathReply);
+
   // ---- db (hidden maintenance: inspect the encrypted local domain DB) ----
   // The per-user domain.db is WCDB-encrypted; only the daemon (which holds the
   // CoreLib-resolved cipher credential and keeps the DB open) can read it. These
@@ -178,6 +182,14 @@ message DomainInfo {
   uint64 created_at = 14;
   uint64 updated_at = 15;
   uint32 domain_type = 16;  // 1-用户安全域 2-典枢安全域
+  // 当前登录用户能否管理它（改描述/增删可见用户/停用/归档/删除/审核）。
+  // 由守护进程用 dscc::ops::IsDomainManager 算好下发，各客户端直接读——此前
+  // CLI/Web/webui/控制台各写了一遍"是不是创建者"，口径会漂移。
+  // 注意这只是**界面口径**，真正的裁决在后端（它对每个变更操作都校验创建者）。
+  bool can_manage = 17;
+  // 创建者的可展示名称（认证名>显示名>账号，都没有则为 auth_user_id）。
+  // 由守护进程解析，免得每个前端各写一套回落顺序。
+  string creator_name = 18;
 }
 
 message InstanceApplyFileInfo {
@@ -206,6 +218,17 @@ message InstanceInfo {
   // Absolute authorization deadline, epoch ms on the server clock; 0 =
   // permanent. Display only - see dscc/core/daemon/whitelist_ttl.h.
   uint64 expire_at = 14;
+  // 实例的磁盘布局，由守护进程按 CoreLib 的命名约定
+  // （dscc::storage::MountPointForInstance）填充。客户端**不要**再用
+  // "/mnt/" + 编号 去拼——约定变了拼的一方不会报错，只会静默失配。
+  string mount_point = 15;
+  // 挂载表里确实存在 mount_point <- /dev/mapper/dv-<编号>。
+  // instance_status 是"运行中"但此处为 false，即机器重启后挂载尚未恢复。
+  bool mounted = 16;
+  // 当前登录用户能否管理它（启动/删除/加白名单/导出）。同 DomainInfo.can_manage。
+  bool can_manage = 17;
+  // 创建者的可展示名称，同 DomainInfo.creator_name。
+  string creator_name = 18;
 }
 
 message AuditInfo {
@@ -423,6 +446,10 @@ message TransferProgress {
   uint64 total_bytes = 5;
   bool finished = 6;
   StatusReply status = 7;   // finished=true 时填充
+  // 阶段的中文文案，取自 CoreLib 的 dscc::transfer::StageText——发送端与
+  // `dv transfer recv` 因此对同一阶段说同样的话。此前网关自己写了一套措辞
+  // （"等待对方取件" vs 核心库的"等待对方连接"），同一次传输在两个入口显示不同。
+  string stage_text = 8;
 }
 
 message StartTransferReply {
@@ -440,10 +467,25 @@ message ActiveTransfer {
   uint64 processed_bytes = 7;
   uint64 total_bytes = 8;
   int64 started_at = 9;  // epoch 秒
+  // 阶段文案，同 TransferProgress.stage_text（取自 CoreLib 的 StageText）。
+  string stage_text = 10;
 }
 message ActiveTransferListReply {
   StatusReply status = 1;
   repeated ActiveTransfer transfers = 2;
+}
+
+message ResolvePathRequest { string path = 1; }
+message ResolvePathReply {
+  StatusReply status = 1;
+  string canonical_path = 2;
+  // 空 = 该路径与实例的磁盘布局无关（最常见情形：普通文件）。
+  string instance_code = 3;
+  string mount_point = 4;
+  // 挂载表里确实挂着。instance_code 非空但此处为 false = 目录还在、卷没挂上。
+  bool mounted = 5;
+  // 路径正好是挂载点本身，而不是它下面的子路径。
+  bool is_mount_root = 6;
 }
 
 // ---- 本地操作记录 ----

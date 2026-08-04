@@ -3,6 +3,7 @@
 #include <QJsonDocument>
 
 #include "utils/expire_date.h"
+#include "utils/utils.h"
 
 namespace web {
 namespace {
@@ -38,6 +39,10 @@ QJsonObject ToJson(const dscc::DomainInfo& info) {
   object.insert(QStringLiteral("syncStatus"), static_cast<int>(info.sync_status));
   object.insert(QStringLiteral("isArchived"), info.is_archived != 0);
   object.insert(QStringLiteral("creatorUserId"), info.creator_user_id);
+  // 由守护进程统一算好：canManage 是"当前用户能否管理"，creatorName 是创建者
+  // 的可展示名。前端不要再自己比 creatorUserId、也不要再写一套名字回落顺序。
+  object.insert(QStringLiteral("canManage"), info.can_manage);
+  object.insert(QStringLiteral("creatorName"), info.creator_name);
   object.insert(QStringLiteral("creatorUserName"), info.creator_user_name);
   object.insert(QStringLiteral("creatorDisplayName"), info.creator_display_name);
   object.insert(QStringLiteral("visibleUsers"), ToJsonArray(info.visible_users));
@@ -69,6 +74,13 @@ QJsonObject ToJson(const dscc::InstanceInfo& info) {
   object.insert(QStringLiteral("volumnSize"), static_cast<qint64>(info.volumn_size));
   object.insert(QStringLiteral("diskPartition"), info.disk_partition);
   object.insert(QStringLiteral("creatorUserId"), info.creator_user_id);
+  // 由守护进程统一算好：canManage 是"当前用户能否管理"，creatorName 是创建者
+  // 的可展示名。前端不要再自己比 creatorUserId、也不要再写一套名字回落顺序。
+  object.insert(QStringLiteral("canManage"), info.can_manage);
+  object.insert(QStringLiteral("creatorName"), info.creator_name);
+  // 挂载点/是否挂载由守护进程按 CoreLib 的命名约定算出，前端不要拼 "/mnt/"+编号。
+  object.insert(QStringLiteral("mountPoint"), info.mount_point);
+  object.insert(QStringLiteral("mounted"), info.mounted);
   object.insert(QStringLiteral("instanceStatus"), static_cast<int>(info.instance_status));
   object.insert(QStringLiteral("statusText"), bridge::InstanceStatusText(info.instance_status));
   object.insert(QStringLiteral("syncStatus"), static_cast<int>(info.sync_status));
@@ -138,16 +150,9 @@ QJsonObject ToJson(const bridge::InstanceStatusInfo& info) {
 }
 
 QString FormatBytes(quint64 bytes) {
-  static const char* const kUnits[] = {"B", "KB", "MB", "GB", "TB", "PB"};
-  double value = static_cast<double>(bytes);
-  size_t unit = 0;
-  while (value >= 1024.0 && unit + 1 < sizeof(kUnits) / sizeof(kUnits[0])) {
-    value /= 1024.0;
-    ++unit;
-  }
-  // 字节数不带小数（"512 B" 而不是 "512.0 B"），其余保留一位。
-  return unit == 0 ? QStringLiteral("%1 B").arg(bytes)
-                   : QStringLiteral("%1 %2").arg(value, 0, 'f', 1).arg(QLatin1String(kUnits[unit]));
+  // 只此一份实现（utils），与 dv 的表格输出同源——同一个容量在命令行与网页上
+  // 必须显示成同一个数。
+  return QString::fromStdString(utils::FormatBytes(bytes));
 }
 
 QJsonObject ToJson(const bridge::DirEntryInfo& info) {
