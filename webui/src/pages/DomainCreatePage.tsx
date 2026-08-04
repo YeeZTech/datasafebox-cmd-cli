@@ -18,7 +18,9 @@ export default function DomainCreatePage({ onDomainCreated }: { onDomainCreated?
   const [domainName, setDomainName] = useState("");
   const [nameFocused, setNameFocused] = useState(false);
   const [nameHovered, setNameHovered] = useState(false);
-  const [payer, setPayer] = useState("使用方");
+  // 默认不选中：对应 Qt 端 SecurityDomainForm.qml 的 payer: ""——费用承担方虽然
+  // 有默认惯例，但谁掏钱必须是用户主动点出来的，不能替他们悄悄选好。
+  const [payer, setPayer] = useState("");
   const [showPayerTooltip, setShowPayerTooltip] = useState(false);
   const [visibleUsers, setVisibleUsers] = useState<{ id: string; account: string; name: string }[]>([]);
   const [description, setDescription] = useState("");
@@ -30,7 +32,7 @@ export default function DomainCreatePage({ onDomainCreated }: { onDomainCreated?
 
   const trimmedName = domainName.trim();
   const nameError = domainNameError(trimmedName);
-  const isDisabled = !trimmedName || !!nameError || submitting;
+  const isDisabled = !trimmedName || !!nameError || !payer || submitting;
 
   const handleSubmit = async () => {
     if (isDisabled) return;

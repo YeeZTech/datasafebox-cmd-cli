@@ -16,7 +16,9 @@ import { Card, ErrorNotice, GridTable, Pagination, ProgressBar, Toast } from "..
 import { AddVisibleUserModal } from "../components/AddVisibleUserModal";
 
 function StatusBadge({ status }: { status: string }) {
-  const isDeactivated = status === "已停用";
+  // 后端 DomainStatusText 只吐 "运行中" / "已关闭" / "创建失败"，从没有过
+  // "已停用"——这里原先比错了字符串，导致徽标和下面的按钮状态永远判定不到位。
+  const isDeactivated = status === "已关闭";
   return (
     <span
       style={{
@@ -189,6 +191,10 @@ export default function DomainDetailPage({
   } | null>(null);
 
   const [showEncryptModal, setShowEncryptModal] = useState(false);
+  // 使用方（非创建者）点击"加密文件至此安全域"时的提示弹窗，对应 Qt 端
+  // UserEncryptHintDialog：加密只能由创建者执行，使用方点了不弹真正的加密
+  // 弹窗，只提示"接收加密文件即可"。
+  const [showEncryptHint, setShowEncryptHint] = useState(false);
 
   const [showEncryptSuccessModal, setShowEncryptSuccessModal] = useState(false);
   const [showGuide, setShowGuide] = useState(false);
@@ -213,6 +219,10 @@ export default function DomainDetailPage({
   // 安全域变更（描述/可见用户/停用/归档/删除）的 in-flight 与错误出口。
   const [actionPending, setActionPending] = useState(false);
   const [actionError, setActionError] = useState("");
+  // 归档/恢复成功提示，对应 main.qml 的 window.showArchiveToast("Archived/Restored
+  // successfully")；停用/移除/描述/可见用户改动走已有的错误 Toast 出口即可，唯独
+  // 归档类操作在 Qt 端专门有这条成功反馈。
+  const [actionNotice, setActionNotice] = useState("");
 
   // ---- 加密：真实作业 ----
   // 选中的是 dvagentd 主机上的绝对路径（经服务端文件选择器取得），不是浏览器
@@ -598,7 +608,10 @@ export default function DomainDetailPage({
     domainApi.detail(code).then(setDomain).catch((e: ApiError) => setError(e.message));
   }, [code, domains]);
 
-  const isDeactivated = domain?.statusText === "已停用";
+  // 同上：真实状态文案是 "已关闭"，不是 "已停用"（后端从不返回后者），
+  // 否则点了"停用此安全域"以后 statusText 已经变了，这里却永远判不出来。
+  const isDeactivated = domain?.statusText === "已关闭";
+  const isCreator = !!domain && !!session && domain.creatorUserId === session.userId;
 
   // 变更成功后重新拉一次详情，而不是就地改本地对象：后端会连带更新
   // updatedAt、状态等字段，本地拼出来的必然与真实记录有出入。
@@ -657,15 +670,17 @@ export default function DomainDetailPage({
 
   const handleToggleArchive = async () => {
     if (!domain) return;
-    const ok = await runDomainAction(
-      () => (domain.isArchived
-        ? domainApi.unarchive(domain.domainCode)
-        : domainApi.archive(domain.domainCode)),
-      { skipReload: true },
-    );
+    // 归档/恢复成功后停留在详情页，只刷新概要（按钮据此翻转文案）——对应
+    // main.qml 的 onDomainArchived/onDomainUnarchived 注释："保持在详情页、
+    // 不改变安全域状态"，不像停用/移除那样需要离开当前页。成功提示文案要在
+    // 调用前取 isArchived，回读后这个字段已经翻转了。
+    const wasArchived = domain.isArchived;
+    const ok = await runDomainAction(() => (wasArchived
+      ? domainApi.unarchive(domain.domainCode)
+      : domainApi.archive(domain.domainCode)));
     if (ok) {
+      setActionNotice(wasArchived ? "恢复成功" : "归档成功");
       onDomainChanged?.();
-      navigate("/");
     }
   };
 
@@ -738,9 +753,16 @@ export default function DomainDetailPage({
             创建安全域实例
           </button>
           <div style={{ position: "relative" }}>
+            {/* 加密入口按钮：对应 Qt 端 DomainInfoHeader.qml 的 encryptFileButton——
+                任何状态（含已停用）下都保持可点击，创建者点开真正的加密弹窗，
+                使用方点开的是"仅创建者可加密"的提示弹窗；已停用只挡在弹窗内的
+                "加密文件"提交按钮上（PRD 3.3/3.6），不挡这颗入口按钮。 */}
             <button
               ref={encryptBtnRef}
-              onClick={() => { if (!isDeactivated) { setEncryptSrcPath(""); setEncryptOutDir(""); setEncryptJobId(null); setShowEncryptModal(true); } }}
+              onClick={() => {
+                if (!isCreator) { setShowEncryptHint(true); return; }
+                setEncryptSrcPath(""); setEncryptOutDir(""); setEncryptJobId(null); setShowEncryptModal(true);
+              }}
               style={{
                 display: "flex",
                 alignItems: "center",
@@ -748,10 +770,10 @@ export default function DomainDetailPage({
                 height: 36,
                 padding: "0 16px",
                 borderRadius: "var(--radius-button)",
-                background: isDeactivated ? "#f5f5f5" : "var(--color-primary)",
-                color: isDeactivated ? "#d9d9d9" : "var(--color-primary-text)",
-                border: isDeactivated ? "1px solid #e8e8e8" : "none",
-                cursor: isDeactivated ? "not-allowed" : "pointer",
+                background: "var(--color-primary)",
+                color: "var(--color-primary-text)",
+                border: "none",
+                cursor: "pointer",
                 fontSize: "var(--font-body)",
                 fontWeight: 500,
                 transition: "background-color 120ms",
@@ -759,18 +781,10 @@ export default function DomainDetailPage({
                 position: "relative",
                 zIndex: showGuide ? 1002 : "auto",
               }}
-              onMouseEnter={(e) => {
-                if (!isDeactivated) e.currentTarget.style.backgroundColor = "#2A6A9A";
-              }}
-              onMouseLeave={(e) => {
-                if (!isDeactivated) e.currentTarget.style.backgroundColor = "var(--color-primary)";
-              }}
-              onMouseDown={(e) => {
-                if (!isDeactivated) e.currentTarget.style.backgroundColor = "#063367";
-              }}
-              onMouseUp={(e) => {
-                if (!isDeactivated) e.currentTarget.style.backgroundColor = "var(--color-primary)";
-              }}
+              onMouseEnter={(e) => { e.currentTarget.style.backgroundColor = "#2A6A9A"; }}
+              onMouseLeave={(e) => { e.currentTarget.style.backgroundColor = "var(--color-primary)"; }}
+              onMouseDown={(e) => { e.currentTarget.style.backgroundColor = "#063367"; }}
+              onMouseUp={(e) => { e.currentTarget.style.backgroundColor = "var(--color-primary)"; }}
             >
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                 <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
@@ -891,11 +905,22 @@ export default function DomainDetailPage({
                 {domain.payerText || "安全域创建方"}
               </span>
             </div>
+            {/* 停用时间：对应 Qt 端 DomainBasicInfoCard.qml，仅已停用时展示。 */}
+            {isDeactivated && (
+              <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+                <span style={{ fontSize: "14px", color: "var(--text-caption)" }}>停用时间</span>
+                <span style={{ fontSize: "16px", color: "var(--text-label)", fontWeight: 500 }}>
+                  {domain.updatedAtText}
+                </span>
+              </div>
+            )}
           </div>
           <div style={{ display: "flex", flexDirection: "column", gap: 4, marginTop: 24 }}>
             <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
               <span style={{ fontSize: "14px", color: "var(--text-caption)" }}>描述</span>
-              {!editingDescription && (
+              {/* 编辑入口：对应 Qt 端 DomainBasicInfoCard.qml，仅创建者可见——
+                  非创建者连编辑态都不能进入，跟其他创建者专属操作口径一致。 */}
+              {isCreator && !editingDescription && (
                 <a
                   href="#"
                   onClick={(e) => {
@@ -959,20 +984,21 @@ export default function DomainDetailPage({
                     >取消</button>
                     <button
                       onClick={() => { void handleSaveDescription(); }}
-                      disabled={actionPending}
+                      disabled={actionPending || isDeactivated}
+                      title={isDeactivated ? "安全域已停用，暂不支持该操作" : undefined}
                       style={{
                         height: 32,
                         padding: "0 16px",
                         borderRadius: 4,
                         border: "none",
-                        background: "var(--color-primary)",
+                        background: isDeactivated ? "#cbd5e0" : "var(--color-primary)",
                         color: "var(--color-primary-text)",
-                        cursor: "pointer",
+                        cursor: isDeactivated ? "not-allowed" : "pointer",
                         fontSize: "14px",
                         transition: "background-color 120ms",
                       }}
-                      onMouseEnter={(e) => { e.currentTarget.style.backgroundColor = "#2A6A9A"; }}
-                      onMouseLeave={(e) => { e.currentTarget.style.backgroundColor = "var(--color-primary)"; }}
+                      onMouseEnter={(e) => { if (!isDeactivated) e.currentTarget.style.backgroundColor = "#2A6A9A"; }}
+                      onMouseLeave={(e) => { if (!isDeactivated) e.currentTarget.style.backgroundColor = "var(--color-primary)"; }}
                     >保存</button>
                   </div>
                 </div>
@@ -997,8 +1023,11 @@ export default function DomainDetailPage({
         >
           <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 16 }}>
             <h3 style={{ fontSize: "var(--font-body)", color: "var(--text-heading)", margin: 0 }}>可见用户</h3>
+            {/* 添加按钮：对应 Qt 端 DomainVisibleUsersCard.qml，只按 isCreator 门禁——
+                创建者即使在已停用的安全域下也能打开弹窗（弹窗内提交按钮再按状态置灰），
+                不像其余"使用方"按钮那样按 isDeactivated 门禁。 */}
             <button
-              onClick={() => { if (!isDeactivated) setShowUserModal(true); }}
+              onClick={() => { if (isCreator) setShowUserModal(true); }}
               style={{
                 display: "flex",
                 alignItems: "center",
@@ -1006,24 +1035,24 @@ export default function DomainDetailPage({
                 height: 32,
                 padding: "0 12px",
                 borderRadius: 4,
-                background: isDeactivated ? "#f5f5f5" : "#FFFFFF",
-                color: isDeactivated ? "#d9d9d9" : "var(--color-primary)",
-                border: isDeactivated ? "1px solid #e8e8e8" : "1px solid var(--color-primary)",
-                cursor: isDeactivated ? "not-allowed" : "pointer",
+                background: isCreator ? "#FFFFFF" : "#f5f5f5",
+                color: isCreator ? "var(--color-primary)" : "#d9d9d9",
+                border: isCreator ? "1px solid var(--color-primary)" : "1px solid #e8e8e8",
+                cursor: isCreator ? "pointer" : "not-allowed",
                 fontSize: "var(--font-body)",
                 transition: "background-color 120ms, border-color 120ms",
               }}
               onMouseEnter={(e) => {
-                if (!isDeactivated) e.currentTarget.style.backgroundColor = "#E8F0FE";
+                if (isCreator) e.currentTarget.style.backgroundColor = "#E8F0FE";
               }}
               onMouseLeave={(e) => {
-                if (!isDeactivated) e.currentTarget.style.backgroundColor = "#FFFFFF";
+                if (isCreator) e.currentTarget.style.backgroundColor = "#FFFFFF";
               }}
               onMouseDown={(e) => {
-                if (!isDeactivated) e.currentTarget.style.backgroundColor = "#D0E0FA";
+                if (isCreator) e.currentTarget.style.backgroundColor = "#D0E0FA";
               }}
               onMouseUp={(e) => {
-                if (!isDeactivated) e.currentTarget.style.backgroundColor = "#FFFFFF";
+                if (isCreator) e.currentTarget.style.backgroundColor = "#FFFFFF";
               }}
             >
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
@@ -1043,28 +1072,43 @@ export default function DomainDetailPage({
                 { key: "authName", title: "典枢号", value: (u) => resolveDisplayName(u.authUserId) },
                 { key: "account", title: "用户昵称", width: "280px", align: "center", value: (u) => u.account },
                 {
-                  key: "action", title: "操作", align: "right", render: (u) => (
-                    <button
-                      onClick={() => { void handleRemoveUser(u.authUserId); }}
-                      style={{ border: "none", background: "none", color: "#ff4d4f", cursor: "pointer", fontSize: "14px", padding: 0, transition: "color 120ms" }}
-                      onMouseEnter={(e) => { e.currentTarget.style.color = "#d9363e"; e.currentTarget.style.textDecoration = "underline"; }}
-                      onMouseLeave={(e) => { e.currentTarget.style.color = "#ff4d4f"; e.currentTarget.style.textDecoration = "none"; }}
-                    >移除</button>
-                  ),
+                  // 移除是即时操作、没有二次弹窗，所以直接在这一颗按钮上同时按
+                  // isCreator 和 !isDeactivated 门禁（对应 DomainVisibleUsersCard.qml
+                  // 的 !isDomainReadOnly = isCreator && !isDomainInactive）。
+                  key: "action", title: "操作", align: "right", render: (u) => {
+                    const removable = isCreator && !isDeactivated;
+                    return (
+                      <button
+                        onClick={() => { if (removable) void handleRemoveUser(u.authUserId); }}
+                        disabled={!removable}
+                        title={!isCreator ? "仅创建者可移除可见用户" : (isDeactivated ? "安全域已停用，暂不支持该操作" : undefined)}
+                        style={{
+                          border: "none", background: "none",
+                          color: removable ? "#ff4d4f" : "#d9d9d9",
+                          cursor: removable ? "pointer" : "not-allowed",
+                          fontSize: "14px", padding: 0, transition: "color 120ms",
+                        }}
+                        onMouseEnter={(e) => { if (removable) { e.currentTarget.style.color = "#d9363e"; e.currentTarget.style.textDecoration = "underline"; } }}
+                        onMouseLeave={(e) => { if (removable) { e.currentTarget.style.color = "#ff4d4f"; e.currentTarget.style.textDecoration = "none"; } }}
+                      >移除</button>
+                    );
+                  },
                 },
               ]}
             />
           )}
         </Card>
 
-        {/* 添加可见用户弹窗：与创建安全域页复用同一个组件，行为必须一致。触发
-            按钮已经在 isDeactivated 时不让打开弹窗（见上面"添加"按钮），弹窗内部
-            不需要再重复这条判断。 */}
+        {/* 添加可见用户弹窗：与创建安全域页复用同一个组件。触发按钮已经按 isCreator
+            门禁（见上面"添加"按钮），这里再传 disableSubmit 让已停用安全域下打开的
+            弹窗把"添加"提交按钮置灰，对应 AddVisibleUserDialog.qml 的 domainInactive。 */}
         <AddVisibleUserModal
           open={showUserModal}
           existingAccounts={(domain?.visibleUsers ?? []).map((u) => u.account)}
           onAdd={handleAddUser}
           onClose={() => setShowUserModal(false)}
+          disableSubmit={isDeactivated}
+          disableSubmitReason="安全域已停用，暂不支持该操作"
         />
 
         {/* 加密文件（本次会话内的真实结果；系统尚无加密历史的持久化存储） */}
@@ -1260,8 +1304,39 @@ export default function DomainDetailPage({
       </div>
 
       <div style={{ marginTop: "auto", paddingTop: 24, display: "flex", justifyContent: "center", gap: 12 }}>
-        {/* 归档/恢复按钮 - 已停用时不显示 */}
-        {!isDeactivated && (
+        {/* 停用/移除按钮：对应 Qt 端 DomainTabView.qml 的 disableBtn/removeBtn，
+            两者互斥（一个要求未停用、一个要求已停用）且都只对创建者可见，
+            所以在这里合并成一个按钮、按 isDeactivated 切换文案即可等价实现。
+            对应 CLI 的 close/delete，同样要求创建者身份（domain/common.cpp 的
+            EnsureCreator）。 */}
+        {isCreator && (
+        <button
+          onClick={isDeactivated ? () => setShowRemoveConfirmModal(true) : handleDeactivate}
+          disabled={false}
+          style={{
+            height: 36,
+            padding: "0 24px",
+            borderRadius: "var(--radius-button)",
+            background: "#FFFFFF",
+            color: "#ff4d4f",
+            border: "1px solid #ff4d4f",
+            cursor: "pointer",
+            fontSize: "var(--font-body)",
+            transition: "background-color 120ms, border-color 120ms",
+          }}
+          onMouseEnter={(e) => { e.currentTarget.style.backgroundColor = "#fff1f0"; }}
+          onMouseLeave={(e) => { e.currentTarget.style.backgroundColor = "#FFFFFF"; }}
+          onMouseDown={(e) => { e.currentTarget.style.backgroundColor = "#ffccc7"; }}
+          onMouseUp={(e) => { e.currentTarget.style.backgroundColor = "#FFFFFF"; }}
+        >
+          {isDeactivated ? "移除此安全域" : "停用此安全域"}
+        </button>
+        )}
+
+        {/* 归档/恢复按钮：对应 Qt 端的 archiveBtn/restoreBtn，注释明确写着
+            "always available, any status / any role" ——不受停用状态或创建者
+            身份影响，任何能看到这个安全域的人随时都能操作（归档只是个人视图
+            分类，不改变安全域本身的任何状态）。之前"已停用时不显示"是错的。 */}
         <div style={{ position: "relative" }}>
           <button
             onClick={() => { void handleToggleArchive(); }}
@@ -1324,29 +1399,6 @@ export default function DomainDetailPage({
             }} />
           </div>
         </div>
-        )}
-
-        <button
-          onClick={isDeactivated ? () => setShowRemoveConfirmModal(true) : handleDeactivate}
-          disabled={false}
-          style={{
-            height: 36,
-            padding: "0 24px",
-            borderRadius: "var(--radius-button)",
-            background: "#FFFFFF",
-            color: "#ff4d4f",
-            border: "1px solid #ff4d4f",
-            cursor: "pointer",
-            fontSize: "var(--font-body)",
-            transition: "background-color 120ms, border-color 120ms",
-          }}
-          onMouseEnter={(e) => { e.currentTarget.style.backgroundColor = "#fff1f0"; }}
-          onMouseLeave={(e) => { e.currentTarget.style.backgroundColor = "#FFFFFF"; }}
-          onMouseDown={(e) => { e.currentTarget.style.backgroundColor = "#ffccc7"; }}
-          onMouseUp={(e) => { e.currentTarget.style.backgroundColor = "#FFFFFF"; }}
-        >
-          {isDeactivated ? "移除此安全域" : "停用此安全域"}
-        </button>
       </div>
 
       {/* 安全域实例申请详情弹窗：字段布局与文案取自 Qt InstanceDetailDialog.qml */}
@@ -1826,6 +1878,63 @@ export default function DomainDetailPage({
         </div>
       )}
 
+      {/* 使用方点"加密文件至此安全域"时的提示弹窗，对应 Qt 端 UserEncryptHintDialog：
+          仅作提示，取消/确定都只是关闭弹窗，不触发任何操作 (PRD 3.6)。 */}
+      {showEncryptHint && (
+        <div
+          onClick={() => setShowEncryptHint(false)}
+          style={{
+            position: "fixed", inset: 0, background: "rgba(0, 0, 0, 0.5)",
+            display: "flex", alignItems: "center", justifyContent: "center", zIndex: 1000,
+          }}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            style={{ width: 480, background: "#FFFFFF", borderRadius: 8, padding: 32, boxShadow: "0 4px 20px rgba(0,0,0,0.15)" }}
+          >
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 24 }}>
+              <h2 style={{ fontSize: "22px", fontWeight: "bold", color: "var(--text-heading)", margin: 0 }}>加密文件</h2>
+              <button
+                onClick={() => setShowEncryptHint(false)}
+                style={{
+                  width: 24, height: 24, borderRadius: 12, border: "none", background: "transparent",
+                  color: "var(--text-label)", fontSize: "20px", cursor: "pointer",
+                  display: "flex", alignItems: "center", justifyContent: "center", padding: 0, lineHeight: 1,
+                  transition: "background-color 120ms, color 120ms",
+                }}
+                onMouseEnter={(e) => { e.currentTarget.style.background = "var(--bg-gray)"; e.currentTarget.style.color = "var(--color-primary)"; }}
+                onMouseLeave={(e) => { e.currentTarget.style.background = "transparent"; e.currentTarget.style.color = "var(--text-label)"; }}
+              >×</button>
+            </div>
+            <p style={{ fontSize: "14px", color: "var(--text-caption)", lineHeight: 1.7, margin: "0 0 32px" }}>
+              加密操作仅由安全域创建方执行。使用方只需接收加密文件，并将其导入安全域实例，即可正常使用。
+            </p>
+            <div style={{ display: "flex", justifyContent: "flex-end", gap: 12 }}>
+              <button
+                onClick={() => setShowEncryptHint(false)}
+                style={{
+                  height: 36, padding: "0 20px", borderRadius: 4, background: "#FFFFFF",
+                  color: "var(--text-label)", border: "1px solid var(--border-field)", cursor: "pointer",
+                  fontSize: "14px", transition: "background-color 120ms",
+                }}
+                onMouseEnter={(e) => { e.currentTarget.style.backgroundColor = "#f5f5f5"; }}
+                onMouseLeave={(e) => { e.currentTarget.style.backgroundColor = "#FFFFFF"; }}
+              >取消</button>
+              <button
+                onClick={() => setShowEncryptHint(false)}
+                style={{
+                  height: 36, padding: "0 20px", borderRadius: 4, border: "none",
+                  background: "var(--color-primary)", color: "var(--color-primary-text)", cursor: "pointer",
+                  fontSize: "14px", transition: "background-color 120ms",
+                }}
+                onMouseEnter={(e) => { e.currentTarget.style.backgroundColor = "#2A6A9A"; }}
+                onMouseLeave={(e) => { e.currentTarget.style.backgroundColor = "var(--color-primary)"; }}
+              >确定</button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* 加密文件至此安全域弹窗（对应 dv domain encrypt） */}
       {showEncryptModal && (
         <div
@@ -2022,23 +2131,24 @@ export default function DomainDetailPage({
               >取消</button>
               <button
                 onClick={() => { void startEncrypt(); }}
-                disabled={!encryptSrcPath || isEncrypting}
+                disabled={!encryptSrcPath || isEncrypting || isDeactivated}
+                title={isDeactivated ? "安全域已停用，暂不支持该操作" : undefined}
                 style={{
                   height: 36,
                   padding: "0 20px",
                   borderRadius: 4,
                   border: "none",
-                  background: (!encryptSrcPath || isEncrypting) ? "#cbd5e0" : "var(--color-primary)",
-                  color: (!encryptSrcPath || isEncrypting) ? "#FFFFFF" : "var(--color-primary-text)",
-                  cursor: (!encryptSrcPath || isEncrypting) ? "not-allowed" : "pointer",
+                  background: (!encryptSrcPath || isEncrypting || isDeactivated) ? "#cbd5e0" : "var(--color-primary)",
+                  color: (!encryptSrcPath || isEncrypting || isDeactivated) ? "#FFFFFF" : "var(--color-primary-text)",
+                  cursor: (!encryptSrcPath || isEncrypting || isDeactivated) ? "not-allowed" : "pointer",
                   fontSize: "14px",
                   transition: "background-color 120ms",
                 }}
                 onMouseEnter={(e) => {
-                  if (encryptSrcPath && !isEncrypting) e.currentTarget.style.backgroundColor = "#2A6A9A";
+                  if (encryptSrcPath && !isEncrypting && !isDeactivated) e.currentTarget.style.backgroundColor = "#2A6A9A";
                 }}
                 onMouseLeave={(e) => {
-                  if (encryptSrcPath && !isEncrypting) e.currentTarget.style.backgroundColor = "var(--color-primary)";
+                  if (encryptSrcPath && !isEncrypting && !isDeactivated) e.currentTarget.style.backgroundColor = "var(--color-primary)";
                 }}
               >{isEncrypting ? "加密中…" : "加密文件"}</button>
             </div>
@@ -2692,6 +2802,7 @@ export default function DomainDetailPage({
       {/* 变更类操作的统一错误出口。接真实接口后每一次变更都可能被后端拒绝
           （权限、状态非法、重名…），必须把 message 显示出来，而不是装作成功。 */}
       <Toast message={actionError} onClose={() => setActionError("")} />
+      <Toast message={actionNotice} kind="success" onClose={() => setActionNotice("")} />
     </div>
   );
 }

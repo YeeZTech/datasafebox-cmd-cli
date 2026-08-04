@@ -13,6 +13,8 @@ export function AddVisibleUserModal({
   existingAccounts,
   onAdd,
   onClose,
+  disableSubmit = false,
+  disableSubmitReason,
 }: {
   open: boolean;
   /** 已在列表中的账号，用于本地去重提示，不需要打后端。 */
@@ -20,6 +22,13 @@ export function AddVisibleUserModal({
   /** 失败时 throw，错误信息（如"未找到用户: xxx"）会原样显示在弹窗里。 */
   onAdd: (account: string) => Promise<void>;
   onClose: () => void;
+  /**
+   * 安全域已停用时创建者仍可打开这个弹窗，但"添加"提交按钮要置灰，对应 Qt 端
+   * AddVisibleUserDialog.qml 的 domainInactive（PRD 3.3）。创建安全域页新建的
+   * 域必然是运行中，不传即可。
+   */
+  disableSubmit?: boolean;
+  disableSubmitReason?: string;
 }) {
   const [account, setAccount] = useState("");
   const [error, setError] = useState("");
@@ -62,7 +71,12 @@ export function AddVisibleUserModal({
       footer={
         <>
           <Button accent onClick={close} disabled={pending}>取消</Button>
-          <Button variant="primary" onClick={() => void handleAdd()} disabled={!account.trim() || pending}>
+          <Button
+            variant="primary"
+            onClick={() => void handleAdd()}
+            disabled={!account.trim() || pending || disableSubmit}
+            title={disableSubmit ? disableSubmitReason : undefined}
+          >
             {pending ? "校验中…" : "添加"}
           </Button>
         </>

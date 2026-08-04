@@ -212,6 +212,7 @@ function CollapsibleGroup({
   children,
   defaultOpen = true,
   scrollable = true,
+  titlePadding = "6px 10px",
 }: {
   title: string;
   icon?: React.ReactNode;
@@ -220,6 +221,9 @@ function CollapsibleGroup({
   // 嵌套的子分组（如「归档」）不单独滚动，避免和外层分组的滚动条叠在一起，
   // 显示成两条滚动条；它的内容仍在外层分组的滚动区域内，照样会被裁剪。
   scrollable?: boolean;
+  // 标题是加粗文本（小标题），而非普通菜单项，上下间距可按需加大，
+  // 与相邻列表项区分开（如「归档」子分组）。
+  titlePadding?: string;
 }) {
   const [isOpen, setIsOpen] = useState(defaultOpen);
   const [hovered, setHovered] = useState(false);
@@ -235,7 +239,7 @@ function CollapsibleGroup({
           display: "flex",
           alignItems: "center",
           gap: 8,
-          padding: "6px 10px",
+          padding: titlePadding,
           background: hovered ? "#eaf2fb" : "none",
           border: "none",
           borderRadius: 4,
@@ -395,7 +399,7 @@ export default function Sidebar({
 
           {/* 归档子分组 - 仅当有归档时显示 */}
           {domains.filter((d) => d.isArchived).length > 0 && (
-            <CollapsibleGroup title="归档" defaultOpen={false} scrollable={false}>
+            <CollapsibleGroup title="归档" defaultOpen={false} scrollable={false} titlePadding="12px 10px 10px">
               {domains.filter((d) => d.isArchived).sort(byCreatedAtDesc).map((d) => (
                 <NavLink
                   key={d.domainCode}

@@ -69,7 +69,7 @@ const variantColors: Record<ButtonVariant, { idle: string; hover: string; presse
   danger: { idle: "var(--btn-danger)", hover: "var(--btn-danger-hover)", pressed: "var(--btn-danger-pressed)", text: "#fff" },
 };
 
-export function Button({ variant = "secondary", accent, disabled, onClick, children, type }: {
+export function Button({ variant = "secondary", accent, disabled, onClick, children, type, title }: {
   variant?: ButtonVariant;
   /**
    * 仅对 secondary 生效：次要按钮挨着蓝色主按钮时（弹窗里"取消"配"确定/提交"）
@@ -83,6 +83,8 @@ export function Button({ variant = "secondary", accent, disabled, onClick, child
   onClick?: () => void;
   children: ReactNode;
   type?: "button" | "submit";
+  /** disabled 时的原生 hover 提示，对应 Qt 端置灰按钮的 HintTooltip。 */
+  title?: string;
 }) {
   const [state, setState] = useState<"idle" | "hover" | "pressed">("idle");
   const c = variantColors[variant];
@@ -95,6 +97,7 @@ export function Button({ variant = "secondary", accent, disabled, onClick, child
     <button
       type={type ?? "button"}
       disabled={disabled}
+      title={title}
       onClick={onClick}
       onMouseEnter={() => setState("hover")}
       onMouseLeave={() => setState("idle")}

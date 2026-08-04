@@ -636,7 +636,16 @@ void RegisterMessageRoutes(httplib::Server* server, const cli_support::AppContex
   server->Get("/api/messages", [ctx](const httplib::Request& req, httplib::Response& res) {
     Guarded(ctx, req, res, [&ctx](const GuardOutcome&, httplib::Response& r) {
       bridge::OpResult status;
-      const auto messages = ctx.bridge.ListMessages(&status);
+      auto messages = ctx.bridge.ListMessages(&status);
+      // 核心库按 id 升序返回（旧消息在前),这里按时间倒序重排，
+      // 与 CLI 端 message_commands::SortedMessages、桌面端 DsccBridge::loadMessageList 保持一致，
+      // 使前端分页第一页显示最新消息。
+      std::sort(messages.begin(), messages.end(),
+                [](const dscc::MessageInfo& a, const dscc::MessageInfo& b) {
+                  const uint64_t ta = a.created_at > 0 ? a.created_at : a.time;
+                  const uint64_t tb = b.created_at > 0 ? b.created_at : b.time;
+                  return ta > tb;
+                });
       SetQueryResult(&r, status, ToJsonArray(messages), "messages");
     });
   });
