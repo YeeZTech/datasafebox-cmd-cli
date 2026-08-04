@@ -3,22 +3,16 @@
 #include <QDateTime>
 #include <QDir>
 #include <QFile>
-#include <QSqlDatabase>
 #include <QSqlError>
 #include <QSqlQuery>
 #include <QVariant>
+#include <atomic>
 #include <iostream>
 
 #include "bridge/app_paths.h"
 
 namespace daemon_rt {
 namespace {
-
-constexpr const char* kConnectionName = "dv_records";
-
-QSqlDatabase Db(const QString& connection_name) {
-  return QSqlDatabase::database(connection_name, /*open=*/false);
-}
 
 // 默认构造的 QString 是 null，Qt 会把它绑成 SQL NULL，撞上列上的 NOT NULL 约束。
 // 这条路径在生产里很常见——加密成功时 error 就是个空 QString——因此所有文本绑定
@@ -36,40 +30,7 @@ bool Exec(QSqlDatabase db, const QString& sql, QString* error) {
   return false;
 }
 
-}  // namespace
-
-RecordStore& RecordStore::Instance() {
-  static RecordStore store;
-  return store;
-}
-
-bool RecordStore::Open(QString* error) {
-  std::lock_guard<std::mutex> lock(mutex_);
-  if (opened_) {
-    return true;
-  }
-  QString ignored;
-  if (!app_paths::EnsureDataRoot(&ignored)) {
-    if (error != nullptr) {
-      *error = QStringLiteral("数据根不可用: ") + ignored;
-    }
-    return false;
-  }
-
-  const QString path = app_paths::DataRoot() + QStringLiteral("/records.db");
-  QSqlDatabase db =
-      QSqlDatabase::addDatabase(QStringLiteral("QSQLITE"), QLatin1String(kConnectionName));
-  db.setDatabaseName(path);
-  if (!db.open()) {
-    if (error != nullptr) {
-      *error = db.lastError().text();
-    }
-    QSqlDatabase::removeDatabase(QLatin1String(kConnectionName));
-    return false;
-  }
-  // 记录里含文件路径，属于用户隐私；库文件仅属主可读写。
-  QFile::setPermissions(path, QFile::ReadOwner | QFile::WriteOwner);
-
+bool EnsureSchema(QSqlDatabase db, QString* error) {
   // WAL：写入点在传输/加密收尾，读取点是另一条 gRPC 调用，别互相阻塞。
   Exec(db, QStringLiteral("PRAGMA journal_mode=WAL"), nullptr);
 
@@ -108,18 +69,107 @@ bool RecordStore::Open(QString* error) {
       "  WHERE transfer_id <> ''",
   };
   for (const char* sql : kSchema) {
-    QString exec_error;
-    if (!Exec(db, QLatin1String(sql), &exec_error)) {
-      if (error != nullptr) {
-        *error = exec_error;
-      }
-      db.close();
-      QSqlDatabase::removeDatabase(QLatin1String(kConnectionName));
+    if (!Exec(db, QLatin1String(sql), error)) {
       return false;
     }
   }
+  return true;
+}
 
-  connection_name_ = QLatin1String(kConnectionName);
+std::atomic<uint64_t> g_connection_seq{0};
+
+// 连接与线程同生共死。
+//
+// 不能只拿线程 id 当连接名缓存：gRPC 线程池的线程会退出，而 pthread id 会被后来
+// 的线程复用。一旦复用到某个属于已退出线程的连接上，Qt 会拒绝交出它并报
+// "database does not belong to the calling thread" + "database not open"——本记录
+// 库此前每次读写都失败，正是这个原因。
+//
+// 因此：连接名用全局自增序号（永不重名），并靠 thread_local 的析构在线程退出时
+// 注销连接，不给下一个线程留下任何可复用的残留。
+struct ThreadConnection {
+  QString name;
+  ~ThreadConnection() {
+    if (name.isEmpty()) {
+      return;
+    }
+    {
+      QSqlDatabase db = QSqlDatabase::database(name, /*open=*/false);
+      if (db.isValid()) {
+        db.close();
+      }
+    }
+    QSqlDatabase::removeDatabase(name);
+  }
+};
+
+}  // namespace
+
+RecordStore& RecordStore::Instance() {
+  static RecordStore store;
+  return store;
+}
+
+QSqlDatabase RecordStore::ConnectionForCurrentThread(QString* error) const {
+  if (db_path_.isEmpty()) {
+    return QSqlDatabase();
+  }
+  static thread_local ThreadConnection tls;
+  if (!tls.name.isEmpty()) {
+    QSqlDatabase existing = QSqlDatabase::database(tls.name, /*open=*/false);
+    if (existing.isValid() && existing.isOpen()) {
+      return existing;
+    }
+    // 连接意外失效：丢弃重开，别把坏连接一直传下去。
+    QSqlDatabase::removeDatabase(tls.name);
+    tls.name.clear();
+  }
+
+  const QString name =
+      QStringLiteral("dv_records_%1").arg(g_connection_seq.fetch_add(1, std::memory_order_relaxed));
+  QSqlDatabase db = QSqlDatabase::addDatabase(QStringLiteral("QSQLITE"), name);
+  db.setDatabaseName(db_path_);
+  if (!db.open()) {
+    if (error != nullptr) {
+      *error = db.lastError().text();
+    }
+    QSqlDatabase::removeDatabase(name);
+    return QSqlDatabase();
+  }
+  if (!EnsureSchema(db, error)) {
+    db.close();
+    QSqlDatabase::removeDatabase(name);
+    return QSqlDatabase();
+  }
+  tls.name = name;
+  return db;
+}
+
+bool RecordStore::Open(QString* error) {
+  std::lock_guard<std::mutex> lock(mutex_);
+  if (opened_) {
+    return true;
+  }
+  QString ignored;
+  if (!app_paths::EnsureDataRoot(&ignored)) {
+    if (error != nullptr) {
+      *error = QStringLiteral("数据根不可用: ") + ignored;
+    }
+    return false;
+  }
+
+  db_path_ = app_paths::DataRoot() + QStringLiteral("/records.db");
+  QString open_error;
+  if (!ConnectionForCurrentThread(&open_error).isOpen()) {
+    if (error != nullptr) {
+      *error = open_error;
+    }
+    db_path_.clear();
+    return false;
+  }
+  // 记录里含文件路径，属于用户隐私；库文件仅属主可读写。
+  QFile::setPermissions(db_path_, QFile::ReadOwner | QFile::WriteOwner);
+
   opened_ = true;
   return true;
 }
@@ -129,7 +179,7 @@ void RecordStore::AddEncryptRecord(const EncryptRecord& record) {
   if (!opened_) {
     return;
   }
-  QSqlQuery query(Db(connection_name_));
+  QSqlQuery query(ConnectionForCurrentThread(nullptr));
   query.prepare(QStringLiteral(
       "INSERT INTO encrypt_record (user_id, domain_code, src_path, dst_path, size, created_at,"
       " ok, error) VALUES (?, ?, ?, ?, ?, ?, ?, ?)"));
@@ -157,7 +207,7 @@ std::vector<EncryptRecord> RecordStore::ListEncryptRecords(const QString& user_i
   if (!opened_) {
     return result;
   }
-  QSqlQuery query(Db(connection_name_));
+  QSqlQuery query(ConnectionForCurrentThread(nullptr));
   const bool by_domain = !domain_code.trimmed().isEmpty();
   query.prepare(QStringLiteral("SELECT id, user_id, domain_code, src_path, dst_path, size,"
                                " created_at, ok, error FROM encrypt_record WHERE user_id = ?") +
@@ -194,7 +244,7 @@ void RecordStore::UpsertTransferRecord(const TransferRecord& record) {
   if (!opened_) {
     return;
   }
-  QSqlQuery query(Db(connection_name_));
+  QSqlQuery query(ConnectionForCurrentThread(nullptr));
   if (record.transfer_id.isEmpty()) {
     // 接收端：没有 transfer_id，直接插一条终态记录。
     query.prepare(QStringLiteral(
@@ -247,7 +297,7 @@ void RecordStore::UpsertTransferRecord(const TransferRecord& record) {
     return;
   }
 
-  QSqlQuery insert(Db(connection_name_));
+  QSqlQuery insert(ConnectionForCurrentThread(nullptr));
   insert.prepare(QStringLiteral(
       "INSERT INTO transfer_record (user_id, transfer_id, direction, file_path, file_name,"
       " size, bytes, room_code, domain_code, instance_code, started_at, finished_at, status,"
@@ -279,7 +329,7 @@ std::vector<TransferRecord> RecordStore::ListTransferRecords(const QString& user
   if (!opened_) {
     return result;
   }
-  QSqlQuery query(Db(connection_name_));
+  QSqlQuery query(ConnectionForCurrentThread(nullptr));
   query.prepare(QStringLiteral(
       "SELECT id, user_id, transfer_id, direction, file_path, file_name, size, bytes, room_code,"
       " domain_code, instance_code, started_at, finished_at, status, error FROM transfer_record"
@@ -318,7 +368,7 @@ bool RecordStore::DeleteTransferRecord(const QString& user_id, int64_t id) {
   if (!opened_) {
     return false;
   }
-  QSqlQuery query(Db(connection_name_));
+  QSqlQuery query(ConnectionForCurrentThread(nullptr));
   // user_id 一并进 WHERE：删除只能删自己的记录，不接受靠 id 猜别人的行。
   query.prepare(QStringLiteral("DELETE FROM transfer_record WHERE id = ? AND user_id = ?"));
   query.addBindValue(static_cast<qlonglong>(id));

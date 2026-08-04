@@ -664,12 +664,13 @@ OpResult DsccBridge::ExportFileFromInstance(const QString& instance_code,
 }
 
 OpResult DsccBridge::EncryptFile(const QString& src_file, const QString& dst_file,
-                                 const QString& public_key, const ProgressFn& progress,
-                                 QString* result_path) {
+                                 const QString& public_key, const QString& domain_code,
+                                 const ProgressFn& progress, QString* result_path) {
   dvagent::v1::EncryptFileRequest req;
   req.set_src_file(S(src_file));
   req.set_dst_file(S(dst_file));
   req.set_public_key(S(public_key));
+  req.set_domain_code(S(domain_code));
   grpc::ClientContext ctx;
   auto reader = impl_->stub->EncryptFile(&ctx, req);
   return DriveProgress(reader.get(), progress, result_path);

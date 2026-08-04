@@ -29,11 +29,15 @@ void SetError(httplib::Response* res, int code, const QString& message) {
 }
 
 // 守卫 + 取出会话。流式端点同样不能绕过身份校验。
+//
+// subscription_only：进度订阅端点置真，跳过 EnsureSession——它会去抢守护进程的
+// op_mutex_，而那把锁正被要观察的长任务持有（详见 RuntimeGuard::PrepareForSubscription）。
 bool GuardStream(const cli_support::AppContext& ctx, const httplib::Request& req,
-                 httplib::Response& res, GuardOutcome* outcome) {
+                 httplib::Response& res, GuardOutcome* outcome, bool subscription_only = false) {
   const auto cookie =
       SessionSigner::Verify(SessionSigner::ExtractFromHeader(req.get_header_value("Cookie")));
-  *outcome = RuntimeGuard::Prepare(ctx, cookie);
+  *outcome = subscription_only ? RuntimeGuard::PrepareForSubscription(ctx, cookie)
+                               : RuntimeGuard::Prepare(ctx, cookie);
   if (!outcome->ok) {
     SetError(&res, outcome->code, outcome->message);
     return false;
@@ -156,15 +160,17 @@ void RegisterStreamRoutes(httplib::Server* server, const cli_support::AppContext
     // 并在收尾帧回传实际路径。浏览器看不到那台机器的文件系统，推导不了重名。
     const QString dst = body.value(QStringLiteral("dstFile")).toString().trimmed();
     const QString pub_key = body.value(QStringLiteral("publicKey")).toString().trimmed();
+    // 归属安全域：只写进本地加密流水，供详情页的「已加密文件」按域过滤。
+    const QString domain_code = body.value(QStringLiteral("domainCode")).toString().trimmed();
     if (src.isEmpty() || pub_key.isEmpty()) {
       SetError(&res, 2, QStringLiteral("srcFile / publicKey 均为必填"));
       return;
     }
     const std::string job_id = JobRegistry::Instance().StartRich(
-        [ctx, src, dst, pub_key](const JobRegistry::Handle& handle) {
+        [ctx, src, dst, pub_key, domain_code](const JobRegistry::Handle& handle) {
           QString result_path;
           const bridge::OpResult result = ctx.bridge.EncryptFile(
-              src, dst, pub_key,
+              src, dst, pub_key, domain_code,
               [&handle](quint64 processed, quint64 total) { handle.SetProgress(processed, total); },
               &result_path);
           handle.SetResultPath(result_path);
@@ -211,7 +217,7 @@ void RegisterStreamRoutes(httplib::Server* server, const cli_support::AppContext
   server->Get(R"(/api/transfers/([^/]+)/events)", [ctx](const httplib::Request& req,
                                                         httplib::Response& res) {
     GuardOutcome guard;
-    if (!GuardStream(ctx, req, res, &guard)) {
+    if (!GuardStream(ctx, req, res, &guard, /*subscription_only=*/true)) {
       return;
     }
     const QString transfer_id = Q(req.matches[1]);
@@ -300,7 +306,7 @@ void RegisterStreamRoutes(httplib::Server* server, const cli_support::AppContext
   server->Get(R"(/api/jobs/([^/]+)/events)", [ctx](const httplib::Request& req,
                                                    httplib::Response& res) {
     GuardOutcome guard;
-    if (!GuardStream(ctx, req, res, &guard)) {
+    if (!GuardStream(ctx, req, res, &guard, /*subscription_only=*/true)) {
       return;
     }
     const std::string job_id = req.matches[1];
@@ -318,17 +324,30 @@ void RegisterStreamRoutes(httplib::Server* server, const cli_support::AppContext
       JobStage last_stage = JobStage::kFinished;
       QString last_room_code;
       bool first = true;
+      auto last_sent = std::chrono::steady_clock::now();
       while (JobRegistry::Instance().Get(job_id, &snapshot)) {
+        // 大文件加密/导入可能长时间没有可上报的字节级进度（SDK 不总是提供
+        // total，见 EncryptFile 的 ProgressFn 注释），若这期间只按"有无变化"
+        // 判定要不要下推，会整段时间一个字节都不写。SSH 端口转发/反向代理/
+        // 浏览器的空闲连接计时器正是靠"多久没收到字节"掐断连接的——真正的
+        // done 帧因此可能永远送不到已经被判定为死连接的浏览器。这里补一条
+        // 2s 心跳强制下推，与 /api/transfers/.../events 那条心跳同一动机、
+        // 同一周期。
+        const auto now = std::chrono::steady_clock::now();
+        const bool heartbeat_due =
+            std::chrono::duration_cast<std::chrono::milliseconds>(now - last_sent).count() >= 2000;
         // 变更判定必须同时看 stage 与 roomCode：传输作业从"申请取件码"跳到
         // "等待对端"时携带着取件码却一个字节都没动，只比 processed 的话这一
         // 帧永远推不出去，前端就永远拿不到码。
         const bool changed = first || snapshot.finished || snapshot.processed != last_processed ||
-                             snapshot.stage != last_stage || snapshot.room_code != last_room_code;
+                             snapshot.stage != last_stage || snapshot.room_code != last_room_code ||
+                             heartbeat_due;
         if (changed) {
           first = false;
           last_processed = snapshot.processed;
           last_stage = snapshot.stage;
           last_room_code = snapshot.room_code;
+          last_sent = now;
           QJsonObject body;
           body.insert(QStringLiteral("processed"), static_cast<qint64>(snapshot.processed));
           body.insert(QStringLiteral("total"), static_cast<qint64>(snapshot.total));

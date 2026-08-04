@@ -348,15 +348,27 @@ export function ProgressBar({ value, height = 8, label }: {
           </span>
         </div>
       )}
-      <div style={{ width: "100%", height, borderRadius: height / 2, background: "#f0f0f0", overflow: "hidden" }}>
-        <div style={{
-          width: value === null ? "100%" : `${value}%`,
-          height: "100%",
-          borderRadius: height / 2,
-          background: "var(--color-primary)",
-          opacity: value === null ? 0.35 : 1,
-          transition: "width 300ms ease-in-out",
-        }} />
+      <div style={{ position: "relative", width: "100%", height, borderRadius: height / 2, background: "#f0f0f0", overflow: "hidden" }}>
+        {value === null ? (
+          // 总量未知时不知道该填多满——填一段固定长度的色块，让它来回滑动，
+          // 才看得出"仍在跑"而不是卡住了（此前是静止的半透明满宽色块，观感等同冻结）。
+          <div className="progress-bar-indeterminate" style={{
+            position: "absolute",
+            top: 0,
+            bottom: 0,
+            width: "40%",
+            borderRadius: height / 2,
+            background: "var(--color-primary)",
+          }} />
+        ) : (
+          <div style={{
+            width: `${value}%`,
+            height: "100%",
+            borderRadius: height / 2,
+            background: "var(--color-primary)",
+            transition: "width 300ms ease-in-out",
+          }} />
+        )}
       </div>
     </div>
   );

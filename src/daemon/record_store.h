@@ -1,6 +1,7 @@
 #ifndef DATASAFEBOX_CMD_CLI_SRC_DAEMON_RECORD_STORE_H_
 #define DATASAFEBOX_CMD_CLI_SRC_DAEMON_RECORD_STORE_H_
 
+#include <QSqlDatabase>
 #include <QString>
 #include <cstdint>
 #include <mutex>
@@ -83,9 +84,16 @@ class RecordStore {
  private:
   RecordStore() = default;
 
+  // QSqlDatabase 连接是线程亲和的：一条连接只能被创建它的那个线程使用，跨线程
+  // 调用会报 "database not open"（哪怕外面已经用 mutex_ 序列化，那解决的是并发，
+  // 不是亲和性）。调用方横跨 BridgeExecutor 的桥接线程与 gRPC 线程池的任意工作
+  // 线程，因此按"当前线程"惰性开一条独立连接，都指向同一个 records.db 文件；
+  // WAL 模式下多连接共享一个库文件是安全的。
+  QSqlDatabase ConnectionForCurrentThread(QString* error) const;
+
   mutable std::mutex mutex_;
   bool opened_ = false;
-  QString connection_name_;
+  QString db_path_;
 };
 
 }  // namespace daemon_rt

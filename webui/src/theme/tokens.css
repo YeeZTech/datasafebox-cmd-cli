@@ -119,6 +119,15 @@ input, textarea, button, select {
   color: #1e3a5f !important;
 }
 
+/* 进度条总量未知时的"仍在跑"提示：色块在轨道内来回滑动。见 ui.tsx 的 ProgressBar。 */
+@keyframes progress-bar-indeterminate-slide {
+  0% { left: -40%; }
+  100% { left: 100%; }
+}
+.progress-bar-indeterminate {
+  animation: progress-bar-indeterminate-slide 1.2s ease-in-out infinite;
+}
+
 /* 细滚动条：默认的系统滚动条在侧边栏这种窄列表里显得又粗又抢眼。 */
 .thin-scrollbar {
   scrollbar-width: thin;

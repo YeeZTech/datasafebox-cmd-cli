@@ -107,7 +107,8 @@ int EncryptCommand::Run(const cli_support::AppContext& ctx, const CommandOptions
 
   std::cout << "正在加密..." << std::endl;
   const bridge::OpResult result = runtime.bridge.EncryptFile(
-      source_file, target_file, detail->domain_pub_key, [](quint64 processed, quint64 total) {
+      source_file, target_file, detail->domain_pub_key, detail->domain_code,
+      [](quint64 processed, quint64 total) {
         if (total > 0) {
           PrintEncryptProgressLine(static_cast<int>(processed * 100 / total));
         }

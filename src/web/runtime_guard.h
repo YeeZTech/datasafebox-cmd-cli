@@ -34,6 +34,19 @@ class RuntimeGuard {
   static GuardOutcome Prepare(const cli_support::AppContext& ctx,
                               const std::optional<CookieIdentity>& cookie);
 
+  // 进度订阅端点专用的前置：做完整的身份校验，但**不调用 EnsureSession**。
+  //
+  // EnsureSession 在守护进程侧要抢 op_mutex_，而那把锁正被它要观察的那个长任务
+  // （加密/导入，整个过程都持锁）占着——订阅一个作业的进度反而会被这个作业自己
+  // 挡住，卡到 kSyncTimeoutMs 超时，于是端点返回 HTTP 错误而不是事件流，浏览器
+  // 侧只看到 EventSource onerror，永远等不到 done 帧。
+  //
+  // 去掉这一步是安全的：EnsureSession 的职责是"业务操作前惰性拉起 CoreLib 用户
+  // 会话"，而进度订阅不执行任何业务操作，只读网关自己内存里的作业状态；作业本身
+  // 在创建时（POST /api/encrypt 等）已经过完整的 Prepare 校验。
+  static GuardOutcome PrepareForSubscription(const cli_support::AppContext& ctx,
+                                             const std::optional<CookieIdentity>& cookie);
+
   // 仅探测守护进程可达性与其当前身份，不要求浏览器已登录（/healthz 用）。
   static GuardOutcome Probe(const cli_support::AppContext& ctx,
                             bridge::DaemonIdentity* identity_out = nullptr);

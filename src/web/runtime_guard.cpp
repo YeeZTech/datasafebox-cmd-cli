@@ -32,8 +32,12 @@ GuardOutcome RuntimeGuard::Probe(const cli_support::AppContext& ctx,
   return outcome;
 }
 
-GuardOutcome RuntimeGuard::Prepare(const cli_support::AppContext& ctx,
-                                   const std::optional<CookieIdentity>& cookie) {
+namespace {
+
+// Prepare 与 PrepareForSubscription 的公共部分：两者的身份校验完全一致，只在
+// 末尾要不要调 EnsureSession 上分叉（原因见头文件）。
+GuardOutcome PrepareImpl(const cli_support::AppContext& ctx,
+                         const std::optional<CookieIdentity>& cookie, bool ensure_session) {
   if (!cookie.has_value()) {
     return Fail(3, QStringLiteral("请先登录。"));
   }
@@ -44,7 +48,7 @@ GuardOutcome RuntimeGuard::Prepare(const cli_support::AppContext& ctx,
   }
 
   bridge::DaemonIdentity daemon_identity;
-  const GuardOutcome probe = Probe(ctx, &daemon_identity);
+  const GuardOutcome probe = RuntimeGuard::Probe(ctx, &daemon_identity);
   if (!probe.ok) {
     return probe;
   }
@@ -64,15 +68,29 @@ GuardOutcome RuntimeGuard::Prepare(const cli_support::AppContext& ctx,
   }
 
   // 交给守护进程校验并按需惰性启动用户会话；token 过期时返回 code=3。
-  const bridge::OpResult status = ctx.bridge.EnsureSession();
-  if (!status.ok) {
-    return Fail(status.code, status.error);
+  if (ensure_session) {
+    const bridge::OpResult status = ctx.bridge.EnsureSession();
+    if (!status.ok) {
+      return Fail(status.code, status.error);
+    }
   }
 
   GuardOutcome outcome;
   outcome.ok = true;
   outcome.session = *session;
   return outcome;
+}
+
+}  // namespace
+
+GuardOutcome RuntimeGuard::Prepare(const cli_support::AppContext& ctx,
+                                   const std::optional<CookieIdentity>& cookie) {
+  return PrepareImpl(ctx, cookie, /*ensure_session=*/true);
+}
+
+GuardOutcome RuntimeGuard::PrepareForSubscription(const cli_support::AppContext& ctx,
+                                                  const std::optional<CookieIdentity>& cookie) {
+  return PrepareImpl(ctx, cookie, /*ensure_session=*/false);
 }
 
 }  // namespace web

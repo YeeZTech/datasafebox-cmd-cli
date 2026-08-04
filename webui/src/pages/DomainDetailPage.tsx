@@ -2005,8 +2005,6 @@ export default function DomainDetailPage({
                     whiteSpace: "nowrap",
                     overflow: "hidden",
                     textOverflow: "ellipsis",
-                    direction: encryptSrcPath ? "rtl" : "ltr",
-                    textAlign: "left",
                   }}>
                     {encryptSrcPath || "未选择文件"}
                   </span>
@@ -2096,6 +2094,19 @@ export default function DomainDetailPage({
                         : "正在加密文件，请稍候..."}
                     </span>
                   </div>
+                </div>
+              )}
+
+              {/* 进度连接断开：加密仍在守护进程里跑，但这个弹窗已经收不到进度与
+                  收尾帧了。必须说出来——否则弹窗会一直停在"加密中…"，让人以为
+                  卡死，而实际上文件可能已经加好了。 */}
+              {encryptJob.streamError && !encryptJob.done && (
+                <div style={{
+                  marginTop: 24, padding: "10px 12px", borderRadius: 4,
+                  background: "#fffbe6", color: "#874d00", fontSize: "13px", lineHeight: 1.6,
+                }}>
+                  {encryptJob.streamError}：加密仍在后台继续，请稍后刷新页面并在下方
+                  「已加密文件」列表中确认结果。
                 </div>
               )}
 

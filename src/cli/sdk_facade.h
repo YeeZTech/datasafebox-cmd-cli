@@ -323,8 +323,12 @@ class DsccBridge {
   // dst_file 可留空：此时由守护进程按源文件目录 + `.sealed`（重名则 ` (N).sealed`）
   // 推导，并把实际落盘路径写入 result_path。只有守护进程能 stat 目标目录，调用方
   // （尤其是浏览器和 dvwebd）无从判断重名，故推导必须在那一侧完成。
+  // domain_code 只用于给本地加密流水归属安全域（records.db），不参与加密本身。
+  // 不传就写不进流水的 domain_code 列，而安全域详情页的「已加密文件」正是按它
+  // 过滤的——那样这个列表对任何一次加密都是空的。
   OpResult EncryptFile(const QString& src_file, const QString& dst_file, const QString& public_key,
-                       const ProgressFn& progress = nullptr, QString* result_path = nullptr);
+                       const QString& domain_code = QString(), const ProgressFn& progress = nullptr,
+                       QString* result_path = nullptr);
   OpResult ImportFileToInstance(const QString& instance_code, const QString& file_path,
                                 const ProgressFn& progress = nullptr);
 
