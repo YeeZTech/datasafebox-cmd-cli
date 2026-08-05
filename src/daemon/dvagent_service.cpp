@@ -9,6 +9,7 @@
 #include <chrono>
 #include <condition_variable>
 #include <iostream>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -1345,7 +1346,22 @@ grpc::Status DvAgentServiceImpl::ListBlockDevices(grpc::ServerContext*, const dv
   if (!HasLiveSession(reply->mutable_status())) {
     return grpc::Status::OK;
   }
-  for (const fs_browser::BlockDevice& device : fs_browser::ListBlockDevices()) {
+  // 分区一旦被安全域实例记录占用就不能再选，即便它还没启动过——加密盘要到 start
+  // 才初始化，fs_browser 按 lsblk/sysfs 判定的"未挂载、无子设备"在这种情况下看着
+  // 就是一块空盘。已拒绝的实例从未真正占用过磁盘，不算占用；其余状态（含创建
+  // 失败的本地占位记录）都保留占用，跟 dv instance create 里 EnsureNoCreateFailedConflict
+  // 的口径一致，避免选择器放行一块创建时又会被挡住的盘。
+  std::map<std::string, std::string> occupied_by;
+  for (const dscc::DomainInfo& domain : bridge_.ListDomains()) {
+    for (const dscc::InstanceInfo& instance : bridge_.ListInstances(domain.domain_code)) {
+      const std::string disk = instance.disk_partition.trimmed().toStdString();
+      if (disk.empty() || instance.instance_status == bridge::kInstanceStatusRejected) {
+        continue;
+      }
+      occupied_by.emplace(disk, instance.instance_code.toStdString());
+    }
+  }
+  for (const fs_browser::BlockDevice& device : fs_browser::ListBlockDevices(occupied_by)) {
     dvagent::v1::BlockDevice* out = reply->add_devices();
     out->set_path(device.path);
     out->set_name(device.name);

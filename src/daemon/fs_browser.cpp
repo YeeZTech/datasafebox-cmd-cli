@@ -152,7 +152,7 @@ DescendantInfo InspectDescendants(const QJsonObject& node) {
 
 void EvaluateEligibility(BlockDevice* device, const std::string& type,
                          const std::string& root_source, const DescendantInfo& descendants,
-                         int major_number) {
+                         int major_number, const std::string& occupied_by_instance) {
   // 判定口径：未挂载、未被占用即可，不再要求必须是分区——没有分区表、可以直接
   // 使用的整盘（如 sdb/sdc）与分区同等对待；但盘下若已经长出分区表/LVM/加密映射
   // 等子设备，说明格式化这一块会连带破坏子设备上的数据，仍然要拦住。
@@ -166,6 +166,13 @@ void EvaluateEligibility(BlockDevice* device, const std::string& type,
     // 一块空盘（无子设备、未挂载、有大小），必须单独拦掉。
     device->eligible = false;
     device->ineligible_reason = "软驱设备，不支持用作实例盘";
+    return;
+  }
+  if (!occupied_by_instance.empty()) {
+    // 必须先于挂载检查：已授权但还没 start 过的实例，加密盘要到 start 才初始化，
+    // 这时候既不挂载也没有分区表/LVM 子设备，lsblk 看着就是一块空盘。
+    device->eligible = false;
+    device->ineligible_reason = "已分配给安全域实例 " + occupied_by_instance;
     return;
   }
   if (!device->mount_point.empty()) {
@@ -211,6 +218,7 @@ void EvaluateEligibility(BlockDevice* device, const std::string& type,
 }
 
 void CollectFromLsblkNode(const QJsonObject& node, const std::string& root_source,
+                          const std::map<std::string, std::string>& occupied_by,
                           std::vector<BlockDevice>* out, const std::string& parent_model) {
   BlockDevice device;
   device.name = ToStd(node.value(QStringLiteral("name")).toString());
@@ -236,14 +244,16 @@ void CollectFromLsblkNode(const QJsonObject& node, const std::string& root_sourc
   const QString maj_min = node.value(QStringLiteral("maj:min")).toString();
   const int major_number = maj_min.section(QLatin1Char(':'), 0, 0).toInt();
 
-  EvaluateEligibility(&device, type, root_source, InspectDescendants(node), major_number);
+  const auto occupied_it = occupied_by.find(device.path);
+  EvaluateEligibility(&device, type, root_source, InspectDescendants(node), major_number,
+                      occupied_it != occupied_by.end() ? occupied_it->second : std::string());
   if (type == "part" || type == "disk") {
     out->push_back(device);
   }
 
   for (const QJsonValue& child : node.value(QStringLiteral("children")).toArray()) {
     if (child.isObject()) {
-      CollectFromLsblkNode(child.toObject(), root_source, out, device.model);
+      CollectFromLsblkNode(child.toObject(), root_source, occupied_by, out, device.model);
     }
   }
 }
@@ -257,7 +267,8 @@ std::string ReadSysfsLine(const QString& path) {
 }
 
 // lsblk 不可用时的降级路径：只从 sysfs 拿名字/容量/可移动位，拿不到 fstype/label。
-std::vector<BlockDevice> ListBlockDevicesFromSysfs() {
+std::vector<BlockDevice> ListBlockDevicesFromSysfs(
+    const std::map<std::string, std::string>& occupied_by) {
   std::vector<BlockDevice> devices;
   const std::string root_source = RootBackingSource();
   const auto mounts = ReadMountedSources();
@@ -286,7 +297,9 @@ std::vector<BlockDevice> ListBlockDevicesFromSysfs() {
       }
       // 降级路径没有 lsblk 的树形结构（拿不到子设备/挂载/主设备号），只能按
       // "无子设备、非软驱" 处理——这里枚举的都是分区子目录，本就不会遇到软驱。
-      EvaluateEligibility(&device, "part", root_source, DescendantInfo{}, /*major_number=*/0);
+      const auto occupied_it = occupied_by.find(device.path);
+      EvaluateEligibility(&device, "part", root_source, DescendantInfo{}, /*major_number=*/0,
+                          occupied_it != occupied_by.end() ? occupied_it->second : std::string());
       devices.push_back(device);
     }
   }
@@ -420,16 +433,16 @@ bool ListDirectory(const std::string& path, const ListOptions& options, DirListi
   return true;
 }
 
-std::vector<BlockDevice> ListBlockDevices() {
+std::vector<BlockDevice> ListBlockDevices(const std::map<std::string, std::string>& occupied_by) {
   QJsonDocument document;
   if (!RunLsblk(&document)) {
-    return ListBlockDevicesFromSysfs();
+    return ListBlockDevicesFromSysfs(occupied_by);
   }
   std::vector<BlockDevice> devices;
   const std::string root_source = RootBackingSource();
   for (const QJsonValue& node : document.object().value(QStringLiteral("blockdevices")).toArray()) {
     if (node.isObject()) {
-      CollectFromLsblkNode(node.toObject(), root_source, &devices, std::string());
+      CollectFromLsblkNode(node.toObject(), root_source, occupied_by, &devices, std::string());
     }
   }
   return devices;

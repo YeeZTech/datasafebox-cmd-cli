@@ -438,6 +438,7 @@ function RunningPage({ instance, onChanged }: { instance: InstanceInfo; onChange
     }
     try {
       await instanceApi.remove(instance.instanceCode);
+      onChanged?.();
       navigate("/");
     } catch (e) {
       notify(errorText(e));
@@ -498,58 +499,6 @@ function RunningPage({ instance, onChanged }: { instance: InstanceInfo; onChange
             <InfoField label="授权期限" value={formatExpireAt(instance.expireAt)} />
             <InfoField label="剩余运行时长" value={remainingDaysText(instance.expireAt)} />
           </div>
-        </Card>
-
-        {/* 实时运行态 + 内核拦截事件（dv instance monitor / dv events --domain）。
-            这里显示的是内核视角的真实状态：即便有人绕开 dv 直接用原生命令访问域内
-            数据被拦截，也会出现在这个列表里。 */}
-        <Card>
-          <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 12 }}>
-            <span style={{
-              width: 8, height: 8, borderRadius: "50%",
-              background: liveStatus?.running ? "#52c41a" : "#d9d9d9",
-            }} />
-            <span style={{ fontSize: "var(--font-body)", color: "var(--text-caption)" }}>
-              实时运行态
-            </span>
-            <span style={{ fontSize: "13px", color: "var(--text-label)" }}>
-              {liveStatus ? (liveStatus.running ? "运行中" : "已停止") : "连接中…"}
-            </span>
-            {liveStatus?.mountPoint && (
-              <span style={{ fontSize: "12px", color: "var(--text-caption)", fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace" }}>
-                {liveStatus.mountPoint}
-              </span>
-            )}
-          </div>
-
-          <div style={{ fontSize: "var(--font-body)", color: "var(--text-caption)", marginBottom: 8 }}>
-            最近的内核拦截事件（{kernelEvents.length}）
-          </div>
-          {kernelEvents.length === 0 ? (
-            <div style={{ padding: "20px 0", textAlign: "center", color: "var(--text-caption)", fontSize: "13px" }}>
-              暂无拦截事件
-            </div>
-          ) : (
-            <div style={{
-              maxHeight: 220, overflowY: "auto",
-              fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace", fontSize: "12px",
-            }}>
-              {kernelEvents.map((event, i) => (
-                <div key={`${event.timestamp}-${i}`} style={{
-                  padding: "6px 0", borderBottom: "1px solid var(--border-separator, #f2f2f2)",
-                  display: "flex", gap: 12,
-                }}>
-                  <span style={{ color: "#EF4444", flexShrink: 0 }}>
-                    {EVENT_TYPE_TEXT[event.type] ?? `类型 ${event.type}`}
-                  </span>
-                  <span style={{ color: "var(--text-caption)", flexShrink: 0 }}>pid {event.pid}</span>
-                  <span style={{ color: "var(--text-label)", wordBreak: "break-all" }}>
-                    {event.execPath} → {event.filePath}
-                  </span>
-                </div>
-              ))}
-            </div>
-          )}
         </Card>
 
         {/* 进程白名单：取自实例详情的 applyFiles（已批准的权威列表） */}
@@ -675,6 +624,58 @@ function RunningPage({ instance, onChanged }: { instance: InstanceInfo; onChange
           )}
           {exportError && (
             <div style={{ marginTop: 8, fontSize: "var(--font-body)", color: "#EF4444" }}>{exportError}</div>
+          )}
+        </Card>
+
+        {/* 实时运行态 + 内核拦截事件（dv instance monitor / dv events --domain）。
+            这里显示的是内核视角的真实状态：即便有人绕开 dv 直接用原生命令访问域内
+            数据被拦截，也会出现在这个列表里。 */}
+        <Card>
+          <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 12 }}>
+            <span style={{
+              width: 8, height: 8, borderRadius: "50%",
+              background: liveStatus?.running ? "#52c41a" : "#d9d9d9",
+            }} />
+            <span style={{ fontSize: "var(--font-body)", color: "var(--text-caption)" }}>
+              实时运行态
+            </span>
+            <span style={{ fontSize: "13px", color: "var(--text-label)" }}>
+              {liveStatus ? (liveStatus.running ? "运行中" : "已停止") : "连接中…"}
+            </span>
+            {liveStatus?.mountPoint && (
+              <span style={{ fontSize: "12px", color: "var(--text-caption)", fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace" }}>
+                {liveStatus.mountPoint}
+              </span>
+            )}
+          </div>
+
+          <div style={{ fontSize: "var(--font-body)", color: "var(--text-caption)", marginBottom: 8 }}>
+            最近的内核拦截事件（{kernelEvents.length}）
+          </div>
+          {kernelEvents.length === 0 ? (
+            <div style={{ padding: "20px 0", textAlign: "center", color: "var(--text-caption)", fontSize: "13px" }}>
+              暂无拦截事件
+            </div>
+          ) : (
+            <div style={{
+              maxHeight: 220, overflowY: "auto",
+              fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace", fontSize: "12px",
+            }}>
+              {kernelEvents.map((event, i) => (
+                <div key={`${event.timestamp}-${i}`} style={{
+                  padding: "6px 0", borderBottom: "1px solid var(--border-separator, #f2f2f2)",
+                  display: "flex", gap: 12,
+                }}>
+                  <span style={{ color: "#EF4444", flexShrink: 0 }}>
+                    {EVENT_TYPE_TEXT[event.type] ?? `类型 ${event.type}`}
+                  </span>
+                  <span style={{ color: "var(--text-caption)", flexShrink: 0 }}>pid {event.pid}</span>
+                  <span style={{ color: "var(--text-label)", wordBreak: "break-all" }}>
+                    {event.execPath} → {event.filePath}
+                  </span>
+                </div>
+              ))}
+            </div>
           )}
         </Card>
       </div>
@@ -1134,7 +1135,7 @@ function CreateFailedPage({ instance, creatorName, onDeleted }: {
   onDeleted?: () => void;
 }) {
   const navigate = useNavigate();
-  const preview = usePreviewMode();
+  const [preview] = usePreviewMode();
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
   const [deleteError, setDeleteError] = useState("");
 
@@ -1229,7 +1230,7 @@ function CreateFailedPage({ instance, creatorName, onDeleted }: {
 }
 
 /**
- * 已授权实例：启动（对应 dv instance start）。
+ * 已授权实例：启动（对应 dv instance start）或删除（dv instance delete）。
  *
  * 启动会解锁 LUKS 加密盘并挂载到 /mnt/<实例编号>，是特权操作，全程由 root 守护进程
  * 执行。这里只发起并订阅真实运行态。
@@ -1238,20 +1239,27 @@ function CreateFailedPage({ instance, creatorName, onDeleted }: {
  * 决定成功或失败（失败还给一个写死的"错误码 202"），前面还挂着一整套时长选择 →
  * 付款确认 → 支付成功/失败的弹窗链。proto 里没有任何计费接口，那套流程不收钱也不
  * 记账；展示一个假的支付流程比不展示更糟，故整体移除。
+ *
+ * 删除不限于运行中实例——CLI 的 `dv instance delete` 对已授权、未启动的实例同样
+ * 放行，且不带格式化警告：加密盘要到 start 才初始化，这时候删除还没碰过磁盘。
  */
-function AuthorizedPage({ instance, onStarted }: { instance: InstanceInfo; onStarted?: () => void }) {
+function AuthorizedPage({ instance, onChanged }: { instance: InstanceInfo; onChanged?: () => void }) {
+  const navigate = useNavigate();
+  const [preview] = usePreviewMode();
   const [starting, setStarting] = useState(false);
   const [startError, setStartError] = useState("");
   const [showConfirm, setShowConfirm] = useState(false);
+  const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
+  const [deleteError, setDeleteError] = useState("");
   // 启动成功后订阅实例运行态（同 dv instance monitor），真实反映 STOPPED -> RUNNING。
   const [watching, setWatching] = useState(false);
   const status = useInstanceStatus(watching ? instance.instanceCode : null);
 
   useEffect(() => {
     if (status?.running) {
-      onStarted?.();
+      onChanged?.();
     }
-  }, [status?.running, onStarted]);
+  }, [status?.running, onChanged]);
 
   const handleStart = async () => {
     setShowConfirm(false);
@@ -1260,13 +1268,28 @@ function AuthorizedPage({ instance, onStarted }: { instance: InstanceInfo; onSta
     try {
       await instanceApi.start(instance.instanceCode);
       setWatching(true);
-      onStarted?.();
+      onChanged?.();
     } catch (e) {
       setStartError(errorText(e));
     } finally {
       setStarting(false);
     }
   };
+
+  async function handleDelete() {
+    setShowDeleteConfirm(false);
+    if (preview) {
+      navigate("/");
+      return;
+    }
+    try {
+      await instanceApi.remove(instance.instanceCode);
+      onChanged?.();
+      navigate("/");
+    } catch (e) {
+      setDeleteError(errorText(e));
+    }
+  }
 
   return (
     <div style={{ display: "flex", flexDirection: "column", minHeight: "calc(100vh - 64px)" }}>
@@ -1366,6 +1389,44 @@ function AuthorizedPage({ instance, onStarted }: { instance: InstanceInfo; onSta
             此安全域实例化申请已被授权通过，点击「启动实例」即可解锁加密盘并挂载使用。
           </span>
         </div>
+
+        {deleteError && (
+          <div style={{
+            padding: "12px 16px", borderRadius: 8,
+            background: "var(--bg-error, #fef2f2)", border: "1px solid var(--border-error, #fecaca)",
+            color: "var(--text-error, #b91c1c)", fontSize: "14px",
+          }}>
+            删除失败：{deleteError}
+          </div>
+        )}
+      </div>
+
+      <div style={{ display: "flex", justifyContent: "center", marginTop: 32 }}>
+        <button
+          onClick={() => setShowDeleteConfirm(true)}
+          style={{
+            height: 36,
+            padding: "0 24px",
+            borderRadius: "var(--radius-button)",
+            background: "transparent",
+            color: "#EF4444",
+            border: "1px solid #EF4444",
+            cursor: "pointer",
+            fontSize: "var(--font-body)",
+            fontWeight: 500,
+            display: "flex",
+            alignItems: "center",
+            gap: 6,
+            transition: "background-color 120ms",
+          }}
+          onMouseEnter={(e) => { e.currentTarget.style.backgroundColor = "#fff1f0"; }}
+          onMouseLeave={(e) => { e.currentTarget.style.backgroundColor = "transparent"; }}
+          onMouseDown={(e) => { e.currentTarget.style.backgroundColor = "#ffd8d5"; }}
+          onMouseUp={(e) => { e.currentTarget.style.backgroundColor = "#fff1f0"; }}
+        >
+          <Trash2 size={16} />
+          删除安全域实例
+        </button>
       </div>
 
       <ConfirmDialog
@@ -1383,6 +1444,21 @@ function AuthorizedPage({ instance, onStarted }: { instance: InstanceInfo; onSta
         pending={starting}
         onConfirm={() => { void handleStart(); }}
         onCancel={() => setShowConfirm(false)}
+      />
+      <ConfirmDialog
+        open={showDeleteConfirm}
+        title="删除安全域实例"
+        message={
+          <>
+            该实例尚未启动，加密盘还未初始化，删除不会影响磁盘 {instance.diskPartition} 上的数据。
+            <br />
+            确定删除吗？
+          </>
+        }
+        confirmLabel="删除"
+        danger
+        onConfirm={() => { void handleDelete(); }}
+        onCancel={() => setShowDeleteConfirm(false)}
       />
     </div>
   );
@@ -1457,7 +1533,7 @@ export default function InstanceDetailPage({ instances, session, onUpdateInstanc
     case "已拒绝":
       return <RejectedPage instance={instance} creatorName={creatorName} />;
     case "已授权":
-      return <AuthorizedPage instance={instance} onStarted={handleChanged} />;
+      return <AuthorizedPage instance={instance} onChanged={handleChanged} />;
     case "创建失败":
       return (
         <CreateFailedPage

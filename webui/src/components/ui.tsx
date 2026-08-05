@@ -60,6 +60,13 @@ const buttonBase: CSSProperties = {
   letterSpacing: "-0.15px",
   cursor: "pointer",
   transition: "background-color 120ms, border-color 120ms",
+  // 内容用 flex 居中：children 为「图标 + 文字」（如删除按钮）时，svg 默认
+  // vertical-align: baseline 会和文字错位，纯文字场景下与原来的 text-align:
+  // center 视觉上一致。
+  display: "inline-flex",
+  alignItems: "center",
+  justifyContent: "center",
+  gap: 6,
 };
 
 // 三态背景色，逐值取自 Qt BaseButton.qml 的 color: { ... mouseArea.pressed / containsMouse ... }。

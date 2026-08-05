@@ -173,6 +173,10 @@ export default function DomainDetailPage({
     dependencyFiles: { name: string; hash: string }[];
     // 真实模式下用于回传给 auditApi.decide 的申请编号；预览模式的假数据没有这个字段。
     applyCode?: string;
+    // CoreLib 按申请编号批量审批同一份申请下的全部文件，但仍要求传一个属于该
+    // 申请的 fileCode 作为锚点（同 dv audit whitelist 用 matches.front().file_code）；
+    // 取分组里第一条 AuditInfo 的 fileCode 即可，不需要精确到"哪一个"文件。
+    fileCode?: string;
   } | null>(null);
 
   const [showExportModal, setShowExportModal] = useState(false);
@@ -424,6 +428,8 @@ export default function DomainDetailPage({
     /** 授权期限文案，由后端按 UTC+8 渲染（0 = 永久授权）。 */
     expiry?: string;
     dependencyFiles?: { name: string; hash: string }[];
+    /** 分组内第一条 AuditInfo 的 fileCode，审批时作为锚点传给 auditApi.decide。 */
+    fileCode?: string;
   };
   type ExportRow = {
     applicant: string;
@@ -542,6 +548,7 @@ export default function DomainDetailPage({
             // 期限以 GMT+8 存储，按本机时区重排会显示成与用户填写不同的日期。
             expiry: first.expireAtText || "-",
             dependencyFiles: group.map(g => ({ name: g.fileName, hash: g.fileHash || "-" })),
+            fileCode: first.fileCode,
           };
         }));
       })
@@ -1261,6 +1268,7 @@ export default function DomainDetailPage({
                         files: item.files,
                         dependencyFiles: item.dependencyFiles || [],
                         applyCode: item.applyCode,
+                        fileCode: item.fileCode,
                       });
                       setShowWhitelistModal(true);
                     }}
@@ -1705,7 +1713,7 @@ export default function DomainDetailPage({
                     return;
                   }
                   try {
-                    await auditApi.decide(selectedWhitelist.applyCode, false);
+                    await auditApi.decide(selectedWhitelist.applyCode, false, selectedWhitelist.fileCode);
                     setShowWhitelistModal(false);
                     setSelectedWhitelist(null);
                     loadWhitelistTable();
@@ -1730,7 +1738,7 @@ export default function DomainDetailPage({
                     return;
                   }
                   try {
-                    await auditApi.decide(selectedWhitelist.applyCode, true);
+                    await auditApi.decide(selectedWhitelist.applyCode, true, selectedWhitelist.fileCode);
                     setShowWhitelistModal(false);
                     setSelectedWhitelist(null);
                     loadWhitelistTable();

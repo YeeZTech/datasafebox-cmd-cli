@@ -2,6 +2,7 @@
 #define DATASAFEBOX_CMD_CLI_SRC_DAEMON_FS_BROWSER_H_
 
 #include <cstdint>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -79,7 +80,13 @@ bool ListDirectory(const std::string& path, const ListOptions& options, DirListi
                    int* error_code, std::string* error);
 
 // 枚举可作为 `dv instance create --disk` 目标的块设备（含不可用者，附中文原因）。
-std::vector<BlockDevice> ListBlockDevices();
+//
+// occupied_by：设备路径 -> 占用它的安全域实例编号。已授权但尚未启动的实例的加密盘
+// 要到 start 才初始化，lsblk 看不出它已经被占用；这类占用只存在于实例记录里，
+// 这里的自由函数不碰 CoreLib，故由调用方（守护进程）枚举全部安全域下未被拒绝的
+// 实例、按 disk_partition 建好这张表再传进来。
+std::vector<BlockDevice> ListBlockDevices(
+    const std::map<std::string, std::string>& occupied_by = {});
 
 }  // namespace fs_browser
 }  // namespace daemon_rt
