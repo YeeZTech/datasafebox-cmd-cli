@@ -185,14 +185,14 @@ export default function InstanceCreatePage({ domains }: { domains: DomainInfo[] 
               <span style={LABEL_STYLE}>
                 <span style={{ color: "#fb2c36", marginRight: 2 }}>*</span>授权期限：
               </span>
-              <div style={{ display: "flex", flex: 1, maxWidth: 400, alignItems: "center", gap: 12 }}>
+              <div style={{ display: "flex", flex: 1, alignItems: "center", gap: 12 }}>
                 <input
                   type="date"
                   value={expireDate}
                   onChange={(e) => setExpireDate(e.target.value)}
                   style={{ ...FIELD_STYLE, flex: "0 0 200px" }}
                 />
-                <span style={{ fontSize: "var(--font-caption)", color: "var(--text-caption)" }}>
+                <span style={{ fontSize: "var(--font-caption)", color: "var(--text-caption)", whiteSpace: "nowrap" }}>
                   该日 23:59:59（UTC+8）前有效
                 </span>
               </div>

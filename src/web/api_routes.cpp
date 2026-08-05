@@ -87,6 +87,29 @@ void SetQueryResult(httplib::Response* res, const bridge::OpResult& status, cons
   SetJson(res, 200, Dump(body));
 }
 
+// 新建的排在前面：安全域详情页里"相关安全域实例/应用白名单审核/文件导出审核"
+// 三张列表都要按此排序，与桌面端 SecurityDomainDetail.qml 的
+// DateTimeUtils.sortByTimeDesc(..., "createdAt") 保持一致。这里统一在拼完
+// QJsonObject 之后按 createdAt 字段排——items 本身已经是跨域聚合后的结果，
+// 各域各自的原始顺序在聚合后没有意义，只能在这一层统一重排。
+void SortByCreatedAtDesc(QJsonArray* items) {
+  std::vector<QJsonObject> objects;
+  objects.reserve(static_cast<size_t>(items->size()));
+  for (const QJsonValue& value : *items) {
+    objects.push_back(value.toObject());
+  }
+  std::stable_sort(objects.begin(), objects.end(),
+                   [](const QJsonObject& a, const QJsonObject& b) {
+                     return a.value(QStringLiteral("createdAt")).toDouble() >
+                            b.value(QStringLiteral("createdAt")).toDouble();
+                   });
+  QJsonArray sorted;
+  for (const QJsonObject& object : objects) {
+    sorted.append(object);
+  }
+  *items = sorted;
+}
+
 // 把用户名解析为可见用户记录。CoreLib 的 CreateDomain 要求 auth_user_name 非空，
 // 只传 id 会失败，故必须经 casdoor 检索补全（与 dv domain add-user 同一条接口）。
 bool ResolveVisibleUser(const cli_support::AppContext& ctx, const bridge::Session& session,
@@ -312,7 +335,12 @@ void RegisterInstanceRoutes(httplib::Server* server, const cli_support::AppConte
       // 指定安全域：原样查该域，不按创建者过滤——安全域详情页的"相关安全域实例"
       // 要看到别人提交的实例申请才能审核。
       if (!domain_filter.isEmpty()) {
-        const auto instances = ctx.bridge.ListInstances(domain_filter, &status);
+        auto instances = ctx.bridge.ListInstances(domain_filter, &status);
+        // 新建的排在前面，同下面的聚合分支、同 dv instance list。
+        std::sort(instances.begin(), instances.end(),
+                  [](const dscc::InstanceInfo& a, const dscc::InstanceInfo& b) {
+                    return a.created_at > b.created_at;
+                  });
         SetQueryResult(&r, status, ToJsonArray(instances), "instances");
         return;
       }
@@ -577,6 +605,8 @@ void RegisterAuditRoutes(httplib::Server* server, const cli_support::AppContext&
             items.append(object);
           }
         }
+        // 新建的排在前面，同 dv audit list 与安全域详情页里的相关实例列表。
+        SortByCreatedAtDesc(&items);
         QJsonObject body;
         body.insert(QLatin1String("audits"), items);
         SetJson(&r, 200, Dump(body));
@@ -606,6 +636,8 @@ void RegisterAuditRoutes(httplib::Server* server, const cli_support::AppContext&
           items.append(object);
         }
       }
+      // 新建的排在前面，同 dv audit list 与桌面端 SecurityDomainDetail.qml。
+      SortByCreatedAtDesc(&items);
       QJsonObject body;
       body.insert(QLatin1String("audits"), items);
       SetJson(&r, 200, Dump(body));

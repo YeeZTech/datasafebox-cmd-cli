@@ -1,12 +1,12 @@
 // 基础组件，对应 Qt 端 Components/ 下的 BaseButton / Card / StatusBadge / EmptyState。
 // 形状与尺寸取自 Qt：按钮高 36 圆角 8，卡片圆角 14 内边距 24，徽标圆角 6。
-import { Fragment, forwardRef, useState } from "react";
+import { Fragment, forwardRef, useEffect, useState } from "react";
 import type { CSSProperties, MouseEventHandler, ReactNode } from "react";
 import { truncateMiddle } from "../utils/format";
 
 /**
  * 圆形图标按钮的 hover/pressed 底色：对应 Qt BaseDialog 关闭按钮
- * （radius 12，hover 用 backgroundGray，pressed 略深）。用于弹窗 ×、Toast ×
+ * （radius 12，hover 用 backgroundGray，pressed 略深）。用于弹窗 ×
  * 等图标按钮，行内 style 无法写 :hover，故用 onMouseEnter/Leave/Down/Up
  * 直接改 DOM style（与 Sidebar.tsx 里创建按钮的既有写法一致）。
  */
@@ -643,47 +643,21 @@ export function Pagination({ page, pageCount, onChange }: {
 }
 
 /**
- * Toast 的圆形 × 关闭按钮。Qt 端没有 toast 这类组件，故沿用 ModalCloseButton
- * 同款尺寸/交互（24x24 圆角，hover 变底色），底色改用 currentColor 的低透明度叠加，
- * 以适配成功/错误两种提示条各自的文字色。
- */
-function ToastCloseButton({ onClick }: { onClick: () => void }) {
-  const [hovered, setHovered] = useState(false);
-  return (
-    <button
-      onClick={onClick}
-      onMouseEnter={() => setHovered(true)}
-      onMouseLeave={() => setHovered(false)}
-      style={{
-        width: 24,
-        height: 24,
-        borderRadius: 12,
-        border: "none",
-        background: hovered ? "rgba(0,0,0,0.08)" : "transparent",
-        cursor: "pointer",
-        fontSize: "18px",
-        color: "inherit",
-        lineHeight: 1,
-        display: "flex",
-        alignItems: "center",
-        justifyContent: "center",
-        padding: 0,
-        transition: "background-color 120ms",
-        flexShrink: 0,
-      }}
-    >×</button>
-  );
-}
-
-/**
  * 轻量提示条。接真实接口后每个变更都可能失败，必须有地方显示后端返回的 message，
  * 而不是像原来那样只改本地 state、永远"成功"。
+ * 对齐 Qt 端 archiveToast（main.qml）：不设手动关闭按钮，展示 2000ms 后自动消失。
  */
 export function Toast({ message, kind = "error", onClose }: {
   message: string;
   kind?: "error" | "success";
   onClose?: () => void;
 }) {
+  useEffect(() => {
+    if (!message || !onClose) return;
+    const timer = setTimeout(onClose, 2000);
+    return () => clearTimeout(timer);
+  }, [message, onClose]);
+
   if (!message) return null;
   const palette = kind === "success"
     ? { bg: "#f0f9f4", border: "#b7e0c7", text: "#1a7f45" }
@@ -710,7 +684,6 @@ export function Toast({ message, kind = "error", onClose }: {
       }}
     >
       <span style={{ flex: 1 }}>{message}</span>
-      {onClose && <ToastCloseButton onClick={onClose} />}
     </div>
   );
 }

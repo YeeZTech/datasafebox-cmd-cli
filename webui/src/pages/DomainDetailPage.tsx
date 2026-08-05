@@ -484,7 +484,9 @@ export default function DomainDetailPage({
   // 加载"相关安全域实例"表格：预览模式用固定演示数据；否则直接向后端查询该域下的
   // 实例列表（而不是依赖 App.tsx 传入的 instances prop——那份数据在本页面完成
   // 审核操作后不会自动刷新，会导致同意/拒绝后表格看起来"没反应"）。
-  function loadInstancesTable() {
+  // silent：后台自动刷新（见下方轮询 effect）用，一次网络抖动不该把整页替换成
+  // 错误态——那种失败只在下一轮轮询里静默重试，不通过 setError 打断当前页面。
+  function loadInstancesTable(options?: { silent?: boolean }) {
     if (preview) {
       setMockInstances(MOCK_DOMAIN_INSTANCES_TABLE);
       return;
@@ -506,12 +508,12 @@ export default function DomainDetailPage({
           fee: "-",
         })));
       })
-      .catch((e: ApiError) => setError(e.message));
+      .catch((e: ApiError) => { if (!options?.silent) setError(e.message); });
   }
 
   // 加载"应用白名单审核"表格：真实数据按 applyCode 分组（一次申请 = 一个可执行
   // 文件 + 若干 ldd 依赖，对应真实的 /api/audits?type=whitelist 返回形状）。
-  function loadWhitelistTable() {
+  function loadWhitelistTable(options?: { silent?: boolean }) {
     if (preview) {
       setMockWhitelist(MOCK_DOMAIN_WHITELIST_TABLE);
       return;
@@ -543,12 +545,12 @@ export default function DomainDetailPage({
           };
         }));
       })
-      .catch((e: ApiError) => setError(e.message));
+      .catch((e: ApiError) => { if (!options?.silent) setError(e.message); });
   }
 
   // 加载"文件导出审核"表格：不分组，每条 AuditInfo 对应一行，与真实的
   // `dv audit list --type export`（按文件展示）语义一致。
-  function loadExportsTable() {
+  function loadExportsTable(options?: { silent?: boolean }) {
     if (preview) {
       setMockExports(MOCK_DOMAIN_EXPORTS_TABLE);
       return;
@@ -568,7 +570,7 @@ export default function DomainDetailPage({
           fileName: a.fileName,
         })));
       })
-      .catch((e: ApiError) => setError(e.message));
+      .catch((e: ApiError) => { if (!options?.silent) setError(e.message); });
   }
 
   useEffect(loadInstancesTable, [preview, code, instances, domain, session]);
@@ -627,6 +629,25 @@ export default function DomainDetailPage({
     }
     onDomainChanged?.();
   };
+
+  // 自动刷新：对齐 Qt 端 DsccBridge 的 15s 后台同步定时器
+  // （kSyncTimerIntervalMs）—— 同步完成后 main.qml 的 onDataSynced 会调用
+  // securityDomainDetail.reloadAllData()，把域概要 + 相关实例 + 白名单/导出
+  // 审核原地刷新一遍，用户不需要手动刷新就能看到别人审核/新建的申请。
+  // Web 端没有常驻的本地同步进程，用轮询代替；用静默版本（不经 setError/
+  // setActionError）避免一次网络抖动就把整页面替换成错误态或弹出提示。
+  useEffect(() => {
+    if (preview || !code) return;
+    const tick = () => {
+      domainApi.detail(code).then((d) => { setDomain(d); onDomainChanged?.(); }).catch(() => undefined);
+      loadInstancesTable({ silent: true });
+      loadWhitelistTable({ silent: true });
+      loadExportsTable({ silent: true });
+    };
+    const timer = setInterval(tick, 15000);
+    return () => clearInterval(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [preview, code, instances, domain, session]);
 
   /** 统一的变更执行器：跑接口 -> 失败弹 Toast -> 成功重新拉取。 */
   const runDomainAction = async (action: () => Promise<unknown>, options?: { skipReload?: boolean }) => {

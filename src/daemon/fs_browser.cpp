@@ -93,7 +93,7 @@ bool RunLsblk(QJsonDocument* out) {
   QProcess process;
   process.start(QStringLiteral("lsblk"),
                 {QStringLiteral("-J"), QStringLiteral("-b"), QStringLiteral("-o"),
-                 QStringLiteral("NAME,PATH,SIZE,FSTYPE,LABEL,MOUNTPOINT,RM,MODEL,TYPE")});
+                 QStringLiteral("NAME,PATH,SIZE,FSTYPE,LABEL,MOUNTPOINT,RM,MODEL,TYPE,MAJ:MIN")});
   if (!process.waitForStarted(3000) || !process.waitForFinished(5000)) {
     process.kill();
     return false;
@@ -116,17 +116,79 @@ std::string RootBackingSource() {
   return std::string();
 }
 
+// 一个节点自身之下（分区表 / LVM / dm-crypt 映射等）是否已经"长出"了别的设备，
+// 以及那些子设备里有没有已挂载的——用来判定"选中并格式化这块设备"会不会连带
+// 破坏或抹掉别处正在用的数据。递归到底：sda3 (LVM2_member) 的挂载点在它的子设备
+// ubuntu--vg-ubuntu--lv 上而不是 sda3 自己，不往下看会误判成"未挂载、可用"。
+struct DescendantInfo {
+  bool has_partition_child = false;  // 直接子设备里有分区表条目（disk 下挂着 part）
+  bool has_any_child = false;        // 直接或间接挂着任何子设备（part/lvm/crypt 等）
+  std::string mount_point;           // 子孙中第一个非空挂载点，空表示都没挂载
+};
+
+DescendantInfo InspectDescendants(const QJsonObject& node) {
+  DescendantInfo info;
+  for (const QJsonValue& child_value : node.value(QStringLiteral("children")).toArray()) {
+    if (!child_value.isObject()) {
+      continue;
+    }
+    info.has_any_child = true;
+    const QJsonObject child = child_value.toObject();
+    if (ToStd(child.value(QStringLiteral("type")).toString()) == "part") {
+      info.has_partition_child = true;
+    }
+    const std::string child_mount = ToStd(child.value(QStringLiteral("mountpoint")).toString());
+    if (info.mount_point.empty() && !child_mount.empty()) {
+      info.mount_point = child_mount;
+    }
+    const DescendantInfo nested = InspectDescendants(child);
+    info.has_partition_child = info.has_partition_child || nested.has_partition_child;
+    if (info.mount_point.empty()) {
+      info.mount_point = nested.mount_point;
+    }
+  }
+  return info;
+}
+
 void EvaluateEligibility(BlockDevice* device, const std::string& type,
-                         const std::string& root_source) {
-  // 判定口径与 `dv instance create --disk` 的要求一致：必须是未挂载、未被占用的分区。
-  if (type != "part") {
+                         const std::string& root_source, const DescendantInfo& descendants,
+                         int major_number) {
+  // 判定口径：未挂载、未被占用即可，不再要求必须是分区——没有分区表、可以直接
+  // 使用的整盘（如 sdb/sdc）与分区同等对待；但盘下若已经长出分区表/LVM/加密映射
+  // 等子设备，说明格式化这一块会连带破坏子设备上的数据，仍然要拦住。
+  if (type != "part" && type != "disk") {
     device->eligible = false;
-    device->ineligible_reason = "不是磁盘分区";
+    device->ineligible_reason = "不是磁盘或分区";
+    return;
+  }
+  if (major_number == 2) {
+    // LANANA 保留 major 2 给软驱：type 同样报 "disk"，放开整盘限制后会被误判成
+    // 一块空盘（无子设备、未挂载、有大小），必须单独拦掉。
+    device->eligible = false;
+    device->ineligible_reason = "软驱设备，不支持用作实例盘";
     return;
   }
   if (!device->mount_point.empty()) {
     device->eligible = false;
     device->ineligible_reason = "已挂载于 " + device->mount_point;
+    return;
+  }
+  if (descendants.has_partition_child) {
+    // 整盘下已有分区表：原因落在"含有分区"本身，不点名具体哪个分区挂载了什么，
+    // 否则像 sda 这种盘会被报成"已挂载于 /boot"，让人误以为整块盘只被 /boot 占用。
+    device->eligible = false;
+    device->ineligible_reason = "磁盘包含分区，请选择具体分区";
+    return;
+  }
+  if (!descendants.mount_point.empty()) {
+    // 自己没挂载，但下面的子设备（LVM 逻辑卷、已解锁的 LUKS 映射等）挂载着。
+    device->eligible = false;
+    device->ineligible_reason = "已挂载于 " + descendants.mount_point;
+    return;
+  }
+  if (descendants.has_any_child) {
+    device->eligible = false;
+    device->ineligible_reason = "已被其它卷层占用（LVM/加密映射）";
     return;
   }
   if (!root_source.empty() && device->path == root_source) {
@@ -135,7 +197,7 @@ void EvaluateEligibility(BlockDevice* device, const std::string& type,
     return;
   }
   if (device->fs_type == "crypto_LUKS") {
-    // 已是 LUKS 盘：可能正被别的实例使用，创建流程会重新格式化，先拦住。
+    // 已是 LUKS 盘且当前没有解锁映射：可能只是暂时关闭，仍可能被其它实例占用。
     device->eligible = false;
     device->ineligible_reason = "已是 LUKS 加密盘，可能被其它实例占用";
     return;
@@ -170,8 +232,11 @@ void CollectFromLsblkNode(const QJsonObject& node, const std::string& root_sourc
     device.model = parent_model;
   }
   const std::string type = ToStd(node.value(QStringLiteral("type")).toString());
+  // "maj:min" 形如 "2:0"；只取主设备号，用来识别软驱（major 2，LANANA 固定分配）。
+  const QString maj_min = node.value(QStringLiteral("maj:min")).toString();
+  const int major_number = maj_min.section(QLatin1Char(':'), 0, 0).toInt();
 
-  EvaluateEligibility(&device, type, root_source);
+  EvaluateEligibility(&device, type, root_source, InspectDescendants(node), major_number);
   if (type == "part" || type == "disk") {
     out->push_back(device);
   }
@@ -219,7 +284,9 @@ std::vector<BlockDevice> ListBlockDevicesFromSysfs() {
           break;
         }
       }
-      EvaluateEligibility(&device, "part", root_source);
+      // 降级路径没有 lsblk 的树形结构（拿不到子设备/挂载/主设备号），只能按
+      // "无子设备、非软驱" 处理——这里枚举的都是分区子目录，本就不会遇到软驱。
+      EvaluateEligibility(&device, "part", root_source, DescendantInfo{}, /*major_number=*/0);
       devices.push_back(device);
     }
   }
