@@ -53,15 +53,24 @@ inline int ProbeInstanceLocality(const std::string& disk_partition, const std::s
   return kLocalityAvailable;
 }
 
-inline int ProbeInstanceLocality(const dscc::InstanceInfo& info) {
+// `mounted` 由调用方传入已经查好的结果。判定挂载要整表扫一遍 /proc/self/mounts
+// （ResolveInstancePath -> GetMountInfoForResolvedPath），而下发实例前 Fill() 为了
+// 填 mounted 字段必然已经查过一次——让它把答案带进来，别在这里再扫一遍。
+inline int ProbeInstanceLocality(const dscc::InstanceInfo& info, bool mounted) {
   // 已经挂着，就是这台机器上最硬的证据——盘必然在本机，无论路径还写着什么、
   // 卷 id 是不是空的。放在最前面，免得路径漂移之类的探测失败把一个正在用的实例
   // 判成"不可用"，反过来锁死启动/加白名单/删除。
-  const std::string code = info.instance_code.toStdString();
-  if (dscc::storage::ResolveInstancePath(dscc::storage::MountPointForInstance(code)).mounted) {
+  if (mounted) {
     return kLocalityAvailable;
   }
   return ProbeInstanceLocality(info.disk_partition.toStdString(), info.volumn_id.toStdString());
+}
+
+// 调用方手上没有现成的挂载状态时用这个（自己查一次挂载表）。
+inline int ProbeInstanceLocality(const dscc::InstanceInfo& info) {
+  const std::string code = info.instance_code.toStdString();
+  return ProbeInstanceLocality(
+      info, dscc::storage::ResolveInstancePath(dscc::storage::MountPointForInstance(code)).mounted);
 }
 
 }  // namespace daemon_convert

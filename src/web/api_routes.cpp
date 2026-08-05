@@ -164,21 +164,12 @@ bool ParseExpireDateField(const QJsonObject& body, qint64* out, QString* error) 
   return true;
 }
 
-// 数据卷不在本机时挡下启动/加白名单/删除，与 CLI 的 EnsureInstanceLocallyAvailable
-// 同一份判定（locality 由守护进程算好随实例下发）。守护进程侧也会挡——两个前端走
-// 的是同一批 RPC，那才是权威关口；这里只是让浏览器拿到一句能照做的话，而不是
-// CoreLib 的原始存储错误。返回 true 表示已拒绝并写好了响应。
-bool RejectWhenNotLocal(const cli_support::AppContext& ctx, const QString& instance_code,
-                        const QString& action_text, httplib::Response* r) {
-  const auto instance = ctx.bridge.DetailInstance(instance_code);
-  if (!instance.has_value() || bridge::IsInstanceLocallyAvailable(*instance)) {
-    return false;  // 记录不存在交给下游报"未找到"
-  }
-  SetError(
-      r, 7,
-      QStringLiteral("无法%1：%2").arg(action_text, bridge::InstanceLocalityReasonText(*instance)));
-  return true;
-}
+// 数据卷不在本机时挡下启动/加白名单/删除的判定**只**留在守护进程里
+// （DvAgentServiceImpl::EnsureInstanceLocal）。这里不再抢先查一遍：网关的每个
+// bridge 调用都是一次到 dvagentd 的 gRPC 往返，且要排队等 op_mutex_ 和那条唯一的
+// bridge 线程——为了把错误文案换个说法而多走一轮，会让每次点击都慢一拍，
+// 而守护进程本来就会带着同样措辞的中文原因驳回（SetOpResult 会把它透传给浏览器）。
+// 浏览器侧另有 locality 字段随实例下发，按钮在点之前就已置灰。
 
 // ---- 安全域 ----
 
@@ -460,32 +451,21 @@ void RegisterInstanceRoutes(httplib::Server* server, const cli_support::AppConte
                 });
               });
 
+  // 启动/删除的本机可用性判定在守护进程侧（见本文件上方注释）：那里能直接读到
+  // 实例记录，不必为此再走一次 gRPC 往返。
   server->Post(R"(/api/instances/([^/]+)/start)",
                [ctx](const httplib::Request& req, httplib::Response& res) {
                  Guarded(ctx, req, res, [&ctx, &req](const GuardOutcome&, httplib::Response& r) {
-                   if (RejectWhenNotLocal(ctx, Q(req.matches[1]), QStringLiteral("启动实例"), &r)) {
-                     return;
-                   }
                    SetOpResult(&r, ctx.bridge.StartInstance(Q(req.matches[1])));
                  });
                });
 
-  server->Delete(
-      R"(/api/instances/([^/]+))", [ctx](const httplib::Request& req, httplib::Response& res) {
-        Guarded(ctx, req, res, [&ctx, &req](const GuardOutcome&, httplib::Response& r) {
-          // 只挡"运行中"：删除运行中的实例要卸载并格式化那块加密盘，
-          // 盘不在本机就只会先删掉后端记录，把另一台机器上的数据变成
-          // 孤儿。未运行的实例磁盘从未被动过，照常放行。
-          const QString code = Q(req.matches[1]);
-          const auto existing = ctx.bridge.DetailInstance(code);
-          if (existing.has_value() && existing->instance_status == bridge::kInstanceStatusRunning &&
-              !bridge::IsInstanceCreateFailed(*existing) &&
-              RejectWhenNotLocal(ctx, code, QStringLiteral("删除实例"), &r)) {
-            return;
-          }
-          SetOpResult(&r, ctx.bridge.DeleteInstance(code));
-        });
-      });
+  server->Delete(R"(/api/instances/([^/]+))",
+                 [ctx](const httplib::Request& req, httplib::Response& res) {
+                   Guarded(ctx, req, res, [&ctx, &req](const GuardOutcome&, httplib::Response& r) {
+                     SetOpResult(&r, ctx.bridge.DeleteInstance(Q(req.matches[1])));
+                   });
+                 });
 
   server->Post(R"(/api/instances/([^/]+)/whitelist)", [ctx](const httplib::Request& req,
                                                             httplib::Response& res) {
@@ -506,11 +486,8 @@ void RegisterInstanceRoutes(httplib::Server* server, const cli_support::AppConte
         SetError(&r, 2, error);
         return;
       }
-      // 白名单最终要落到该实例的内核域上，而内核域是挂载时才建立的。盘不在本机时
-      // 提交只会往后端记一条永远进不了内核的申请。
-      if (RejectWhenNotLocal(ctx, Q(req.matches[1]), QStringLiteral("添加应用白名单"), &r)) {
-        return;
-      }
+      // 白名单最终要落到该实例的内核域上，而内核域是挂载时才建立的；盘不在本机时
+      // 提交只会往后端记一条永远进不了内核的申请——这一判定同样由守护进程负责。
       SetOpResult(&r, ctx.bridge.AddWhitelistToInstance(Q(req.matches[1]), path, expire_date_ms));
     });
   });

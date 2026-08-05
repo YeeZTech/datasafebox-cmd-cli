@@ -161,9 +161,12 @@ class DvAgentServiceImpl final : public dvagent::v1::DvAgent::Service {
   bool EnsureSession(dvagent::v1::StatusReply* reply);
 
   // 要求实例的数据卷此刻就在本机（启动/加白名单/删除）。不在则填好 `reply`
-  // 并返回 false。记录不存在时返回 true，把"未找到"留给下游报。
-  // 必须在 bridge 线程上调用。
-  bool EnsureInstanceLocal(const QString& instance_code, const std::string& action_text,
+  // 并返回 false。必须在 bridge 线程上调用。
+  //
+  // 实例记录由调用方查好传入，而不是这里再查一次：每个 RPC 都握着 op_mutex_ 且
+  // 独占那条唯一的 bridge 线程，多一次 DetailInstance 就是把所有并发请求多堵一轮。
+  // 记录不存在（DetailInstance 返回 nullopt）时调用方直接放行，把"未找到"留给下游报。
+  bool EnsureInstanceLocal(const dscc::InstanceInfo& info, const std::string& action_text,
                            dvagent::v1::StatusReply* reply);
 
   // 下发安全域/实例前的补充上下文（can_manage / creator_name / 挂载状态）。

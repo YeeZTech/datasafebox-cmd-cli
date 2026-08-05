@@ -82,13 +82,9 @@ std::string LocalityRejectMessage(int locality, const std::string& action_text) 
 //   - 删除**必须**格式化磁盘分区，在没有盘的机器上执行会先删掉后端记录，
 //     把另一台机器上的加密数据变成谁也管不到的孤儿。
 // 挡在 RPC 层而不是各前端：dv 与 dvwebd 走的是同一批 RPC。
-bool DvAgentServiceImpl::EnsureInstanceLocal(const QString& instance_code,
+bool DvAgentServiceImpl::EnsureInstanceLocal(const dscc::InstanceInfo& info,
                                              const std::string& action_text, StatusReply* reply) {
-  const auto info = bridge_.DetailInstance(instance_code);
-  if (!info.has_value()) {
-    return true;  // 记录不存在交给下游报"未找到"，这里不抢答
-  }
-  const int locality = daemon_convert::ProbeInstanceLocality(*info);
+  const int locality = daemon_convert::ProbeInstanceLocality(info);
   if (locality == daemon_convert::kLocalityAvailable) {
     return true;
   }
@@ -632,7 +628,9 @@ grpc::Status DvAgentServiceImpl::StartInstance(grpc::ServerContext*,
       return grpc::Status::OK;
     }
     const QString instance_code = QString::fromStdString(req->instance_code());
-    if (!EnsureInstanceLocal(instance_code, "启动", reply->mutable_status())) {
+    // 一次查询同时供本机可用性判定与下面的"已在运行"分支使用。
+    const auto existing = bridge_.DetailInstance(instance_code);
+    if (existing.has_value() && !EnsureInstanceLocal(*existing, "启动", reply->mutable_status())) {
       return grpc::Status::OK;
     }
 
@@ -640,7 +638,6 @@ grpc::Status DvAgentServiceImpl::StartInstance(grpc::ServerContext*,
     // the on-machine state (remount after a reboot). Idempotent: succeeds
     // without touching anything when the mount is intact, and never calls
     // /api/instance/run again.
-    const auto existing = bridge_.DetailInstance(instance_code);
     if (existing.has_value() && existing->instance_status == bridge::kInstanceStatusRunning) {
       int domain_id = 0;
       const auto result = bridge_.RecoverInstance(instance_code, &domain_id);
@@ -695,7 +692,7 @@ grpc::Status DvAgentServiceImpl::DeleteInstance(grpc::ServerContext*,
     const auto existing = bridge_.DetailInstance(instance_code);
     if (existing.has_value() && existing->instance_status == bridge::kInstanceStatusRunning &&
         !bridge::IsInstanceCreateFailed(*existing) &&
-        !EnsureInstanceLocal(instance_code, "删除", reply)) {
+        !EnsureInstanceLocal(*existing, "删除", reply)) {
       return grpc::Status::OK;
     }
     const auto result = bridge_.DeleteInstance(instance_code);
@@ -717,7 +714,8 @@ grpc::Status DvAgentServiceImpl::AddWhitelist(grpc::ServerContext*,
       return grpc::Status::OK;
     }
     const QString instance_code = QString::fromStdString(req->instance_code());
-    if (!EnsureInstanceLocal(instance_code, "加白名单", reply)) {
+    const auto existing = bridge_.DetailInstance(instance_code);
+    if (existing.has_value() && !EnsureInstanceLocal(*existing, "加白名单", reply)) {
       return grpc::Status::OK;
     }
     SetFromOp(reply,

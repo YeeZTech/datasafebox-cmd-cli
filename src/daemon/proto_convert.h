@@ -106,13 +106,16 @@ inline void Fill(dvagent::v1::InstanceInfo* out, const dscc::InstanceInfo& in,
   out->set_can_manage(dscc::ops::IsInstanceManager(in.creator_user_id, ctx.current_user_id));
   out->set_creator_name(S(ctx.NameOf(in.creator_user_id)));
   // 挂载点按 CoreLib 的命名约定算，是否真挂着查挂载表——两者都不再由客户端拼。
+  // 挂载表要整表扫一遍，而 locality 的第一判据也是"挂没挂上"：查一次，两处共用。
+  // 这里是列表页每个实例都会走的路径，多扫一遍就是成倍的开销。
   const std::string code = S(in.instance_code);
-  out->set_mount_point(dscc::storage::MountPointForInstance(code));
-  out->set_mounted(
-      dscc::storage::ResolveInstancePath(dscc::storage::MountPointForInstance(code)).mounted);
+  const std::string mount_point = dscc::storage::MountPointForInstance(code);
+  const bool mounted = dscc::storage::ResolveInstancePath(mount_point).mounted;
+  out->set_mount_point(mount_point);
+  out->set_mounted(mounted);
   // 数据卷在不在本机。和 mounted 一样是"这台机器此刻的状态"，同样算在一处下发，
   // 免得三个入口各自去猜一个从别的机器同步过来的实例该不该能点启动/删除。
-  out->set_locality(ProbeInstanceLocality(in));
+  out->set_locality(ProbeInstanceLocality(in, mounted));
 }
 
 inline void Fill(dvagent::v1::AuditInfo* out, const dscc::AuditInfo& in) {
