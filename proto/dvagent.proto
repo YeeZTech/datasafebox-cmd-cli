@@ -229,6 +229,11 @@ message InstanceInfo {
   bool can_manage = 17;
   // 创建者的可展示名称，同 DomainInfo.creator_name。
   string creator_name = 18;
+  // 实例的数据卷此刻在不在这台机器上（InstanceLocality 取值）。与 mounted 正交：
+  // mounted 说"挂上了没有"，locality 说"能不能挂"。同一账号在多台机器登录时，
+  // 从别处同步来的实例在本机既没有磁盘路径也没有卷，必须据此跳过自动挂载并
+  // 挡掉 启动/加白名单/删除——尤其是删除，它要格式化磁盘分区。
+  int32 locality = 19;
 }
 
 message AuditInfo {

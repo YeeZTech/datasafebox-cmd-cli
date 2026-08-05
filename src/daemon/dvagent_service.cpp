@@ -64,7 +64,38 @@ void RemoveMountPointDir(const std::string& instance_code) {
   QDir().rmdir(QString::fromStdString(dscc::storage::MountPointForInstance(instance_code)));
 }
 
+// 数据卷不在本机时，为什么不能做这件事。措辞按两种成因分开：一种是这台机器
+// 压根没有这块盘的绑定信息（多机登录同一账号，记录是同步下来的），另一种是
+// 有绑定但盘现在没插着。
+std::string LocalityRejectMessage(int locality, const std::string& action_text) {
+  if (locality == daemon_convert::kLocalityNotOnThisMachine) {
+    return "该实例的数据盘不在本机，无法" + action_text + "；请到持有该数据盘的机器上操作";
+  }
+  return "该实例的数据盘当前未连接，无法" + action_text + "；请接好磁盘后重试";
+}
+
 }  // namespace
+
+// 启动/加白名单/删除都要求数据卷此刻就在本机：
+//   - 启动要解锁并挂载这块盘；
+//   - 加白名单最终要落到该实例的内核域上，没挂载就只是提交一条永远进不了内核的申请；
+//   - 删除**必须**格式化磁盘分区，在没有盘的机器上执行会先删掉后端记录，
+//     把另一台机器上的加密数据变成谁也管不到的孤儿。
+// 挡在 RPC 层而不是各前端：dv 与 dvwebd 走的是同一批 RPC。
+bool DvAgentServiceImpl::EnsureInstanceLocal(const QString& instance_code,
+                                             const std::string& action_text, StatusReply* reply) {
+  const auto info = bridge_.DetailInstance(instance_code);
+  if (!info.has_value()) {
+    return true;  // 记录不存在交给下游报"未找到"，这里不抢答
+  }
+  const int locality = daemon_convert::ProbeInstanceLocality(*info);
+  if (locality == daemon_convert::kLocalityAvailable) {
+    return true;
+  }
+  reply->set_code(1);
+  reply->set_message(LocalityRejectMessage(locality, action_text));
+  return false;
+}
 
 DvAgentServiceImpl::DvAgentServiceImpl(BridgeExecutor& executor, bridge::DsccBridge& bridge,
                                        bridge::BackendClient& backend, EventDispatcher& dispatcher,
@@ -162,6 +193,19 @@ void DvAgentServiceImpl::ReconcileRunningInstances() {
     for (const auto& inst : bridge_.ListInstances(domain.domain_code)) {
       if (inst.instance_status != bridge::kInstanceStatusRunning ||
           inst.creator_user_id.trimmed() != user_id) {
+        continue;
+      }
+      // 同一账号在多台机器登录时，这里会看到别的机器上创建的实例——它们同步下来
+      // 时既没有 disk_partition 也没有 volumn_id。照挂不误只会撞上一个含义不明的
+      // "不是块设备"错误，然后每次登录重来一遍。数据卷不在本机就跳过：白名单也
+      // 因此不会被重放到内核（没有挂载就拿不到 trammel domain id）。
+      const int locality = daemon_convert::ProbeInstanceLocality(inst);
+      if (locality != daemon_convert::kLocalityAvailable) {
+        std::cerr << "dvagentd: 跳过实例 " << inst.instance_code.toStdString() << "："
+                  << (locality == daemon_convert::kLocalityNotOnThisMachine
+                          ? "数据盘不在本机（在其他设备上运行）"
+                          : "数据盘当前未连接")
+                  << std::endl;
         continue;
       }
       int domain_id = 0;
@@ -588,6 +632,9 @@ grpc::Status DvAgentServiceImpl::StartInstance(grpc::ServerContext*,
       return grpc::Status::OK;
     }
     const QString instance_code = QString::fromStdString(req->instance_code());
+    if (!EnsureInstanceLocal(instance_code, "启动", reply->mutable_status())) {
+      return grpc::Status::OK;
+    }
 
     // Already-"running" instance: the only thing start can still do is heal
     // the on-machine state (remount after a reboot). Idempotent: succeeds
@@ -639,7 +686,19 @@ grpc::Status DvAgentServiceImpl::DeleteInstance(grpc::ServerContext*,
     if (!EnsureSession(reply)) {
       return grpc::Status::OK;
     }
-    const auto result = bridge_.DeleteInstance(QString::fromStdString(req->instance_code()));
+    const QString instance_code = QString::fromStdString(req->instance_code());
+    // 只挡"运行中"的实例：CoreLib 的 DeleteInstance 仅在 was_running 时才回收
+    // 磁盘（卸载 + 关映射 + 重新格式化），其余状态下磁盘从未被动过。而它是先调
+    // /api/instance/delete、再"尽力而为"地格式化——在没有这块盘的机器上执行，
+    // 后端记录已经删掉，另一台机器上的加密数据就此没人管得到。
+    // 创建失败的记录例外：它只删本地行，压根不碰磁盘。
+    const auto existing = bridge_.DetailInstance(instance_code);
+    if (existing.has_value() && existing->instance_status == bridge::kInstanceStatusRunning &&
+        !bridge::IsInstanceCreateFailed(*existing) &&
+        !EnsureInstanceLocal(instance_code, "删除", reply)) {
+      return grpc::Status::OK;
+    }
+    const auto result = bridge_.DeleteInstance(instance_code);
     SetFromOp(reply, result);
     if (result.ok) {
       monitor_.Unregister(req->instance_code());
@@ -657,9 +716,13 @@ grpc::Status DvAgentServiceImpl::AddWhitelist(grpc::ServerContext*,
     if (!EnsureSession(reply)) {
       return grpc::Status::OK;
     }
-    SetFromOp(reply, bridge_.AddWhitelistToInstance(QString::fromStdString(req->instance_code()),
-                                                    QString::fromStdString(req->file_path()),
-                                                    req->expire_date_ms()));
+    const QString instance_code = QString::fromStdString(req->instance_code());
+    if (!EnsureInstanceLocal(instance_code, "加白名单", reply)) {
+      return grpc::Status::OK;
+    }
+    SetFromOp(reply,
+              bridge_.AddWhitelistToInstance(
+                  instance_code, QString::fromStdString(req->file_path()), req->expire_date_ms()));
     return grpc::Status::OK;
   });
 }

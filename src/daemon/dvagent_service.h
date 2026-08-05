@@ -160,6 +160,12 @@ class DvAgentServiceImpl final : public dvagent::v1::DvAgent::Service {
   // failure fills `reply` with code 3 (not logged in) / 1 and returns false.
   bool EnsureSession(dvagent::v1::StatusReply* reply);
 
+  // 要求实例的数据卷此刻就在本机（启动/加白名单/删除）。不在则填好 `reply`
+  // 并返回 false。记录不存在时返回 true，把"未找到"留给下游报。
+  // 必须在 bridge 线程上调用。
+  bool EnsureInstanceLocal(const QString& instance_code, const std::string& action_text,
+                           dvagent::v1::StatusReply* reply);
+
   // 下发安全域/实例前的补充上下文（can_manage / creator_name / 挂载状态）。
   // 必须在 bridge 线程上调用：creator_name 的解析要读 CoreLib 的本地可见用户表。
   daemon_convert::FillContext MakeFillContext() const;

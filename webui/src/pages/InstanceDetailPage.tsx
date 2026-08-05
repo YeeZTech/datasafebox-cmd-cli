@@ -3,7 +3,7 @@ import { useNavigate, useParams } from "react-router-dom";
 import { Upload, ExternalLink, Download, Trash2 } from "lucide-react";
 
 import {
-  ApiError, auditApi, EVENT_TYPE_TEXT, instanceApi, jobApi,
+  ApiError, auditApi, EVENT_TYPE_TEXT, instanceApi, isInstanceLocallyAvailable, jobApi,
   type AuditInfo, type InstanceInfo, type SessionInfo,
 } from "../api/client";
 import { userNameOr, warmUserNames } from "../api/userNames";
@@ -303,6 +303,14 @@ function RunningPage({ instance, onChanged }: { instance: InstanceInfo; onChange
 
   const mountPath = `/mnt/${instance.instanceCode}`;
 
+  // 数据卷在不在这台机器上。同一账号在多台机器登录时，别的机器上创建的实例也会
+  // 同步到本机，但这里既没有那块盘也挂不上——导入/导出/白名单/删除全都做不了，
+  // 尤其删除会先删掉后端记录再"尽力而为"地格式化，在没有盘的机器上执行等于把
+  // 另一台机器上的加密数据变成孤儿。与 statusText 正交，所以判在页面内部而不是
+  // 再加一个状态分支。
+  const locallyAvailable = isInstanceLocallyAvailable(instance);
+  const unavailableReason = instance.localityReason || "该实例的数据盘不在本机";
+
   // 实时运行态与内核拦截事件，对应 dv instance monitor / dv events --domain。
   const liveStatus = useInstanceStatus(instance.instanceCode);
   const kernelEvents = useKernelEvents(instance.domainId || null, 20);
@@ -439,14 +447,16 @@ function RunningPage({ instance, onChanged }: { instance: InstanceInfo; onChange
         </h1>
         <button
           onClick={() => setShowImportModal(true)}
+          disabled={!locallyAvailable}
+          title={locallyAvailable ? undefined : unavailableReason}
           style={{
             height: 36,
             padding: "0 20px",
             borderRadius: "var(--radius-button)",
-            background: "var(--color-primary)",
-            color: "var(--color-primary-text)",
+            background: locallyAvailable ? "var(--color-primary)" : "var(--border)",
+            color: locallyAvailable ? "var(--color-primary-text)" : "var(--text-caption)",
             border: "none",
-            cursor: "pointer",
+            cursor: locallyAvailable ? "pointer" : "not-allowed",
             fontSize: "var(--font-body)",
             fontWeight: 500,
             display: "flex",
@@ -454,10 +464,10 @@ function RunningPage({ instance, onChanged }: { instance: InstanceInfo; onChange
             gap: 8,
             transition: "background-color 120ms",
           }}
-          onMouseEnter={(e) => { e.currentTarget.style.backgroundColor = "var(--color-primary-hover)"; }}
-          onMouseLeave={(e) => { e.currentTarget.style.backgroundColor = "var(--color-primary)"; }}
-          onMouseDown={(e) => { e.currentTarget.style.backgroundColor = "var(--color-primary-pressed)"; }}
-          onMouseUp={(e) => { e.currentTarget.style.backgroundColor = "var(--color-primary-hover)"; }}
+          onMouseEnter={(e) => { if (locallyAvailable) e.currentTarget.style.backgroundColor = "var(--color-primary-hover)"; }}
+          onMouseLeave={(e) => { if (locallyAvailable) e.currentTarget.style.backgroundColor = "var(--color-primary)"; }}
+          onMouseDown={(e) => { if (locallyAvailable) e.currentTarget.style.backgroundColor = "var(--color-primary-pressed)"; }}
+          onMouseUp={(e) => { if (locallyAvailable) e.currentTarget.style.backgroundColor = "var(--color-primary-hover)"; }}
         >
           <Upload size={16} />
           导入文件
@@ -465,6 +475,20 @@ function RunningPage({ instance, onChanged }: { instance: InstanceInfo; onChange
       </header>
 
       <div style={{ display: "flex", flexDirection: "column", gap: 16, flex: 1 }}>
+        {!locallyAvailable && (
+          <div
+            style={{
+              padding: "12px 16px",
+              borderRadius: "var(--radius-card)",
+              background: "#FFF7E6",
+              border: "1px solid #FFD591",
+              color: "#874D00",
+              fontSize: "var(--font-body)",
+            }}
+          >
+            {unavailableReason}。本页仅供查看，导入/导出/白名单/删除均需在持有该数据盘的机器上操作。
+          </div>
+        )}
         <Card>
           <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "24px 32px" }}>
             <InfoField label="实例编号" value={instance.instanceCode} />
@@ -476,10 +500,16 @@ function RunningPage({ instance, onChanged }: { instance: InstanceInfo; onChange
             <InfoField label="磁盘分区" value={instance.diskPartition} />
             <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
               <span style={{ fontSize: "14px", color: "var(--text-caption)" }}>挂载路径</span>
-              <span style={{ fontSize: "16px", color: "var(--color-primary)", display: "flex", alignItems: "center", gap: 4, fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace" }}>
-                {mountPath}
-                <ExternalLink size={14} />
-              </span>
+              {locallyAvailable ? (
+                <span style={{ fontSize: "16px", color: "var(--color-primary)", display: "flex", alignItems: "center", gap: 4, fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace" }}>
+                  {mountPath}
+                  <ExternalLink size={14} />
+                </span>
+              ) : (
+                // 盘不在本机，本机上并不存在这个路径——照着 /mnt/<编号> 显示只会
+                // 让用户去 cd 一个空目录。
+                <span style={{ fontSize: "16px", color: "var(--text-caption)" }}>不适用（数据盘不在本机）</span>
+              )}
             </div>
             <InfoField label="创建时间" value={instance.createdAtText} />
             <InfoField label="授权期限" value={formatExpireAt(instance.expireAt)} />
@@ -495,22 +525,24 @@ function RunningPage({ instance, onChanged }: { instance: InstanceInfo; onChange
             </div>
             <button
               onClick={() => { setWhitelistPath(""); setWhitelistExpire(""); setShowWhitelistModal(true); }}
+              disabled={!locallyAvailable}
+              title={locallyAvailable ? undefined : unavailableReason}
               style={{
                 height: 32,
                 padding: "0 16px",
                 borderRadius: "var(--radius-button)",
                 background: "transparent",
-                color: "var(--color-primary)",
-                border: "1px solid var(--color-primary)",
-                cursor: "pointer",
+                color: locallyAvailable ? "var(--color-primary)" : "var(--text-caption)",
+                border: `1px solid ${locallyAvailable ? "var(--color-primary)" : "var(--border)"}`,
+                cursor: locallyAvailable ? "pointer" : "not-allowed",
                 fontSize: "var(--font-body)",
                 fontWeight: 500,
                 transition: "background-color 120ms",
               }}
-              onMouseEnter={(e) => { e.currentTarget.style.backgroundColor = "#E8F0FE"; }}
-              onMouseLeave={(e) => { e.currentTarget.style.backgroundColor = "transparent"; }}
-              onMouseDown={(e) => { e.currentTarget.style.backgroundColor = "#D0E0FA"; }}
-              onMouseUp={(e) => { e.currentTarget.style.backgroundColor = "#E8F0FE"; }}
+              onMouseEnter={(e) => { if (locallyAvailable) e.currentTarget.style.backgroundColor = "#E8F0FE"; }}
+              onMouseLeave={(e) => { if (locallyAvailable) e.currentTarget.style.backgroundColor = "transparent"; }}
+              onMouseDown={(e) => { if (locallyAvailable) e.currentTarget.style.backgroundColor = "#D0E0FA"; }}
+              onMouseUp={(e) => { if (locallyAvailable) e.currentTarget.style.backgroundColor = "#E8F0FE"; }}
             >
               添加白名单
             </button>
@@ -558,14 +590,16 @@ function RunningPage({ instance, onChanged }: { instance: InstanceInfo; onChange
             </div>
             <button
               onClick={() => { setExportPath(""); setShowExportFileModal(true); }}
+              disabled={!locallyAvailable}
+              title={locallyAvailable ? undefined : unavailableReason}
               style={{
                 height: 32,
                 padding: "0 16px",
                 borderRadius: "var(--radius-button)",
                 background: "transparent",
-                color: "var(--color-primary)",
-                border: "1px solid var(--color-primary)",
-                cursor: "pointer",
+                color: locallyAvailable ? "var(--color-primary)" : "var(--text-caption)",
+                border: `1px solid ${locallyAvailable ? "var(--color-primary)" : "var(--border)"}`,
+                cursor: locallyAvailable ? "pointer" : "not-allowed",
                 fontSize: "var(--font-body)",
                 fontWeight: 500,
                 display: "flex",
@@ -573,10 +607,10 @@ function RunningPage({ instance, onChanged }: { instance: InstanceInfo; onChange
                 gap: 6,
                 transition: "background-color 120ms",
               }}
-              onMouseEnter={(e) => { e.currentTarget.style.backgroundColor = "#E8F0FE"; }}
-              onMouseLeave={(e) => { e.currentTarget.style.backgroundColor = "transparent"; }}
-              onMouseDown={(e) => { e.currentTarget.style.backgroundColor = "#D0E0FA"; }}
-              onMouseUp={(e) => { e.currentTarget.style.backgroundColor = "#E8F0FE"; }}
+              onMouseEnter={(e) => { if (locallyAvailable) e.currentTarget.style.backgroundColor = "#E8F0FE"; }}
+              onMouseLeave={(e) => { if (locallyAvailable) e.currentTarget.style.backgroundColor = "transparent"; }}
+              onMouseDown={(e) => { if (locallyAvailable) e.currentTarget.style.backgroundColor = "#D0E0FA"; }}
+              onMouseUp={(e) => { if (locallyAvailable) e.currentTarget.style.backgroundColor = "#E8F0FE"; }}
             >
               <Download size={14} />
               导出文件
@@ -669,14 +703,18 @@ function RunningPage({ instance, onChanged }: { instance: InstanceInfo; onChange
       <div style={{ display: "flex", justifyContent: "center", marginTop: 32 }}>
         <button
           onClick={() => setShowDeleteConfirm(true)}
+          // 删除运行中的实例必须卸载并格式化那块加密盘。盘不在本机时执行只会先把
+          // 后端记录删掉，另一台机器上的加密数据就此没人管得到。
+          disabled={!locallyAvailable}
+          title={locallyAvailable ? undefined : unavailableReason}
           style={{
             height: 36,
             padding: "0 24px",
             borderRadius: "var(--radius-button)",
             background: "transparent",
-            color: "#EF4444",
-            border: "1px solid #EF4444",
-            cursor: "pointer",
+            color: locallyAvailable ? "#EF4444" : "var(--text-caption)",
+            border: `1px solid ${locallyAvailable ? "#EF4444" : "var(--border)"}`,
+            cursor: locallyAvailable ? "pointer" : "not-allowed",
             fontSize: "var(--font-body)",
             fontWeight: 500,
             display: "flex",
@@ -684,10 +722,10 @@ function RunningPage({ instance, onChanged }: { instance: InstanceInfo; onChange
             gap: 6,
             transition: "background-color 120ms",
           }}
-          onMouseEnter={(e) => { e.currentTarget.style.backgroundColor = "#fff1f0"; }}
-          onMouseLeave={(e) => { e.currentTarget.style.backgroundColor = "transparent"; }}
-          onMouseDown={(e) => { e.currentTarget.style.backgroundColor = "#ffd8d5"; }}
-          onMouseUp={(e) => { e.currentTarget.style.backgroundColor = "#fff1f0"; }}
+          onMouseEnter={(e) => { if (locallyAvailable) e.currentTarget.style.backgroundColor = "#fff1f0"; }}
+          onMouseLeave={(e) => { if (locallyAvailable) e.currentTarget.style.backgroundColor = "transparent"; }}
+          onMouseDown={(e) => { if (locallyAvailable) e.currentTarget.style.backgroundColor = "#ffd8d5"; }}
+          onMouseUp={(e) => { if (locallyAvailable) e.currentTarget.style.backgroundColor = "#fff1f0"; }}
         >
           <Trash2 size={16} />
           删除安全域实例
@@ -1234,6 +1272,10 @@ function AuthorizedPage({ instance, onChanged }: { instance: InstanceInfo; onCha
   // 启动成功后订阅实例运行态（同 dv instance monitor），真实反映 STOPPED -> RUNNING。
   const [watching, setWatching] = useState(false);
   const status = useInstanceStatus(watching ? instance.instanceCode : null);
+  // 数据卷不在本机（多机登录同一账号，记录是从别的机器同步来的）就没法启动。
+  const locallyAvailable = isInstanceLocallyAvailable(instance);
+  const unavailableReason = instance.localityReason || "该实例的数据盘不在本机";
+  const startDisabled = starting || !locallyAvailable;
 
   useEffect(() => {
     if (status?.running) {
@@ -1275,15 +1317,18 @@ function AuthorizedPage({ instance, onChanged }: { instance: InstanceInfo; onCha
         </h1>
         <button
           onClick={() => setShowConfirm(true)}
-          disabled={starting}
+          // 启动要解锁并挂载这块加密盘。磁盘分区是在创建实例的那台机器上选定的，
+          // 同步到别的机器时并不带过来，所以在没有这块盘的机器上启动不了。
+          disabled={starting || !locallyAvailable}
+          title={locallyAvailable ? undefined : unavailableReason}
           style={{
             height: 36,
             padding: "0 20px",
             borderRadius: "var(--radius-button)",
-            background: starting ? "#CAD5E2" : "var(--color-primary)",
+            background: startDisabled ? "#CAD5E2" : "var(--color-primary)",
             color: "var(--color-primary-text)",
             border: "none",
-            cursor: starting ? "not-allowed" : "pointer",
+            cursor: startDisabled ? "not-allowed" : "pointer",
             fontSize: "var(--font-body)",
             fontWeight: 500,
             display: "flex",
@@ -1291,10 +1336,10 @@ function AuthorizedPage({ instance, onChanged }: { instance: InstanceInfo; onCha
             gap: 8,
             transition: "background-color 120ms",
           }}
-          onMouseEnter={(e) => { if (!starting) e.currentTarget.style.backgroundColor = "var(--color-primary-hover)"; }}
-          onMouseLeave={(e) => { if (!starting) e.currentTarget.style.backgroundColor = "var(--color-primary)"; }}
-          onMouseDown={(e) => { if (!starting) e.currentTarget.style.backgroundColor = "var(--color-primary-pressed)"; }}
-          onMouseUp={(e) => { if (!starting) e.currentTarget.style.backgroundColor = "var(--color-primary-hover)"; }}
+          onMouseEnter={(e) => { if (!startDisabled) e.currentTarget.style.backgroundColor = "var(--color-primary-hover)"; }}
+          onMouseLeave={(e) => { if (!startDisabled) e.currentTarget.style.backgroundColor = "var(--color-primary)"; }}
+          onMouseDown={(e) => { if (!startDisabled) e.currentTarget.style.backgroundColor = "var(--color-primary-pressed)"; }}
+          onMouseUp={(e) => { if (!startDisabled) e.currentTarget.style.backgroundColor = "var(--color-primary-hover)"; }}
         >
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
             <polygon points="5 3 19 12 5 21 5 3" />
@@ -1304,6 +1349,20 @@ function AuthorizedPage({ instance, onChanged }: { instance: InstanceInfo; onCha
       </header>
 
       <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
+        {!locallyAvailable && (
+          <div
+            style={{
+              padding: "12px 16px",
+              borderRadius: "var(--radius-card)",
+              background: "#FFF7E6",
+              border: "1px solid #FFD591",
+              color: "#874D00",
+              fontSize: "var(--font-body)",
+            }}
+          >
+            {unavailableReason}。请在持有该数据盘的机器上启动本实例。
+          </div>
+        )}
         <Card>
           <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "24px 32px" }}>
             <InfoField label="名称" value={instance.instanceName} />

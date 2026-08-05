@@ -62,11 +62,17 @@ int ShowCommand::Run(const cli_support::AppContext& ctx, const CommandOptions& o
         {"创建时间", ToStd(bridge::FormatTimestamp(instance->created_at))}};
     if (instance->instance_status == bridge::kInstanceStatusRunning) {
       const std::string code = ToStd(instance->instance_code);
-      // 挂载点与是否挂载都由守护进程按 CoreLib 的约定算好下发。
-      items.insert(
-          items.begin() + 4,
-          {"挂载点", instance->mounted ? ToStd(instance->mount_point)
-                                       : "未挂载（可执行 dv instance start " + code + " 恢复）"});
+      // 挂载点、是否挂载、数据卷在不在本机，都由守护进程按 CoreLib 的约定算好下发。
+      // 没挂载时给的下一步动作要看原因：盘不在本机时叫用户去 start 只会白跑一趟。
+      std::string mount_text;
+      if (instance->mounted) {
+        mount_text = ToStd(instance->mount_point);
+      } else if (!bridge::IsInstanceLocallyAvailable(*instance)) {
+        mount_text = "未挂载（" + ToStd(bridge::InstanceLocalityReasonText(*instance)) + "）";
+      } else {
+        mount_text = "未挂载（可执行 dv instance start " + code + " 恢复）";
+      }
+      items.insert(items.begin() + 4, {"挂载点", mount_text});
     }
     std::cout << std::endl;
     output::PrintDetailBox("基本信息", items);

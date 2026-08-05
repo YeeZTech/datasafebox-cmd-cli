@@ -79,6 +79,7 @@ dscc::InstanceInfo FromProto(const dvagent::v1::InstanceInfo& p) {
   o.mounted = p.mounted();
   o.can_manage = p.can_manage();
   o.creator_name = Q(p.creator_name());
+  o.locality = p.locality();
   for (const auto& f : p.instance_apply_files()) {
     dscc::InstanceApplyFileInfo fi;
     fi.file_name = Q(f.file_name());
@@ -1060,6 +1061,22 @@ QString DomainStatusText(const dscc::DomainInfo& info) {
 bool IsInstanceCreateFailed(const dscc::InstanceInfo& info) {
   return info.sync_status == kDomainSyncStatusFailed &&
          info.instance_code.startsWith(QStringLiteral("TMP_I"));
+}
+
+bool IsInstanceLocallyAvailable(const dscc::InstanceInfo& info) {
+  return info.locality == kInstanceLocalityAvailable;
+}
+
+QString InstanceLocalityReasonText(const dscc::InstanceInfo& info) {
+  switch (info.locality) {
+    case kInstanceLocalityNotOnThisMachine:
+      // 从别的机器同步过来的记录：本机压根没有这块盘的绑定信息。
+      return QStringLiteral("该实例的数据盘不在本机，请到持有该数据盘的机器上操作");
+    case kInstanceLocalityDeviceMissing:
+      return QStringLiteral("该实例的数据盘当前未连接，请接好磁盘后重试");
+    default:
+      return QString();
+  }
 }
 
 QString InstanceStatusText(const dscc::InstanceInfo& info) {

@@ -42,6 +42,13 @@ int StartCommand::Run(const cli_support::AppContext& ctx, const CommandOptions& 
   if (!EnsureInstanceCreator(runtime, *instance, "启动实例")) {
     return cli_support::kPermissionErrorCode;
   }
+  // 启动要解锁并挂载这块加密盘，盘不在本机就无从谈起。先于下面的"恢复确认"判：
+  // 那个分支原本会让用户确认一遍，再撞上一句含义不明的"不是块设备"。
+  // 创建失败的记录留给下面按状态分支给出更贴切的提示。
+  if (!bridge::IsInstanceCreateFailed(*instance) &&
+      !EnsureInstanceLocallyAvailable(*instance, "启动实例")) {
+    return cli_support::kInvalidStateErrorCode;
+  }
 
   if (instance->instance_status == bridge::kInstanceStatusRunning) {
     if (instance->mounted) {

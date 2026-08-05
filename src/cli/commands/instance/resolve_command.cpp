@@ -176,6 +176,16 @@ int ResolveCommand::Run(const cli_support::AppContext& ctx, const CommandOptions
              ToStd(instance->instance_code));
     return cli_support::kInvalidStateErrorCode;
   }
+  // 数据卷不在本机（多机登录同一账号，记录是从别的机器同步来的）：路径同样不可
+  // 用，但让调用方去 start 是白跑一趟——原因要和"重启后挂载丢失"分开。
+  // 已挂载的一律放行：路径此刻就是可用的，locality 怎么判都不该推翻实测结果。
+  if (!out.mounted && !bridge::IsInstanceLocallyAvailable(*instance)) {
+    out.reason = "instance_not_on_this_machine";
+    Emit(out, json,
+         "实例 " + ToStd(instance->instance_code) + " 状态为运行中，但" +
+             ToStd(bridge::InstanceLocalityReasonText(*instance)));
+    return cli_support::kInvalidStateErrorCode;
+  }
   // 状态"运行中"但挂载丢失（机器重启后）：路径此刻不可用，不能当 ok 返回。
   if (!out.mounted) {
     out.reason = "instance_not_mounted";
@@ -208,7 +218,8 @@ void ResolveCommand::PrintHelp() const {
   std::cout << "     (reason=unknown_instance_mount)" << std::endl;
   std::cout << "  7  实例存在但未运行 (reason=instance_not_running)，或运行中但挂载未恢复"
             << std::endl;
-  std::cout << "     (reason=instance_not_mounted，可执行 dv instance start 恢复)" << std::endl;
+  std::cout << "     (reason=instance_not_mounted，可执行 dv instance start 恢复)，" << std::endl;
+  std::cout << "     或数据盘不在本机 (reason=instance_not_on_this_machine)" << std::endl;
   std::cout << "  8  实例属于用户安全域而非典枢安全域 (reason=not_dianshu_domain)" << std::endl;
   std::cout << "  3  未登录（仅当路径形似实例挂载点时才需要登录）" << std::endl;
   std::cout << std::endl;

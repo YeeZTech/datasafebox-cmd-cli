@@ -134,7 +134,8 @@ int ListCommand::Run(const cli_support::AppContext& ctx, const CommandOptions& o
   std::vector<std::string> headers = {"#",    "安全域实例编号", "实例名称", "所属安全域",
                                       "状态", "授权期限",       "创建时间"};
   if (json) {
-    headers.insert(headers.end(), {"所属安全域编号", "状态码", "域类型", "挂载点", "已挂载"});
+    headers.insert(headers.end(),
+                   {"所属安全域编号", "状态码", "域类型", "挂载点", "已挂载", "本机可用"});
   }
   table.SetHeaders(headers);
   int index = 1;
@@ -163,6 +164,8 @@ int ListCommand::Run(const cli_support::AppContext& ctx, const CommandOptions& o
       row.push_back(std::to_string(domain_type));
       row.push_back(running ? ToStd(instance.mount_point) : "");
       row.push_back(running && instance.mounted ? "true" : "false");
+      // 数据卷在不在本机。和"已挂载"正交：后者说挂上了没有，前者说能不能挂。
+      row.push_back(bridge::IsInstanceLocallyAvailable(instance) ? "true" : "false");
     }
     table.AddRow(row);
   }

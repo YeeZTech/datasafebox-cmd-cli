@@ -17,6 +17,16 @@
 
 #include "bridge/session_store.h"
 
+namespace bridge {
+
+// 实例数据卷相对这台机器的位置，由守护进程判定后随 InstanceInfo 下发
+// （见 src/daemon/instance_locality.h，取值必须与那里的枚举一致）。
+constexpr int kInstanceLocalityAvailable = 0;         // 卷在本机，可以挂载
+constexpr int kInstanceLocalityDeviceMissing = 1;     // 记录了这块盘，但设备不在
+constexpr int kInstanceLocalityNotOnThisMachine = 2;  // 本机从无此卷的绑定记录
+
+}  // namespace bridge
+
 namespace dscc {
 
 struct VisibleUserInfo {
@@ -82,6 +92,9 @@ struct InstanceInfo {
   bool can_manage = false;
   // 创建者的可展示名称（认证名>显示名>账号，兜底为 auth_user_id）。
   QString creator_name;
+  // 数据卷在不在这台机器上（kInstanceLocality* 取值）。与 mounted 正交：
+  // mounted 说"挂上了没有"，locality 说"能不能挂"。
+  int locality = bridge::kInstanceLocalityAvailable;
 };
 
 struct AuditInfo {
@@ -439,6 +452,11 @@ bool IsInstanceCreateFailed(const dscc::InstanceInfo& info);
 // 取整条记录而不是状态码：创建失败要压过 instance_status，只传状态码的调用点
 // 会漏掉这层判定。
 QString InstanceStatusText(const dscc::InstanceInfo& info);
+// 数据卷在本机，启动/加白名单/删除才有意义。同一账号在多台机器登录时，从别处
+// 同步来的实例在本机既没有磁盘路径也没有卷。
+bool IsInstanceLocallyAvailable(const dscc::InstanceInfo& info);
+// locality 不可用时的原因文案（末尾不带句号，供调用方拼接）。可用时返回空串。
+QString InstanceLocalityReasonText(const dscc::InstanceInfo& info);
 // 本次创建是否会撞上一条**创建失败**的遗留记录：同名或同一块磁盘分区。
 // `instances` 应为目标安全域下的实例列表。返回冲突的那条，没有则 nullopt。
 //

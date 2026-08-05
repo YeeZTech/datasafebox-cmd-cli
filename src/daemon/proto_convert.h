@@ -8,6 +8,7 @@
 #include <QString>
 #include <functional>
 
+#include "daemon/instance_locality.h"
 #include "dscc/core/interface/user_assets.h"
 #include "dscc/core/ops/validation.h"
 #include "dscc/core/storage/instance_paths.h"
@@ -109,6 +110,9 @@ inline void Fill(dvagent::v1::InstanceInfo* out, const dscc::InstanceInfo& in,
   out->set_mount_point(dscc::storage::MountPointForInstance(code));
   out->set_mounted(
       dscc::storage::ResolveInstancePath(dscc::storage::MountPointForInstance(code)).mounted);
+  // 数据卷在不在本机。和 mounted 一样是"这台机器此刻的状态"，同样算在一处下发，
+  // 免得三个入口各自去猜一个从别的机器同步过来的实例该不该能点启动/删除。
+  out->set_locality(ProbeInstanceLocality(in));
 }
 
 inline void Fill(dvagent::v1::AuditInfo* out, const dscc::AuditInfo& in) {

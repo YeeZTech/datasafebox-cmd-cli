@@ -163,6 +163,15 @@ export interface InstanceInfo {
   mountPoint?: string;
   /** 挂载表里确实挂着；instanceStatus 为运行中但此处 false = 重启后未恢复。 */
   mounted?: boolean;
+  /**
+   * 数据卷在不在这台机器上：0 可用 / 1 磁盘未连接 / 2 不在本机。
+   * 与 mounted 正交——mounted 说"挂上了没有"，locality 说"能不能挂"。同一账号在
+   * 多台机器登录时，从别的机器同步来的实例在本机既没有磁盘路径也没有卷，启动/
+   * 加白名单/删除都会被网关挡下（删除尤其危险：它要格式化磁盘分区）。
+   */
+  locality?: number;
+  /** locality 不可用时的原因文案；可用时为空串。直接展示，不要自己拼。 */
+  localityReason?: string;
   instanceStatus: number;
   statusText: string;
   /**
@@ -176,6 +185,21 @@ export interface InstanceInfo {
   /** 授权截止时刻（epoch 毫秒），0 = 永久。旧数据/mock 中可能缺省。 */
   expireAt?: number;
   applyFiles?: InstanceApplyFileInfo[];
+}
+
+/** InstanceInfo.locality 的取值，与守护进程的 daemon_convert::InstanceLocality 一致。 */
+export const InstanceLocality = {
+  Available: 0,
+  DeviceMissing: 1,
+  NotOnThisMachine: 2,
+} as const;
+
+/**
+ * 数据卷此刻在不在这台机器上。缺省（旧网关未下发）按可用处理，保持既有行为。
+ * 不可用时不要放行启动/加白名单/删除——网关同样会挡，这里只是不让用户白点一次。
+ */
+export function isInstanceLocallyAvailable(instance: InstanceInfo): boolean {
+  return (instance.locality ?? InstanceLocality.Available) === InstanceLocality.Available;
 }
 
 export interface AuditInfo {

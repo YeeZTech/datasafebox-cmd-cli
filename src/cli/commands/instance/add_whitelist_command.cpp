@@ -81,6 +81,11 @@ int AddWhitelistCommand::Run(const cli_support::AppContext& ctx, const CommandOp
   if (!EnsureInstanceRunning(*instance, "添加应用白名单")) {
     return cli_support::kInvalidStateErrorCode;
   }
+  // 白名单最终要落到该实例的内核域上，而内核域是挂载时才建立的。盘不在本机时
+  // 提交只会往后端记一条永远进不了内核的申请，用户却以为已经生效。
+  if (!EnsureInstanceLocallyAvailable(*instance, "添加应用白名单")) {
+    return cli_support::kInvalidStateErrorCode;
+  }
 
   const bridge::OpResult result = runtime.bridge.AddWhitelistToInstance(
       instance->instance_code, ToQ(canonical_app_path), expire_date_ms);

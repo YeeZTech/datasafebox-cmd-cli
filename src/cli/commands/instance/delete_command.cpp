@@ -44,6 +44,13 @@ int DeleteInstanceCommand::Run(const cli_support::AppContext& ctx, const Command
   }
 
   const bool running = instance->instance_status == bridge::kInstanceStatusRunning;
+  // 运行中的实例，删除必然要格式化那块加密盘。盘不在本机就只会先把后端记录删掉，
+  // 让另一台机器上的数据变成谁也管不到的孤儿——必须挡在确认交互之前。
+  // 未运行的实例磁盘从未被动过（LUKS 初始化发生在首次启动），照常放行。
+  if (running && !bridge::IsInstanceCreateFailed(*instance) &&
+      !EnsureInstanceLocallyAvailable(*instance, "删除实例")) {
+    return cli_support::kInvalidStateErrorCode;
+  }
   if (!options.force) {
     std::cout << std::endl;
     if (running) {

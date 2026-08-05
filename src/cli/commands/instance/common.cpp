@@ -22,9 +22,22 @@ std::string InstanceCodeFromPathShape(const std::string& canonical_path) {
 
 std::string InstanceStatusDisplayText(const dscc::InstanceInfo& info) {
   std::string text = ToStd(bridge::InstanceStatusText(info));
-  // mounted 由守护进程按 CoreLib 的命名约定查挂载表得出，随 InstanceInfo 下发。
-  if (info.instance_status == bridge::kInstanceStatusRunning && !info.mounted) {
-    text += "（未挂载）";
+  // mounted 与 locality 都由守护进程算好随 InstanceInfo 下发。两者正交：mounted 说
+  // "挂上了没有"，locality 说"能不能挂"。同样是"运行中但没挂载"，盘不在本机和盘
+  // 在本机只是没恢复挂载，用户要做的事完全不同，不能糊成同一句话。
+  if (info.instance_status != bridge::kInstanceStatusRunning || info.mounted) {
+    return text;
+  }
+  switch (info.locality) {
+    case bridge::kInstanceLocalityNotOnThisMachine:
+      text += "（其他设备）";
+      break;
+    case bridge::kInstanceLocalityDeviceMissing:
+      text += "（磁盘未连接）";
+      break;
+    default:
+      text += "（未挂载）";
+      break;
   }
   return text;
 }
@@ -86,6 +99,17 @@ bool EnsureInstanceRunning(const dscc::InstanceInfo& info, const std::string& ac
     return false;
   }
   return true;
+}
+
+bool EnsureInstanceLocallyAvailable(const dscc::InstanceInfo& info,
+                                    const std::string& action_text) {
+  if (bridge::IsInstanceLocallyAvailable(info)) {
+    return true;
+  }
+  // 守护进程侧同样会挡（dv 与 dvwebd 走的是同一批 RPC），这里只是把话说在前面，
+  // 免得用户走完一整段确认交互才被拒。
+  output::PrintError("无法" + action_text + "：" + ToStd(bridge::InstanceLocalityReasonText(info)));
+  return false;
 }
 
 bool EnsureNoCreateFailedConflict(const cli_support::CommandRuntime& runtime,

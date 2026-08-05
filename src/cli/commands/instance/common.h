@@ -22,6 +22,11 @@ bool EnsureInstanceCreator(const cli_support::CommandRuntime& runtime,
 // 实例必须处于“运行中”才能执行的操作校验；不满足时打印错误。
 bool EnsureInstanceRunning(const dscc::InstanceInfo& info, const std::string& action_text);
 
+// 实例的数据卷必须此刻就在本机才能执行的操作校验（启动/加白名单/删除）；
+// 不满足时打印错误。同一账号在多台机器登录时，从别处同步来的实例在本机既没有
+// 磁盘路径也没有卷，locality 由守护进程判定后随 InstanceInfo 下发。
+bool EnsureInstanceLocallyAvailable(const dscc::InstanceInfo& info, const std::string& action_text);
+
 // 创建前的去重：同一安全域下若已有**创建失败**的同名或同盘实例，打印错误、写回
 // 退出码并返回 false。上一次创建失败留下的 TMP_I 记录只存在于本地，不拦就会随每
 // 次重试越攒越多（同盘那条还会因为 volume id 被占用让重试在 CoreLib 里报一句看不

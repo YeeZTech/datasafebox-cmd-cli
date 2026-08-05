@@ -81,6 +81,10 @@ QJsonObject ToJson(const dscc::InstanceInfo& info) {
   // 挂载点/是否挂载由守护进程按 CoreLib 的命名约定算出，前端不要拼 "/mnt/"+编号。
   object.insert(QStringLiteral("mountPoint"), info.mount_point);
   object.insert(QStringLiteral("mounted"), info.mounted);
+  // 数据卷在不在这台机器上。与 mounted 正交：mounted 说"挂上了没有"，
+  // locality 说"能不能挂"。同一账号多机登录时，从别处同步来的实例在本机没有盘。
+  object.insert(QStringLiteral("locality"), info.locality);
+  object.insert(QStringLiteral("localityReason"), bridge::InstanceLocalityReasonText(info));
   object.insert(QStringLiteral("instanceStatus"), static_cast<int>(info.instance_status));
   object.insert(QStringLiteral("statusText"), bridge::InstanceStatusText(info));
   object.insert(QStringLiteral("syncStatus"), static_cast<int>(info.sync_status));
