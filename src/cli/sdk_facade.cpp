@@ -711,6 +711,7 @@ bool DsccBridge::StreamEvents(int domain_filter,
     info.timestamp = ev.timestamp();
     info.exec_path = Q(ev.exec_path());
     info.file_path = Q(ev.file_path());
+    info.heartbeat = ev.heartbeat();
     if (!on_event(info)) {
       ctx.TryCancel();
       break;
@@ -739,6 +740,7 @@ bool DsccBridge::StreamInstanceStatus(
     info.mount_point = Q(st_msg.mount_point());
     info.state = static_cast<int>(st_msg.state());
     info.last_event_ts = st_msg.last_event_ts();
+    info.heartbeat = st_msg.heartbeat();
     if (!on_status(info)) {
       ctx.TryCancel();
       break;

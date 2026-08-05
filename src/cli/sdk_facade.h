@@ -136,6 +136,9 @@ struct EventInfo {
   uint64_t timestamp = 0;
   QString exec_path;
   QString file_path;
+  // 保活帧：其余字段均无意义，不可当成一次真实拦截展示给用户。订阅方拿它来做
+  // 两件事——确认链路活着，以及借这次"有东西要写"的机会探测下游是否已断开。
+  bool heartbeat = false;
 };
 
 struct InstanceStatusInfo {
@@ -144,6 +147,9 @@ struct InstanceStatusInfo {
   QString mount_point;
   int state = 0;  // 0 stopped, 1 running
   uint64_t last_event_ts = 0;
+  // 语义同 EventInfo::heartbeat。注意状态字段仍然有效，只是这一帧由心跳驱动
+  // 而非状态变化驱动，UI 不必据此重绘。
+  bool heartbeat = false;
 };
 
 // ---- 服务端文件浏览（Web 端的文件/磁盘选择器）----

@@ -14,6 +14,7 @@
 #include "web/auth_routes.h"
 #include "web/json_mapper.h"
 #include "web/runtime_guard.h"
+#include "web/stream_gate.h"
 #include "web/stream_routes.h"
 #include "web/web_session.h"
 
@@ -154,6 +155,19 @@ bool WebServer::Start(QString* error) {
 
   RegisterRoutes();
 
+  // 工作线程数。httplib 是"一个连接占一个线程"，默认只有 max(8, 核数-1)——四核
+  // 机器上就是 8 个，而一个实例详情页就要挂两条 SSE 长连接，几个标签页即可把池子
+  // 占满，此后新连接只会被 accept 进一个无上限的队列里干等（既不读也不关，对端
+  // 关闭后就永久停在 CLOSE_WAIT），表现为整个服务卡死。
+  //
+  // 这里给足余量，并由 StreamGate::kMaxConcurrentStreams 限制长连接最多占用其中
+  // 一部分，保证任何时候都有线程留给普通请求和 /api/healthz 探活。
+  // 两个数字要一起调整：池子必须明显大于长连接上限。
+  static_assert(StreamGate::kMaxConcurrentStreams < 64,
+                "线程池必须给普通请求留出余量，否则长连接可以饿死 /api/healthz");
+  // 注意时机：new_task_queue 在 listen 时才被取用，必须在此之前赋值。
+  server_->new_task_queue = [] { return new httplib::ThreadPool(64); };
+
   if (!server_->bind_to_port(config_.listen_address, config_.port)) {
     return fail(QStringLiteral("无法绑定 %1:%2（端口被占用或地址不可用）")
                     .arg(QString::fromStdString(config_.listen_address))
@@ -165,6 +179,12 @@ bool WebServer::Start(QString* error) {
 }
 
 void WebServer::Stop() {
+  // 顺序要紧：httplib 的 stop() 会 join 全部工作线程，而挂在 SSE 上的线程正阻塞
+  // 在守护进程的流读取里，不会自己醒来。先置关停标志，让它们在下一次心跳（2s 内）
+  // 主动收摊，stop() 才不会一直等下去。
+  //
+  // 这也正是过去"重启 dvweb 最长要等约 90 秒"的成因。
+  StreamGate::BeginShutdown();
   if (server_ != nullptr) {
     server_->stop();
   }

@@ -23,16 +23,45 @@ export class ApiError extends Error {
   }
 }
 
+// 单次请求的上限。没有它的话，服务端一旦卡住，请求会一直挂到浏览器自己的网络
+// 超时（分钟级），而域详情页每 15s 还在往上叠新的一批——最终连"页面为什么不动"
+// 都看不出来。宁可明确报超时，也不要无声地积压。
+//
+// 取 30s 是因为后端最慢的同步接口（守护进程侧 EnsureSession 一类的查询）自带
+// 20s deadline，留出余量即可；真正的长耗时操作走的是作业/SSE，不经过这里。
+const kRequestTimeoutMs = 30000;
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
-  const response = await fetch(path, {
-    ...init,
-    headers: {
-      ...(init?.body ? { "Content-Type": "application/json" } : {}),
-      ...init?.headers,
-    },
-    // 会话是 HttpOnly cookie，必须带上；同源请求默认即为 same-origin。
-    credentials: "same-origin",
-  });
+  // 调用方自带 signal 时以它为准，不去覆盖。
+  const controller = init?.signal ? null : new AbortController();
+  const timer = controller
+    ? window.setTimeout(() => controller.abort(), kRequestTimeoutMs)
+    : undefined;
+
+  let response: Response;
+  try {
+    response = await fetch(path, {
+      ...init,
+      headers: {
+        ...(init?.body ? { "Content-Type": "application/json" } : {}),
+        ...init?.headers,
+      },
+      // 会话是 HttpOnly cookie，必须带上；同源请求默认即为 same-origin。
+      credentials: "same-origin",
+      signal: init?.signal ?? controller?.signal,
+    });
+  } catch (err) {
+    // 超时与网络失败在 fetch 里都是 reject，这里统一翻成 ApiError，
+    // 免得各处调用方还要分辨 DOMException 与 TypeError。
+    if ((err as DOMException | undefined)?.name === "AbortError" && controller) {
+      throw new ApiError(1, `请求超时（${kRequestTimeoutMs / 1000} 秒），服务可能繁忙。`, 0);
+    }
+    throw new ApiError(1, "网络错误：无法连接到服务。", 0);
+  } finally {
+    if (timer !== undefined) {
+      window.clearTimeout(timer);
+    }
+  }
 
   const text = await response.text();
   let payload: unknown = undefined;

@@ -289,6 +289,7 @@ pkg_check_modules(OPENSSL REQUIRED IMPORTED_TARGET openssl)
 set(WEB_SOURCES
     src/web/api_routes.cpp
     src/web/stream_routes.cpp
+    src/web/stream_gate.cpp
     src/web/job_registry.cpp
     src/web/auth_routes.cpp
     src/web/web_server.cpp
@@ -301,7 +302,10 @@ dv_configure_target(dvwebd)
 # cpp-httplib 为单文件头，vendor 在 third_party/ 以免新增系统包依赖。
 target_include_directories(dvwebd PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/third_party)
 # OpenSSL 同时用于 TLS 监听与会话 cookie 的 HMAC 签名。
-target_compile_definitions(dvwebd PRIVATE CPPHTTPLIB_OPENSSL_SUPPORT)
+# CPPHTTPLIB_LISTEN_BACKLOG：默认只有 5，而前端冷加载一次就会并发打出十几个请求，
+# 半连接队列一满内核就直接丢 SYN，浏览器侧表现为随机的连接超时。
+target_compile_definitions(dvwebd PRIVATE CPPHTTPLIB_OPENSSL_SUPPORT
+                                          CPPHTTPLIB_LISTEN_BACKLOG=128)
 target_link_libraries(dvwebd PRIVATE PkgConfig::OPENSSL)
 install(TARGETS dvwebd RUNTIME DESTINATION bin)
 

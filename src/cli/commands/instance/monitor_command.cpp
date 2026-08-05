@@ -48,6 +48,10 @@ int MonitorCommand::Run(const cli_support::AppContext& ctx, const CommandOptions
   const bool ok = runtime.bridge.StreamInstanceStatus(
       instance->instance_code,
       [](const bridge::InstanceStatusInfo& s) -> bool {
+        // 心跳帧带的是同一份状态，逐条打出来会把屏幕刷满 2s 一行的重复内容。
+        if (s.heartbeat) {
+          return true;
+        }
         const char* state = s.state == 1 ? "运行中" : "已停止";
         std::cout << "[" << ToStd(bridge::FormatTimestamp(s.last_event_ts / 1000000ULL)) << "] "
                   << "状态=" << state << " 域ID=" << s.domain_id

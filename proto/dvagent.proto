@@ -407,6 +407,10 @@ message Event {
   uint64 timestamp = 6;     // ns
   string exec_path = 7;
   string file_path = 8;
+  // 保活帧：其余字段无意义，订阅方收到后只用于确认链路仍然活着。
+  // 空闲域可以几小时不产生任何拦截事件，而"长时间零字节"会让上游（dvwebd 的
+  // SSE、SSH 端口转发、反向代理）既发现不了对端断开、又可能被按空闲掐断。
+  bool heartbeat = 9;
 }
 
 message InstanceStatus {
@@ -419,6 +423,9 @@ message InstanceStatus {
   string mount_point = 3;
   State state = 4;
   uint64 last_event_ts = 5;
+  // 保活帧，语义同 Event.heartbeat：状态字段仍然填的是当前真实状态，
+  // 只是这一帧是心跳驱动而非状态变化驱动。
+  bool heartbeat = 6;
 }
 
 // ---- 点对点文件传输（发送端）----

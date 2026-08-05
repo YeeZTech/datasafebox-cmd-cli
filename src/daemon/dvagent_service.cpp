@@ -947,17 +947,42 @@ grpc::Status DvAgentServiceImpl::ExportFile(grpc::ServerContext*,
 
 // ---- realtime streams (no bridge access; run directly on the gRPC thread) ----
 
+// 实时流的心跳周期。与 TransferManager::Watch、/api/jobs/{id}/events 取同一个值：
+// 这三处面对的是同一个问题——一条长连接可能很久没有业务数据要发，而"多久没收到
+// 字节"正是 gRPC 对端、dvwebd 的 SSE sink、SSH 端口转发和反向代理判活的唯一依据。
+//
+// 心跳不只是防止上游按空闲掐断，更关键的是：**只有发生写操作，才能发现对端已经
+// 走了**。订阅方（dvwebd）把 writer->Write 的失败当作"收摊"信号，若一条流长期
+// 零写入，它就会一直卡在 Read 上，连带 httplib 的工作线程和已 accept 的 socket
+// 一起永久泄漏。
+constexpr int kStreamHeartbeatMs = 2000;
+
 grpc::Status DvAgentServiceImpl::StreamEvents(grpc::ServerContext* ctx,
                                               const dvagent::v1::StreamEventsRequest* req,
                                               grpc::ServerWriter<dvagent::v1::Event>* writer) {
   auto sub = dispatcher_.AddSubscriber(req->domain_id());
   dvagent::v1::Event ev;
+  auto last_write = std::chrono::steady_clock::now();
   while (!ctx->IsCancelled()) {
     if (sub->WaitPop(&ev, 500)) {
       if (!writer->Write(ev)) {
         break;  // client disconnected
       }
+      last_write = std::chrono::steady_clock::now();
+      continue;
     }
+    // WaitPop 超时：没有内核事件。空闲域可能几小时都走到这里，故按周期补心跳。
+    const auto now = std::chrono::steady_clock::now();
+    if (std::chrono::duration_cast<std::chrono::milliseconds>(now - last_write).count() <
+        kStreamHeartbeatMs) {
+      continue;
+    }
+    dvagent::v1::Event beat;
+    beat.set_heartbeat(true);
+    if (!writer->Write(beat)) {
+      break;  // client disconnected
+    }
+    last_write = now;
   }
   dispatcher_.RemoveSubscriber(sub);
   return grpc::Status::OK;
@@ -970,8 +995,15 @@ grpc::Status DvAgentServiceImpl::StreamInstanceStatus(
   uint64_t last_ts = 0;
   int last_state = -1;
   bool first = true;
+  auto last_write = std::chrono::steady_clock::now();
   while (!ctx->IsCancelled()) {
     const auto st = monitor_.Get(code);
+    // 一个稳定运行、无人访问的实例可以长时间既不变 state 也不变 last_event_ts，
+    // 只按"有变化"下推等于永久静默，故与 StreamEvents 同样补心跳。
+    const auto now = std::chrono::steady_clock::now();
+    const bool heartbeat_due =
+        std::chrono::duration_cast<std::chrono::milliseconds>(now - last_write).count() >=
+        kStreamHeartbeatMs;
     dvagent::v1::InstanceStatus out;
     out.set_instance_code(code);
     if (st.has_value()) {
@@ -981,20 +1013,27 @@ grpc::Status DvAgentServiceImpl::StreamInstanceStatus(
                         ? dvagent::v1::InstanceStatus::RUNNING
                         : dvagent::v1::InstanceStatus::STOPPED);
       out.set_last_event_ts(st->last_event_ts);
-      if (first || st->last_event_ts != last_ts || static_cast<int>(st->state) != last_state) {
+      const bool changed =
+          first || st->last_event_ts != last_ts || static_cast<int>(st->state) != last_state;
+      if (changed || heartbeat_due) {
+        // 心跳帧照样带着当前真实状态，只是订阅方可据此知道"这帧不是状态变化"。
+        out.set_heartbeat(!changed);
         if (!writer->Write(out)) {
           break;
         }
         last_ts = st->last_event_ts;
         last_state = static_cast<int>(st->state);
         first = false;
+        last_write = now;
       }
-    } else if (first) {
+    } else if (first || heartbeat_due) {
       out.set_state(dvagent::v1::InstanceStatus::STOPPED);
+      out.set_heartbeat(!first);
       if (!writer->Write(out)) {
         break;
       }
       first = false;
+      last_write = now;
     }
     std::this_thread::sleep_for(std::chrono::milliseconds(500));
   }

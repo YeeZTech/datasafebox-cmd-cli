@@ -51,6 +51,10 @@ int Execute(const std::string& action, const CommandOptions& options) {
   const bool ok = ctx.bridge.StreamEvents(
       domain_filter,
       [](const bridge::EventInfo& e) -> bool {
+        // 心跳帧只用于保活，不是一次真实拦截，打出来会污染事件流。
+        if (e.heartbeat) {
+          return true;
+        }
         std::cout << "[" << cli_support::ToStd(bridge::FormatTimestamp(e.timestamp / 1000000ULL))
                   << "] " << EventTypeText(e.type) << " pid=" << e.pid << " 域ID=" << e.domain_id;
         if (!e.exec_path.isEmpty()) {

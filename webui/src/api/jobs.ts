@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { JobEvent } from "./client";
+import { limitStreamRetries } from "./sse";
 
 // 长耗时作业的进度订阅。加密 / 导入 / 传输发送共用同一条 SSE 通道
 // （GET /api/jobs/{jobId}/events），三处各写一遍 EventSource 只会写出三种收尾语义。
@@ -60,13 +61,15 @@ export function useJobStream(jobId: string | null): JobState {
 
     source.addEventListener("progress", onProgress as EventListener);
     source.addEventListener("done", onDone as EventListener);
-    source.onerror = () => {
-      // done 之后服务端会关闭连接，EventSource 照例报一次 error——那不是故障。
-      setState((prev) => (prev.done ? prev : { ...prev, streamError: "进度连接已断开" }));
-    };
+    const close = limitStreamRetries(source, {
+      onError: () => {
+        // done 之后服务端会关闭连接，EventSource 照例报一次 error——那不是故障。
+        setState((prev) => (prev.done ? prev : { ...prev, streamError: "进度连接已断开" }));
+      },
+    });
 
     return () => {
-      source.close();
+      close();
       sourceRef.current = null;
     };
   }, [jobId]);
@@ -117,11 +120,12 @@ export function useTransferStream(transferId: string | null): JobState {
 
     source.addEventListener("progress", onProgress as EventListener);
     source.addEventListener("done", onDone as EventListener);
-    source.onerror = () => {
-      setState((prev) => (prev.done ? prev : { ...prev, streamError: "进度连接已断开" }));
-    };
 
-    return () => source.close();
+    return limitStreamRetries(source, {
+      onError: () => {
+        setState((prev) => (prev.done ? prev : { ...prev, streamError: "进度连接已断开" }));
+      },
+    });
   }, [transferId]);
 
   return state;

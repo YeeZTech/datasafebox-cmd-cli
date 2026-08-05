@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import type { KernelEvent } from "./client";
+import { limitStreamRetries } from "./sse";
 
 // 实例运行态订阅，对应 `dv instance monitor`。
 //
@@ -34,7 +35,7 @@ export function useInstanceStatus(code: string | null): InstanceStatus | null {
     };
     source.addEventListener("status", onStatus as EventListener);
 
-    return () => source.close();
+    return limitStreamRetries(source);
   }, [code]);
 
   return status;
@@ -64,7 +65,7 @@ export function useKernelEvents(domainId: number | null, limit = 50): KernelEven
     };
     source.addEventListener("kernel", onKernel as EventListener);
 
-    return () => source.close();
+    return limitStreamRetries(source);
   }, [domainId, limit]);
 
   return events;

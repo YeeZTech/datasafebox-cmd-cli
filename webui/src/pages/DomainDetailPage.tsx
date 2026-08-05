@@ -580,9 +580,27 @@ export default function DomainDetailPage({
       .catch((e: ApiError) => { if (!options?.silent) setError(e.message); });
   }
 
-  useEffect(loadInstancesTable, [preview, code, instances, domain, session]);
-  useEffect(loadWhitelistTable, [preview, code, instances, domain, session]);
-  useEffect(loadExportsTable, [preview, code, instances, domain, session]);
+  // 三张表的重建依赖必须按**内容**判定，不能按对象身份。
+  //
+  // 曾经写的是 [preview, code, instances, domain, session]，而下面 15s 的轮询每轮
+  // 都会 setDomain(新对象) 并触发 refreshShell -> setInstances(新数组)：两个依赖
+  // 的身份每轮必变，于是一次 tick 的 4 个请求会被放大成十几个，还会把定时器本身
+  // 反复销毁重建，实际节奏根本不是 15s。
+  //
+  // 这三张表真正用到的只有：人名解析要的 visibleUsers（经 nameSource）、
+  // 实例编号→名称的映射（经 resolveInstanceName）。把它们序列化成稳定的键，
+  // 内容没变就不重建。
+  const visibleUsersKey = (domain?.visibleUsers ?? []).map((u) => u.authUserId).join(",");
+  const instanceNamesKey = (instances ?? [])
+    .map((i) => `${i.instanceCode}:${i.instanceName}`)
+    .join(",");
+
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  useEffect(loadInstancesTable, [preview, code, instanceNamesKey, visibleUsersKey, session]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  useEffect(loadWhitelistTable, [preview, code, instanceNamesKey, visibleUsersKey, session]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  useEffect(loadExportsTable, [preview, code, instanceNamesKey, visibleUsersKey, session]);
 
   // 颜色取自 Colors.qml 的 statusColors；仅安全域实例表的"已授权"按
   // getInstanceStatusColor 显示为蓝色，白名单/导出表的"已授权"保持绿色。
@@ -643,18 +661,23 @@ export default function DomainDetailPage({
   // 审核原地刷新一遍，用户不需要手动刷新就能看到别人审核/新建的申请。
   // Web 端没有常驻的本地同步进程，用轮询代替；用静默版本（不经 setError/
   // setActionError）避免一次网络抖动就把整页面替换成错误态或弹出提示。
+  //
+  // tick 放进 ref：它每次渲染都要闭包到最新的 loader，但**定时器本身**只该在
+  // preview/code 变化时重建。把这些可变值直接写进依赖数组，会让每一轮刷新都
+  // 顺手清掉并重建定时器，实际间隔被不断推后或挤在一起，根本不是稳定的 15s。
+  const tickRef = useRef<() => void>(() => undefined);
+  tickRef.current = () => {
+    domainApi.detail(code).then((d) => { setDomain(d); onDomainChanged?.(); }).catch(() => undefined);
+    loadInstancesTable({ silent: true });
+    loadWhitelistTable({ silent: true });
+    loadExportsTable({ silent: true });
+  };
+
   useEffect(() => {
     if (preview || !code) return;
-    const tick = () => {
-      domainApi.detail(code).then((d) => { setDomain(d); onDomainChanged?.(); }).catch(() => undefined);
-      loadInstancesTable({ silent: true });
-      loadWhitelistTable({ silent: true });
-      loadExportsTable({ silent: true });
-    };
-    const timer = setInterval(tick, 15000);
+    const timer = setInterval(() => tickRef.current(), 15000);
     return () => clearInterval(timer);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [preview, code, instances, domain, session]);
+  }, [preview, code]);
 
   /** 统一的变更执行器：跑接口 -> 失败弹 Toast -> 成功重新拉取。 */
   const runDomainAction = async (action: () => Promise<unknown>, options?: { skipReload?: boolean }) => {

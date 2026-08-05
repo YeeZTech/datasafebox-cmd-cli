@@ -239,9 +239,10 @@ deploy_dvwebd() {
   # 用 rename 覆盖而不是直接写：原子，且能避开正在运行的二进制的 ETXTBSY。
   mv -f "${staged}" "${DVWEBD_TARGET}"
 
-  # 停旧进程可能要等一会儿：浏览器开着页面时会挂着 /api/events 等 SSE 长连接，
-  # httplib 的 stop() 要等它们放手（实测最长约 90 秒）。看着像卡住，其实在等，别中断。
-  log "重启 ${WEB_SERVICE}（浏览器开着实时事件流时，停旧进程最长要等约 1 分半）"
+  # dvwebd 关停前会先置 StreamGate 的关停标志，挂着的 SSE 长连接在下一次心跳
+  # （2s 内）就会主动松手，因此 httplib 的 stop() 不再被它们拖住。
+  # 若这里又开始出现分钟级的等待，多半是某条长连接的收摊路径漏了关停标志检查。
+  log "重启 ${WEB_SERVICE}"
   systemctl restart "${WEB_SERVICE}" || fail "重启 ${WEB_SERVICE} 失败，详情见 journalctl -u ${WEB_SERVICE}"
 
   local url="$(dvwebd_health_url)/api/healthz"
