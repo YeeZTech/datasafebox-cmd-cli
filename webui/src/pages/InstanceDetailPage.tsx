@@ -7,11 +7,9 @@ import {
   type AuditInfo, type InstanceInfo, type SessionInfo,
 } from "../api/client";
 import { userNameOr, warmUserNames } from "../api/userNames";
-import { MOCK_INSTANCE_PENDING, MOCK_INSTANCE_RUNNING } from "../api/mockData";
 import { useInstanceStatus, useKernelEvents } from "../api/instanceStatus";
 import { jobPercent, useJobStream } from "../api/jobs";
 import { errorText } from "../api/useAsyncAction";
-import { usePreviewMode } from "../state/previewMode";
 import { formatBytes } from "../utils/format";
 import { ServerFilePicker } from "../components/FilePicker";
 import { Button, Card, ConfirmDialog, EmptyState, Modal, ProgressBar, Toast } from "../components/ui";
@@ -270,7 +268,6 @@ function PendingPage({ instance, creatorName }: { instance: InstanceInfo; creato
  * 文件路径一律是**守护进程所在主机**上的绝对路径，经服务端文件选择器取得。
  */
 function RunningPage({ instance, onChanged }: { instance: InstanceInfo; onChanged?: () => void }) {
-  const [preview] = usePreviewMode();
   const navigate = useNavigate();
   // 提示语的成败由调用方显式声明，不从文案里猜——错误消息里同样可能出现"已"。
   const [toast, setToast] = useState<{ text: string; kind: "success" | "error" }>({ text: "", kind: "error" });
@@ -307,9 +304,8 @@ function RunningPage({ instance, onChanged }: { instance: InstanceInfo; onChange
   const mountPath = `/mnt/${instance.instanceCode}`;
 
   // 实时运行态与内核拦截事件，对应 dv instance monitor / dv events --domain。
-  // 预览模式下不建连接（演示模式不得发起网络请求）。
-  const liveStatus = useInstanceStatus(preview ? null : instance.instanceCode);
-  const kernelEvents = useKernelEvents(preview ? null : instance.domainId || null, 20);
+  const liveStatus = useInstanceStatus(instance.instanceCode);
+  const kernelEvents = useKernelEvents(instance.domainId || null, 20);
 
   /**
    * 已生效的白名单直接取实例详情里的 applyFiles——那才是权威的已批准列表，且带
@@ -326,7 +322,6 @@ function RunningPage({ instance, onChanged }: { instance: InstanceInfo; onChange
   async function handleRemoveWhitelist(code: string) {
     setPendingRemoveCode(null);
     setWhitelistError("");
-    if (preview) return;
     try {
       await instanceApi.removeWhitelist(instance.instanceCode, code);
       onChanged?.();
@@ -359,11 +354,6 @@ function RunningPage({ instance, onChanged }: { instance: InstanceInfo; onChange
   }
 
   function loadExportApplications() {
-    if (preview) {
-      setExportApplications([]);
-      setExportError("");
-      return;
-    }
     auditApi.list("export", instance.domainCode)
       .then((r) => {
         const groups = new Map<string, AuditInfo[]>();
@@ -387,7 +377,7 @@ function RunningPage({ instance, onChanged }: { instance: InstanceInfo; onChange
       })
       .catch((e: ApiError) => setExportError(e.message));
   }
-  useEffect(loadExportApplications, [preview, instance.instanceCode, instance.domainCode]);
+  useEffect(loadExportApplications, [instance.instanceCode, instance.domainCode]);
 
   async function handleStartImport() {
     if (!importPath || importing) return;
@@ -432,10 +422,6 @@ function RunningPage({ instance, onChanged }: { instance: InstanceInfo; onChange
 
   async function handleDeleteInstance() {
     setShowDeleteConfirm(false);
-    if (preview) {
-      navigate("/");
-      return;
-    }
     try {
       await instanceApi.remove(instance.instanceCode);
       onChanged?.();
@@ -1135,16 +1121,11 @@ function CreateFailedPage({ instance, creatorName, onDeleted }: {
   onDeleted?: () => void;
 }) {
   const navigate = useNavigate();
-  const [preview] = usePreviewMode();
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
   const [deleteError, setDeleteError] = useState("");
 
   async function handleDelete() {
     setShowDeleteConfirm(false);
-    if (preview) {
-      navigate("/");
-      return;
-    }
     try {
       await instanceApi.remove(instance.instanceCode);
       onDeleted?.();
@@ -1245,7 +1226,6 @@ function CreateFailedPage({ instance, creatorName, onDeleted }: {
  */
 function AuthorizedPage({ instance, onChanged }: { instance: InstanceInfo; onChanged?: () => void }) {
   const navigate = useNavigate();
-  const [preview] = usePreviewMode();
   const [starting, setStarting] = useState(false);
   const [startError, setStartError] = useState("");
   const [showConfirm, setShowConfirm] = useState(false);
@@ -1278,10 +1258,6 @@ function AuthorizedPage({ instance, onChanged }: { instance: InstanceInfo; onCha
 
   async function handleDelete() {
     setShowDeleteConfirm(false);
-    if (preview) {
-      navigate("/");
-      return;
-    }
     try {
       await instanceApi.remove(instance.instanceCode);
       onChanged?.();
@@ -1472,7 +1448,6 @@ export default function InstanceDetailPage({ instances, session, onUpdateInstanc
   onUpdateInstance?: () => void;
 }) {
   const { instanceCode = "" } = useParams();
-  const [preview] = usePreviewMode();
   const [instance, setInstance] = useState<InstanceInfo | null>(null);
   const [loadError, setLoadError] = useState("");
   const [creatorName, setCreatorName] = useState("");
@@ -1484,15 +1459,10 @@ export default function InstanceDetailPage({ instances, session, onUpdateInstanc
     instanceApi.detail(instanceCode)
       .then(setInstance)
       .catch((e: ApiError) => {
-        if (preview) {
-          const isPending = instanceCode.startsWith("instance-") && !instanceCode.startsWith("instance-001");
-          setInstance(isPending ? MOCK_INSTANCE_PENDING : MOCK_INSTANCE_RUNNING);
-          return;
-        }
         setInstance(null);
         setLoadError(e.message || "未找到该实例");
       });
-  }, [instanceCode, preview]);
+  }, [instanceCode]);
 
   useEffect(() => {
     const localInstance = instances.find(i => i.instanceCode === instanceCode);

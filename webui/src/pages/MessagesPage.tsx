@@ -1,8 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 
 import { ApiError, messageApi, type MessageInfo } from "../api/client";
-import { MOCK_MESSAGES } from "../api/mockData";
-import { usePreviewMode } from "../state/previewMode";
 import { ConfirmDialog, ErrorNotice, Pagination } from "../components/ui";
 
 // 对应桌面端 AppConfig::MESSAGE_CENTER_PAGE_SIZE。
@@ -19,7 +17,6 @@ function formatDate(text: string): string {
 }
 
 export default function MessagesPage() {
-  const [preview] = usePreviewMode();
   const [messages, setMessages] = useState<MessageInfo[]>([]);
   const [error, setError] = useState("");
   const [filter, setFilter] = useState<Filter>("all");
@@ -27,16 +24,11 @@ export default function MessagesPage() {
   const [pendingDelete, setPendingDelete] = useState<string | null>(null);
 
   function reload() {
-    if (preview) {
-      setMessages(MOCK_MESSAGES);
-      setError("");
-      return;
-    }
     messageApi.list()
       .then((r) => setMessages(r.messages))
       .catch((e: ApiError) => setError(e.message));
   }
-  useEffect(reload, [preview]);
+  useEffect(reload, []);
 
   const filtered = useMemo(
     () => (filter === "unread" ? messages.filter((m) => m.unread) : messages),
@@ -51,27 +43,15 @@ export default function MessagesPage() {
   }
 
   function markRead(code: string) {
-    if (preview) {
-      setMessages((prev) => prev.map((m) => m.messageCode === code ? { ...m, unread: false, readStatus: 1 } : m));
-      return;
-    }
     messageApi.read(code).then(reload);
   }
 
   function markAllRead() {
-    if (preview) {
-      setMessages((prev) => prev.map((m) => ({ ...m, unread: false, readStatus: 1 })));
-      return;
-    }
     messageApi.readAll().then(reload);
   }
 
   /** 对应 dv message delete。删除不可撤销，故先确认。 */
   function remove(code: string) {
-    if (preview) {
-      setMessages((prev) => prev.filter((m) => m.messageCode !== code));
-      return;
-    }
     setPendingDelete(code);
   }
 

@@ -8,8 +8,6 @@ import {
 import { jobPercent, useJobStream, useTransferStream } from "../api/jobs";
 import { userNameOr, warmUserNames } from "../api/userNames";
 import { errorText } from "../api/useAsyncAction";
-import { MOCK_DOMAIN_EXPORTS_TABLE, MOCK_DOMAIN_INSTANCES_TABLE, MOCK_DOMAIN_WHITELIST_TABLE } from "../api/mockData";
-import { usePreviewMode } from "../state/previewMode";
 import { formatBytes } from "../utils/format";
 import { ServerFilePicker } from "../components/FilePicker";
 import { Card, ErrorNotice, GridTable, Pagination, ProgressBar, Toast } from "../components/ui";
@@ -171,7 +169,7 @@ export default function DomainDetailPage({
     status: string;
     files: number;
     dependencyFiles: { name: string; hash: string }[];
-    // 真实模式下用于回传给 auditApi.decide 的申请编号；预览模式的假数据没有这个字段。
+    // 回传给 auditApi.decide 的申请编号。
     applyCode?: string;
     // CoreLib 按申请编号批量审批同一份申请下的全部文件，但仍要求传一个属于该
     // 申请的 fileCode 作为锚点（同 dv audit whitelist 用 matches.front().file_code）；
@@ -189,7 +187,7 @@ export default function DomainDetailPage({
     status: string;
     files: number;
     fileName: string;
-    // 真实模式下用于回传给 auditApi.decide 的申请编号/文件编号；预览模式的假数据没有这两个字段。
+    // 回传给 auditApi.decide 的申请编号/文件编号。
     applyCode?: string;
     fileCode?: string;
   } | null>(null);
@@ -218,8 +216,6 @@ export default function DomainDetailPage({
   const [copiedPickupCode, setCopiedPickupCode] = useState(false);
   const [copiedCommand, setCopiedCommand] = useState(false);
 
-  const [preview] = usePreviewMode();
-
   // 安全域变更（描述/可见用户/停用/归档/删除）的 in-flight 与错误出口。
   const [actionPending, setActionPending] = useState(false);
   const [actionError, setActionError] = useState("");
@@ -243,14 +239,14 @@ export default function DomainDetailPage({
   const [encryptedFiles, setEncryptedFiles] = useState<EncryptRecord[]>([]);
 
   const loadEncryptRecords = useCallback(() => {
-    if (preview || !code) {
+    if (!code) {
       setEncryptedFiles([]);
       return;
     }
     recordApi.encrypt(code, 50)
       .then((r) => setEncryptedFiles(r.records))
       .catch(() => undefined);
-  }, [preview, code]);
+  }, [code]);
   useEffect(loadEncryptRecords, [loadEncryptRecords]);
 
   // ---- 传输：后台任务 ----
@@ -403,10 +399,7 @@ export default function DomainDetailPage({
   const [whitelistPage, setWhitelistPage] = useState(1);
   const [exportPage, setExportPage] = useState(1);
 
-  // 三张子表格的行类型。预览模式下用 mockData.ts 里的固定演示数据；关闭预览后
-  // 分别从 instances prop / auditApi.list("whitelist"|"export") 派生真实数据。
-  // applyCode/dependencyFiles/fileCode 只在真实模式下有值，预览数据没有这些字段，
-  // 故设为可选，避免两种数据源类型冲突。
+  // 三张子表格的行类型，分别从 instanceApi.list / auditApi.list("whitelist"|"export") 派生。
   type InstanceRow = {
     applicant: string;
     name: string;
@@ -442,10 +435,9 @@ export default function DomainDetailPage({
     fileName?: string;
   };
 
-  // 模拟数据（状态数据，支持更新）
-  const [mockInstances, setMockInstances] = useState<InstanceRow[]>([]);
-  const [mockWhitelist, setMockWhitelist] = useState<WhitelistRow[]>([]);
-  const [mockExports, setMockExports] = useState<ExportRow[]>([]);
+  const [instanceRows, setInstanceRows] = useState<InstanceRow[]>([]);
+  const [whitelistRows, setWhitelistRows] = useState<WhitelistRow[]>([]);
+  const [exportRows, setExportRows] = useState<ExportRow[]>([]);
 
   const pageSize = 5;
 
@@ -487,23 +479,19 @@ export default function DomainDetailPage({
     return `${rounded}${units[idx]}`;
   }
 
-  // 加载"相关安全域实例"表格：预览模式用固定演示数据；否则直接向后端查询该域下的
-  // 实例列表（而不是依赖 App.tsx 传入的 instances prop——那份数据在本页面完成
-  // 审核操作后不会自动刷新，会导致同意/拒绝后表格看起来"没反应"）。
+  // 加载"相关安全域实例"表格：直接向后端查询该域下的实例列表（而不是依赖
+  // App.tsx 传入的 instances prop——那份数据在本页面完成审核操作后不会自动
+  // 刷新，会导致同意/拒绝后表格看起来"没反应"）。
   // silent：后台自动刷新（见下方轮询 effect）用，一次网络抖动不该把整页替换成
   // 错误态——那种失败只在下一轮轮询里静默重试，不通过 setError 打断当前页面。
   function loadInstancesTable(options?: { silent?: boolean }) {
-    if (preview) {
-      setMockInstances(MOCK_DOMAIN_INSTANCES_TABLE);
-      return;
-    }
     if (!code) return;
     instanceApi.list(code)
       // 先把这批创建者的认证名问齐，再一次性建表：resolveDisplayName 是同步的，
       // 缓存没热就会把裸 id 写进行里，而行里的值之后不会再重算。
       .then(async ({ instances: domainInstances }) => {
         await warmUserNames(domainInstances.map(i => i.creatorUserId), nameSource);
-        setMockInstances(domainInstances.map(i => ({
+        setInstanceRows(domainInstances.map(i => ({
           applicant: resolveDisplayName(i.creatorUserId),
           name: i.instanceName,
           created: i.createdAtText,
@@ -520,10 +508,6 @@ export default function DomainDetailPage({
   // 加载"应用白名单审核"表格：真实数据按 applyCode 分组（一次申请 = 一个可执行
   // 文件 + 若干 ldd 依赖，对应真实的 /api/audits?type=whitelist 返回形状）。
   function loadWhitelistTable(options?: { silent?: boolean }) {
-    if (preview) {
-      setMockWhitelist(MOCK_DOMAIN_WHITELIST_TABLE);
-      return;
-    }
     if (!code) return;
     auditApi.list("whitelist", code)
       .then(async ({ audits }) => {
@@ -534,7 +518,7 @@ export default function DomainDetailPage({
           if (list) list.push(a);
           else groups.set(a.applyCode, [a]);
         });
-        setMockWhitelist(Array.from(groups.values()).map(group => {
+        setWhitelistRows(Array.from(groups.values()).map(group => {
           const first = group[0];
           return {
             applicant: resolveDisplayName(first.applicantUserId),
@@ -558,15 +542,11 @@ export default function DomainDetailPage({
   // 加载"文件导出审核"表格：不分组，每条 AuditInfo 对应一行，与真实的
   // `dv audit list --type export`（按文件展示）语义一致。
   function loadExportsTable(options?: { silent?: boolean }) {
-    if (preview) {
-      setMockExports(MOCK_DOMAIN_EXPORTS_TABLE);
-      return;
-    }
     if (!code) return;
     auditApi.list("export", code)
       .then(async ({ audits }) => {
         await warmUserNames(audits.map(a => a.applicantUserId), nameSource);
-        setMockExports(audits.map(a => ({
+        setExportRows(audits.map(a => ({
           applicant: resolveDisplayName(a.applicantUserId),
           instance: resolveInstanceName(a.instanceCode),
           fileSize: formatFileSize(a.fileSize),
@@ -582,7 +562,7 @@ export default function DomainDetailPage({
 
   // 三张表的重建依赖必须按**内容**判定，不能按对象身份。
   //
-  // 曾经写的是 [preview, code, instances, domain, session]，而下面 15s 的轮询每轮
+  // 曾经写的是 [code, instances, domain, session]，而下面 15s 的轮询每轮
   // 都会 setDomain(新对象) 并触发 refreshShell -> setInstances(新数组)：两个依赖
   // 的身份每轮必变，于是一次 tick 的 4 个请求会被放大成十几个，还会把定时器本身
   // 反复销毁重建，实际节奏根本不是 15s。
@@ -596,11 +576,11 @@ export default function DomainDetailPage({
     .join(",");
 
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  useEffect(loadInstancesTable, [preview, code, instanceNamesKey, visibleUsersKey, session]);
+  useEffect(loadInstancesTable, [code, instanceNamesKey, visibleUsersKey, session]);
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  useEffect(loadWhitelistTable, [preview, code, instanceNamesKey, visibleUsersKey, session]);
+  useEffect(loadWhitelistTable, [code, instanceNamesKey, visibleUsersKey, session]);
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  useEffect(loadExportsTable, [preview, code, instanceNamesKey, visibleUsersKey, session]);
+  useEffect(loadExportsTable, [code, instanceNamesKey, visibleUsersKey, session]);
 
   // 颜色取自 Colors.qml 的 statusColors；仅安全域实例表的"已授权"按
   // getInstanceStatusColor 显示为蓝色，白名单/导出表的"已授权"保持绿色。
@@ -663,7 +643,7 @@ export default function DomainDetailPage({
   // setActionError）避免一次网络抖动就把整页面替换成错误态或弹出提示。
   //
   // tick 放进 ref：它每次渲染都要闭包到最新的 loader，但**定时器本身**只该在
-  // preview/code 变化时重建。把这些可变值直接写进依赖数组，会让每一轮刷新都
+  // code 变化时重建。把这些可变值直接写进依赖数组，会让每一轮刷新都
   // 顺手清掉并重建定时器，实际间隔被不断推后或挤在一起，根本不是稳定的 15s。
   const tickRef = useRef<() => void>(() => undefined);
   tickRef.current = () => {
@@ -674,10 +654,10 @@ export default function DomainDetailPage({
   };
 
   useEffect(() => {
-    if (preview || !code) return;
+    if (!code) return;
     const timer = setInterval(() => tickRef.current(), 15000);
     return () => clearInterval(timer);
-  }, [preview, code]);
+  }, [code]);
 
   /** 统一的变更执行器：跑接口 -> 失败弹 Toast -> 成功重新拉取。 */
   const runDomainAction = async (action: () => Promise<unknown>, options?: { skipReload?: boolean }) => {
@@ -1225,7 +1205,7 @@ export default function DomainDetailPage({
           </div>
           <GridTable
             rowKey={(_, i) => i}
-            rows={mockInstances.slice((instancePage - 1) * pageSize, instancePage * pageSize)}
+            rows={instanceRows.slice((instancePage - 1) * pageSize, instancePage * pageSize)}
             columns={[
               { key: "applicant", title: "申请人", value: (item) => item.applicant },
               { key: "name", title: "实例名称", width: "320px", value: (item) => item.name },
@@ -1246,7 +1226,7 @@ export default function DomainDetailPage({
               },
             ]}
           />
-          <Pagination page={instancePage} pageCount={Math.ceil(mockInstances.length / pageSize)} onChange={setInstancePage} />
+          <Pagination page={instancePage} pageCount={Math.ceil(instanceRows.length / pageSize)} onChange={setInstancePage} />
         </Card>
 
         {/* 应用白名单审核 */}
@@ -1265,7 +1245,7 @@ export default function DomainDetailPage({
           </div>
           <GridTable
             rowKey={(_, i) => i}
-            rows={mockWhitelist.slice((whitelistPage - 1) * pageSize, whitelistPage * pageSize)}
+            rows={whitelistRows.slice((whitelistPage - 1) * pageSize, whitelistPage * pageSize)}
             columns={[
               { key: "applyId", title: "申请ID", value: (item) => item.applyCode || "-" },
               { key: "applicant", title: "申请人", value: (item) => item.applicant },
@@ -1300,7 +1280,7 @@ export default function DomainDetailPage({
               },
             ]}
           />
-          <Pagination page={whitelistPage} pageCount={Math.ceil(mockWhitelist.length / pageSize)} onChange={setWhitelistPage} />
+          <Pagination page={whitelistPage} pageCount={Math.ceil(whitelistRows.length / pageSize)} onChange={setWhitelistPage} />
         </Card>
 
         {/* 文件导出审核 */}
@@ -1319,7 +1299,7 @@ export default function DomainDetailPage({
           </div>
           <GridTable
             rowKey={(_, i) => i}
-            rows={mockExports.slice((exportPage - 1) * pageSize, exportPage * pageSize)}
+            rows={exportRows.slice((exportPage - 1) * pageSize, exportPage * pageSize)}
             columns={[
               { key: "applyId", title: "申请ID", value: (item) => item.applyCode || "-" },
               { key: "applicant", title: "申请人", value: (item) => item.applicant },
@@ -1354,7 +1334,7 @@ export default function DomainDetailPage({
               },
             ]}
           />
-          <Pagination page={exportPage} pageCount={Math.ceil(mockExports.length / pageSize)} onChange={setExportPage} />
+          <Pagination page={exportPage} pageCount={Math.ceil(exportRows.length / pageSize)} onChange={setExportPage} />
         </Card>
       </div>
 
@@ -1535,16 +1515,6 @@ export default function DomainDetailPage({
             {selectedInstance.status === "待审核" && (
               <DialogAuditActions
                 onReject={async () => {
-                  if (preview) {
-                    setMockInstances(prev => prev.map(item =>
-                      item.instanceCode === selectedInstance.instanceCode
-                        ? { ...item, status: "已拒绝" }
-                        : item
-                    ));
-                    setShowInstanceModal(false);
-                    setSelectedInstance(null);
-                    return;
-                  }
                   try {
                     await auditApi.decideInstance(selectedInstance.instanceCode, false);
                     setShowInstanceModal(false);
@@ -1556,16 +1526,6 @@ export default function DomainDetailPage({
                   }
                 }}
                 onApprove={async () => {
-                  if (preview) {
-                    setMockInstances(prev => prev.map(item =>
-                      item.name === selectedInstance.name && item.applicant === selectedInstance.applicant
-                        ? { ...item, status: "已授权" }
-                        : item
-                    ));
-                    setShowInstanceModal(false);
-                    setSelectedInstance(null);
-                    return;
-                  }
                   try {
                     await auditApi.decideInstance(selectedInstance.instanceCode, true);
                     setShowInstanceModal(false);
@@ -1720,16 +1680,6 @@ export default function DomainDetailPage({
             {selectedWhitelist.status === "待审核" && (
               <DialogAuditActions
                 onReject={async () => {
-                  if (preview) {
-                    setMockWhitelist(prev => prev.map(item =>
-                      item.applicant === selectedWhitelist.applicant && item.instance === selectedWhitelist.instance && item.app === selectedWhitelist.app
-                        ? { ...item, status: "已拒绝" }
-                        : item
-                    ));
-                    setShowWhitelistModal(false);
-                    setSelectedWhitelist(null);
-                    return;
-                  }
                   if (!selectedWhitelist.applyCode) {
                     setShowWhitelistModal(false);
                     setSelectedWhitelist(null);
@@ -1745,16 +1695,6 @@ export default function DomainDetailPage({
                   }
                 }}
                 onApprove={async () => {
-                  if (preview) {
-                    setMockWhitelist(prev => prev.map(item =>
-                      item.applicant === selectedWhitelist.applicant && item.instance === selectedWhitelist.instance && item.app === selectedWhitelist.app
-                        ? { ...item, status: "已授权" }
-                        : item
-                    ));
-                    setShowWhitelistModal(false);
-                    setSelectedWhitelist(null);
-                    return;
-                  }
                   if (!selectedWhitelist.applyCode) {
                     setShowWhitelistModal(false);
                     setSelectedWhitelist(null);
@@ -1878,16 +1818,6 @@ export default function DomainDetailPage({
             {selectedExport.status === "待审核" && (
               <DialogAuditActions
                 onReject={async () => {
-                  if (preview) {
-                    setMockExports(prev => prev.map(item =>
-                      item.applicant === selectedExport.applicant && item.instance === selectedExport.instance
-                        ? { ...item, status: "已拒绝" }
-                        : item
-                    ));
-                    setShowExportModal(false);
-                    setSelectedExport(null);
-                    return;
-                  }
                   if (!selectedExport.applyCode || !selectedExport.fileCode) {
                     setShowExportModal(false);
                     setSelectedExport(null);
@@ -1903,16 +1833,6 @@ export default function DomainDetailPage({
                   }
                 }}
                 onApprove={async () => {
-                  if (preview) {
-                    setMockExports(prev => prev.map(item =>
-                      item.applicant === selectedExport.applicant && item.instance === selectedExport.instance
-                        ? { ...item, status: "已授权" }
-                        : item
-                    ));
-                    setShowExportModal(false);
-                    setSelectedExport(null);
-                    return;
-                  }
                   if (!selectedExport.applyCode || !selectedExport.fileCode) {
                     setShowExportModal(false);
                     setSelectedExport(null);

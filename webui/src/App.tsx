@@ -3,8 +3,6 @@ import { Route, Routes, useNavigate } from "react-router-dom";
 import logosvg from "./assets/数据安全柜icon.png";
 import { ApiError, authApi, domainApi, instanceApi, messageApi, type DomainInfo, type InstanceInfo, type SessionInfo }
   from "./api/client";
-import { MOCK_DOMAINS, MOCK_INSTANCES, MOCK_MESSAGES } from "./api/mockData";
-import { usePreviewMode } from "./state/previewMode";
 import Sidebar from "./components/Sidebar";
 import { ErrorNotice } from "./components/ui";
 import AboutPage from "./pages/AboutPage";
@@ -19,7 +17,6 @@ import FileTransferPage from "./pages/FileTransferPage";
 export default function App() {
   const [session, setSession] = useState<SessionInfo | null>(null);
   const [ready, setReady] = useState(false);
-  const [preview] = usePreviewMode();
   const [domains, setDomains] = useState<DomainInfo[]>([]);
   const [instances, setInstances] = useState<InstanceInfo[]>([]);
   const [unread, setUnread] = useState(0);
@@ -35,12 +32,6 @@ export default function App() {
 
   const refreshShell = useCallback(() => {
     if (!session) return;
-    if (preview) {
-      setDomains(MOCK_DOMAINS);
-      setInstances(MOCK_INSTANCES);
-      setUnread(MOCK_MESSAGES.filter((m) => m.unread).length);
-      return;
-    }
     // 传 true 取全量（含归档）：侧边栏自己按 isArchived 拆成「安全域」/「归档」两组，
     // 若只取默认的未归档列表，归档分组会永远是空的。
     domainApi.list(true).then((r) => setDomains(r.domains)).catch(() => undefined);
@@ -48,7 +39,7 @@ export default function App() {
     messageApi.list()
       .then((r) => setUnread(r.messages.filter((m) => m.unread).length))
       .catch(() => undefined);
-  }, [session, preview]);
+  }, [session]);
 
   useEffect(refreshShell, [refreshShell]);
 
