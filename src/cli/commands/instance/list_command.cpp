@@ -15,10 +15,19 @@ namespace {
 using cli_support::ResolveDisplayName;
 using cli_support::ToStd;
 
-// --status 别名 -> 实例状态码（0 待审核 / 1 已授权 / 2 已拒绝 / 3 运行中）。
+// 不筛选 / 只看创建失败。都是负数，与 instance_status 的取值域（0..3）不重叠。
+//
+// "创建失败"不是 instance_status 的一个取值——同步失败的记录状态码仍是 0，
+// 所以它没法用状态码表示，只能单列一个哨兵。这里刻意不改成按展示文案比对：
+// 文案是给人看的，改一次措辞就会静默改掉筛选行为。
+constexpr int kStatusFilterNone = -1;
+constexpr int kStatusFilterCreateFailed = -2;
+
+// --status 别名 -> 实例状态码（0 待审核 / 1 已授权 / 2 已拒绝 / 3 运行中），
+// 外加 failed（创建失败）。
 bool ResolveStatusFilter(const std::string& status, int* code) {
   if (status.empty()) {
-    *code = -1;
+    *code = kStatusFilterNone;
     return true;
   }
   if (status == "pending") {
@@ -29,6 +38,8 @@ bool ResolveStatusFilter(const std::string& status, int* code) {
     *code = bridge::kInstanceStatusRejected;
   } else if (status == "running") {
     *code = bridge::kInstanceStatusRunning;
+  } else if (status == "failed") {
+    *code = kStatusFilterCreateFailed;
   } else {
     return false;
   }
@@ -47,9 +58,9 @@ int ListCommand::Run(const cli_support::AppContext& ctx, const CommandOptions& o
   const std::string domain_id = options.GetOption("d", options.GetOption("domain", ""));
   const std::string status_filter = options.GetOption("status", "");
 
-  int status_code = -1;
+  int status_code = kStatusFilterNone;
   if (!ResolveStatusFilter(status_filter, &status_code)) {
-    output::PrintError("状态筛选必须是 pending/authorized/rejected/running (--status)");
+    output::PrintError("状态筛选必须是 pending/authorized/rejected/running/failed (--status)");
     return cli_support::kUnknownActionErrorCode;
   }
 
@@ -90,7 +101,15 @@ int ListCommand::Run(const cli_support::AppContext& ctx, const CommandOptions& o
       if (instance.creator_user_id.trimmed() != runtime.session.user_id.trimmed()) {
         continue;
       }
-      if (status_code >= 0 && instance.instance_status != static_cast<uint32_t>(status_code)) {
+      // 创建失败的记录不进任何一个正常状态桶——它的状态码是 0，不过滤掉就会被
+      // --status pending 当成一条待审申请列出来。同 dv domain list 的处理。
+      const bool create_failed = bridge::IsInstanceCreateFailed(instance);
+      if (status_code == kStatusFilterCreateFailed) {
+        if (!create_failed) {
+          continue;
+        }
+      } else if (status_code >= 0 && (create_failed || instance.instance_status !=
+                                                           static_cast<uint32_t>(status_code))) {
         continue;
       }
       instances.append(instance);
@@ -164,7 +183,8 @@ void ListCommand::PrintHelp() const {
   std::cout << std::endl;
   std::cout << "选项:" << std::endl;
   std::cout << "  -d, --domain <安全域编号>  筛选指定安全域" << std::endl;
-  std::cout << "  --status <状态>        按状态筛选: pending/authorized/rejected/running"
+  std::cout << "  --status <状态>        按状态筛选: "
+               "pending/authorized/rejected/running/failed"
             << std::endl;
   std::cout << "  --format <格式>        输出格式: table/json" << std::endl;
 }

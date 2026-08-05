@@ -75,7 +75,7 @@ void Emit(const ResolveOutput& out, bool json, const std::string& human_message)
       {{"路径", out.canonical_path},
        {"安全域实例编号", ToStd(out.instance->instance_code)},
        {"实例名称", ToStd(out.instance->instance_name)},
-       {"状态", ToStd(bridge::InstanceStatusText(out.instance->instance_status))},
+       {"状态", ToStd(bridge::InstanceStatusText(*out.instance))},
        {"所属安全域", ToStd(out.domain->domain_name)},
        {"安全域编号", ToStd(out.instance->domain_code)},
        {"安全域类型",

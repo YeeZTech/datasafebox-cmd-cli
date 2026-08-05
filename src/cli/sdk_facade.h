@@ -426,7 +426,21 @@ QString FormatTimestamp(uint64_t timestamp);
 bool IsDomainCreateFailed(const dscc::DomainInfo& info);
 bool IsDomainInactive(const dscc::DomainInfo& info);
 QString DomainStatusText(const dscc::DomainInfo& info);
-QString InstanceStatusText(uint32_t instance_status);
+// 本地建了记录但同步后端失败的实例：编号仍是临时的 TMP_I 前缀，且 sync_status
+// 为失败。与 IsDomainCreateFailed 同形，判定口径必须与 CoreLib 的
+// OpTask::DeleteInstance 一致（它据此走"只删本地"）。
+bool IsInstanceCreateFailed(const dscc::InstanceInfo& info);
+// 取整条记录而不是状态码：创建失败要压过 instance_status，只传状态码的调用点
+// 会漏掉这层判定。
+QString InstanceStatusText(const dscc::InstanceInfo& info);
+// 本次创建是否会撞上一条**创建失败**的遗留记录：同名或同一块磁盘分区。
+// `instances` 应为目标安全域下的实例列表。返回冲突的那条，没有则 nullopt。
+//
+// CLI 与 web 网关共用同一份判定：安全域的同名检查只写在了 CLI 里，网关漏掉，
+// 于是浏览器能建出重名安全域——实例这边不重复那个分叉。
+std::optional<dscc::InstanceInfo> FindCreateFailedConflict(
+    const QList<dscc::InstanceInfo>& instances, const QString& instance_name,
+    const QString& disk_partition);
 QString AuditStatusText(uint32_t status);
 QString PayerText(int pay_type);
 

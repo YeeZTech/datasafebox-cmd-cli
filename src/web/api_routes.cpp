@@ -98,11 +98,10 @@ void SortByCreatedAtDesc(QJsonArray* items) {
   for (const QJsonValue& value : *items) {
     objects.push_back(value.toObject());
   }
-  std::stable_sort(objects.begin(), objects.end(),
-                   [](const QJsonObject& a, const QJsonObject& b) {
-                     return a.value(QStringLiteral("createdAt")).toDouble() >
-                            b.value(QStringLiteral("createdAt")).toDouble();
-                   });
+  std::stable_sort(objects.begin(), objects.end(), [](const QJsonObject& a, const QJsonObject& b) {
+    return a.value(QStringLiteral("createdAt")).toDouble() >
+           b.value(QStringLiteral("createdAt")).toDouble();
+  });
   QJsonArray sorted;
   for (const QJsonObject& object : objects) {
     sorted.append(object);
@@ -411,6 +410,19 @@ void RegisterInstanceRoutes(httplib::Server* server, const cli_support::AppConte
         return;
       }
 
+      // 与 `dv instance create` 同一份去重判定：上一次创建失败留下的 TMP_I 记录
+      // 只在本地，不拦的话每重试一次就再攒一条。
+      const auto conflict = bridge::FindCreateFailedConflict(
+          ctx.bridge.ListInstances(info.domain_code), info.instance_name, info.disk_partition);
+      if (conflict.has_value()) {
+        const bool same_name = conflict->instance_name.trimmed() == info.instance_name;
+        SetError(&r, same_name ? 6 : 7,
+                 (same_name ? QStringLiteral("该安全域下已有同名且创建失败的实例 %1，请先删除它")
+                            : QStringLiteral("该磁盘分区上已有创建失败的实例 %1，请先删除它"))
+                     .arg(conflict->instance_code));
+        return;
+      }
+
       QString instance_code;
       const bridge::OpResult result =
           ctx.bridge.CreateInstance(info, whitelist, expire_date_ms, &instance_code);
@@ -583,6 +595,11 @@ void RegisterAuditRoutes(httplib::Server* server, const cli_support::AppContext&
             return;
           }
           for (const dscc::InstanceInfo& instance : instances) {
+            // 创建失败的实例状态码同样是 0，但它从没到过后端，不是一条能审的申请。
+            // 同上面对创建失败安全域的过滤、同 dv audit list。
+            if (bridge::IsInstanceCreateFailed(instance)) {
+              continue;
+            }
             if (pending_only && instance.instance_status != bridge::kInstanceStatusPending) {
               continue;
             }
@@ -594,8 +611,7 @@ void RegisterAuditRoutes(httplib::Server* server, const cli_support::AppContext&
             object.insert(QStringLiteral("fileName"), instance.instance_name);
             object.insert(QStringLiteral("applicantUserId"), instance.creator_user_id);
             object.insert(QStringLiteral("status"), static_cast<int>(instance.instance_status));
-            object.insert(QStringLiteral("statusText"),
-                          bridge::InstanceStatusText(instance.instance_status));
+            object.insert(QStringLiteral("statusText"), bridge::InstanceStatusText(instance));
             object.insert(QStringLiteral("expireAt"), static_cast<qint64>(instance.expire_at));
             object.insert(QStringLiteral("createdAt"), static_cast<qint64>(instance.created_at));
             object.insert(QStringLiteral("createdAtText"),
@@ -678,8 +694,18 @@ void RegisterAuditRoutes(httplib::Server* server, const cli_support::AppContext&
         SetError(&r, 2, QStringLiteral("必须显式提供 approved"));
         return;
       }
+      // 创建失败的实例不可审核，同 `dv audit instance` 的状态校验。网关此前不做
+      // 任何状态判断，浏览器点一下就会把 TMP_I 编号发去后端。
+      const QString instance_code = Q(req.matches[1]);
+      const auto instance = ctx.bridge.DetailInstance(instance_code);
+      if (instance.has_value() && bridge::IsInstanceCreateFailed(*instance)) {
+        SetError(
+            &r, 7,
+            QStringLiteral("实例 \"%1\" 处于创建失败状态，无法审核").arg(instance->instance_name));
+        return;
+      }
       SetOpResult(&r, ctx.bridge.AuditInstanceRequest(
-                          Q(req.matches[1]), body.value(QStringLiteral("approved")).toBool()));
+                          instance_code, body.value(QStringLiteral("approved")).toBool()));
     });
   });
 }

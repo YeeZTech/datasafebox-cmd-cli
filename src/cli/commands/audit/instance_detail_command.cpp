@@ -48,7 +48,7 @@ int InstanceDetailCommand::Run(const cli_support::AppContext& ctx, const Command
       {"实例名称", ToStd(instance.instance_name)},
       {"所属安全域", ToStd(domain.domain_name)},
       {"申请者", ResolveDisplayName(runtime, instance.creator_user_id)},
-      {"状态", ToStd(bridge::InstanceStatusText(instance.instance_status))},
+      {"状态", ToStd(bridge::InstanceStatusText(instance))},
       {"磁盘大小", output::FormatFileSize(static_cast<long long>(instance.volumn_size))},
       {"申请时间", ToStd(bridge::FormatTimestamp(instance.created_at))}};
   std::cout << std::endl;

@@ -1055,8 +1055,18 @@ QString DomainStatusText(const dscc::DomainInfo& info) {
                                                    : QStringLiteral("运行中");
 }
 
-QString InstanceStatusText(uint32_t instance_status) {
-  switch (instance_status) {
+bool IsInstanceCreateFailed(const dscc::InstanceInfo& info) {
+  return info.sync_status == kDomainSyncStatusFailed &&
+         info.instance_code.startsWith(QStringLiteral("TMP_I"));
+}
+
+QString InstanceStatusText(const dscc::InstanceInfo& info) {
+  // 同步失败的实例后端从来没收到过，它的 instance_status 还停在建库时写死的 0，
+  // 按状态码渲染就成了"待审核"——一条谁也审不了的申请。失败判定必须先于状态码。
+  if (IsInstanceCreateFailed(info)) {
+    return QStringLiteral("创建失败");
+  }
+  switch (info.instance_status) {
     case kInstanceStatusPending:
       return QStringLiteral("待审核");
     case kInstanceStatusApproved:
@@ -1066,8 +1076,27 @@ QString InstanceStatusText(uint32_t instance_status) {
     case kInstanceStatusRunning:
       return QStringLiteral("运行中");
     default:
-      return QString::number(instance_status);
+      return QString::number(info.instance_status);
   }
+}
+
+std::optional<dscc::InstanceInfo> FindCreateFailedConflict(
+    const QList<dscc::InstanceInfo>& instances, const QString& instance_name,
+    const QString& disk_partition) {
+  const QString name = instance_name.trimmed();
+  const QString disk = disk_partition.trimmed();
+  for (const dscc::InstanceInfo& info : instances) {
+    if (!IsInstanceCreateFailed(info)) {
+      continue;
+    }
+    if (!name.isEmpty() && info.instance_name.trimmed() == name) {
+      return info;
+    }
+    if (!disk.isEmpty() && info.disk_partition.trimmed() == disk) {
+      return info;
+    }
+  }
+  return std::nullopt;
 }
 
 QString AuditStatusText(uint32_t status) {

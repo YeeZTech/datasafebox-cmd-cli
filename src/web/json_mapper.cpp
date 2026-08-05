@@ -82,7 +82,7 @@ QJsonObject ToJson(const dscc::InstanceInfo& info) {
   object.insert(QStringLiteral("mountPoint"), info.mount_point);
   object.insert(QStringLiteral("mounted"), info.mounted);
   object.insert(QStringLiteral("instanceStatus"), static_cast<int>(info.instance_status));
-  object.insert(QStringLiteral("statusText"), bridge::InstanceStatusText(info.instance_status));
+  object.insert(QStringLiteral("statusText"), bridge::InstanceStatusText(info));
   object.insert(QStringLiteral("syncStatus"), static_cast<int>(info.sync_status));
   object.insert(QStringLiteral("domainId"), info.domain_id);
   object.insert(QStringLiteral("expireAt"), static_cast<qint64>(info.expire_at));

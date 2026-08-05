@@ -21,7 +21,7 @@ std::string InstanceCodeFromPathShape(const std::string& canonical_path) {
 }
 
 std::string InstanceStatusDisplayText(const dscc::InstanceInfo& info) {
-  std::string text = ToStd(bridge::InstanceStatusText(info.instance_status));
+  std::string text = ToStd(bridge::InstanceStatusText(info));
   // mounted 由守护进程按 CoreLib 的命名约定查挂载表得出，随 InstanceInfo 下发。
   if (info.instance_status == bridge::kInstanceStatusRunning && !info.mounted) {
     text += "（未挂载）";
@@ -73,12 +73,42 @@ bool EnsureInstanceCreator(const cli_support::CommandRuntime& runtime,
 }
 
 bool EnsureInstanceRunning(const dscc::InstanceInfo& info, const std::string& action_text) {
+  // 创建失败的实例状态码停在 0，"不在运行状态"这句没错但没说清楚问题在哪——它
+  // 不是在等审核，而是压根没建成。措辞与 EnsureDomainWritable 对齐。
+  if (bridge::IsInstanceCreateFailed(info)) {
+    output::PrintError("安全域实例 \"" + ToStd(info.instance_name) + "\" 处于创建失败状态，无法" +
+                       action_text);
+    return false;
+  }
   if (info.instance_status != bridge::kInstanceStatusRunning) {
     output::PrintError("实例 \"" + ToStd(info.instance_name) + "\" 不在运行状态，无法" +
                        action_text);
     return false;
   }
   return true;
+}
+
+bool EnsureNoCreateFailedConflict(const cli_support::CommandRuntime& runtime,
+                                  const QString& domain_code, const std::string& instance_name,
+                                  const std::string& disk_partition, int* rc) {
+  *rc = 0;
+  const auto conflict = bridge::FindCreateFailedConflict(runtime.bridge.ListInstances(domain_code),
+                                                         ToQ(instance_name), ToQ(disk_partition));
+  if (!conflict.has_value()) {
+    return true;
+  }
+  const std::string code = ToStd(conflict->instance_code);
+  if (conflict->instance_name.trimmed() == ToQ(instance_name).trimmed()) {
+    output::PrintError("该安全域下已有同名且创建失败的实例 " + code +
+                       "，请先执行 dv instance delete " + code + " 清理后再创建");
+    // 6 = 重名，同 dv domain create。
+    *rc = 6;
+    return false;
+  }
+  output::PrintError("磁盘分区 " + disk_partition + " 上已有创建失败的实例 " + code +
+                     "，请先执行 dv instance delete " + code + " 清理后再创建");
+  *rc = cli_support::kInvalidStateErrorCode;
+  return false;
 }
 
 std::string FormatExpireAt(uint64_t expire_at_ms) {

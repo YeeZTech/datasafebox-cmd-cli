@@ -157,7 +157,13 @@ QString FormatTimestamp(uint64_t timestamp);  // 秒或毫秒时间戳 -> 本地
 bool IsDomainCreateFailed(const dscc::DomainInfo& info);
 bool IsDomainInactive(const dscc::DomainInfo& info);
 QString DomainStatusText(const dscc::DomainInfo& info);
-QString InstanceStatusText(uint32_t instance_status);
+// 本地建了记录但同步后端失败的实例：编号仍是临时的 TMP_I 前缀，且 sync_status
+// 为失败。与 IsDomainCreateFailed 同形，判定口径必须与 CoreLib 的
+// OpTask::DeleteInstance 一致（它据此走"只删本地"）。
+bool IsInstanceCreateFailed(const dscc::InstanceInfo& info);
+// 取整条记录而不是状态码：创建失败要压过 instance_status，只传状态码的调用点
+// 会漏掉这层判定。
+QString InstanceStatusText(const dscc::InstanceInfo& info);
 QString AuditStatusText(uint32_t status);
 QString PayerText(int pay_type);
 

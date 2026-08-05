@@ -22,6 +22,18 @@ bool EnsureInstanceCreator(const cli_support::CommandRuntime& runtime,
 // 实例必须处于“运行中”才能执行的操作校验；不满足时打印错误。
 bool EnsureInstanceRunning(const dscc::InstanceInfo& info, const std::string& action_text);
 
+// 创建前的去重：同一安全域下若已有**创建失败**的同名或同盘实例，打印错误、写回
+// 退出码并返回 false。上一次创建失败留下的 TMP_I 记录只存在于本地，不拦就会随每
+// 次重试越攒越多（同盘那条还会因为 volume id 被占用让重试在 CoreLib 里报一句看不
+// 懂的英文）。判定本身在 bridge::FindCreateFailedConflict，与 web 网关共用。
+//
+// 同盘比对是字符串比对，而库里存的是 CoreLib 解析后的设备路径，所以换一种写法
+// 指同一块盘（软链、by-uuid）时匹配不上。那只是漏报：真正的兜底仍是 CoreLib 的
+// volume id 占用检查，这里做的是把最常见的"原样重试一次"变成一句能照做的提示。
+bool EnsureNoCreateFailedConflict(const cli_support::CommandRuntime& runtime,
+                                  const QString& domain_code, const std::string& instance_name,
+                                  const std::string& disk_partition, int* rc);
+
 // 实例挂载根。**这是 CoreLib 约定的镜像**，权威定义在
 // dscc::storage::MountPointForInstance / LuksMapperPathForInstance。
 //

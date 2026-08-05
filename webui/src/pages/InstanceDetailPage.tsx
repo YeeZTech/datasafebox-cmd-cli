@@ -213,7 +213,8 @@ function PendingPage({ instance, creatorName }: { instance: InstanceInfo; creato
             </div>
             <div style={{ display: "flex", flexDirection: "column", gap: 4, alignItems: "flex-start" }}>
               <span style={{ fontSize: "14px", color: "var(--text-caption)" }}>状态</span>
-              <PendingStatusBadge status="待审核" />
+              {/* 用后端下发的文案，不写死："待审核"曾经把创建失败的实例也罩了进来。 */}
+              <PendingStatusBadge status={instance.statusText} />
             </div>
             <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
               <span style={{ fontSize: "14px", color: "var(--text-caption)" }}>路径</span>
@@ -1120,6 +1121,114 @@ function RejectedPage({ instance, creatorName }: { instance: InstanceInfo; creat
 }
 
 /**
+ * 创建失败的实例：本地建了记录但同步后端失败，编号还是临时的 TMP_I。
+ *
+ * 后端从不知道它的存在，所以它既不会被审核也永远不会流转到别的状态——唯一能做的
+ * 就是删掉重建。删除走的是 CoreLib 里的"只删本地"分支（同创建失败的安全域），
+ * 不会发请求给后端，也不碰磁盘：创建阶段只读了块设备的 volume id，加密盘要到
+ * start 才初始化。
+ */
+function CreateFailedPage({ instance, creatorName, onDeleted }: {
+  instance: InstanceInfo;
+  creatorName: string;
+  onDeleted?: () => void;
+}) {
+  const navigate = useNavigate();
+  const preview = usePreviewMode();
+  const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
+  const [deleteError, setDeleteError] = useState("");
+
+  async function handleDelete() {
+    setShowDeleteConfirm(false);
+    if (preview) {
+      navigate("/");
+      return;
+    }
+    try {
+      await instanceApi.remove(instance.instanceCode);
+      onDeleted?.();
+      navigate("/");
+    } catch (e) {
+      setDeleteError(errorText(e));
+    }
+  }
+
+  return (
+    <>
+      <header style={{ marginBottom: 32 }}>
+        <h1 style={{ fontSize: "var(--font-h1)", color: "var(--text-heading)", margin: 0 }}>
+          {instance.instanceName}
+        </h1>
+      </header>
+
+      <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
+        <Card>
+          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "24px 32px" }}>
+            <InfoField label="实例编号" value={instance.instanceCode} />
+            <InfoField label="名称" value={instance.instanceName} />
+            <div style={{ display: "flex", flexDirection: "column", gap: 4, alignItems: "flex-start" }}>
+              <span style={{ fontSize: "14px", color: "var(--text-caption)" }}>状态</span>
+              <RejectedStatusBadge status={instance.statusText} />
+            </div>
+            <InfoField label="路径" value={instance.diskPartition} />
+            <InfoField label="安全域创建方" value={creatorName} />
+            <InfoField label="创建时间" value={instance.createdAtText} />
+          </div>
+        </Card>
+
+        <div style={{
+          padding: "16px 24px",
+          background: "#FFFFFF",
+          borderRadius: 8,
+          border: "1px solid #e8e8e8",
+          display: "flex",
+          flexDirection: "column",
+          alignItems: "center",
+          gap: 8,
+        }}>
+          <div style={{ fontSize: "17px", color: "#DC2626" }}>实例创建失败</div>
+          <div style={{ fontSize: "var(--font-body)", color: "var(--text-caption)", textAlign: "center" }}>
+            这条记录只存在于本机，未同步到服务端，无法审核或启动。删除后可重新创建。
+          </div>
+        </div>
+
+        {deleteError && (
+          <div style={{ fontSize: "var(--font-body)", color: "#DC2626", textAlign: "center" }}>
+            {deleteError}
+          </div>
+        )}
+
+        <div style={{ display: "flex", justifyContent: "center", gap: 12 }}>
+          <Button variant="danger" onClick={() => setShowDeleteConfirm(true)}>
+            <Trash2 size={16} />
+            删除
+          </Button>
+          <Button variant="secondary" onClick={() => navigate(`/domains/${instance.domainCode}/instances/create`)}>
+            重新创建
+          </Button>
+        </div>
+      </div>
+
+      <ConfirmDialog
+        open={showDeleteConfirm}
+        title="删除安全域实例"
+        message={
+          <>
+            该实例未同步到服务端，删除只会清理本机记录，不影响磁盘 {instance.diskPartition} 上的数据。
+            <br />
+            确定删除吗？
+          </>
+        }
+        confirmLabel="删除"
+        danger
+        onConfirm={() => { void handleDelete(); }}
+        onCancel={() => setShowDeleteConfirm(false)}
+      />
+    </>
+  );
+}
+
+/**
  * 已授权实例：启动（对应 dv instance start）。
  *
  * 启动会解锁 LUKS 加密盘并挂载到 /mnt/<实例编号>，是特权操作，全程由 root 守护进程
@@ -1349,7 +1458,17 @@ export default function InstanceDetailPage({ instances, session, onUpdateInstanc
       return <RejectedPage instance={instance} creatorName={creatorName} />;
     case "已授权":
       return <AuthorizedPage instance={instance} onStarted={handleChanged} />;
+    case "创建失败":
+      return (
+        <CreateFailedPage
+          instance={instance}
+          creatorName={creatorName}
+          onDeleted={onUpdateInstance}
+        />
+      );
     default:
-      return <PendingPage instance={instance} creatorName={creatorName} />;
+      // 兜底不再走 PendingPage：把未知状态显示成"待审核"正是创建失败被误标的那个
+      // 老问题。宁可明确说不认识，也不要糊一个看起来正常的状态。
+      return <EmptyState text={`未知的实例状态：${instance.statusText}`} />;
   }
 }

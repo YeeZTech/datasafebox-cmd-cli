@@ -48,10 +48,18 @@ int AuditInstanceCommand::Run(const cli_support::AppContext& ctx, const CommandO
   const dscc::InstanceInfo& instance = match->first;
   const dscc::DomainInfo& domain = match->second;
 
+  // 创建失败的实例状态码同样是 0，会直接通过下面那道"是否待审核"的判断，于是
+  // 把一个后端根本不认识的 TMP_I 编号发去审核。必须先单独挡掉。
+  if (bridge::IsInstanceCreateFailed(instance)) {
+    output::PrintError("实例 \"" + ToStd(instance.instance_name) +
+                       "\" 处于创建失败状态，无法审核；该记录只存在于本地，可由创建者执行 "
+                       "dv instance delete " +
+                       ToStd(instance.instance_code) + " 清理");
+    return cli_support::kInvalidStateErrorCode;
+  }
   if (instance.instance_status != bridge::kInstanceStatusPending) {
     output::PrintError("实例 \"" + ToStd(instance.instance_name) + "\" 状态为 \"" +
-                       ToStd(bridge::InstanceStatusText(instance.instance_status)) +
-                       "\"，无法审核");
+                       ToStd(bridge::InstanceStatusText(instance)) + "\"，无法审核");
     return cli_support::kInvalidStateErrorCode;
   }
   if (!EnsureDomainAuditable(domain, "审核实例化申请")) {

@@ -99,8 +99,7 @@ int ShowCommand::Run(const cli_support::AppContext& ctx, const CommandOptions& o
       int index = 1;
       for (const dscc::InstanceInfo& instance : instances) {
         table.AddRow({std::to_string(index++), ToStd(instance.instance_code),
-                      ToStd(instance.instance_name),
-                      ToStd(bridge::InstanceStatusText(instance.instance_status)),
+                      ToStd(instance.instance_name), ToStd(bridge::InstanceStatusText(instance)),
                       ToStd(bridge::FormatTimestamp(instance.created_at))});
       }
       table.Print();

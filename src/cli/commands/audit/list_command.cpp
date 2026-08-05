@@ -77,6 +77,11 @@ int ListCommand::Run(const cli_support::AppContext& ctx, const CommandOptions& o
         return query_rc;
       }
       for (const dscc::InstanceInfo& instance : instances) {
+        // 创建失败的实例状态码同样是 0，但后端根本没收到过这条申请，审核它只会
+        // 把一个 TMP_I 编号发出去。同 CreatorDomains 跳过创建失败的安全域。
+        if (bridge::IsInstanceCreateFailed(instance)) {
+          continue;
+        }
         if (instance.instance_status == bridge::kInstanceStatusPending) {
           pending.push_back(PendingInstance{instance, domain.domain_code});
         }

@@ -136,6 +136,12 @@ export interface InstanceInfo {
   mounted?: boolean;
   instanceStatus: number;
   statusText: string;
+  /**
+   * 同步状态（3 = 创建失败）。判"创建失败"请直接看 statusText —— 网关的
+   * InstanceStatusText 已经把 syncStatus 与临时编号两个条件都算进去了，
+   * 前端不要再自己拼那套判定。
+   */
+  syncStatus: number;
   domainId: number;
   createdAtText: string;
   /** 授权截止时刻（epoch 毫秒），0 = 永久。旧数据/mock 中可能缺省。 */

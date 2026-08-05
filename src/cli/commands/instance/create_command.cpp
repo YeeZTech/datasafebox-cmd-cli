@@ -175,6 +175,13 @@ int CreateCommand::Run(const cli_support::AppContext& ctx, const CommandOptions&
     return cli_support::kInvalidStateErrorCode;
   }
 
+  // 上一次创建失败留下的 TMP_I 占位记录会一直躺在本地库里。不拦的话每重试一次
+  // 就再攒一条，同名/同盘的垃圾记录越堆越多——同 dv domain create 用同名检查把
+  // 失败的 TMP_D 挡在门外。这里只针对创建失败的记录，不给正常实例引入新的命名约束。
+  if (!EnsureNoCreateFailedConflict(runtime, domain->domain_code, name, disk, &rc)) {
+    return rc;
+  }
+
   // 未指定截止日期时不落到"永久"，而是给一个 60 天的默认期限并让用户确认——实例授权
   // 是长期有效的权限，默认无限期比默认有期限危险得多。
   if (expire_date_option.empty()) {

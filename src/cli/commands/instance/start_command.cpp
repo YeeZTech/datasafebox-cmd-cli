@@ -71,11 +71,16 @@ int StartCommand::Run(const cli_support::AppContext& ctx, const CommandOptions& 
     return 0;
   }
   if (instance->instance_status != bridge::kInstanceStatusApproved) {
-    if (instance->instance_status == bridge::kInstanceStatusPending) {
+    // 创建失败的状态码也是 0，但它等不到审核——后端没有这条申请。必须先判，否则
+    // 用户会照着"请等待安全域创建者审核"一直等下去。
+    if (bridge::IsInstanceCreateFailed(*instance)) {
+      output::PrintError("安全域实例 \"" + ToStd(instance->instance_name) +
+                         "\" 处于创建失败状态，无法启动；可执行 dv instance delete " +
+                         ToStd(instance->instance_code) + " 清理该记录后重新创建");
+    } else if (instance->instance_status == bridge::kInstanceStatusPending) {
       output::PrintError("实例尚未审核通过，请等待安全域创建者审核");
     } else {
-      output::PrintError("实例当前状态为 \"" +
-                         ToStd(bridge::InstanceStatusText(instance->instance_status)) +
+      output::PrintError("实例当前状态为 \"" + ToStd(bridge::InstanceStatusText(*instance)) +
                          "\"，无法启动");
     }
     return cli_support::kInvalidStateErrorCode;
