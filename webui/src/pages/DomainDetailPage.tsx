@@ -10,7 +10,10 @@ import { userNameOr, warmUserNames } from "../api/userNames";
 import { errorText } from "../api/useAsyncAction";
 import { formatBytes } from "../utils/format";
 import { ServerFilePicker } from "../components/FilePicker";
-import { Card, ErrorNotice, GridTable, Pagination, ProgressBar, Toast } from "../components/ui";
+import {
+  Card, DIALOG_INSTANCE_AUTHORIZED_COLOR, DIALOG_STATUS_COLORS, DialogStatusBadge,
+  ErrorNotice, GridTable, Pagination, ProgressBar, Toast,
+} from "../components/ui";
 import { AddVisibleUserModal } from "../components/AddVisibleUserModal";
 
 function StatusBadge({ status }: { status: string }) {
@@ -35,41 +38,6 @@ function StatusBadge({ status }: { status: string }) {
     >
       {status}
     </span>
-  );
-}
-
-/**
- * 安全域实例/白名单/导出这三个详情弹窗专用的状态徽标：与 Qt 端 BaseDialog 系
- * 弹窗内联样式一致（26px 高、圆角 8、无小圆点），颜色取自 Colors.qml 的
- * statusColors；仅安全域实例弹窗的"已授权"按 getInstanceStatusColor 显示为蓝色，
- * 白名单/导出弹窗的"已授权"保持绿色。不复用页面表格里的 StatusTag，避免牵动
- * 已经调整好的表格样式。
- */
-const DIALOG_STATUS_COLORS: Record<string, { bg: string; border: string; text: string }> = {
-  "待审核": { bg: "#fef3c6", border: "#fee685", text: "#bb4d00" },
-  "已授权": { bg: "#dcfce7", border: "#b9f8cf", text: "#008236" },
-  "已拒绝": { bg: "#ffe2e2", border: "#ffc9c9", text: "#c10007" },
-  "创建失败": { bg: "#ffe2e2", border: "#ffc9c9", text: "#c10007" },
-  "正常": { bg: "#dcfce7", border: "#b9f8cf", text: "#008236" },
-  "运行中": { bg: "#dcfce7", border: "#b9f8cf", text: "#008236" },
-  "已关闭": { bg: "#f1f5f9", border: "#e2e8f0", text: "#314158" },
-  "停用": { bg: "#ffe2e2", border: "#ffc9c9", text: "#c10007" },
-  "已停用": { bg: "#ffe2e2", border: "#ffc9c9", text: "#c10007" },
-  "已结束": { bg: "#f1f5f9", border: "#e2e8f0", text: "#314158" },
-  "已过期": { bg: "#f1f5f9", border: "#e2e8f0", text: "#314158" },
-};
-const DIALOG_INSTANCE_AUTHORIZED_COLOR = { bg: "#dbeafe", border: "#bedbff", text: "#1447e6" };
-
-function DialogStatusBadge({ status, instance }: { status: string; instance?: boolean }) {
-  const c = (instance && status === "已授权")
-    ? DIALOG_INSTANCE_AUTHORIZED_COLOR
-    : (DIALOG_STATUS_COLORS[status] || DIALOG_STATUS_COLORS["已关闭"]);
-  return (
-    <span style={{
-      display: "inline-flex", alignItems: "center", justifyContent: "center",
-      height: 26, padding: "0 9px", borderRadius: 8, fontSize: "14px", fontWeight: 500,
-      background: c.bg, border: `1px solid ${c.border}`, color: c.text, whiteSpace: "nowrap",
-    }}>{status}</span>
   );
 }
 
@@ -413,6 +381,7 @@ export default function DomainDetailPage({
   type WhitelistRow = {
     applicant: string;
     instance: string;
+    instanceCode: string;
     app: string;
     files: number;
     created: string;
@@ -427,6 +396,7 @@ export default function DomainDetailPage({
   type ExportRow = {
     applicant: string;
     instance: string;
+    instanceCode: string;
     fileSize: string;
     created: string;
     status: string;
@@ -523,6 +493,7 @@ export default function DomainDetailPage({
           return {
             applicant: resolveDisplayName(first.applicantUserId),
             instance: resolveInstanceName(first.instanceCode),
+            instanceCode: first.instanceCode,
             app: first.fileName || "-",
             files: group.length,
             created: first.createdAtText,
@@ -549,6 +520,7 @@ export default function DomainDetailPage({
         setExportRows(audits.map(a => ({
           applicant: resolveDisplayName(a.applicantUserId),
           instance: resolveInstanceName(a.instanceCode),
+          instanceCode: a.instanceCode,
           fileSize: formatFileSize(a.fileSize),
           created: a.createdAtText,
           status: a.statusText,
@@ -1164,8 +1136,8 @@ export default function DomainDetailPage({
                   >{f.dstPath}</div>
                 ),
               },
-              { key: "time", title: "加密时间", value: (f) => f.createdAtText },
               { key: "size", title: "文件大小", value: (f) => f.sizeText },
+              { key: "time", title: "加密时间", value: (f) => f.createdAtText },
               {
                 key: "action", title: "操作", align: "right", render: (f) => (
                   f.ok ? (
@@ -1207,10 +1179,11 @@ export default function DomainDetailPage({
             rowKey={(_, i) => i}
             rows={instanceRows.slice((instancePage - 1) * pageSize, instancePage * pageSize)}
             columns={[
+              { key: "instanceCode", title: "实例编号", value: (item) => item.instanceCode },
               { key: "applicant", title: "申请人", value: (item) => item.applicant },
               { key: "name", title: "实例名称", width: "320px", value: (item) => item.name },
-              { key: "created", title: "创建时间", value: (item) => item.created },
               { key: "status", title: "状态", render: (item) => <StatusTag status={item.status} instance /> },
+              { key: "created", title: "创建时间", value: (item) => item.created },
               {
                 key: "action", title: "操作", align: "right", render: (item) => (
                   <span
@@ -1247,12 +1220,12 @@ export default function DomainDetailPage({
             rowKey={(_, i) => i}
             rows={whitelistRows.slice((whitelistPage - 1) * pageSize, whitelistPage * pageSize)}
             columns={[
-              { key: "applyId", title: "申请ID", value: (item) => item.applyCode || "-" },
+              { key: "applyId", title: "申请编号", value: (item) => item.applyCode || "-" },
               { key: "applicant", title: "申请人", value: (item) => item.applicant },
               { key: "app", title: "应用名称", width: "320px", value: (item) => item.app },
-              { key: "instance", title: "实例名称", width: "320px", value: (item) => item.instance },
-              { key: "created", title: "申请时间", value: (item) => item.created },
+              { key: "instance", title: "所属实例", width: "320px", value: (item) => item.instanceCode },
               { key: "status", title: "状态", render: (item) => <StatusTag status={item.status} /> },
+              { key: "created", title: "申请时间", value: (item) => item.created },
               {
                 key: "action", title: "操作", align: "right", render: (item) => (
                   <span
@@ -1301,13 +1274,13 @@ export default function DomainDetailPage({
             rowKey={(_, i) => i}
             rows={exportRows.slice((exportPage - 1) * pageSize, exportPage * pageSize)}
             columns={[
-              { key: "applyId", title: "申请ID", value: (item) => item.applyCode || "-" },
+              { key: "applyId", title: "申请编号", value: (item) => item.applyCode || "-" },
               { key: "applicant", title: "申请人", value: (item) => item.applicant },
               { key: "fileName", title: "文件名称", width: "320px", value: (item) => item.fileName || "-" },
               { key: "fileSize", title: "文件大小", value: (item) => item.fileSize },
-              { key: "instance", title: "实例名称", width: "320px", value: (item) => item.instance },
-              { key: "created", title: "申请时间", value: (item) => item.created },
+              { key: "instance", title: "所属实例", width: "320px", value: (item) => item.instanceCode },
               { key: "status", title: "状态", render: (item) => <StatusTag status={item.status} /> },
+              { key: "created", title: "申请时间", value: (item) => item.created },
               {
                 key: "action", title: "操作", align: "right", render: (item) => (
                   <span

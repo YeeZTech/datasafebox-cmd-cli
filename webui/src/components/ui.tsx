@@ -308,6 +308,40 @@ export function Modal({ open, title, width = 550, onClose, footer, children }: {
   );
 }
 
+/**
+ * 详情弹窗/表格共用的状态配色：待审核/已授权/已拒绝等，取自 Qt Colors.qml 的
+ * statusColors。DomainDetailPage 与 InstanceDetailPage 的审核类表格、详情弹窗
+ * 都从这一份取色，保证同一状态在两个页面里颜色一致。
+ */
+export const DIALOG_STATUS_COLORS: Record<string, { bg: string; border: string; text: string }> = {
+  "待审核": { bg: "#fef3c6", border: "#fee685", text: "#bb4d00" },
+  "已授权": { bg: "#dcfce7", border: "#b9f8cf", text: "#008236" },
+  "已拒绝": { bg: "#ffe2e2", border: "#ffc9c9", text: "#c10007" },
+  "创建失败": { bg: "#ffe2e2", border: "#ffc9c9", text: "#c10007" },
+  "正常": { bg: "#dcfce7", border: "#b9f8cf", text: "#008236" },
+  "运行中": { bg: "#dcfce7", border: "#b9f8cf", text: "#008236" },
+  "已关闭": { bg: "#f1f5f9", border: "#e2e8f0", text: "#314158" },
+  "停用": { bg: "#ffe2e2", border: "#ffc9c9", text: "#c10007" },
+  "已停用": { bg: "#ffe2e2", border: "#ffc9c9", text: "#c10007" },
+  "已结束": { bg: "#f1f5f9", border: "#e2e8f0", text: "#314158" },
+  "已过期": { bg: "#f1f5f9", border: "#e2e8f0", text: "#314158" },
+};
+export const DIALOG_INSTANCE_AUTHORIZED_COLOR = { bg: "#dbeafe", border: "#bedbff", text: "#1447e6" };
+
+/** 状态徽标：26px 高、圆角 8、无小圆点，取自 Qt BaseDialog 系弹窗内联样式。 */
+export function DialogStatusBadge({ status, instance }: { status: string; instance?: boolean }) {
+  const c = (instance && status === "已授权")
+    ? DIALOG_INSTANCE_AUTHORIZED_COLOR
+    : (DIALOG_STATUS_COLORS[status] || DIALOG_STATUS_COLORS["已关闭"]);
+  return (
+    <span style={{
+      display: "inline-flex", alignItems: "center", justifyContent: "center",
+      height: 26, padding: "0 9px", borderRadius: 8, fontSize: "14px", fontWeight: 500,
+      background: c.bg, border: `1px solid ${c.border}`, color: c.text, whiteSpace: "nowrap",
+    }}>{status}</span>
+  );
+}
+
 /** 确认弹窗，替代散落各处的 window.confirm。 */
 export function ConfirmDialog({ open, title, message, confirmLabel = "确定", danger, pending, onConfirm, onCancel }: {
   open: boolean;
@@ -497,6 +531,7 @@ export function GridTable<T>({ columns, rows, rowKey, gap = 24, style }: {
     }}>
       {/* 显式行号：表头占第 1 行，表头分隔线第 2 行，第 i 条数据占第 3 + 2i 行、
           它下面的分隔线占第 4 + 2i 行。 */}
+      <div style={{ ...fullWidthStyle, gridRow: 1, background: "#f8fafc" }} />
       {columns.map((c, j) => (
         <div key={`h-${c.key}`} style={{ ...cellStyle(c, 1), gridColumn: j + 1, fontSize: "14px", color: "#314158", fontWeight: 550, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
           {c.title}

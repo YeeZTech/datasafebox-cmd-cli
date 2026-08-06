@@ -4,7 +4,7 @@ import { Upload, ExternalLink, Download, Trash2 } from "lucide-react";
 
 import {
   ApiError, auditApi, EVENT_TYPE_TEXT, instanceApi, isInstanceLocallyAvailable, jobApi,
-  type AuditInfo, type InstanceInfo, type SessionInfo,
+  type InstanceInfo, type SessionInfo,
 } from "../api/client";
 import { userNameOr, warmUserNames } from "../api/userNames";
 import { useInstanceStatus, useKernelEvents } from "../api/instanceStatus";
@@ -12,7 +12,9 @@ import { jobPercent, useJobStream } from "../api/jobs";
 import { errorText } from "../api/useAsyncAction";
 import { formatBytes } from "../utils/format";
 import { ServerFilePicker } from "../components/FilePicker";
-import { Button, Card, ConfirmDialog, EmptyState, Modal, ProgressBar, Toast } from "../components/ui";
+import {
+  Button, Card, ConfirmDialog, DIALOG_STATUS_COLORS, EmptyState, GridTable, Modal, ProgressBar, Toast,
+} from "../components/ui";
 
 /** 详情页里成对出现的「标签 + 值」块。 */
 function InfoField({ label, value }: { label: string; value: string }) {
@@ -49,7 +51,7 @@ function remainingDaysText(expireAt?: number): string {
 
 
 function StatusBadge({ status }: { status: string }) {
-  const isAuthorized = status === "已授权";
+  const c = DIALOG_STATUS_COLORS[status] || DIALOG_STATUS_COLORS["已关闭"];
   return (
     <span
       style={{
@@ -60,9 +62,9 @@ function StatusBadge({ status }: { status: string }) {
         paddingRight: 8,
         borderRadius: "var(--radius-badge)",
         fontSize: "var(--font-small)",
-        background: isAuthorized ? "#EFF6FF" : "#FFF8E1",
-        border: isAuthorized ? "1px solid #BFDBFE" : "1px solid #FFB347",
-        color: isAuthorized ? "#1D4ED8" : "#E67E22",
+        background: c.bg,
+        border: `0.65px solid ${c.border}`,
+        color: c.text,
         whiteSpace: "nowrap",
       }}
     >
@@ -283,7 +285,7 @@ function RunningPage({ instance, onChanged }: { instance: InstanceInfo; onChange
 
   // ---- 导出申请（dv instance export）----
   const [exportApplications, setExportApplications] = useState<
-    { id: string; count: number; size: string; status: string; time: string }[]
+    { id: string; fileCode: string; fileName: string; size: string; status: string; time: string }[]
   >([]);
   const [exportError, setExportError] = useState("");
   const [showExportFileModal, setShowExportFileModal] = useState(false);
@@ -292,7 +294,17 @@ function RunningPage({ instance, onChanged }: { instance: InstanceInfo; onChange
   const [exportSubmitting, setExportSubmitting] = useState(false);
 
   // ---- 白名单 ----
+  const [whitelistApplications, setWhitelistApplications] = useState<
+    {
+      applyCode: string; fileCode: string; appName: string; path: string; status: string; time: string;
+      applicant: string; expiry: string;
+    }[]
+  >([]);
   const [whitelistError, setWhitelistError] = useState("");
+  const [selectedWhitelistDetail, setSelectedWhitelistDetail] = useState<
+    (typeof whitelistApplications)[number] | null
+  >(null);
+  const [showWhitelistDetailModal, setShowWhitelistDetailModal] = useState(false);
   const [showWhitelistPicker, setShowWhitelistPicker] = useState(false);
   const [whitelistExpire, setWhitelistExpire] = useState("");
   const [showWhitelistModal, setShowWhitelistModal] = useState(false);
@@ -316,16 +328,35 @@ function RunningPage({ instance, onChanged }: { instance: InstanceInfo; onChange
   const kernelEvents = useKernelEvents(instance.domainId || null, 20);
 
   /**
-   * 已生效的白名单直接取实例详情里的 applyFiles——那才是权威的已批准列表，且带
-   * fileCode/fileHash/isMaster。原先是拉全域的审核记录再按 instanceCode 客户端过滤，
-   * 既多一次查询，也拿不到 isMaster（分不清主程序和自动解析出来的依赖库）。
+   * 应用白名单表格：申请编号/状态/申请时间只有审核记录（auditApi.list("whitelist")）
+   * 才有，路径只有已批准列表 applyFiles 才有——两边字段互补，各取所长后按 fileCode
+   * 拼在一起。待审核/已拒绝的申请在 applyFiles 里没有对应项，路径显示"-"。
    */
-  const whitelistRows = (instance.applyFiles ?? []).map((f) => ({
-    fileName: f.fileName,
-    filePath: f.filePath,
-    code: f.fileCode,
-    isMaster: f.isMaster === 1,
-  }));
+  function loadWhitelistApplications() {
+    auditApi.list("whitelist", instance.domainCode)
+      .then((r) => {
+        const pathByFileCode = new Map(
+          (instance.applyFiles ?? []).map((f) => [f.fileCode, f.filePath]),
+        );
+        setWhitelistApplications(
+          r.audits
+            .filter((a) => a.instanceCode === instance.instanceCode)
+            .map((a) => ({
+              applyCode: a.applyCode,
+              fileCode: a.fileCode,
+              appName: a.fileName,
+              path: pathByFileCode.get(a.fileCode) ?? "-",
+              status: a.statusText,
+              time: a.createdAtText,
+              applicant: a.applicantUserId,
+              expiry: a.expireAtText || "永久",
+            }))
+        );
+        setWhitelistError("");
+      })
+      .catch((e: ApiError) => setWhitelistError(e.message));
+  }
+  useEffect(loadWhitelistApplications, [instance.instanceCode, instance.domainCode]);
 
   async function handleRemoveWhitelist(code: string) {
     setPendingRemoveCode(null);
@@ -333,6 +364,7 @@ function RunningPage({ instance, onChanged }: { instance: InstanceInfo; onChange
     try {
       await instanceApi.removeWhitelist(instance.instanceCode, code);
       onChanged?.();
+      loadWhitelistApplications();
     } catch (e) {
       setWhitelistError(errorText(e));
     }
@@ -354,6 +386,7 @@ function RunningPage({ instance, onChanged }: { instance: InstanceInfo; onChange
       setWhitelistExpire("");
       notify("白名单申请已提交，等待安全域创建者审核", "success");
       onChanged?.();
+      loadWhitelistApplications();
     } catch (e) {
       setWhitelistError(errorText(e));
     } finally {
@@ -364,22 +397,17 @@ function RunningPage({ instance, onChanged }: { instance: InstanceInfo; onChange
   function loadExportApplications() {
     auditApi.list("export", instance.domainCode)
       .then((r) => {
-        const groups = new Map<string, AuditInfo[]>();
-        r.audits
-          .filter((a) => a.instanceCode === instance.instanceCode)
-          .forEach((a) => {
-            const existing = groups.get(a.applyCode);
-            if (existing) existing.push(a);
-            else groups.set(a.applyCode, [a]);
-          });
         setExportApplications(
-          Array.from(groups.entries()).map(([applyCode, items]) => ({
-            id: applyCode,
-            count: items.length,
-            size: formatBytes(items.reduce((sum, item) => sum + (item.fileSize || 0), 0)),
-            status: items[0].statusText,
-            time: items[0].createdAtText,
-          }))
+          r.audits
+            .filter((a) => a.instanceCode === instance.instanceCode)
+            .map((a) => ({
+              id: a.applyCode,
+              fileCode: a.fileCode,
+              fileName: a.fileName,
+              size: formatBytes(a.fileSize),
+              status: a.statusText,
+              time: a.createdAtText,
+            }))
         );
         setExportError("");
       })
@@ -517,12 +545,12 @@ function RunningPage({ instance, onChanged }: { instance: InstanceInfo; onChange
           </div>
         </Card>
 
-        {/* 进程白名单：取自实例详情的 applyFiles（已批准的权威列表） */}
+        {/* 应用白名单：申请编号/状态/申请时间取自审核记录，路径取自已批准列表 applyFiles */}
         <Card>
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 16 }}>
-            <div style={{ fontSize: "var(--font-body)", color: "var(--text-caption)" }}>
-              进程白名单
-            </div>
+            <h3 style={{ fontSize: "var(--font-body)", color: "var(--text-heading)", margin: 0 }}>
+              应用白名单
+            </h3>
             <button
               onClick={() => { setWhitelistPath(""); setWhitelistExpire(""); setShowWhitelistModal(true); }}
               disabled={!locallyAvailable}
@@ -547,36 +575,32 @@ function RunningPage({ instance, onChanged }: { instance: InstanceInfo; onChange
               添加白名单
             </button>
           </div>
-          {whitelistRows.length === 0 ? (
-            <EmptyState text="暂无已生效的进程白名单" />
+          {whitelistApplications.length === 0 ? (
+            <EmptyState text="暂无应用白名单申请" />
           ) : (
-            <table style={{ width: "100%", borderCollapse: "collapse" }}>
-              <thead>
-                <tr style={{ borderBottom: "1px solid var(--border)" }}>
-                  <th style={{ textAlign: "left", padding: "8px 0", fontSize: "var(--font-body)", color: "var(--text-caption)", fontWeight: 400 }}>文件名称</th>
-                  <th style={{ textAlign: "left", padding: "8px 0", fontSize: "var(--font-body)", color: "var(--text-caption)", fontWeight: 400 }}>路径</th>
-                  <th style={{ textAlign: "left", padding: "8px 0", fontSize: "var(--font-body)", color: "var(--text-caption)", fontWeight: 400 }}>类型</th>
-                  <th style={{ textAlign: "left", padding: "8px 0", fontSize: "var(--font-body)", color: "var(--text-caption)", fontWeight: 400 }}>移除</th>
-                </tr>
-              </thead>
-              <tbody>
-                {whitelistRows.map((item) => (
-                  <tr key={item.code} style={{ borderBottom: "1px solid var(--border)" }}>
-                    <td style={{ padding: "12px 0", fontSize: "var(--font-body)", color: "var(--text-label)" }}>{item.fileName}</td>
-                    <td style={{ padding: "12px 0", fontSize: "var(--font-body)", color: "var(--text-caption)", wordBreak: "break-all" }}>{item.filePath}</td>
-                    <td style={{ padding: "12px 0", fontSize: "var(--font-body)", color: "var(--text-label)" }}>
-                      {item.isMaster ? "主程序" : "依赖库"}
-                    </td>
-                    <td
-                      onClick={() => setPendingRemoveCode(item.code)}
-                      style={{ padding: "12px 0", fontSize: "var(--font-body)", color: "#EF4444", cursor: "pointer", transition: "color 120ms" }}
-                      onMouseEnter={(e) => { e.currentTarget.style.color = "#c0322c"; e.currentTarget.style.textDecoration = "underline"; }}
-                      onMouseLeave={(e) => { e.currentTarget.style.color = "#EF4444"; e.currentTarget.style.textDecoration = "none"; }}
-                    >移除</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+            <GridTable
+              rowKey={(item) => `${item.applyCode}-${item.fileCode}`}
+              rows={whitelistApplications}
+              columns={[
+                { key: "applyCode", title: "申请编号", value: (item) => item.applyCode || "-" },
+                { key: "appName", title: "应用名称", width: "220px", value: (item) => item.appName || "-" },
+                { key: "path", title: "路径", width: "320px", value: (item) => item.path || "-" },
+                { key: "status", title: "状态", render: (item) => <StatusBadge status={item.status} /> },
+                { key: "time", title: "申请时间", value: (item) => item.time || "-" },
+                {
+                  key: "action", title: "操作", align: "right", render: (item) => (
+                    item.status === "已授权" ? (
+                      <span
+                        onClick={() => setPendingRemoveCode(item.fileCode)}
+                        style={{ color: "#EF4444", cursor: "pointer", fontSize: "14px", transition: "color 120ms" }}
+                        onMouseEnter={(e) => { e.currentTarget.style.color = "#c0322c"; e.currentTarget.style.textDecoration = "underline"; }}
+                        onMouseLeave={(e) => { e.currentTarget.style.color = "#EF4444"; e.currentTarget.style.textDecoration = "none"; }}
+                      >移除</span>
+                    ) : <span style={{ color: "var(--text-caption)", fontSize: "14px" }}>-</span>
+                  ),
+                },
+              ]}
+            />
           )}
           {whitelistError && (
             <div style={{ marginTop: 8, fontSize: "var(--font-body)", color: "#EF4444" }}>{whitelistError}</div>
@@ -585,9 +609,9 @@ function RunningPage({ instance, onChanged }: { instance: InstanceInfo; onChange
 
         <Card>
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 16 }}>
-            <div style={{ fontSize: "var(--font-body)", color: "var(--text-caption)" }}>
-              文件导出申请
-            </div>
+            <h3 style={{ fontSize: "var(--font-body)", color: "var(--text-heading)", margin: 0 }}>
+              文件导出
+            </h3>
             <button
               onClick={() => { setExportPath(""); setShowExportFileModal(true); }}
               disabled={!locallyAvailable}
@@ -619,28 +643,18 @@ function RunningPage({ instance, onChanged }: { instance: InstanceInfo; onChange
           {exportApplications.length === 0 ? (
             <EmptyState text="暂无文件导出申请" />
           ) : (
-            <table style={{ width: "100%", borderCollapse: "collapse" }}>
-              <thead>
-                <tr style={{ background: "#f8fafc" }}>
-                  <th style={{ textAlign: "left", padding: "10px 12px", fontSize: "var(--font-body)", color: "var(--text-caption)", fontWeight: 400 }}>申请编号</th>
-                  <th style={{ textAlign: "left", padding: "10px 12px", fontSize: "var(--font-body)", color: "var(--text-caption)", fontWeight: 400 }}>文件数量</th>
-                  <th style={{ textAlign: "left", padding: "10px 12px", fontSize: "var(--font-body)", color: "var(--text-caption)", fontWeight: 400 }}>总文件大小</th>
-                  <th style={{ textAlign: "left", padding: "10px 12px", fontSize: "var(--font-body)", color: "var(--text-caption)", fontWeight: 400 }}>状态</th>
-                  <th style={{ textAlign: "left", padding: "10px 12px", fontSize: "var(--font-body)", color: "var(--text-caption)", fontWeight: 400 }}>申请时间</th>
-                </tr>
-              </thead>
-              <tbody>
-                {exportApplications.map((item) => (
-                  <tr key={item.id} style={{ borderBottom: "1px solid var(--border)" }}>
-                    <td style={{ padding: "12px", fontSize: "var(--font-body)", color: "var(--text-label)" }}>{item.id}</td>
-                    <td style={{ padding: "12px", fontSize: "var(--font-body)", color: "var(--text-label)" }}>{item.count}</td>
-                    <td style={{ padding: "12px", fontSize: "var(--font-body)", color: "var(--text-label)" }}>{item.size}</td>
-                    <td style={{ padding: "12px" }}><StatusBadge status={item.status} /></td>
-                    <td style={{ padding: "12px", fontSize: "var(--font-body)", color: "var(--text-label)" }}>{item.time}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+            <GridTable
+              rowKey={(item) => `${item.id}-${item.fileCode}`}
+              rows={exportApplications}
+              columns={[
+                { key: "id", title: "申请编号", value: (item) => item.id || "-" },
+                { key: "fileCode", title: "文件编号", value: (item) => item.fileCode || "-" },
+                { key: "fileName", title: "文件名称", width: "320px", value: (item) => item.fileName || "-" },
+                { key: "size", title: "文件大小", value: (item) => item.size || "-" },
+                { key: "status", title: "状态", render: (item) => <StatusBadge status={item.status} /> },
+                { key: "time", title: "申请时间", value: (item) => item.time || "-" },
+              ]}
+            />
           )}
           {exportError && (
             <div style={{ marginTop: 8, fontSize: "var(--font-body)", color: "#EF4444" }}>{exportError}</div>
@@ -899,6 +913,52 @@ function RunningPage({ instance, onChanged }: { instance: InstanceInfo; onChange
         <div style={{ marginTop: 12, fontSize: "12px", color: "var(--text-caption)", lineHeight: 1.6 }}>
           系统会自动解析该程序的动态库依赖一并提交。提交后需安全域创建者审核。
         </div>
+      </Modal>
+
+      <Modal
+        open={showWhitelistDetailModal && selectedWhitelistDetail !== null}
+        title="应用白名单申请详情"
+        width={620}
+        onClose={() => {
+          setShowWhitelistDetailModal(false);
+          setSelectedWhitelistDetail(null);
+        }}
+        footer={
+          <Button onClick={() => {
+            setShowWhitelistDetailModal(false);
+            setSelectedWhitelistDetail(null);
+          }}>关闭</Button>
+        }
+      >
+        {selectedWhitelistDetail && (
+          <div style={{
+            display: "grid",
+            gridTemplateColumns: "1fr 1fr",
+            gap: "18px 24px",
+          }}>
+            <InfoField label="申请编号" value={selectedWhitelistDetail.applyCode} />
+            <InfoField label="申请人" value={selectedWhitelistDetail.applicant} />
+            <InfoField label="应用名称" value={selectedWhitelistDetail.appName} />
+            <InfoField label="文件编号" value={selectedWhitelistDetail.fileCode} />
+            <div style={{ display: "flex", flexDirection: "column", gap: 4, alignItems: "flex-start" }}>
+              <span style={{ fontSize: "14px", color: "var(--text-caption)" }}>状态</span>
+              <StatusBadge status={selectedWhitelistDetail.status} />
+            </div>
+            <InfoField label="申请时间" value={selectedWhitelistDetail.time} />
+            <InfoField label="授权期限" value={selectedWhitelistDetail.expiry} />
+            <div style={{ display: "flex", flexDirection: "column", gap: 4, gridColumn: "1 / -1" }}>
+              <span style={{ fontSize: "14px", color: "var(--text-caption)" }}>路径</span>
+              <span style={{
+                fontSize: "16px",
+                color: "var(--text-label)",
+                fontWeight: 500,
+                wordBreak: "break-all",
+              }}>
+                {selectedWhitelistDetail.path || "-"}
+              </span>
+            </div>
+          </div>
+        )}
       </Modal>
 
       <ServerFilePicker
