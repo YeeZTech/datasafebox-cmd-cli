@@ -581,6 +581,7 @@ export default function DomainDetailPage({
 
   useEffect(() => {
     setError("");
+    setShowEncryptSuccessModal(false);
     const localDomain = domains.find((d) => d.domainCode === code);
     if (localDomain) {
       setDomain(localDomain);

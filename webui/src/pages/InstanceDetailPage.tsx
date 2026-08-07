@@ -1067,7 +1067,7 @@ function RunningPage({ instance, onChanged }: { instance: InstanceInfo; onChange
     </div>
   );
 }
-function EndedPage({ instance, creatorName }: { instance: InstanceInfo; creatorName: string }) {
+function EndedPage({ instance }: { instance: InstanceInfo }) {
   return (
     <>
       <header style={{ marginBottom: 32 }}>
@@ -1083,80 +1083,26 @@ function EndedPage({ instance, creatorName }: { instance: InstanceInfo; creatorN
             gridTemplateColumns: "1fr 1fr",
             gap: "24px 32px",
           }}>
-            <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-              <span style={{ fontSize: "14px", color: "var(--text-caption)" }}>实例编号</span>
-              <span style={{ fontSize: "16px", color: "var(--text-label)", fontWeight: 500 }}>
-                {instance.instanceCode}
-              </span>
-            </div>
-            <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-              <span style={{ fontSize: "14px", color: "var(--text-caption)" }}>名称</span>
-              <span style={{ fontSize: "16px", color: "var(--text-label)", fontWeight: 500 }}>
-                {instance.instanceName}
-              </span>
-            </div>
+            {/* 1行1列：实例编号，1行2列：名称 */}
+            <InfoField label="实例编号" value={instance.instanceCode} />
+            <InfoField label="名称" value={instance.instanceName} />
+
+            {/* 2行1列：状态，2行2列：磁盘分区 */}
             <div style={{ display: "flex", flexDirection: "column", gap: 4, alignItems: "flex-start" }}>
               <span style={{ fontSize: "14px", color: "var(--text-caption)" }}>状态</span>
-              <EndedStatusBadge status="已结束" />
+              <EndedStatusBadge status={instance.statusText} />
             </div>
-            <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-              <span style={{ fontSize: "14px", color: "var(--text-caption)" }}>路径</span>
-              <span style={{ fontSize: "16px", color: "var(--color-primary)", cursor: "pointer", display: "flex", alignItems: "center", gap: 4 }}>
-                {instance.diskPartition}
-                <ExternalLink size={14} />
-              </span>
-            </div>
-            <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-              <span style={{ fontSize: "14px", color: "var(--text-caption)" }}>安全域创建方</span>
-              <span style={{ fontSize: "16px", color: "var(--text-label)", fontWeight: 500 }}>
-                {creatorName}
-              </span>
-            </div>
-            <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-              <span style={{ fontSize: "14px", color: "var(--text-caption)" }}>创建时间</span>
-              <span style={{ fontSize: "16px", color: "var(--text-label)", fontWeight: 500 }}>
-                {instance.createdAtText}
-              </span>
-            </div>
-            {/* 实例记录里没有"结束时间"字段（proto 的 InstanceInfo 只有 created_at
-                与 expire_at），故此处展示授权期限，而不是编一个结束时刻。 */}
-            <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-              <span style={{ fontSize: "14px", color: "var(--text-caption)" }}>授权期限</span>
-              <span style={{ fontSize: "16px", color: "var(--text-label)", fontWeight: 500 }}>
-                {formatExpireAt(instance.expireAt)}
-              </span>
-            </div>
+            <InfoField label="磁盘分区" value={instance.diskPartition} />
+
+            {/* 3行1列：挂载路径，3行2列：创建时间 */}
+            <InfoField label="挂载路径" value="-" />
+            <InfoField label="创建时间" value={instance.createdAtText} />
+
+            {/* 4行1列：授权期限，4行2列：剩余运行时长 */}
+            <InfoField label="授权期限" value={formatExpireAt(instance.expireAt)} />
+            <InfoField label="剩余运行时长" value={remainingDaysText(instance.expireAt)} />
           </div>
         </Card>
-
-        <div style={{
-          padding: "16px 24px",
-          background: "#f5f7fa",
-          borderRadius: "var(--radius-button)",
-          border: "1px solid #e8e8e8",
-          display: "flex",
-          alignItems: "center",
-          gap: 12,
-        }}>
-          <div style={{
-            width: 28,
-            height: 28,
-            borderRadius: "50%",
-            border: "1.5px solid #909090",
-            color: "#909090",
-            fontSize: "14px",
-            fontWeight: 600,
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "center",
-            flexShrink: 0,
-          }}>
-            !
-          </div>
-          <span style={{ fontSize: "var(--font-body)", color: "#666666" }}>
-            此安全域实例已到期结束，相关数据已被清理。
-          </span>
-        </div>
       </div>
     </>
   );
@@ -1677,8 +1623,8 @@ export default function InstanceDetailPage({ instances, session, onUpdateInstanc
       return <PendingPage instance={instance} onDeleted={onUpdateInstance} />;
     case "运行中":
       return <RunningPage instance={instance} onChanged={handleChanged} />;
-    case "已结束":
-      return <EndedPage instance={instance} creatorName={creatorName} />;
+    case "已过期":
+      return <EndedPage instance={instance} />;
     case "已拒绝":
       return <RejectedPage instance={instance} creatorName={creatorName} />;
     case "已授权":

@@ -429,7 +429,9 @@ constexpr uint32_t kInstanceStatusPending = 0;
 constexpr uint32_t kInstanceStatusApproved = 1;
 constexpr uint32_t kInstanceStatusRejected = 2;
 constexpr uint32_t kInstanceStatusRunning = 3;
-constexpr uint32_t kInstanceStatusExpired = 4;
+constexpr uint32_t kInstanceStatusEnded = 4;
+constexpr uint32_t kInstanceStatusPaused = 5;
+constexpr uint32_t kInstanceStatusExpired = 6;
 constexpr uint32_t kApplyTypeWhitelist = 1;
 constexpr uint32_t kApplyTypeExport = 2;
 // 审核条目状态（AuditStatusText 的取值域）：0 待审核 / 1 已授权 / 2 已拒绝 / 3 已过期。
