@@ -214,6 +214,22 @@ void EvaluateEligibility(BlockDevice* device, const std::string& type,
     device->ineligible_reason = "容量为 0";
     return;
   }
+  // LUKS2 头部占用 16 MiB，分区容量必须大于此值才能正常初始化。
+  constexpr uint64_t kMinSizeForLuks = 16ULL * 1024 * 1024;  // 16 MiB
+  if (device->size_bytes <= kMinSizeForLuks) {
+    device->eligible = false;
+    device->ineligible_reason = "容量不足 16 MB，无法用作 LUKS 加密盘";
+    return;
+  }
+  // 只允许使用 ext4 文件系统的分区或空白分区（无文件系统）。
+  // 空白分区会在实例启动时被格式化为 LUKS 加密盘。
+  // 其他文件系统类型（如已有数据的 ntfs、xfs 等）不允许使用，避免数据丢失。
+  if (!device->fs_type.empty() && device->fs_type != "ext4") {
+    device->eligible = false;
+    device->ineligible_reason =
+        "文件系统类型 " + device->fs_type + " 不支持，仅支持 ext4 或空白分区";
+    return;
+  }
   device->eligible = true;
 }
 
