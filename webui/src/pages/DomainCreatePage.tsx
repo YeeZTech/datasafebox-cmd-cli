@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { domainApi, userApi } from "../api/client";
+import { domainApi, userApi, type SessionInfo } from "../api/client";
 import { errorText } from "../api/useAsyncAction";
 import { Toast } from "../components/ui";
 import { AddVisibleUserModal } from "../components/AddVisibleUserModal";
@@ -13,7 +13,7 @@ function domainNameError(trimmed: string): string {
   return "";
 }
 
-export default function DomainCreatePage({ onDomainCreated }: { onDomainCreated?: () => void }) {
+export default function DomainCreatePage({ session, onDomainCreated }: { session?: SessionInfo | null; onDomainCreated?: () => void }) {
   const navigate = useNavigate();
   const [domainName, setDomainName] = useState("");
   const [nameFocused, setNameFocused] = useState(false);
@@ -442,6 +442,7 @@ export default function DomainCreatePage({ onDomainCreated }: { onDomainCreated?
       <AddVisibleUserModal
         open={showUserModal}
         existingAccounts={visibleUsers.map((u) => u.account)}
+        currentUserAccount={session?.userName}
         onAdd={handleAddUser}
         onClose={() => setShowUserModal(false)}
       />

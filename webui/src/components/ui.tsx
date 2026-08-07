@@ -324,6 +324,7 @@ export const DIALOG_STATUS_COLORS: Record<string, { bg: string; border: string; 
   "停用": { bg: "#ffe2e2", border: "#ffc9c9", text: "#c10007" },
   "已停用": { bg: "#ffe2e2", border: "#ffc9c9", text: "#c10007" },
   "已结束": { bg: "#f1f5f9", border: "#e2e8f0", text: "#314158" },
+  "已暂停": { bg: "#f1f5f9", border: "#e2e8f0", text: "#314158" },
   "已过期": { bg: "#f1f5f9", border: "#e2e8f0", text: "#314158" },
 };
 export const DIALOG_INSTANCE_AUTHORIZED_COLOR = { bg: "#dbeafe", border: "#bedbff", text: "#1447e6" };

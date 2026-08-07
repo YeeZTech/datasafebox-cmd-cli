@@ -11,6 +11,7 @@ import { errorText } from "../api/useAsyncAction";
 export function AddVisibleUserModal({
   open,
   existingAccounts,
+  currentUserAccount,
   onAdd,
   onClose,
   disableSubmit = false,
@@ -19,6 +20,8 @@ export function AddVisibleUserModal({
   open: boolean;
   /** 已在列表中的账号，用于本地去重提示，不需要打后端。 */
   existingAccounts: string[];
+  /** 当前登录用户的账号（典枢号），用于禁止添加自己。 */
+  currentUserAccount?: string;
   /** 失败时 throw，错误信息（如"未找到用户: xxx"）会原样显示在弹窗里。 */
   onAdd: (account: string) => Promise<void>;
   onClose: () => void;
@@ -46,6 +49,10 @@ export function AddVisibleUserModal({
   const handleAdd = async () => {
     const trimmed = account.trim();
     if (!trimmed || pending) return;
+    if (currentUserAccount && trimmed === currentUserAccount) {
+      setError("不能添加自己为可见用户");
+      return;
+    }
     if (existingAccounts.includes(trimmed)) {
       setError("该典枢号已在列表中");
       return;

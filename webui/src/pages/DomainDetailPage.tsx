@@ -1113,6 +1113,7 @@ export default function DomainDetailPage({
         <AddVisibleUserModal
           open={showUserModal}
           existingAccounts={(domain?.visibleUsers ?? []).map((u) => u.account)}
+          currentUserAccount={session?.userName}
           onAdd={handleAddUser}
           onClose={() => setShowUserModal(false)}
           disableSubmit={isDeactivated}

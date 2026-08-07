@@ -16,7 +16,7 @@ function formatDate(text: string): string {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 }
 
-export default function MessagesPage() {
+export default function MessagesPage({ onMessagesChanged }: { onMessagesChanged?: () => void }) {
   const [messages, setMessages] = useState<MessageInfo[]>([]);
   const [error, setError] = useState("");
   const [filter, setFilter] = useState<Filter>("all");
@@ -25,7 +25,11 @@ export default function MessagesPage() {
 
   function reload() {
     messageApi.list()
-      .then((r) => setMessages(r.messages))
+      .then((r) => {
+        setMessages(r.messages);
+        // 消息列表变化后，通知 App 刷新小红点
+        onMessagesChanged?.();
+      })
       .catch((e: ApiError) => setError(e.message));
   }
   useEffect(reload, []);
