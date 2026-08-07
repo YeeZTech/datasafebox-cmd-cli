@@ -845,7 +845,6 @@ function RunningPage({ instance, onChanged }: { instance: InstanceInfo; onChange
             <span style={{
               fontSize: "14px", color: exportPath ? "var(--text-label)" : "#8c8c8c",
               whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis",
-              direction: exportPath ? "rtl" : "ltr", textAlign: "left",
             }}>
               {exportPath || "未选择文件"}
             </span>
@@ -888,7 +887,6 @@ function RunningPage({ instance, onChanged }: { instance: InstanceInfo; onChange
             <span style={{
               fontSize: "14px", color: whitelistPath ? "var(--text-label)" : "#8c8c8c",
               whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis",
-              direction: whitelistPath ? "rtl" : "ltr", textAlign: "left",
             }}>
               {whitelistPath || "未选择程序"}
             </span>

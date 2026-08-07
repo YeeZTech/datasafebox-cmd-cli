@@ -141,11 +141,12 @@ constexpr uint32_t kDomainStatusClosed = 0;
 constexpr uint32_t kDomainStatusRunning = 1;
 constexpr uint32_t kDomainSyncStatusFailed = 3;
 
-// 实例状态取值与 dscc OpTask 一致：0 待审核 / 1 已授权 / 2 已拒绝 / 3 运行中。
+// 实例状态取值与 dscc OpTask 一致：0 待审核 / 1 已授权 / 2 已拒绝 / 3 运行中 / 4 已过期。
 constexpr uint32_t kInstanceStatusPending = 0;
 constexpr uint32_t kInstanceStatusApproved = 1;
 constexpr uint32_t kInstanceStatusRejected = 2;
 constexpr uint32_t kInstanceStatusRunning = 3;
+constexpr uint32_t kInstanceStatusExpired = 4;
 
 // 审核申请类型，与桌面端 loadAudits 的 applyType 一致。
 constexpr uint32_t kApplyTypeWhitelist = 1;

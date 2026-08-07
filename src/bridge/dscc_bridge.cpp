@@ -177,6 +177,8 @@ QString InstanceStatusText(const dscc::InstanceInfo& info) {
       return QStringLiteral("已拒绝");
     case kInstanceStatusRunning:
       return QStringLiteral("运行中");
+    case kInstanceStatusExpired:
+      return QStringLiteral("已过期");
     default:
       return QString::number(info.instance_status);
   }

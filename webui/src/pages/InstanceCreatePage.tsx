@@ -44,7 +44,7 @@ function defaultExpireDate(): string {
   return `${date.getFullYear()}-${month}-${day}`;
 }
 
-export default function InstanceCreatePage({ domains }: { domains: DomainInfo[] }) {
+export default function InstanceCreatePage({ domains, onInstanceCreated }: { domains: DomainInfo[]; onInstanceCreated?: () => void }) {
   const { code = "" } = useParams();
   const navigate = useNavigate();
   const [domain, setDomain] = useState<DomainInfo | null>(null);
@@ -87,6 +87,7 @@ export default function InstanceCreatePage({ domains }: { domains: DomainInfo[] 
         whitelistPath: whitelistPath.trim() || undefined,
         expireDate: expireDate.trim(),
       });
+      onInstanceCreated?.();
       navigate(`/instances/${result.instanceCode}`);
     } catch (e) {
       setSubmitError(errorText(e));
@@ -209,7 +210,6 @@ export default function InstanceCreatePage({ domains }: { domains: DomainInfo[] 
                     fontSize: "var(--font-body)",
                     color: whitelistPath ? "var(--text-label)" : "#8c8c8c",
                     whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis",
-                    direction: whitelistPath ? "rtl" : "ltr", textAlign: "left",
                   }}>
                     {whitelistPath || "未选择（可稍后在实例详情中添加）"}
                   </span>
