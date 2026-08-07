@@ -183,7 +183,22 @@ function AuthorizedStatusBadge({ status }: { status: string }) {
   );
 }
 
-function PendingPage({ instance, creatorName }: { instance: InstanceInfo; creatorName: string }) {
+function PendingPage({ instance, onDeleted }: { instance: InstanceInfo; onDeleted?: () => void }) {
+  const navigate = useNavigate();
+  const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
+  const [deleteError, setDeleteError] = useState("");
+
+  async function handleDelete() {
+    setShowDeleteConfirm(false);
+    try {
+      await instanceApi.remove(instance.instanceCode);
+      onDeleted?.();
+      navigate("/");
+    } catch (e) {
+      setDeleteError(errorText(e));
+    }
+  }
+
   return (
     <>
       <header style={{ marginBottom: 32 }}>
@@ -199,6 +214,7 @@ function PendingPage({ instance, creatorName }: { instance: InstanceInfo; creato
             gridTemplateColumns: "1fr 1fr",
             gap: "24px 32px",
           }}>
+            {/* 1行1列：实例编号，1行2列：名称 */}
             <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
               <span style={{ fontSize: "14px", color: "var(--text-caption)" }}>实例编号</span>
               <span style={{ fontSize: "16px", color: "var(--text-label)", fontWeight: 500 }}>
@@ -211,54 +227,84 @@ function PendingPage({ instance, creatorName }: { instance: InstanceInfo; creato
                 {instance.instanceName}
               </span>
             </div>
+
+            {/* 2行1列：状态，2行2列：磁盘分区 */}
             <div style={{ display: "flex", flexDirection: "column", gap: 4, alignItems: "flex-start" }}>
               <span style={{ fontSize: "14px", color: "var(--text-caption)" }}>状态</span>
               {/* 用后端下发的文案，不写死："待审核"曾经把创建失败的实例也罩了进来。 */}
               <PendingStatusBadge status={instance.statusText} />
             </div>
             <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-              <span style={{ fontSize: "14px", color: "var(--text-caption)" }}>路径</span>
+              <span style={{ fontSize: "14px", color: "var(--text-caption)" }}>磁盘分区</span>
               <span style={{ fontSize: "16px", color: "var(--color-primary)", cursor: "pointer", textDecoration: "underline" }}>
                 {instance.diskPartition}
               </span>
             </div>
+
+            {/* 3行1列：申请时间，3行2列：授权期限 */}
             <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-              <span style={{ fontSize: "14px", color: "var(--text-caption)" }}>安全域创建方</span>
+              <span style={{ fontSize: "14px", color: "var(--text-caption)" }}>申请时间</span>
               <span style={{ fontSize: "16px", color: "var(--text-label)", fontWeight: 500 }}>
-                {creatorName}
+                {instance.createdAtText}
+              </span>
+            </div>
+            <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+              <span style={{ fontSize: "14px", color: "var(--text-caption)" }}>授权期限</span>
+              <span style={{ fontSize: "16px", color: "var(--text-label)", fontWeight: 500 }}>
+                {formatExpireAt(instance.expireAt)}
               </span>
             </div>
           </div>
         </Card>
 
-        <div style={{
-          padding: "16px 24px",
-          background: "#E8F0FE",
-          borderRadius: "var(--radius-button)",
-          display: "flex",
-          alignItems: "center",
-          gap: 12,
-        }}>
-          <div style={{
-            width: 28,
-            height: 28,
-            borderRadius: "50%",
-            background: "#3B82F6",
-            color: "#FFFFFF",
-            fontSize: "14px",
-            fontWeight: 600,
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "center",
-            flexShrink: 0,
-          }}>
-            i
+        {deleteError && (
+          <div style={{ fontSize: "var(--font-body)", color: "#DC2626", textAlign: "center" }}>
+            {deleteError}
           </div>
-          <span style={{ fontSize: "var(--font-body)", color: "var(--text-label)" }}>
-            申请时间：{instance.createdAtText}
-          </span>
+        )}
+
+        <div style={{ display: "flex", justifyContent: "center", marginTop: 16 }}>
+          <button
+            onClick={() => setShowDeleteConfirm(true)}
+            style={{
+              height: 36,
+              padding: "0 24px",
+              borderRadius: "var(--radius-button)",
+              background: "transparent",
+              color: "#EF4444",
+              border: "1px solid #EF4444",
+              cursor: "pointer",
+              fontSize: "var(--font-body)",
+              fontWeight: 500,
+              display: "flex",
+              alignItems: "center",
+              gap: 8,
+              transition: "background-color 120ms, border-color 120ms",
+            }}
+            onMouseEnter={(e) => {
+              e.currentTarget.style.backgroundColor = "#FEF2F2";
+              e.currentTarget.style.borderColor = "#DC2626";
+            }}
+            onMouseLeave={(e) => {
+              e.currentTarget.style.backgroundColor = "transparent";
+              e.currentTarget.style.borderColor = "#EF4444";
+            }}
+          >
+            <Trash2 size={16} />
+            删除安全域实例
+          </button>
         </div>
       </div>
+
+      <ConfirmDialog
+        open={showDeleteConfirm}
+        title="删除安全域实例"
+        message="确定要删除该安全域实例吗？此操作不可恢复。"
+        confirmLabel="删除"
+        danger
+        onConfirm={() => { void handleDelete(); }}
+        onCancel={() => setShowDeleteConfirm(false)}
+      />
     </>
   );
 }
@@ -519,13 +565,18 @@ function RunningPage({ instance, onChanged }: { instance: InstanceInfo; onChange
         )}
         <Card>
           <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "24px 32px" }}>
+            {/* 1行1列：实例编号，1行2列：名称 */}
             <InfoField label="实例编号" value={instance.instanceCode} />
+            <InfoField label="名称" value={instance.instanceName} />
+
+            {/* 2行1列：状态，2行2列：磁盘分区 */}
             <div style={{ display: "flex", flexDirection: "column", gap: 4, alignItems: "flex-start" }}>
               <span style={{ fontSize: "14px", color: "var(--text-caption)" }}>状态</span>
               <RunningStatusBadge status={instance.statusText} />
             </div>
-            <InfoField label="名称" value={instance.instanceName} />
             <InfoField label="磁盘分区" value={instance.diskPartition} />
+
+            {/* 3行1列：挂载路径，3行2列：创建时间 */}
             <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
               <span style={{ fontSize: "14px", color: "var(--text-caption)" }}>挂载路径</span>
               {locallyAvailable ? (
@@ -540,6 +591,8 @@ function RunningPage({ instance, onChanged }: { instance: InstanceInfo; onChange
               )}
             </div>
             <InfoField label="创建时间" value={instance.createdAtText} />
+
+            {/* 4行1列：授权期限，4行2列：剩余运行时长 */}
             <InfoField label="授权期限" value={formatExpireAt(instance.expireAt)} />
             <InfoField label="剩余运行时长" value={remainingDaysText(instance.expireAt)} />
           </div>
@@ -1211,9 +1264,8 @@ function RejectedPage({ instance, creatorName }: { instance: InstanceInfo; creat
  * 不会发请求给后端，也不碰磁盘：创建阶段只读了块设备的 volume id，加密盘要到
  * start 才初始化。
  */
-function CreateFailedPage({ instance, creatorName, onDeleted }: {
+function CreateFailedPage({ instance, onDeleted }: {
   instance: InstanceInfo;
-  creatorName: string;
   onDeleted?: () => void;
 }) {
   const navigate = useNavigate();
@@ -1242,15 +1294,20 @@ function CreateFailedPage({ instance, creatorName, onDeleted }: {
       <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
         <Card>
           <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "24px 32px" }}>
+            {/* 1行1列：实例编号，1行2列：名称 */}
             <InfoField label="实例编号" value={instance.instanceCode} />
             <InfoField label="名称" value={instance.instanceName} />
+
+            {/* 2行1列：状态，2行2列：磁盘分区 */}
             <div style={{ display: "flex", flexDirection: "column", gap: 4, alignItems: "flex-start" }}>
               <span style={{ fontSize: "14px", color: "var(--text-caption)" }}>状态</span>
               <RejectedStatusBadge status={instance.statusText} />
             </div>
-            <InfoField label="路径" value={instance.diskPartition} />
-            <InfoField label="安全域创建方" value={creatorName} />
+            <InfoField label="磁盘分区" value={instance.diskPartition} />
+
+            {/* 3行1列：创建时间，3行2列：授权期限 */}
             <InfoField label="创建时间" value={instance.createdAtText} />
+            <InfoField label="授权期限" value={formatExpireAt(instance.expireAt)} />
           </div>
         </Card>
 
@@ -1423,14 +1480,19 @@ function AuthorizedPage({ instance, onChanged }: { instance: InstanceInfo; onCha
         )}
         <Card>
           <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "24px 32px" }}>
+            {/* 1行1列：实例编号，1行2列：名称 */}
+            <InfoField label="实例编号" value={instance.instanceCode} />
             <InfoField label="名称" value={instance.instanceName} />
+
+            {/* 2行1列：状态，2行2列：磁盘分区 */}
             <div style={{ display: "flex", flexDirection: "column", gap: 4, alignItems: "flex-start" }}>
               <span style={{ fontSize: "14px", color: "var(--text-caption)" }}>状态</span>
               <AuthorizedStatusBadge status={instance.statusText} />
             </div>
-            <InfoField label="申请时间" value={instance.createdAtText} />
-            <InfoField label="实例编号" value={instance.instanceCode} />
             <InfoField label="磁盘分区" value={instance.diskPartition} />
+
+            {/* 3行1列：申请时间，3行2列：授权期限 */}
+            <InfoField label="申请时间" value={instance.createdAtText} />
             <InfoField label="授权期限" value={formatExpireAt(instance.expireAt)} />
           </div>
         </Card>
@@ -1612,7 +1674,7 @@ export default function InstanceDetailPage({ instances, session, onUpdateInstanc
 
   switch (instance.statusText) {
     case "待审核":
-      return <PendingPage instance={instance} creatorName={creatorName} />;
+      return <PendingPage instance={instance} onDeleted={onUpdateInstance} />;
     case "运行中":
       return <RunningPage instance={instance} onChanged={handleChanged} />;
     case "已结束":
@@ -1625,7 +1687,6 @@ export default function InstanceDetailPage({ instances, session, onUpdateInstanc
       return (
         <CreateFailedPage
           instance={instance}
-          creatorName={creatorName}
           onDeleted={onUpdateInstance}
         />
       );
