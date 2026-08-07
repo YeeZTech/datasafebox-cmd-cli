@@ -131,6 +131,7 @@ export default function DomainDetailPage({
     applyId: string;
     applicant: string;
     instance: string;
+    instanceCode: string;
     app: string;
     created: string;
     expiry: string;
@@ -150,6 +151,7 @@ export default function DomainDetailPage({
     applyId: string;
     applicant: string;
     instance: string;
+    instanceCode: string;
     fileSize: string;
     created: string;
     status: string;
@@ -468,7 +470,7 @@ export default function DomainDetailPage({
           expiry: i.expireAt ? formatDate(i.expireAt) : "永久",
           status: i.statusText,
           instanceCode: i.instanceCode,
-          size: `${i.volumnSize}GB`,
+          size: formatBytes(i.volumnSize),
           fee: "-",
         })));
       })
@@ -1237,6 +1239,7 @@ export default function DomainDetailPage({
                         applyId: item.applyCode || "-",
                         applicant: item.applicant,
                         instance: item.instance,
+                        instanceCode: item.instanceCode,
                         app: item.app,
                         created: item.created,
                         expiry: item.expiry || "-",
@@ -1292,6 +1295,7 @@ export default function DomainDetailPage({
                         applyId: item.applyCode || "-",
                         applicant: item.applicant,
                         instance: item.instance,
+                        instanceCode: item.instanceCode,
                         fileSize: item.fileSize,
                         created: item.created,
                         status: item.status,
@@ -1430,7 +1434,7 @@ export default function DomainDetailPage({
               background: "#FFFFFF",
               borderRadius: 10,
               border: "1px solid rgba(0,0,0,0.1)",
-              padding: 24,
+              padding: "24px 24px 32px 24px",
               boxShadow: "0 4px 20px rgba(0,0,0,0.15)",
               boxSizing: "border-box",
             }}
@@ -1576,11 +1580,11 @@ export default function DomainDetailPage({
               </div>
 
               <div style={{ display: "flex", flexDirection: "column", gap: 4, minWidth: 0 }}>
-                <span style={{ fontSize: "14px", color: "var(--text-caption)" }}>安全域实例名称</span>
+                <span style={{ fontSize: "14px", color: "var(--text-caption)" }}>所属安全域</span>
                 <span
                   style={{ fontSize: "16px", color: "#000", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}
-                  title={selectedWhitelist.instance}
-                >{selectedWhitelist.instance}</span>
+                  title={selectedWhitelist.instanceCode}
+                >{selectedWhitelist.instanceCode}</span>
               </div>
 
               <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
@@ -1720,7 +1724,7 @@ export default function DomainDetailPage({
               onClose={() => { setShowExportModal(false); setSelectedExport(null); }}
             />
 
-            {/* 字段区：申请编号/状态、申请人/申请时间、文件数量/文件大小 */}
+            {/* 字段区：申请编号/状态、申请人/所属安全域、申请时间/文件大小 */}
             <div style={{
               display: "grid",
               gridTemplateColumns: "1fr 1fr",
@@ -1749,14 +1753,17 @@ export default function DomainDetailPage({
                 >{selectedExport.applicant}</span>
               </div>
 
-              <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-                <span style={{ fontSize: "14px", color: "var(--text-caption)" }}>申请时间</span>
-                <span style={{ fontSize: "16px", color: "#000" }}>{selectedExport.created}</span>
+              <div style={{ display: "flex", flexDirection: "column", gap: 4, minWidth: 0 }}>
+                <span style={{ fontSize: "14px", color: "var(--text-caption)" }}>所属安全域</span>
+                <span
+                  style={{ fontSize: "16px", color: "#000", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}
+                  title={selectedExport.instanceCode}
+                >{selectedExport.instanceCode}</span>
               </div>
 
               <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-                <span style={{ fontSize: "14px", color: "var(--text-caption)" }}>文件数量</span>
-                <span style={{ fontSize: "16px", color: "#000" }}>{selectedExport.files}</span>
+                <span style={{ fontSize: "14px", color: "var(--text-caption)" }}>申请时间</span>
+                <span style={{ fontSize: "16px", color: "#000" }}>{selectedExport.created}</span>
               </div>
 
               <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>

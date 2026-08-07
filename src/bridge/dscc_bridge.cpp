@@ -133,8 +133,10 @@ QString FormatTimestamp(uint64_t timestamp) {
     return QStringLiteral("-");
   }
   const qint64 value = static_cast<qint64>(timestamp);
-  const QDateTime time = timestamp > 100000000000ULL ? QDateTime::fromMSecsSinceEpoch(value)
-                                                     : QDateTime::fromSecsSinceEpoch(value);
+  QDateTime time = timestamp > 100000000000ULL ? QDateTime::fromMSecsSinceEpoch(value, Qt::UTC)
+                                               : QDateTime::fromSecsSinceEpoch(value, Qt::UTC);
+  // 转换为 UTC+8 时区
+  time = time.addSecs(8 * 3600);
   return time.toString(QStringLiteral("yyyy-MM-dd HH:mm:ss"));
 }
 
@@ -188,6 +190,8 @@ QString AuditStatusText(uint32_t status) {
       return QStringLiteral("已授权");
     case 2:
       return QStringLiteral("已拒绝");
+    case 3:
+      return QStringLiteral("已过期");
     default:
       return QString::number(status);
   }

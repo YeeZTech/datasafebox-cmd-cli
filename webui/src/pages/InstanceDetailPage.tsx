@@ -779,7 +779,7 @@ function RunningPage({ instance, onChanged }: { instance: InstanceInfo; onChange
             <span style={{
               fontSize: "14px", color: importPath ? "var(--text-label)" : "#8c8c8c",
               whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis",
-              direction: importPath ? "rtl" : "ltr", textAlign: "left",
+              textAlign: "left",
             }}>
               {importPath || "未选择文件"}
             </span>
