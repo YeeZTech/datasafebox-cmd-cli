@@ -349,12 +349,49 @@ std::string CanonicalizePath(const std::string& raw) {
   }
 }
 
+// 路径中是否有任意一段命中名字。用于拦截"深度不固定"的凭据目录：
+// /root/.ssh、/home/alice/.ssh、/home/alice/projects/.aws 都要挡，
+// 靠前缀列表是穷举不完的。
+bool HasDeniedSegment(const std::string& canonical_path) {
+  // 这些目录里躺的是私钥、云凭据与 kubeconfig。它们对"选文件加密/导入"这个
+  // 用途毫无价值，却是拿到之后可以直接横向移动的东西，没有理由列给使用者看。
+  static const char* const kDeniedSegments[] = {".ssh",  ".gnupg",  ".aws",
+                                                ".kube", ".docker", ".password-store"};
+
+  size_t begin = 0;
+  while (begin < canonical_path.size()) {
+    size_t end = canonical_path.find('/', begin);
+    if (end == std::string::npos) {
+      end = canonical_path.size();
+    }
+    const std::string segment = canonical_path.substr(begin, end - begin);
+    for (const char* denied : kDeniedSegments) {
+      if (segment == denied) {
+        return true;
+      }
+    }
+    begin = end + 1;
+  }
+  return false;
+}
+
 bool IsDeniedPath(const std::string& canonical_path) {
-  static const char* const kSystemDenylist[] = {"/proc", "/sys", "/dev", "/run"};
+  // /proc /sys /dev /run: 伪文件系统与设备节点，浏览它们没有意义且容易触发阻塞读。
+  // /etc /boot /var/lib /var/log: 系统凭据（shadow、各类服务的密钥）、引导链与
+  //   服务状态目录。守护进程是 root，不设限的话 Web 端登录用户等于拿到一个
+  //   任意读的入口；这些位置同样不是用户会去挑业务文件的地方。
+  //
+  // 注意这里仍是黑名单：其余位置照常可浏览，"选择文件加密/导入"的现有流程不受
+  // 影响。收紧的只是那些取到就能直接扩大权限的目标。
+  static const char* const kSystemDenylist[] = {"/proc", "/sys",  "/dev",     "/run",
+                                                "/etc",  "/boot", "/var/lib", "/var/log"};
   for (const char* prefix : kSystemDenylist) {
     if (IsUnder(canonical_path, prefix)) {
       return true;
     }
+  }
+  if (HasDeniedSegment(canonical_path)) {
+    return true;
   }
   // 守护进程自己的数据根：session.json（活 token）与 domain.db（加密业务库）都在里面。
   // BaseDir 是 DataRoot 的上一级，两者都要挡——DataRoot 在 BaseDir 之下，但 BaseDir

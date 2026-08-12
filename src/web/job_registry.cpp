@@ -6,7 +6,32 @@
 #include <utility>
 #include <vector>
 
+#include <openssl/rand.h>
+
 namespace web {
+namespace {
+
+// 不可预测的作业 id。
+//
+// 旧实现是 "JOB_<epoch 秒>_<自增>"，任何人都能推算出别人的 id；而 Get()/Cancel()
+// 只按 id 查表、不校验归属，等于把"看别人作业的进度/结果路径"和"取消别人的传输"
+// 都开放了出去。改成 128 bit 随机后，id 本身就是那道归属凭证。
+std::string NewJobId() {
+  unsigned char raw[16] = {0};
+  if (RAND_bytes(raw, sizeof(raw)) != 1) {
+    return std::string();
+  }
+  static const char kHex[] = "0123456789abcdef";
+  std::string id = "JOB_";
+  id.reserve(4 + sizeof(raw) * 2);
+  for (unsigned char byte : raw) {
+    id.push_back(kHex[byte >> 4]);
+    id.push_back(kHex[byte & 0x0F]);
+  }
+  return id;
+}
+
+}  // namespace
 
 struct JobRegistry::Job {
   std::string id;
@@ -129,8 +154,22 @@ std::string JobRegistry::StartRich(RichWork work) {
   {
     std::lock_guard<std::mutex> lock(mutex_);
     EvictLocked();
-    job->id = "JOB_" + std::to_string(QDateTime::currentSecsSinceEpoch()) + "_" +
-              std::to_string(next_id_++);
+    // 未完成作业的并发上限。EvictLocked 只淘汰已完成的作业（未完成的还在写文件，
+    // 不能丢），所以没有这道闸的话，反复调用创建接口就能无限堆积 detached 线程。
+    size_t running = 0;
+    for (const auto& entry : jobs_) {
+      std::lock_guard<std::mutex> job_lock(entry.second->mutex);
+      if (!entry.second->finished) {
+        ++running;
+      }
+    }
+    if (running >= kMaxRunningJobs) {
+      return std::string();
+    }
+    job->id = NewJobId();
+    if (job->id.empty()) {
+      return std::string();
+    }
     jobs_[job->id] = job;
   }
 

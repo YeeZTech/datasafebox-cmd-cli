@@ -93,15 +93,28 @@ bool SessionSigner::Init(QString* error) {
     }
     return false;
   }
-  file.write(fresh);
-  file.close();
-  // 密钥等价于"任意签发会话的能力"，必须仅属主可读。
+  // 收权必须在写入之前：open 按 umask 建出的文件通常是 0644，先写后 chmod 会让
+  // 密钥有一段时间以全局可读的形式躺在磁盘上。此刻文件还是空的，收权没有代价。
+  // 密钥等价于"任意签发会话的能力"。
   if (!file.setPermissions(QFile::ReadOwner | QFile::WriteOwner)) {
+    file.close();
+    QFile::remove(path);
     if (error != nullptr) {
       *error = QStringLiteral("无法设置 cookie 签名密钥权限为 0600: ") + path;
     }
     return false;
   }
+  // 写入必须校验：短写会在磁盘上留下一份长度不足的密钥，下次启动会判定它损坏
+  // 并重新生成，届时所有已签发的会话在毫无征兆的情况下集体失效。
+  if (file.write(fresh) != fresh.size() || !file.flush()) {
+    file.close();
+    QFile::remove(path);
+    if (error != nullptr) {
+      *error = QStringLiteral("写入 cookie 签名密钥失败: ") + path;
+    }
+    return false;
+  }
+  file.close();
 
   secret_ = fresh;
   return true;

@@ -84,6 +84,10 @@ class JobRegistry {
   using RichWork = std::function<bridge::OpResult(const Handle&)>;
 
   // 启动一个后台作业，立即返回 jobId。
+  //
+  // 返回空串表示未受理：在跑的作业已达 kMaxRunningJobs，或随机数源不可用。
+  // 调用方必须区分这种情况并回报错误——把空 jobId 发给前端会让它去轮询一个
+  // 永远不存在的作业。work 在未受理时不会被执行。
   std::string Start(Work work);
   std::string StartRich(RichWork work);
 
@@ -99,13 +103,15 @@ class JobRegistry {
   // 每一次加密/导入/传输无限增长——传输作业动辄存活十分钟，尤其明显。
   static constexpr int64_t kRetainFinishedSeconds = 30 * 60;
   static constexpr size_t kMaxJobs = 256;
+  // 同时在跑的作业上限。每个作业占一条 detached 线程，未完成的作业又不可淘汰，
+  // 因此这里必须有闸——否则创建接口就是一个无界的线程生成器。
+  static constexpr size_t kMaxRunningJobs = 32;
 
   // 调用方须持有 mutex_。
   void EvictLocked();
 
   mutable std::mutex mutex_;
   std::map<std::string, std::shared_ptr<Job>> jobs_;
-  uint64_t next_id_ = 1;
 };
 
 }  // namespace web

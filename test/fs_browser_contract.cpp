@@ -86,6 +86,34 @@ int main(int argc, char* argv[]) {
     // 前缀比较必须按分段进行，否则 /proc-notreally 会被 /proc 误伤。
     CHECK_OR_FAIL(!daemon_rt::fs_browser::IsDeniedPath("/procfs-backup"),
                   "a same-prefix sibling must not be denied");
+
+    // 系统凭据与引导链：守护进程是 root，不挡等于开放任意读。
+    CHECK_OR_FAIL(daemon_rt::fs_browser::IsDeniedPath("/etc/shadow"), "/etc must be denied");
+    CHECK_OR_FAIL(daemon_rt::fs_browser::IsDeniedPath("/boot/grub"), "/boot must be denied");
+    CHECK_OR_FAIL(daemon_rt::fs_browser::IsDeniedPath("/var/lib/anything"),
+                  "/var/lib must be denied");
+    CHECK_OR_FAIL(daemon_rt::fs_browser::IsDeniedPath("/var/log/syslog"),
+                  "/var/log must be denied");
+    // 同样按分段比较，/etcetera 不该被 /etc 误伤。
+    CHECK_OR_FAIL(!daemon_rt::fs_browser::IsDeniedPath("/etcetera/notes.txt"),
+                  "/etcetera must not be denied by the /etc rule");
+
+    // 凭据目录出现在任意深度都要挡，靠前缀列表穷举不完。
+    CHECK_OR_FAIL(daemon_rt::fs_browser::IsDeniedPath("/root/.ssh"), "/root/.ssh must be denied");
+    CHECK_OR_FAIL(daemon_rt::fs_browser::IsDeniedPath("/home/alice/.ssh/id_rsa"),
+                  "a home .ssh key must be denied");
+    CHECK_OR_FAIL(daemon_rt::fs_browser::IsDeniedPath("/home/alice/work/.aws/credentials"),
+                  "a nested .aws directory must be denied");
+    CHECK_OR_FAIL(daemon_rt::fs_browser::IsDeniedPath("/home/bob/.gnupg"),
+                  "/home/bob/.gnupg must be denied");
+    // 只匹配完整的一段：.sshconfig / my.ssh.notes 都是普通文件名。
+    CHECK_OR_FAIL(!daemon_rt::fs_browser::IsDeniedPath("/home/alice/.sshrc"),
+                  ".sshrc must not be denied");
+    CHECK_OR_FAIL(!daemon_rt::fs_browser::IsDeniedPath("/home/alice/ssh"),
+                  "a plain 'ssh' directory must not be denied");
+    // 用户的普通业务目录必须仍然可达——这次收紧是黑名单，不是白名单。
+    CHECK_OR_FAIL(!daemon_rt::fs_browser::IsDeniedPath("/home/alice/docs/a.txt"),
+                  "an ordinary user file must remain browsable");
   }
 
   // ---- 拒绝清单：软链绕过 ----

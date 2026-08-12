@@ -68,9 +68,19 @@ bool DvAgentDaemon::Start(const std::string& socket_path, std::string* error) {
     return false;
   }
 
-  // Single-instance: exclusive flock on a lock file beside the socket. The
-  // socket directory is restricted to the owner so only same-user/root can
-  // reach the socket (the SO_PEERCRED "same user or root" rule from the design).
+  // Single-instance: exclusive flock on a lock file beside the socket.
+  //
+  // Access control is filesystem permissions only — there is no SO_PEERCRED
+  // check on the connection, and an earlier version of this comment claimed
+  // otherwise. Stating the real rule matters, because the two are not
+  // equivalent: the directory/socket are 0700/0600 (owner, i.e. root) unless a
+  // `dvweb` group exists, and when it does they become 0750/0660, which
+  // deliberately lets every member of that group drive this daemon. Since the
+  // daemon performs privileged work on their behalf (luksFormat, mount,
+  // decrypt), membership in `dvweb` is equivalent to root over safebox data.
+  // That is the intended trust model for the WebUI deployment; it is not a
+  // "same user or root" restriction, and provisioning must treat the group as
+  // a privileged one.
   const QString socket_dir = QFileInfo(QString::fromStdString(socket_path)).absolutePath();
   if (!QDir().mkpath(socket_dir)) {
     if (error) *error = "无法创建套接字目录: " + socket_dir.toStdString();

@@ -44,6 +44,55 @@ std::string FormatHost(const std::string& address) {
   return address;
 }
 
+// 去掉 Host 头里的端口部分，只留主机名。IPv6 字面量形如 "[::1]:8080"，
+// 必须从右方括号之后再找冒号，否则会把地址本身的冒号当成端口分隔符。
+std::string HostNameOnly(const std::string& host_header) {
+  const size_t bracket = host_header.rfind(']');
+  const size_t colon = host_header.rfind(':');
+  if (colon == std::string::npos) {
+    return host_header;
+  }
+  if (bracket != std::string::npos && colon < bracket) {
+    return host_header;  // 形如 "[::1]"，无端口
+  }
+  return host_header.substr(0, colon);
+}
+
+// 允许访问本网关的 Host 名单。
+//
+// 为什么需要：浏览器不会因为服务只监听 127.0.0.1 就拒绝把别的域名解析到这里。
+// 攻击者把 evil.com 的 DNS 指向 127.0.0.1（DNS rebinding），受害者浏览器就会
+// 带着 evil.com 的来源去请求本网关。会话 cookie 按域隔离因而不会被携带，
+// 认证仍然挡得住；但登录链接、健康检查这类无需认证的端点会被读到，也为后续
+// 攻击留了侦察面。按 Host 白名单直接拒掉，成本极低。
+bool IsAllowedHost(const std::string& host_header, const ServerConfig& config) {
+  if (host_header.empty()) {
+    // HTTP/1.1 要求必须带 Host；不带的一律拒绝，避免绕过。
+    return false;
+  }
+  const std::string name = HostNameOnly(host_header);
+  if (name == config.listen_address) {
+    return true;
+  }
+  // 回环监听时，浏览器可能用 localhost、127.0.0.1 或 [::1] 中的任意一个。
+  if (config.IsLoopbackOnly() &&
+      (name == "127.0.0.1" || name == "localhost" || name == "::1" || name == "[::1]")) {
+    return true;
+  }
+  // 显式配置了回调地址（反向代理/自定义域名部署）时，其主机名同样是合法入口。
+  if (!config.callback_url.empty()) {
+    const size_t scheme_end = config.callback_url.find("://");
+    if (scheme_end != std::string::npos) {
+      const std::string rest = config.callback_url.substr(scheme_end + 3);
+      const std::string authority = rest.substr(0, rest.find('/'));
+      if (name == HostNameOnly(authority)) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
 }  // namespace
 
 bool ServerConfig::IsLoopbackOnly() const { return IsLoopbackAddress(listen_address); }
@@ -152,6 +201,17 @@ bool WebServer::Start(QString* error) {
                   QString::fromStdString(config_.static_root));
     }
   }
+
+  // Host 校验必须在路由之前：静态资源与免认证端点也要受它约束。
+  server_->set_pre_routing_handler([this](const httplib::Request& req, httplib::Response& res) {
+    if (IsAllowedHost(req.get_header_value("Host"), config_)) {
+      return httplib::Server::HandlerResponse::Unhandled;
+    }
+    res.status = 421;  // Misdirected Request
+    res.set_content(ErrorBody(1, QStringLiteral("请求的 Host 不被本服务接受。")),
+                    "application/json; charset=utf-8");
+    return httplib::Server::HandlerResponse::Handled;
+  });
 
   RegisterRoutes();
 

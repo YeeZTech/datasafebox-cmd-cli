@@ -203,6 +203,10 @@ void RegisterStreamRoutes(httplib::Server* server, const cli_support::AppContext
                      [ctx, instance_code, path](const bridge::DsccBridge::ProgressFn& progress) {
                        return ctx.bridge.ImportFileToInstance(instance_code, path, progress);
                      });
+                 if (job_id.empty()) {
+                   SetError(&res, 1, QStringLiteral("并发任务数已达上限，请稍后再试。"));
+                   return;
+                 }
                  QJsonObject created;
                  created.insert(QStringLiteral("jobId"), Q(job_id));
                  SetJson(&res, 202, Dump(created));
@@ -240,6 +244,10 @@ void RegisterStreamRoutes(httplib::Server* server, const cli_support::AppContext
           handle.SetResultPath(result_path);
           return result;
         });
+    if (job_id.empty()) {
+      SetError(&res, 1, QStringLiteral("并发任务数已达上限，请稍后再试。"));
+      return;
+    }
     QJsonObject created;
     created.insert(QStringLiteral("jobId"), Q(job_id));
     SetJson(&res, 202, Dump(created));

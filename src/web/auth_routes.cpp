@@ -4,8 +4,11 @@
 #include <QDateTime>
 #include <QJsonObject>
 #include <QString>
+#include <map>
+#include <mutex>
 
 #include <httplib.h>
+#include <openssl/rand.h>
 
 #include "bridge/session_store.h"
 #include "cli/commands/auth/common.h"
@@ -18,6 +21,83 @@ namespace web {
 namespace {
 
 QString Q(const std::string& value) { return QString::fromStdString(value); }
+
+// 回调 URL 上承载 nonce 的查询参数名。挑一个不会与 Casdoor 自身参数
+// （code/state）撞名的短名字。
+constexpr const char* kStateNonceParam = "dvs";
+
+// 登录回调的一次性 CSRF nonce。
+//
+// 为什么必须有：/api/auth/callback 是一个 GET，只凭 code 就能完成登录并下发
+// cookie。没有 nonce 时，攻击者拿自己的授权码诱导受害者浏览器导航到
+// 127.0.0.1 的这个地址即可完成"强制登录"——而且 CompleteLogin 还会覆盖本机
+// session.json 并顶替守护进程会话，等于把整台机器切到攻击者账号下。
+// SameSite=Strict 挡不住这一手：它是顶层导航"下发"cookie，不是携带 cookie。
+//
+// nonce 随授权链接一起签发、回调时一次性核销，因此第三方无法伪造一个能被本
+// 网关接受的回调 URL。
+class LoginStateStore {
+ public:
+  static LoginStateStore& Instance() {
+    static LoginStateStore store;
+    return store;
+  }
+
+  // 签发一个新 nonce；失败（熵源不可用）返回空串，调用方须据此拒绝出链接。
+  std::string Issue() {
+    unsigned char raw[16] = {0};
+    if (RAND_bytes(raw, sizeof(raw)) != 1) {
+      return std::string();
+    }
+    static const char kHex[] = "0123456789abcdef";
+    std::string nonce;
+    nonce.reserve(sizeof(raw) * 2);
+    for (unsigned char byte : raw) {
+      nonce.push_back(kHex[byte >> 4]);
+      nonce.push_back(kHex[byte & 0x0F]);
+    }
+    const int64_t now = QDateTime::currentSecsSinceEpoch();
+    std::lock_guard<std::mutex> lock(mutex_);
+    EvictLocked(now);
+    // 上限兜底：登录链接接口无需认证即可调用，不设上限等于开了一个无界的内存写入口。
+    if (pending_.size() >= kMaxPending) {
+      pending_.erase(pending_.begin());
+    }
+    pending_[nonce] = now;
+    return nonce;
+  }
+
+  // 核销：存在且未过期才算通过，且无论如何都要移除，保证一个 nonce 只能用一次。
+  bool Consume(const std::string& nonce) {
+    if (nonce.empty()) {
+      return false;
+    }
+    const int64_t now = QDateTime::currentSecsSinceEpoch();
+    std::lock_guard<std::mutex> lock(mutex_);
+    EvictLocked(now);
+    const auto it = pending_.find(nonce);
+    if (it == pending_.end()) {
+      return false;
+    }
+    const bool fresh = now - it->second <= kTtlSeconds;
+    pending_.erase(it);
+    return fresh;
+  }
+
+ private:
+  // 用户看到授权页后可能会慢慢输密码/过二次验证，给足十分钟。
+  static constexpr int64_t kTtlSeconds = 600;
+  static constexpr size_t kMaxPending = 256;
+
+  void EvictLocked(int64_t now) {
+    for (auto it = pending_.begin(); it != pending_.end();) {
+      it = (now - it->second > kTtlSeconds) ? pending_.erase(it) : std::next(it);
+    }
+  }
+
+  std::mutex mutex_;
+  std::map<std::string, int64_t> pending_;
+};
 
 void SetJson(httplib::Response* res, int status, const std::string& body) {
   res->status = status;
@@ -43,10 +123,20 @@ QString BuildAuthUrl(const std::string& callback_url, QString* error) {
     *error = QStringLiteral("Casdoor SSO 配置缺失，无法生成登录链接");
     return QString();
   }
+  const std::string nonce = LoginStateStore::Instance().Issue();
+  if (nonce.empty()) {
+    *error = QStringLiteral("无法生成登录随机数（RAND_bytes 失败）");
+    return QString();
+  }
+  // nonce 挂在 state 承载的回跳地址上：账号中心按 state 原样转发，因此它会随
+  // 授权码一起回到 /api/auth/callback 的查询串里（见 kStateNonceParam）。
+  const std::string callback_with_nonce =
+      callback_url + (callback_url.find('?') == std::string::npos ? "?" : "&") +
+      std::string(kStateNonceParam) + "=" + nonce;
   return Q(sso_base_url +
            "/login/oauth/authorize?client_id=" + auth_commands::UrlEncode(client_id) +
            "&response_type=code&redirect_uri=" + auth_commands::UrlEncode(redirect_uri) +
-           "&scope=read&state=" + auth_commands::UrlEncode(callback_url));
+           "&scope=read&state=" + auth_commands::UrlEncode(callback_with_nonce));
 }
 
 // 授权码 -> 完整登录。严格复刻 login_command.cpp 的顺序与校验。
@@ -153,6 +243,15 @@ void RegisterAuthRoutes(httplib::Server* server, const cli_support::AppContext& 
   // Casdoor 账号中心按 state 转发回来的登录路径，浏览器直接导航过来。
   server->Get("/api/auth/callback", [ctx, secure_cookie](const httplib::Request& req,
                                                          httplib::Response& res) {
+    // nonce 必须先于一切校验：核销失败说明这次回调不是由本网关发出的授权链接
+    // 引导来的，此时连 code 都不该拿去换 token——那一步就已经产生副作用
+    // （顶替守护进程会话、覆写 session.json）。
+    if (!LoginStateStore::Instance().Consume(req.get_param_value(kStateNonceParam))) {
+      res.status = 302;
+      res.set_header("Location", "/?error=" + auth_commands::UrlEncode(
+                                                  "登录请求已失效或来源不可信，请重新发起登录"));
+      return;
+    }
     const LoginResult login = CompleteLogin(ctx, Q(req.get_param_value("code")));
     if (!login.ok) {
       // 回调是浏览器直接导航过来的，返回 JSON 体验很差：跳回登录页并带上原因。
