@@ -79,6 +79,8 @@ STAGE_DIR=""
 OBFUSCATION_MAP_PATH=""
 
 STAGED_DV_PATH=""
+STAGED_DVAGENT_PATH=""
+STAGED_DVWEBD_PATH=""
 STAGED_WRAPPER_PATH=""
 DKMS_SOURCE_DIR="/usr/src/${MODULE_NAME}-${VERSION}"
 DKMS_STAGE_SOURCE_DIR=""
@@ -216,6 +218,7 @@ prepare_stage_tree() {
   STAGE_DIR="$(mktemp -d "${ROOT_DIR}/.pkg-staging.${PKG_NAME}.XXXXXX")"
   STAGED_DV_PATH="${STAGE_DIR}${APP_DIR}/bin/dv"
   STAGED_DVAGENT_PATH="${STAGE_DIR}${APP_DIR}/bin/dvagentd"
+  STAGED_DVWEBD_PATH="${STAGE_DIR}${APP_DIR}/bin/dvwebd"
   STAGED_WRAPPER_PATH="${STAGE_DIR}/usr/bin/dv"
   DKMS_STAGE_SOURCE_DIR="${STAGE_DIR}${DKMS_SOURCE_DIR}"
   HELPER_STAGE_DIR="${STAGE_DIR}${HELPER_DIR}"
@@ -237,9 +240,102 @@ copy_runtime_tree_if_exists() {
   fi
 }
 
+# 构建机上可用于兜底解析依赖的目录，顺序即优先级。由 init_lib_search_dirs 填充。
+DSCC_LIB_SEARCH_DIRS=()
+
+# --dscc-dir/DSCC_DIR 未显式给出时 configure_and_build_cli 会沿用 build 缓存里的
+# 值，这里必须读同一个值：兜底搜索若指向另一个 SDK 目录，捞到的就是与实际链接
+# 对象无关（甚至版本不符）的库。
+resolve_effective_dscc_dir() {
+  if [[ -n "${DSCC_DIR}" ]]; then
+    printf '%s\n' "${DSCC_DIR}"
+    return 0
+  fi
+  local cache="${BUILD_DIR}/CMakeCache.txt"
+  if [[ -f "${cache}" ]]; then
+    sed -n 's/^DSCC_DIR:[A-Z]*=//p' "${cache}" | head -n 1
+  fi
+}
+
+# DSCC SDK 的第三方运行时库有两种布局：源码检出是 third_party/linux/<pkg>/lib，
+# CMake 安装树/发布 zip 是 deps/<pkg>/lib。两种都要覆盖——历史上这里只写死了
+# /usr/local/lib，而 ycrypto 从来不装在那儿，glob 匹配为空又被 nullglob 静默
+# 吞掉，于是 libycrypto_* 无声漏出安装包。
+init_lib_search_dirs() {
+  local dscc_root
+  dscc_root="$(resolve_effective_dscc_dir)"
+
+  local -a candidates=()
+  if [[ -n "${dscc_root}" ]]; then
+    candidates+=(
+      "${dscc_root}/lib"
+      "${dscc_root}/build/lib"
+      "${dscc_root}/deps/ycrypto/lib"
+      "${dscc_root}/deps/wcdb/lib"
+      "${dscc_root}/deps/fflib/lib"
+      "${dscc_root}/third_party/linux/ycrypto/lib"
+      "${dscc_root}/third_party/linux/wcdb/lib"
+      "${dscc_root}/third_party/linux/fflib/lib"
+    )
+  fi
+  candidates+=(/usr/local/lib)
+
+  DSCC_LIB_SEARCH_DIRS=()
+  local dir
+  for dir in "${candidates[@]}"; do
+    if [[ -d "${dir}" ]]; then
+      DSCC_LIB_SEARCH_DIRS+=("${dir}")
+    fi
+  done
+}
+
+find_lib_in_search_dirs() {
+  local soname="$1" dir
+  for dir in "${DSCC_LIB_SEARCH_DIRS[@]:-}"; do
+    if [[ -n "${dir}" && -f "${dir}/${soname}" ]]; then
+      printf '%s\n' "${dir}/${soname}"
+      return 0
+    fi
+  done
+  return 1
+}
+
+# SDK 附带的第三方运行时库。它们不一定出现在 ldd 的依赖闭包里（有的是 dlopen
+# 的），所以在依赖收集之外再显式捞一遍。这里找不到不算错误——真正的硬性校验由
+# stage_runtime_dependencies 的未解析依赖检查负责。
+stage_vendor_libs() {
+  local -a patterns=(
+    'libycrypto*.so*'
+    'libcrypto_stdeth.so*'
+    'libterminus.so*'
+    'libbinary_reader.so*'
+    'libsecp256k1.so*'
+  )
+
+  shopt -s nullglob
+  local dir pattern f base
+  for dir in "${DSCC_LIB_SEARCH_DIRS[@]:-}"; do
+    [[ -n "${dir}" ]] || continue
+    for pattern in "${patterns[@]}"; do
+      for f in "${dir}"/${pattern}; do
+        [[ -f "${f}" ]] || continue
+        base="$(basename "${f}")"
+        # 先命中的搜索目录优先，不让排在后面的目录覆盖已暂存的同名库。
+        if [[ -e "${STAGE_DIR}${APP_DIR}/lib/${base}" ]]; then
+          continue
+        fi
+        install -m 0644 "${f}" "${STAGE_DIR}${APP_DIR}/lib/${base}"
+      done
+    done
+  done
+  shopt -u nullglob
+}
+
 stage_cli_payload() {
   local dv_bin_source="$1"
   local dvagent_bin_source="${2:-}"
+
+  init_lib_search_dirs
 
   install -m 0755 "${dv_bin_source}" "${STAGED_DV_PATH}"
   if [[ -n "${dvagent_bin_source}" ]]; then
@@ -250,19 +346,11 @@ stage_cli_payload() {
   copy_runtime_tree_if_exists "${ROOT_DIR}/include" "${STAGE_DIR}${APP_DIR}/include"
   copy_runtime_tree_if_exists "/usr/local/include" "${STAGE_DIR}${APP_DIR}/include"
 
-  shopt -s nullglob
-  local f
-  for f in \
-    /usr/local/lib/libycrypto*.so* \
-    /usr/local/lib/libcrypto_stdeth.so* \
-    /usr/local/lib/libterminus.so* \
-    /usr/local/lib/libbinary_reader.so* \
-    /usr/local/lib/libsecp256k1.so*; do
-    install -m 0644 "${f}" "${STAGE_DIR}${APP_DIR}/lib/$(basename "${f}")"
-  done
-  shopt -u nullglob
+  stage_vendor_libs
 }
 
+# 输出 "<kind>\t<value>"：kind=resolved 时 value 是绝对路径，kind=missing 时
+# value 是 ldd 解析不出来的 soname。
 collect_deps() {
   local file="$1"
   # Resolve deps via the binary's own RUNPATH (e.g. /root/installed/lib), NOT the
@@ -272,8 +360,13 @@ collect_deps() {
   # under /opt — re-bundling the old lib into the new package and reintroducing the
   # very crash we just rebuilt to fix. Strip it so packaging is self-consistent.
   env -u LD_LIBRARY_PATH ldd "${file}" 2>/dev/null | awk '
-    /=> \// {print $3}
-    /^\// {print $1}
+    /=> \// {print "resolved\t" $3}
+    # ldd 把找不到的依赖打成 "libfoo.so => not found"。这里过去只匹配已解析的
+    # 行，未解析的被静默丢弃：SDK 一旦以 CMake 安装树形式提供（install 时会剥掉
+    # RUNPATH），libdscc_core 就找不到自己的 libycrypto_*，而打包毫无察觉，直到
+    # 目标机上 dvagentd 以 127 退出。单独标出来交给调用方兜底解析或让打包失败。
+    /=> not found/ {print "missing\t" $1}
+    /^\// {print "resolved\t" $1}
   ' | sort -u
 }
 
@@ -298,21 +391,30 @@ skip_dep() {
 }
 
 stage_runtime_dependencies() {
+  init_lib_search_dirs
+
   declare -A seen=()
-  # Seed with both binaries so the daemon's extra runtime libs (CoreLib, gRPC,
-  # protobuf, libnl) are bundled alongside the thin client's.
+  declare -A unresolved=()
+  # Seed with every shipped binary so each one's runtime libs are bundled: dv
+  # (thin client), dvagentd (CoreLib, gRPC, protobuf, libnl) and, when the WebUI
+  # is built, dvwebd. The gateway must be seeded in its own right — a library
+  # only it links against is reachable from neither of the other two, and would
+  # otherwise ship missing.
   local queue=("${STAGED_DV_PATH}")
   if [[ -f "${STAGED_DVAGENT_PATH}" ]]; then
     queue+=("${STAGED_DVAGENT_PATH}")
   fi
-  local current dep base
+  if [[ -f "${STAGED_DVWEBD_PATH}" ]]; then
+    queue+=("${STAGED_DVWEBD_PATH}")
+  fi
+  local current kind dep base resolved
 
   while ((${#queue[@]} > 0)); do
     current="${queue[0]}"
     queue=("${queue[@]:1}")
 
-    while IFS= read -r dep; do
-      [[ -n "${dep}" && -f "${dep}" ]] || continue
+    while IFS=$'\t' read -r kind dep; do
+      [[ -n "${dep}" ]] || continue
       base="$(basename "${dep}")"
       if skip_dep "${base}"; then
         continue
@@ -320,11 +422,42 @@ stage_runtime_dependencies() {
       if [[ -n "${seen[${base}]:-}" ]]; then
         continue
       fi
+
+      if [[ "${kind}" == "missing" ]]; then
+        # ldd 解析不出来，通常是 SDK 以 CMake 安装树提供、RUNPATH 被 install
+        # 剥离，libdscc_core 因此找不到 libycrypto_*。注意 DT_RUNPATH 不沿依赖
+        # 链继承（只对携带它的对象自身的 DT_NEEDED 生效），所以 dv/dvagentd 自
+        # 己的 RUNPATH 救不了它——只能显式到 SDK 的库目录里找。
+        if ! resolved="$(find_lib_in_search_dirs "${base}")"; then
+          unresolved["${base}"]="${current}"
+          continue
+        fi
+        dep="${resolved}"
+      fi
+
+      [[ -f "${dep}" ]] || continue
       seen["${base}"]=1
       install -m 0644 "${dep}" "${STAGE_DIR}${APP_DIR}/lib/${base}"
       queue+=("${STAGE_DIR}${APP_DIR}/lib/${base}")
     done < <(collect_deps "${current}")
   done
+
+  # 某个 soname 可能先从 A 的 ldd 里以 missing 出现，之后才经由 B 的 RUNPATH 被
+  # 解析并暂存。只有遍历结束仍未落到包里的才算真的缺失。
+  local missing_base failed=0
+  for missing_base in "${!unresolved[@]}"; do
+    if [[ -n "${seen[${missing_base}]:-}" ]]; then
+      continue
+    fi
+    echo "ERROR: unresolved runtime dependency: ${missing_base} (needed by ${unresolved[${missing_base}]})" >&2
+    failed=1
+  done
+
+  # 宁可在构建机上停下，也不要产出一个装到目标机才以 127 退出的包。
+  if ((failed)); then
+    echo "ERROR: searched: ${DSCC_LIB_SEARCH_DIRS[*]:-<none>}" >&2
+    fail "refusing to build a package whose binaries have unresolved shared libraries"
+  fi
 }
 
 write_cli_wrapper() {
@@ -371,7 +504,7 @@ stage_webui_payload() {
   if [[ ! -f "${web_dist}/index.html" ]]; then
     fail "dvwebd 已构建但缺少前端产物 ${web_dist}/index.html；请先在 webui/ 执行 npm ci && npm run build"
   fi
-  install -m 0755 "${DVWEBD_BIN_SOURCE}" "${STAGE_DIR}${APP_DIR}/bin/dvwebd"
+  install -m 0755 "${DVWEBD_BIN_SOURCE}" "${STAGED_DVWEBD_PATH}"
   mkdir -p "${STAGE_DIR}${APP_DIR}/web"
   cp -a "${web_dist}/." "${STAGE_DIR}${APP_DIR}/web/"
   find "${STAGE_DIR}${APP_DIR}/web" -type f -exec chmod 0644 {} +
