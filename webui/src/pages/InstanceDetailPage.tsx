@@ -1623,6 +1623,12 @@ export default function InstanceDetailPage({ instances, session, onUpdateInstanc
       return <PendingPage instance={instance} onDeleted={onUpdateInstance} />;
     case "运行中":
       return <RunningPage instance={instance} onChanged={handleChanged} />;
+    // 终态三兄弟共用只读详情页：EndedPage 直接展示 statusText，不写死文案。
+    // 后端的实例状态是 0-6，网关的 InstanceStatusText 会把 4/5/6 分别渲染成
+    // "已结束"/"已暂停"/"已过期"（5 是欠费停服）。这里只列了"已过期"，另外
+    // 两个就落到 default 上，用户点进去看到的是"未知的实例状态：已暂停"。
+    case "已结束":
+    case "已暂停":
     case "已过期":
       return <EndedPage instance={instance} />;
     case "已拒绝":
