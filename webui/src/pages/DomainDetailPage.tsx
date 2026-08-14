@@ -9,6 +9,7 @@ import { jobPercent, useJobStream, useTransferStream } from "../api/jobs";
 import { userNameOr, warmUserNames } from "../api/userNames";
 import { errorText } from "../api/useAsyncAction";
 import { formatBytes } from "../utils/format";
+import { isDomainInactiveStatus } from "../utils/status";
 import { ServerFilePicker } from "../components/FilePicker";
 import {
   Card, DIALOG_INSTANCE_AUTHORIZED_COLOR, DIALOG_STATUS_COLORS, DialogStatusBadge,
@@ -17,9 +18,10 @@ import {
 import { AddVisibleUserModal } from "../components/AddVisibleUserModal";
 
 function StatusBadge({ status }: { status: string }) {
-  // 后端 DomainStatusText 只吐 "运行中" / "已关闭" / "创建失败"，从没有过
-  // "已停用"——这里原先比错了字符串，导致徽标和下面的按钮状态永远判定不到位。
-  const isDeactivated = status === "已关闭";
+  // 后端 DomainStatusText 只吐 "运行中" / "已关闭" / "创建失败"。三种值都在
+  // DIALOG_STATUS_COLORS 里（与 Qt 的 Colors.statusColors 同一份），直接查表——
+  // 原先是 `已关闭 ? 灰 : 绿` 的二元判断，"创建失败" 落进 else 分支被涂成了绿色。
+  const c = DIALOG_STATUS_COLORS[status] || DIALOG_STATUS_COLORS["已关闭"];
   return (
     <span
       style={{
@@ -30,9 +32,9 @@ function StatusBadge({ status }: { status: string }) {
         paddingRight: 8,
         borderRadius: "var(--radius-badge)",
         fontSize: "var(--font-small)",
-        background: isDeactivated ? "#f5f5f5" : "#ECFDF5",
-        border: isDeactivated ? "1px solid #d9d9d9" : "1px solid #86EFAC",
-        color: isDeactivated ? "#999" : "#059669",
+        background: c.bg,
+        border: `1px solid ${c.border}`,
+        color: c.text,
         whiteSpace: "nowrap",
       }}
     >
@@ -590,9 +592,10 @@ export default function DomainDetailPage({
     domainApi.detail(code).then(setDomain).catch((e: ApiError) => setError(e.message));
   }, [code, domains]);
 
-  // 同上：真实状态文案是 "已关闭"，不是 "已停用"（后端从不返回后者），
-  // 否则点了"停用此安全域"以后 statusText 已经变了，这里却永远判不出来。
-  const isDeactivated = domain?.statusText === "已关闭";
+  // 停用态 = 已关闭 **或** 创建失败，与桌面端 DomainUtils.isDomainInactiveStatus
+  // 和网关的 IsDomainInactive 同口径。创建失败的安全域同样不能再编辑描述、加可见
+  // 用户或建实例，只能移除。
+  const isDeactivated = isDomainInactiveStatus(domain?.statusText);
   // canManage 由守护进程用 dscc::ops::IsDomainManager 算好下发（见 proto 注释）。
   // 不再在前端比 creatorUserId===userId——CLI/网关/浏览器/控制台此前各写一遍，
   // 口径会漂移（一个入口显示按钮、另一个不显示，点了又被后端 403 拒绝）。
@@ -707,7 +710,7 @@ export default function DomainDetailPage({
   if (!domain) return <div style={{ padding: "40px 0", textAlign: "center", color: "var(--text-caption)" }}>加载中…</div>;
 
   return (
-    <div style={{ display: "flex", flexDirection: "column", minHeight: "calc(100vh - 64px)" }}>
+    <div style={{ display: "flex", flexDirection: "column", minHeight: "100%" }}>
       <header style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 32 }}>
         <h1 style={{ fontSize: "24px", fontWeight: "bold", color: "var(--text-heading)", margin: 0 }}>
           {domain.domainName}
@@ -914,8 +917,9 @@ export default function DomainDetailPage({
                 {domain.payerText || "安全域创建方"}
               </span>
             </div>
-            {/* 停用时间：对应 Qt 端 DomainBasicInfoCard.qml，仅已停用时展示。 */}
-            {isDeactivated && (
+            {/* 停用时间：对应 Qt 端 DomainBasicInfoCard.qml:229，比的是 "已关闭" 本身而不是
+                停用态谓词——创建失败的安全域从没被停用过，updatedAt 不是停用时刻。 */}
+            {domain.statusText === "已关闭" && (
               <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
                 <span style={{ fontSize: "14px", color: "var(--text-caption)" }}>停用时间</span>
                 <span style={{ fontSize: "16px", color: "var(--text-label)", fontWeight: 500 }}>

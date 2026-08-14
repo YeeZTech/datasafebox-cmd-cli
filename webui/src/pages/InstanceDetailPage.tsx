@@ -183,7 +183,18 @@ function AuthorizedStatusBadge({ status }: { status: string }) {
   );
 }
 
-function PendingPage({ instance, onDeleted }: { instance: InstanceInfo; onDeleted?: () => void }) {
+/**
+ * 删除入口（错误行 + 按钮 + 二次确认），PendingPage 与 EndedPage 共用。
+ *
+ * 不做 locality 门禁：这两类实例的加密盘从未被 LUKS 初始化过（那发生在首次启动），
+ * 删除只动后端记录，不需要盘在本机——与 `dv instance delete` 的判据一致
+ * （src/cli/commands/instance/delete_command.cpp:46-52，只有运行中才查 locality）。
+ * 运行中/已授权实例的删除另有各自的门禁，不走这里。
+ */
+function DeleteInstanceSection({ instance, onDeleted }: {
+  instance: InstanceInfo;
+  onDeleted?: () => void;
+}) {
   const navigate = useNavigate();
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
   const [deleteError, setDeleteError] = useState("");
@@ -199,6 +210,60 @@ function PendingPage({ instance, onDeleted }: { instance: InstanceInfo; onDelete
     }
   }
 
+  return (
+    <>
+      {deleteError && (
+        <div style={{ fontSize: "var(--font-body)", color: "#DC2626", textAlign: "center" }}>
+          {deleteError}
+        </div>
+      )}
+
+      <div style={{ display: "flex", justifyContent: "center", marginTop: 16 }}>
+        <button
+          onClick={() => setShowDeleteConfirm(true)}
+          style={{
+            height: 36,
+            padding: "0 24px",
+            borderRadius: "var(--radius-button)",
+            background: "transparent",
+            color: "#EF4444",
+            border: "1px solid #EF4444",
+            cursor: "pointer",
+            fontSize: "var(--font-body)",
+            fontWeight: 500,
+            display: "flex",
+            alignItems: "center",
+            gap: 8,
+            transition: "background-color 120ms, border-color 120ms",
+          }}
+          onMouseEnter={(e) => {
+            e.currentTarget.style.backgroundColor = "#FEF2F2";
+            e.currentTarget.style.borderColor = "#DC2626";
+          }}
+          onMouseLeave={(e) => {
+            e.currentTarget.style.backgroundColor = "transparent";
+            e.currentTarget.style.borderColor = "#EF4444";
+          }}
+        >
+          <Trash2 size={16} />
+          删除安全域实例
+        </button>
+      </div>
+
+      <ConfirmDialog
+        open={showDeleteConfirm}
+        title="删除安全域实例"
+        message="确定要删除该安全域实例吗？此操作不可恢复。"
+        confirmLabel="删除"
+        danger
+        onConfirm={() => { void handleDelete(); }}
+        onCancel={() => setShowDeleteConfirm(false)}
+      />
+    </>
+  );
+}
+
+function PendingPage({ instance, onDeleted }: { instance: InstanceInfo; onDeleted?: () => void }) {
   return (
     <>
       <header style={{ marginBottom: 32 }}>
@@ -257,54 +322,8 @@ function PendingPage({ instance, onDeleted }: { instance: InstanceInfo; onDelete
           </div>
         </Card>
 
-        {deleteError && (
-          <div style={{ fontSize: "var(--font-body)", color: "#DC2626", textAlign: "center" }}>
-            {deleteError}
-          </div>
-        )}
-
-        <div style={{ display: "flex", justifyContent: "center", marginTop: 16 }}>
-          <button
-            onClick={() => setShowDeleteConfirm(true)}
-            style={{
-              height: 36,
-              padding: "0 24px",
-              borderRadius: "var(--radius-button)",
-              background: "transparent",
-              color: "#EF4444",
-              border: "1px solid #EF4444",
-              cursor: "pointer",
-              fontSize: "var(--font-body)",
-              fontWeight: 500,
-              display: "flex",
-              alignItems: "center",
-              gap: 8,
-              transition: "background-color 120ms, border-color 120ms",
-            }}
-            onMouseEnter={(e) => {
-              e.currentTarget.style.backgroundColor = "#FEF2F2";
-              e.currentTarget.style.borderColor = "#DC2626";
-            }}
-            onMouseLeave={(e) => {
-              e.currentTarget.style.backgroundColor = "transparent";
-              e.currentTarget.style.borderColor = "#EF4444";
-            }}
-          >
-            <Trash2 size={16} />
-            删除安全域实例
-          </button>
-        </div>
+        <DeleteInstanceSection instance={instance} onDeleted={onDeleted} />
       </div>
-
-      <ConfirmDialog
-        open={showDeleteConfirm}
-        title="删除安全域实例"
-        message="确定要删除该安全域实例吗？此操作不可恢复。"
-        confirmLabel="删除"
-        danger
-        onConfirm={() => { void handleDelete(); }}
-        onCancel={() => setShowDeleteConfirm(false)}
-      />
     </>
   );
 }
@@ -514,7 +533,7 @@ function RunningPage({ instance, onChanged }: { instance: InstanceInfo; onChange
   }
 
   return (
-    <div style={{ display: "flex", flexDirection: "column", minHeight: "calc(100vh - 64px)" }}>
+    <div style={{ display: "flex", flexDirection: "column", minHeight: "100%" }}>
       <header style={{ marginBottom: 32, display: "flex", justifyContent: "space-between", alignItems: "center" }}>
         <h1 style={{ fontSize: "var(--font-h1)", color: "var(--text-heading)", margin: 0 }}>
           {instance.instanceName}
@@ -1067,7 +1086,14 @@ function RunningPage({ instance, onChanged }: { instance: InstanceInfo; onChange
     </div>
   );
 }
-function EndedPage({ instance }: { instance: InstanceInfo }) {
+/**
+ * 终态三兄弟（已结束 / 已暂停 / 已过期）的只读详情页 + 删除入口。
+ *
+ * 删除入口是必需的：已暂停 = 欠费停服（后端 BillingScheduleTask 把运行中压成 5），
+ * 已过期 = 授权到期。没有这颗按钮的话，这类实例在 web 端就永远清不掉——而
+ * `dv instance delete` 对它们本来就是放行的。
+ */
+function EndedPage({ instance, onDeleted }: { instance: InstanceInfo; onDeleted?: () => void }) {
   return (
     <>
       <header style={{ marginBottom: 32 }}>
@@ -1103,6 +1129,8 @@ function EndedPage({ instance }: { instance: InstanceInfo }) {
             <InfoField label="剩余运行时长" value={remainingDaysText(instance.expireAt)} />
           </div>
         </Card>
+
+        <DeleteInstanceSection instance={instance} onDeleted={onDeleted} />
       </div>
     </>
   );
@@ -1371,7 +1399,7 @@ function AuthorizedPage({ instance, onChanged }: { instance: InstanceInfo; onCha
   }
 
   return (
-    <div style={{ display: "flex", flexDirection: "column", minHeight: "calc(100vh - 64px)" }}>
+    <div style={{ display: "flex", flexDirection: "column", minHeight: "100%" }}>
       <header style={{ marginBottom: 32, display: "flex", justifyContent: "space-between", alignItems: "center" }}>
         <h1 style={{ fontSize: "var(--font-h1)", color: "var(--text-heading)", margin: 0 }}>
           {instance.instanceName}
@@ -1624,13 +1652,14 @@ export default function InstanceDetailPage({ instances, session, onUpdateInstanc
     case "运行中":
       return <RunningPage instance={instance} onChanged={handleChanged} />;
     // 终态三兄弟共用只读详情页：EndedPage 直接展示 statusText，不写死文案。
-    // 后端的实例状态是 0-6，网关的 InstanceStatusText 会把 4/5/6 分别渲染成
-    // "已结束"/"已暂停"/"已过期"（5 是欠费停服）。这里只列了"已过期"，另外
-    // 两个就落到 default 上，用户点进去看到的是"未知的实例状态：已暂停"。
+    // 后端的实例状态是 0-6，网关的 InstanceStatusText 把 4/5/6 分别渲染成
+    // "已结束"/"已暂停"/"已过期"——5 是欠费停服（BillingScheduleTask 的
+    // arrearsEnforceJob 把运行中压过来的），6 是授权到期。三个都必须显式列出，
+    // 漏一个就会落到 default 上，用户点进去只看到"未知的实例状态：已暂停"。
     case "已结束":
     case "已暂停":
     case "已过期":
-      return <EndedPage instance={instance} />;
+      return <EndedPage instance={instance} onDeleted={onUpdateInstance} />;
     case "已拒绝":
       return <RejectedPage instance={instance} creatorName={creatorName} />;
     case "已授权":

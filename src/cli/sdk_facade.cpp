@@ -1103,7 +1103,9 @@ QString InstanceStatusText(const dscc::InstanceInfo& info) {
     case kInstanceStatusExpired:
       return QStringLiteral("已过期");
     default:
-      return QString::number(info.instance_status);
+      // 后端再扩状态码时，宁可显示一句看得懂的兜底，也不要把裸数字甩到状态列里
+      // ——"5"/"6" 就是这么漏出去过的。与桌面端 DomainUtils.normalizeInstanceStatus 一致。
+      return QStringLiteral("未知状态(%1)").arg(info.instance_status);
   }
 }
 
@@ -1137,7 +1139,7 @@ QString AuditStatusText(uint32_t status) {
     case 3:
       return QStringLiteral("已过期");
     default:
-      return QString::number(status);
+      return QStringLiteral("未知状态(%1)").arg(status);
   }
 }
 

@@ -326,6 +326,34 @@ export const versionApi = {
   get: () => api.get<{ version: string }>("/api/version"),
 };
 
+/**
+ * 账号欠费概览，源头是后端的 /api/user/arrears/overview（网关代拉，见
+ * src/web/api_routes.cpp 的 RegisterArrearsRoute）。
+ *
+ * 两个标志是**递进**关系而不是互斥：余额 < 0 就是 isArrears；欠费额超过信用额度
+ * 再熬过 7 天缓冲期才是 isPaused（此时后端会把运行中的实例压成「已暂停」）。
+ * 所以展示时 isPaused 优先。
+ */
+export interface ArrearsOverview {
+  isArrears: boolean;
+  isPaused: boolean;
+  /** 余额，欠费时为负。后端调不通时该字段缺省。 */
+  balance?: number;
+  /**
+   * 缓冲期结束时刻，仅危险欠费时下发。网关原样透传后端的 graceEndTime——
+   * 那是个 java.util.Date，按 Jackson 的日期配置可能是 epoch 毫秒也可能是
+   * "yyyy-MM-dd HH:mm:ss" 字符串，所以两种都收。
+   */
+  graceEndTime?: number | string;
+  /** 欠费涉及的实例名，后端最多给 5 条。 */
+  owedInstances?: string[];
+}
+
+export const arrearsApi = {
+  /** 网关刻意 fail-open：后端不可达时回 `{isArrears:false,isPaused:false}` 而不是报错。 */
+  overview: () => api.get<ArrearsOverview>("/api/arrears"),
+};
+
 export const domainApi = {
   list: (archived = false) =>
     api.get<{ domains: DomainInfo[] }>(`/api/domains?archived=${archived}`),

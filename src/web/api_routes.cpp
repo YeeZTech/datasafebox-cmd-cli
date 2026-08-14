@@ -872,6 +872,38 @@ void RegisterRecordRoutes(httplib::Server* server, const cli_support::AppContext
   });
 }
 
+// ---- 欠费状态 ----
+// 对应桌面客户端的 ArrearsManager（DataSafeboxClientQT/src/services/ArrearsManager.cpp）：
+// 登录后拉一次，命中就在页面顶部挂一条提示条。数据直接走 BackendClient（认证侧接口），
+// 不经守护进程——业务数据才走 DSCC-SDK。
+//
+// 刻意 fail-open：后端未配置或调不通时回 200 + 全 false，而不是错误码。欠费查询是
+// 一条附加提示，它失败不该让整个前端 shell 报错——桌面端的
+// onArrearsOverviewFetchFailed 也是这么处理的。
+void RegisterArrearsRoute(httplib::Server* server, const cli_support::AppContext& ctx) {
+  server->Get("/api/arrears", [ctx](const httplib::Request& req, httplib::Response& res) {
+    Guarded(ctx, req, res, [&ctx](const GuardOutcome& outcome, httplib::Response& r) {
+      QJsonObject body;
+      body.insert(QStringLiteral("isArrears"), false);
+      body.insert(QStringLiteral("isPaused"), false);
+
+      if (ctx.backend.Enabled()) {
+        const auto overview = ctx.backend.GetArrearsOverview(outcome.session.access_token);
+        if (overview.ok) {
+          body.insert(QStringLiteral("isArrears"), overview.is_arrears);
+          body.insert(QStringLiteral("isPaused"), overview.is_paused);
+          body.insert(QStringLiteral("balance"), overview.balance);
+          body.insert(QStringLiteral("graceEndTime"),
+                      overview.data.value(QStringLiteral("graceEndTime")));
+          body.insert(QStringLiteral("owedInstances"),
+                      overview.data.value(QStringLiteral("owedInstances")));
+        }
+      }
+      SetJson(&r, 200, Dump(body));
+    });
+  });
+}
+
 // ---- 版本信息 ----
 // 供 webui「关于」页展示当前版本，与 dv 命令行的 `dv version`/桌面客户端
 // UpdateManager::currentVersion() 同源：都读自本次编译注入的 DV_VERSION
@@ -891,6 +923,7 @@ void RegisterApiRoutes(httplib::Server* server, const cli_support::AppContext& c
   // 注意注册顺序：cpp-httplib 按注册先后匹配，静态路径必须先于同前缀的正则路径，
   // 否则 /api/messages/read-all 会被 /api/messages/([^/]+) 抢先吃掉。
   RegisterVersionRoute(server);
+  RegisterArrearsRoute(server, ctx);
   RegisterDomainRoutes(server, ctx);
   RegisterInstanceRoutes(server, ctx);
   RegisterAuditRoutes(server, ctx);

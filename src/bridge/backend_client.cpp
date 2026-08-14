@@ -7,6 +7,7 @@
 #include <QNetworkRequest>
 #include <QTimer>
 #include <QUrl>
+#include <cmath>
 
 namespace bridge {
 namespace {
@@ -123,19 +124,43 @@ BackendClient::LoginResult BackendClient::Login(const QString& auth_code) const 
   return result;
 }
 
+BackendClient::ArrearsOverview BackendClient::GetArrearsOverview(const QString& token) const {
+  ArrearsOverview result;
+  const Response resp = Post(QStringLiteral("/api/user/arrears/overview"), QJsonObject(), token);
+  if (!resp.ok) {
+    result.error = resp.error;
+    return result;
+  }
+  result.ok = true;
+  result.data = resp.data;
+  result.is_arrears = resp.data.value(QStringLiteral("isArrears")).toBool();
+  result.is_paused = resp.data.value(QStringLiteral("isPaused")).toBool();
+  // balance 是后端的 BigDecimal。Jackson 默认按数字序列化，但同一份契约里
+  // expireTime 之类的字段就存在 Long/Timestamp 混用，这里宽容点解析，别让一个
+  // 序列化配置的变动把金额静默变成 0。
+  const QJsonValue balance = resp.data.value(QStringLiteral("balance"));
+  result.balance = balance.isString() ? balance.toString().toDouble() : balance.toDouble();
+  return result;
+}
+
 BackendClient::ArrearsResult BackendClient::CheckArrears(const QString& token) const {
   ArrearsResult result;
-  const Response resp = Post(QStringLiteral("/api/user/arrears/overview"), QJsonObject(), token);
-  if (resp.ok) {
-    result.ok = true;
+  // 停服与否只能从 data.isPaused 读。曾经这里判的是 resp.result_code == 602，
+  // 而 /user/arrears/overview 从不返回 602（后端 BillingServiceImpl.getArrearsOverview
+  // 只调 requireLoginUser），于是这道拦截从未真正拦住过任何东西。
+  const ArrearsOverview overview = GetArrearsOverview(token);
+  if (!overview.ok) {
+    result.error = overview.error;
     return result;
   }
-  if (resp.result_code == 602) {
+  if (overview.is_paused) {
     result.blocked = true;
-    result.message = resp.result_desc;
+    // 与后端 MessageConstant.ACCOUNT_ARREARS_OPERATE_LIMITED 的拼法保持一致。
+    result.message = QStringLiteral("账号欠费停服，操作受限。欠费金额：%1")
+                         .arg(QString::number(std::abs(overview.balance), 'f', 2));
     return result;
   }
-  result.error = resp.error;
+  result.ok = true;
   return result;
 }
 

@@ -18,9 +18,20 @@ class BackendClient {
     QString refresh_token;
   };
 
+  // /api/user/arrears/overview 的原始返回。该接口本身永远回 200（它只校验登录态，
+  // 不做欠费拦截），欠费判定全在 data 里——602 只从写接口（建域/审核等）上抛出来。
+  struct ArrearsOverview {
+    bool ok = false;
+    bool is_arrears = false;  // data.isArrears：余额 < 0
+    bool is_paused = false;   // data.isPaused：超信用额度且已过 7 天缓冲期，已停服
+    double balance = 0.0;     // data.balance，可为负
+    QJsonObject data;         // 原样带出，供上层取 owedInstances / graceEndTime 等
+    QString error;
+  };
+
   struct ArrearsResult {
     bool ok = false;
-    // 后端返回 602 时为 true：账号欠费停服，操作受限。
+    // 账号已停服（overview 的 isPaused），操作受限。
     bool blocked = false;
     QString message;
     QString error;
@@ -31,6 +42,8 @@ class BackendClient {
   bool Enabled() const { return !api_base_url_.isEmpty(); }
 
   LoginResult Login(const QString& auth_code) const;
+  ArrearsOverview GetArrearsOverview(const QString& token) const;
+  // GetArrearsOverview 的判定版：只回答"这次操作能不能做"。
   ArrearsResult CheckArrears(const QString& token) const;
 
  private:

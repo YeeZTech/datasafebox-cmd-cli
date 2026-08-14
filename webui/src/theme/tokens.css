@@ -89,6 +89,8 @@
 .badge[data-status="已关闭"] { --badge-bg: #f1f5f9; --badge-border: #e2e8f0; --badge-text: #314158; --badge-dot: #90a1b9; }
 .badge[data-status="停用"], .badge[data-status="已停用"] { --badge-bg: #ffe2e2; --badge-border: #ffc9c9; --badge-text: #c10007; --badge-dot: #d4183d; }
 .badge[data-status="已结束"] { --badge-bg: #f1f5f9; --badge-border: #e2e8f0; --badge-text: #314158; --badge-dot: #90a1b9; }
+.badge[data-status="已暂停"] { --badge-bg: #f1f5f9; --badge-border: #e2e8f0; --badge-text: #314158; --badge-dot: #90a1b9; }
+.badge[data-status="已过期"] { --badge-bg: #f1f5f9; --badge-border: #e2e8f0; --badge-text: #314158; --badge-dot: #90a1b9; }
 
 * { box-sizing: border-box; }
 

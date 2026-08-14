@@ -105,7 +105,7 @@ export default function InstanceCreatePage({ domains, onInstanceCreated }: { dom
   if (!domain) return <div style={{ padding: "40px 0", textAlign: "center", color: "var(--text-caption)" }}>加载中…</div>;
 
   return (
-    <div style={{ display: "flex", flexDirection: "column", minHeight: "calc(100vh - 64px)" }}>
+    <div style={{ display: "flex", flexDirection: "column", minHeight: "100%" }}>
       <header style={{ marginBottom: 32 }}>
         <h1 style={{ fontSize: "var(--font-h1)", color: "var(--text-heading)", margin: 0 }}>
           实例化安全域

@@ -82,7 +82,9 @@ export default function DomainCreatePage({ session, onDomainCreated }: { session
   return (
     <div style={{
       margin: "-32px",
-      minHeight: "calc(100vh - 64px)",
+      // 负外边距把内容容器的 32px 内边距顶掉做通栏白底，高度也得跟着按容器算：
+      // 写死 100vh 的话，顶部多出提示条时白底会超出一屏，多滚出一条。
+      minHeight: "calc(100% + 64px)",
       background: "#FFFFFF",
       padding: "24px 32px",
       boxSizing: "border-box",
