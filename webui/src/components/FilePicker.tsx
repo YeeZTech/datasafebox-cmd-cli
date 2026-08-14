@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { DirEntry, DirListing, fsApi } from "../api/client";
 import { errorText } from "../api/useAsyncAction";
+import { useT } from "../i18n";
 import { Button, Modal } from "./ui";
 
 // 服务端文件选择器。
@@ -15,7 +16,7 @@ export function ServerFilePicker({
   title,
   filter,
   initialPath,
-  confirmLabel = "选择",
+  confirmLabel,
   onPick,
   onClose,
 }: {
@@ -30,6 +31,9 @@ export function ServerFilePicker({
   onPick: (path: string) => void;
   onClose: () => void;
 }) {
+  const t = useT();
+  // 默认文案不能写在参数默认值里——那是函数签名，取不到 hook。
+  const confirmText = confirmLabel ?? t("common.select");
   const [listing, setListing] = useState<DirListing | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
@@ -77,14 +81,14 @@ export function ServerFilePicker({
   return (
     <Modal
       open={open}
-      title={title ?? (mode === "directory" ? "选择目录" : "选择文件")}
+      title={title ?? (mode === "directory" ? t("filePicker.selectDirectory") : t("filePicker.selectFile"))}
       width={680}
       onClose={onClose}
       footer={
         <>
-          <Button onClick={onClose}>取消</Button>
+          <Button onClick={onClose}>{t("common.cancel")}</Button>
           <Button variant="primary" disabled={!confirmPath} onClick={() => { onPick(confirmPath); onClose(); }}>
-            {confirmLabel}
+            {confirmText}
           </Button>
         </>
       }
@@ -95,7 +99,7 @@ export function ServerFilePicker({
           value={pathInput}
           onChange={(e) => setPathInput(e.target.value)}
           onKeyDown={(e) => { if (e.key === "Enter") void load(pathInput); }}
-          placeholder="输入绝对路径后回车"
+          placeholder={t("filePicker.pathPlaceholder")}
           style={{
             flex: 1, height: 36, padding: "0 12px", borderRadius: 4,
             border: "1px solid var(--border-field, #d9d9d9)", fontSize: "13px",
@@ -103,17 +107,17 @@ export function ServerFilePicker({
             fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace",
           }}
         />
-        <Button onClick={() => void load(pathInput)}>跳转</Button>
-        <Button onClick={() => void load(listing?.parent || "/")} disabled={!listing?.parent}>上级</Button>
+        <Button onClick={() => void load(pathInput)}>{t("filePicker.go")}</Button>
+        <Button onClick={() => void load(listing?.parent || "/")} disabled={!listing?.parent}>{t("filePicker.parent")}</Button>
       </div>
 
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 8 }}>
         <span style={{ fontSize: "12px", color: "var(--text-caption)" }}>
-          {loading ? "加载中…" : breadcrumb}
+          {loading ? t("common.loading") : breadcrumb}
         </span>
         <label style={{ fontSize: "12px", color: "var(--text-caption)", display: "flex", alignItems: "center", gap: 6, cursor: "pointer" }}>
           <input type="checkbox" checked={showHidden} onChange={(e) => setShowHidden(e.target.checked)} />
-          显示隐藏文件
+          {t("filePicker.showHidden")}
         </label>
       </div>
 
@@ -129,13 +133,13 @@ export function ServerFilePicker({
         <div style={{
           padding: "8px 12px", marginBottom: 12, borderRadius: 4,
           background: "#fffbe6", color: "#874d00", fontSize: "12px",
-        }}>该目录文件过多，仅显示前 2000 项。请用上方路径栏直接定位。</div>
+        }}>{t("filePicker.truncated", { limit: 2000 })}</div>
       )}
 
       <div style={{ height: 360, overflowY: "auto", border: "1px solid var(--border-separator, #e8e8e8)", borderRadius: 4 }}>
         {(listing?.entries.length ?? 0) === 0 && !loading ? (
           <div style={{ padding: "40px 0", textAlign: "center", color: "var(--text-caption)", fontSize: "13px" }}>
-            该目录下没有可选项
+            {t("filePicker.emptyDirectory")}
           </div>
         ) : (
           listing?.entries.map((entry) => {
@@ -160,7 +164,7 @@ export function ServerFilePicker({
                 <span style={{ flex: 1, wordBreak: "break-all" }}>
                   {entry.name}
                   {entry.isSymlink && (
-                    <span style={{ marginLeft: 6, fontSize: "11px", color: "var(--text-caption)" }}>软链</span>
+                    <span style={{ marginLeft: 6, fontSize: "11px", color: "var(--text-caption)" }}>{t("filePicker.symlink")}</span>
                   )}
                 </span>
                 <span style={{ width: 90, textAlign: "right", color: "var(--text-caption)", fontSize: "12px" }}>
@@ -176,13 +180,13 @@ export function ServerFilePicker({
       </div>
 
       <div style={{ marginTop: 12, fontSize: "12px", color: "var(--text-caption)", wordBreak: "break-all" }}>
-        {mode === "directory" ? "将使用目录：" : "已选择："}
+        {mode === "directory" ? t("filePicker.willUseDirectory") : t("filePicker.selected")}
         <span style={{ fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace" }}>
-          {confirmPath || "（未选择）"}
+          {confirmPath || t("filePicker.nothingSelected")}
         </span>
       </div>
       <div style={{ marginTop: 6, fontSize: "12px", color: "var(--text-caption)" }}>
-        双击目录进入{mode === "file" ? "，单击文件选中" : ""}。此处浏览的是数据安全柜服务所在主机上的文件。
+        {mode === "file" ? t("filePicker.hintFile") : t("filePicker.hintDirectory")}
       </div>
     </Modal>
   );

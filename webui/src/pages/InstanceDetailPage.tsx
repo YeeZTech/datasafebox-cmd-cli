@@ -3,14 +3,19 @@ import { useNavigate, useParams } from "react-router-dom";
 import { Upload, ExternalLink, Download, Trash2 } from "lucide-react";
 
 import {
-  ApiError, auditApi, EVENT_TYPE_TEXT, instanceApi, isInstanceLocallyAvailable, jobApi,
+  ApiError, auditApi, instanceApi, isInstanceLocallyAvailable, jobApi,
   type InstanceInfo, type SessionInfo,
 } from "../api/client";
 import { userNameOr, warmUserNames } from "../api/userNames";
 import { useInstanceStatus, useKernelEvents } from "../api/instanceStatus";
 import { jobPercent, useJobStream } from "../api/jobs";
 import { errorText } from "../api/useAsyncAction";
+import { useT, type TFunc } from "../i18n";
 import { formatBytes } from "../utils/format";
+import {
+  auditStatus, instanceStatus, kernelEventKey, localityReasonKey, useStatusText,
+  type Status,
+} from "../utils/status";
 import { ServerFilePicker } from "../components/FilePicker";
 import {
   Button, Card, ConfirmDialog, DIALOG_STATUS_COLORS, EmptyState, GridTable, Modal, ProgressBar, Toast,
@@ -34,8 +39,8 @@ function InfoField({ label, value }: { label: string; value: string }) {
  * 按 UTC+8 渲染并标注时区：期限以 GMT+8 存储，跟随本机时区会让同一条记录在不同机器上
  * 显示成不同的日期（与 utils::FormatExpireDate 同一口径）。
  */
-function formatExpireAt(expireAt?: number): string {
-  if (!expireAt) return "永久";
+function formatExpireAt(t: TFunc, expireAt?: number): string {
+  if (!expireAt) return t("common.permanent");
   const shifted = new Date(expireAt + 8 * 3600 * 1000);
   const pad = (n: number) => String(n).padStart(2, "0");
   return `${shifted.getUTCFullYear()}-${pad(shifted.getUTCMonth() + 1)}-${pad(shifted.getUTCDate())} ` +
@@ -43,15 +48,16 @@ function formatExpireAt(expireAt?: number): string {
 }
 
 /** 距授权到期的剩余天数文案。0 = 永久。 */
-function remainingDaysText(expireAt?: number): string {
-  if (!expireAt) return "永久";
+function remainingDaysText(t: TFunc, expireAt?: number): string {
+  if (!expireAt) return t("common.permanent");
   const days = Math.ceil((expireAt - Date.now()) / (24 * 3600 * 1000));
-  return days <= 0 ? "已到期" : `${days} 天`;
+  return days <= 0 ? t("instance.alreadyExpired") : t("instance.remainingDays", { days });
 }
 
 
-function StatusBadge({ status }: { status: string }) {
-  const c = DIALOG_STATUS_COLORS[status] || DIALOG_STATUS_COLORS["已关闭"];
+function StatusBadge({ status }: { status: Status }) {
+  const statusText = useStatusText();
+  const c = DIALOG_STATUS_COLORS[status.key];
   return (
     <span
       style={{
@@ -68,12 +74,13 @@ function StatusBadge({ status }: { status: string }) {
         whiteSpace: "nowrap",
       }}
     >
-      {status}
+      {statusText(status)}
     </span>
   );
 }
 
-function RunningStatusBadge({ status }: { status: string }) {
+function RunningStatusBadge({ status }: { status: Status }) {
+  const statusText = useStatusText();
   return (
     <span
       style={{
@@ -90,12 +97,13 @@ function RunningStatusBadge({ status }: { status: string }) {
         whiteSpace: "nowrap",
       }}
     >
-      {status}
+      {statusText(status)}
     </span>
   );
 }
 
-function PendingStatusBadge({ status }: { status: string }) {
+function PendingStatusBadge({ status }: { status: Status }) {
+  const statusText = useStatusText();
   return (
     <span
       style={{
@@ -112,12 +120,13 @@ function PendingStatusBadge({ status }: { status: string }) {
         whiteSpace: "nowrap",
       }}
     >
-      {status}
+      {statusText(status)}
     </span>
   );
 }
 
-function EndedStatusBadge({ status }: { status: string }) {
+function EndedStatusBadge({ status }: { status: Status }) {
+  const statusText = useStatusText();
   return (
     <span
       style={{
@@ -134,12 +143,13 @@ function EndedStatusBadge({ status }: { status: string }) {
         whiteSpace: "nowrap",
       }}
     >
-      {status}
+      {statusText(status)}
     </span>
   );
 }
 
-function RejectedStatusBadge({ status }: { status: string }) {
+function RejectedStatusBadge({ status }: { status: Status }) {
+  const statusText = useStatusText();
   return (
     <span
       style={{
@@ -156,12 +166,13 @@ function RejectedStatusBadge({ status }: { status: string }) {
         whiteSpace: "nowrap",
       }}
     >
-      {status}
+      {statusText(status)}
     </span>
   );
 }
 
-function AuthorizedStatusBadge({ status }: { status: string }) {
+function AuthorizedStatusBadge({ status }: { status: Status }) {
+  const statusText = useStatusText();
   return (
     <span
       style={{
@@ -178,7 +189,7 @@ function AuthorizedStatusBadge({ status }: { status: string }) {
         whiteSpace: "nowrap",
       }}
     >
-      {status}
+      {statusText(status)}
     </span>
   );
 }
@@ -195,6 +206,7 @@ function DeleteInstanceSection({ instance, onDeleted }: {
   instance: InstanceInfo;
   onDeleted?: () => void;
 }) {
+  const t = useT();
   const navigate = useNavigate();
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
   const [deleteError, setDeleteError] = useState("");
@@ -246,15 +258,15 @@ function DeleteInstanceSection({ instance, onDeleted }: {
           }}
         >
           <Trash2 size={16} />
-          删除安全域实例
+          {t("instance.delete")}
         </button>
       </div>
 
       <ConfirmDialog
         open={showDeleteConfirm}
-        title="删除安全域实例"
-        message="确定要删除该安全域实例吗？此操作不可恢复。"
-        confirmLabel="删除"
+        title={t("instance.delete")}
+        message={t("instance.deleteConfirm")}
+        confirmLabel={t("common.delete")}
         danger
         onConfirm={() => { void handleDelete(); }}
         onCancel={() => setShowDeleteConfirm(false)}
@@ -264,6 +276,7 @@ function DeleteInstanceSection({ instance, onDeleted }: {
 }
 
 function PendingPage({ instance, onDeleted }: { instance: InstanceInfo; onDeleted?: () => void }) {
+  const t = useT();
   return (
     <>
       <header style={{ marginBottom: 32 }}>
@@ -281,13 +294,13 @@ function PendingPage({ instance, onDeleted }: { instance: InstanceInfo; onDelete
           }}>
             {/* 1行1列：实例编号，1行2列：名称 */}
             <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-              <span style={{ fontSize: "14px", color: "var(--text-caption)" }}>实例编号</span>
+              <span style={{ fontSize: "14px", color: "var(--text-caption)" }}>{t("instance.code")}</span>
               <span style={{ fontSize: "16px", color: "var(--text-label)", fontWeight: 500 }}>
                 {instance.instanceCode}
               </span>
             </div>
             <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-              <span style={{ fontSize: "14px", color: "var(--text-caption)" }}>名称</span>
+              <span style={{ fontSize: "14px", color: "var(--text-caption)" }}>{t("instance.name")}</span>
               <span style={{ fontSize: "16px", color: "var(--text-label)", fontWeight: 500 }}>
                 {instance.instanceName}
               </span>
@@ -295,12 +308,12 @@ function PendingPage({ instance, onDeleted }: { instance: InstanceInfo; onDelete
 
             {/* 2行1列：状态，2行2列：磁盘分区 */}
             <div style={{ display: "flex", flexDirection: "column", gap: 4, alignItems: "flex-start" }}>
-              <span style={{ fontSize: "14px", color: "var(--text-caption)" }}>状态</span>
+              <span style={{ fontSize: "14px", color: "var(--text-caption)" }}>{t("common.status")}</span>
               {/* 用后端下发的文案，不写死："待审核"曾经把创建失败的实例也罩了进来。 */}
-              <PendingStatusBadge status={instance.statusText} />
+              <PendingStatusBadge status={instanceStatus(instance)} />
             </div>
             <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-              <span style={{ fontSize: "14px", color: "var(--text-caption)" }}>磁盘分区</span>
+              <span style={{ fontSize: "14px", color: "var(--text-caption)" }}>{t("instance.diskPartition")}</span>
               <span style={{ fontSize: "16px", color: "var(--color-primary)", cursor: "pointer", textDecoration: "underline" }}>
                 {instance.diskPartition}
               </span>
@@ -308,15 +321,15 @@ function PendingPage({ instance, onDeleted }: { instance: InstanceInfo; onDelete
 
             {/* 3行1列：申请时间，3行2列：授权期限 */}
             <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-              <span style={{ fontSize: "14px", color: "var(--text-caption)" }}>申请时间</span>
+              <span style={{ fontSize: "14px", color: "var(--text-caption)" }}>{t("instance.appliedAt")}</span>
               <span style={{ fontSize: "16px", color: "var(--text-label)", fontWeight: 500 }}>
                 {instance.createdAtText}
               </span>
             </div>
             <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-              <span style={{ fontSize: "14px", color: "var(--text-caption)" }}>授权期限</span>
+              <span style={{ fontSize: "14px", color: "var(--text-caption)" }}>{t("instance.expireAt")}</span>
               <span style={{ fontSize: "16px", color: "var(--text-label)", fontWeight: 500 }}>
-                {formatExpireAt(instance.expireAt)}
+                {formatExpireAt(t, instance.expireAt)}
               </span>
             </div>
           </div>
@@ -335,6 +348,7 @@ function PendingPage({ instance, onDeleted }: { instance: InstanceInfo; onDelete
  * 文件路径一律是**守护进程所在主机**上的绝对路径，经服务端文件选择器取得。
  */
 function RunningPage({ instance, onChanged }: { instance: InstanceInfo; onChanged?: () => void }) {
+  const t = useT();
   const navigate = useNavigate();
   // 提示语的成败由调用方显式声明，不从文案里猜——错误消息里同样可能出现"已"。
   const [toast, setToast] = useState<{ text: string; kind: "success" | "error" }>({ text: "", kind: "error" });
@@ -350,7 +364,7 @@ function RunningPage({ instance, onChanged }: { instance: InstanceInfo; onChange
 
   // ---- 导出申请（dv instance export）----
   const [exportApplications, setExportApplications] = useState<
-    { id: string; fileCode: string; fileName: string; size: string; status: string; time: string }[]
+    { id: string; fileCode: string; fileName: string; size: string; status: Status; time: string }[]
   >([]);
   const [exportError, setExportError] = useState("");
   const [showExportFileModal, setShowExportFileModal] = useState(false);
@@ -361,7 +375,7 @@ function RunningPage({ instance, onChanged }: { instance: InstanceInfo; onChange
   // ---- 白名单 ----
   const [whitelistApplications, setWhitelistApplications] = useState<
     {
-      applyCode: string; fileCode: string; appName: string; path: string; status: string; time: string;
+      applyCode: string; fileCode: string; appName: string; path: string; status: Status; time: string;
       applicant: string; expiry: string;
     }[]
   >([]);
@@ -386,7 +400,8 @@ function RunningPage({ instance, onChanged }: { instance: InstanceInfo; onChange
   // 另一台机器上的加密数据变成孤儿。与 statusText 正交，所以判在页面内部而不是
   // 再加一个状态分支。
   const locallyAvailable = isInstanceLocallyAvailable(instance);
-  const unavailableReason = instance.localityReason || "该实例的数据盘不在本机";
+  const localityKey = localityReasonKey(instance.locality);
+  const unavailableReason = localityKey ? t(localityKey) : t("locality.notOnThisMachine");
 
   // 实时运行态与内核拦截事件，对应 dv instance monitor / dv events --domain。
   const liveStatus = useInstanceStatus(instance.instanceCode);
@@ -411,10 +426,12 @@ function RunningPage({ instance, onChanged }: { instance: InstanceInfo; onChange
               fileCode: a.fileCode,
               appName: a.fileName,
               path: pathByFileCode.get(a.fileCode) ?? "-",
-              status: a.statusText,
+              status: auditStatus(a.status),
               time: a.createdAtText,
               applicant: a.applicantUserId,
-              expiry: a.expireAtText || "永久",
+              // expireAtText 里只有"永久"是中文，日期部分是 yyyy-MM-dd HH:mm:ss (UTC+8)，
+              // 语言无关；所以按 expireAt 判永久，其余照用网关渲染好的那串。
+              expiry: a.expireAt ? (a.expireAtText || "-") : t("common.permanent"),
             }))
         );
         setWhitelistError("");
@@ -449,7 +466,7 @@ function RunningPage({ instance, onChanged }: { instance: InstanceInfo; onChange
       setShowWhitelistModal(false);
       setWhitelistPath("");
       setWhitelistExpire("");
-      notify("白名单申请已提交，等待安全域创建者审核", "success");
+      notify(t("whitelist.submitted"), "success");
       onChanged?.();
       loadWhitelistApplications();
     } catch (e) {
@@ -470,7 +487,7 @@ function RunningPage({ instance, onChanged }: { instance: InstanceInfo; onChange
               fileCode: a.fileCode,
               fileName: a.fileName,
               size: formatBytes(a.fileSize),
-              status: a.statusText,
+              status: auditStatus(a.status),
               time: a.createdAtText,
             }))
         );
@@ -499,7 +516,7 @@ function RunningPage({ instance, onChanged }: { instance: InstanceInfo; onChange
       setShowImportModal(false);
       setImportPath("");
       setImportJobId(null);
-      notify("文件已导入实例", "success");
+      notify(t("instance.imported"), "success");
       onChanged?.();
     }
   }, [importJob.done, importJob.ok, onChanged]);
@@ -512,7 +529,7 @@ function RunningPage({ instance, onChanged }: { instance: InstanceInfo; onChange
       await instanceApi.exportFile(instance.instanceCode, exportPath.trim());
       setShowExportFileModal(false);
       setExportPath("");
-      notify("导出申请已提交，等待安全域创建者审核", "success");
+      notify(t("instance.exportSubmitted"), "success");
       loadExportApplications();
     } catch (e) {
       notify(errorText(e));
@@ -563,7 +580,7 @@ function RunningPage({ instance, onChanged }: { instance: InstanceInfo; onChange
           onMouseUp={(e) => { if (locallyAvailable) e.currentTarget.style.backgroundColor = "var(--color-primary-hover)"; }}
         >
           <Upload size={16} />
-          导入文件
+          {t("instance.import")}
         </button>
       </header>
 
@@ -579,25 +596,25 @@ function RunningPage({ instance, onChanged }: { instance: InstanceInfo; onChange
               fontSize: "var(--font-body)",
             }}
           >
-            {unavailableReason}。本页仅供查看，导入/导出/白名单/删除均需在持有该数据盘的机器上操作。
+            {t("instance.readOnlyRemote", { reason: unavailableReason })}
           </div>
         )}
         <Card>
           <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "24px 32px" }}>
             {/* 1行1列：实例编号，1行2列：名称 */}
-            <InfoField label="实例编号" value={instance.instanceCode} />
-            <InfoField label="名称" value={instance.instanceName} />
+            <InfoField label={t("instance.code")} value={instance.instanceCode} />
+            <InfoField label={t("instance.name")} value={instance.instanceName} />
 
             {/* 2行1列：状态，2行2列：磁盘分区 */}
             <div style={{ display: "flex", flexDirection: "column", gap: 4, alignItems: "flex-start" }}>
-              <span style={{ fontSize: "14px", color: "var(--text-caption)" }}>状态</span>
-              <RunningStatusBadge status={instance.statusText} />
+              <span style={{ fontSize: "14px", color: "var(--text-caption)" }}>{t("common.status")}</span>
+              <RunningStatusBadge status={instanceStatus(instance)} />
             </div>
-            <InfoField label="磁盘分区" value={instance.diskPartition} />
+            <InfoField label={t("instance.diskPartition")} value={instance.diskPartition} />
 
             {/* 3行1列：挂载路径，3行2列：创建时间 */}
             <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-              <span style={{ fontSize: "14px", color: "var(--text-caption)" }}>挂载路径</span>
+              <span style={{ fontSize: "14px", color: "var(--text-caption)" }}>{t("instance.mountPath")}</span>
               {locallyAvailable ? (
                 <span style={{ fontSize: "16px", color: "var(--color-primary)", display: "flex", alignItems: "center", gap: 4, fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace" }}>
                   {mountPath}
@@ -606,14 +623,14 @@ function RunningPage({ instance, onChanged }: { instance: InstanceInfo; onChange
               ) : (
                 // 盘不在本机，本机上并不存在这个路径——照着 /mnt/<编号> 显示只会
                 // 让用户去 cd 一个空目录。
-                <span style={{ fontSize: "16px", color: "var(--text-caption)" }}>不适用（数据盘不在本机）</span>
+                <span style={{ fontSize: "16px", color: "var(--text-caption)" }}>{t("instance.mountNotApplicable")}</span>
               )}
             </div>
-            <InfoField label="创建时间" value={instance.createdAtText} />
+            <InfoField label={t("instance.createdAt")} value={instance.createdAtText} />
 
             {/* 4行1列：授权期限，4行2列：剩余运行时长 */}
-            <InfoField label="授权期限" value={formatExpireAt(instance.expireAt)} />
-            <InfoField label="剩余运行时长" value={remainingDaysText(instance.expireAt)} />
+            <InfoField label={t("instance.expireAt")} value={formatExpireAt(t, instance.expireAt)} />
+            <InfoField label={t("instance.remainingRuntime")} value={remainingDaysText(t, instance.expireAt)} />
           </div>
         </Card>
 
@@ -621,7 +638,7 @@ function RunningPage({ instance, onChanged }: { instance: InstanceInfo; onChange
         <Card>
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 16 }}>
             <h3 style={{ fontSize: "var(--font-body)", color: "var(--text-heading)", margin: 0 }}>
-              应用白名单
+              {t("whitelist.section")}
             </h3>
             <button
               onClick={() => { setWhitelistPath(""); setWhitelistExpire(""); setShowWhitelistModal(true); }}
@@ -644,30 +661,30 @@ function RunningPage({ instance, onChanged }: { instance: InstanceInfo; onChange
               onMouseDown={(e) => { if (locallyAvailable) e.currentTarget.style.backgroundColor = "#D0E0FA"; }}
               onMouseUp={(e) => { if (locallyAvailable) e.currentTarget.style.backgroundColor = "#E8F0FE"; }}
             >
-              添加白名单
+              {t("whitelist.add")}
             </button>
           </div>
           {whitelistApplications.length === 0 ? (
-            <EmptyState text="暂无应用白名单申请" />
+            <EmptyState text={t("whitelist.empty")} />
           ) : (
             <GridTable
               rowKey={(item) => `${item.applyCode}-${item.fileCode}`}
               rows={whitelistApplications}
               columns={[
-                { key: "applyCode", title: "申请编号", value: (item) => item.applyCode || "-" },
-                { key: "appName", title: "应用名称", width: "220px", value: (item) => item.appName || "-" },
-                { key: "path", title: "路径", width: "320px", value: (item) => item.path || "-" },
-                { key: "status", title: "状态", render: (item) => <StatusBadge status={item.status} /> },
-                { key: "time", title: "申请时间", value: (item) => item.time || "-" },
+                { key: "applyCode", title: t("audit.applyCode"), value: (item) => item.applyCode || "-" },
+                { key: "appName", title: t("whitelist.appName"), width: "220px", value: (item) => item.appName || "-" },
+                { key: "path", title: t("common.path"), width: "320px", value: (item) => item.path || "-" },
+                { key: "status", title: t("common.status"), render: (item) => <StatusBadge status={item.status} /> },
+                { key: "time", title: t("instance.appliedAt"), value: (item) => item.time || "-" },
                 {
-                  key: "action", title: "操作", align: "right", render: (item) => (
-                    item.status === "已授权" ? (
+                  key: "action", title: t("common.actions"), align: "right", render: (item) => (
+                    item.status.key === "approved" ? (
                       <span
                         onClick={() => setPendingRemoveCode(item.fileCode)}
                         style={{ color: "#EF4444", cursor: "pointer", fontSize: "14px", transition: "color 120ms" }}
                         onMouseEnter={(e) => { e.currentTarget.style.color = "#c0322c"; e.currentTarget.style.textDecoration = "underline"; }}
                         onMouseLeave={(e) => { e.currentTarget.style.color = "#EF4444"; e.currentTarget.style.textDecoration = "none"; }}
-                      >移除</span>
+                      >{t("common.remove")}</span>
                     ) : <span style={{ color: "var(--text-caption)", fontSize: "14px" }}>-</span>
                   ),
                 },
@@ -682,7 +699,7 @@ function RunningPage({ instance, onChanged }: { instance: InstanceInfo; onChange
         <Card>
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 16 }}>
             <h3 style={{ fontSize: "var(--font-body)", color: "var(--text-heading)", margin: 0 }}>
-              文件导出
+              {t("instance.exportSection")}
             </h3>
             <button
               onClick={() => { setExportPath(""); setShowExportFileModal(true); }}
@@ -709,22 +726,22 @@ function RunningPage({ instance, onChanged }: { instance: InstanceInfo; onChange
               onMouseUp={(e) => { if (locallyAvailable) e.currentTarget.style.backgroundColor = "#E8F0FE"; }}
             >
               <Download size={14} />
-              导出文件
+              {t("instance.exportFile")}
             </button>
           </div>
           {exportApplications.length === 0 ? (
-            <EmptyState text="暂无文件导出申请" />
+            <EmptyState text={t("instance.exportEmpty")} />
           ) : (
             <GridTable
               rowKey={(item) => `${item.id}-${item.fileCode}`}
               rows={exportApplications}
               columns={[
-                { key: "id", title: "申请编号", value: (item) => item.id || "-" },
-                { key: "fileCode", title: "文件编号", value: (item) => item.fileCode || "-" },
-                { key: "fileName", title: "文件名称", width: "320px", value: (item) => item.fileName || "-" },
-                { key: "size", title: "文件大小", value: (item) => item.size || "-" },
-                { key: "status", title: "状态", render: (item) => <StatusBadge status={item.status} /> },
-                { key: "time", title: "申请时间", value: (item) => item.time || "-" },
+                { key: "id", title: t("audit.applyCode"), value: (item) => item.id || "-" },
+                { key: "fileCode", title: t("audit.fileCode"), value: (item) => item.fileCode || "-" },
+                { key: "fileName", title: t("transfer.colFileName"), width: "320px", value: (item) => item.fileName || "-" },
+                { key: "size", title: t("audit.fileSize"), value: (item) => item.size || "-" },
+                { key: "status", title: t("common.status"), render: (item) => <StatusBadge status={item.status} /> },
+                { key: "time", title: t("instance.appliedAt"), value: (item) => item.time || "-" },
               ]}
             />
           )}
@@ -743,10 +760,10 @@ function RunningPage({ instance, onChanged }: { instance: InstanceInfo; onChange
               background: liveStatus?.running ? "#52c41a" : "#d9d9d9",
             }} />
             <span style={{ fontSize: "var(--font-body)", color: "var(--text-caption)" }}>
-              实时运行态
+              {t("instance.liveStatus")}
             </span>
             <span style={{ fontSize: "13px", color: "var(--text-label)" }}>
-              {liveStatus ? (liveStatus.running ? "运行中" : "已停止") : "连接中…"}
+              {liveStatus ? (liveStatus.running ? t("status.running") : t("instance.stopped")) : t("instance.connecting")}
             </span>
             {liveStatus?.mountPoint && (
               <span style={{ fontSize: "12px", color: "var(--text-caption)", fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace" }}>
@@ -756,11 +773,11 @@ function RunningPage({ instance, onChanged }: { instance: InstanceInfo; onChange
           </div>
 
           <div style={{ fontSize: "var(--font-body)", color: "var(--text-caption)", marginBottom: 8 }}>
-            最近的内核拦截事件（{kernelEvents.length}）
+            {t("instance.kernelEvents", { count: kernelEvents.length })}
           </div>
           {kernelEvents.length === 0 ? (
             <div style={{ padding: "20px 0", textAlign: "center", color: "var(--text-caption)", fontSize: "13px" }}>
-              暂无拦截事件
+              {t("instance.noKernelEvents")}
             </div>
           ) : (
             <div style={{
@@ -773,7 +790,10 @@ function RunningPage({ instance, onChanged }: { instance: InstanceInfo; onChange
                   display: "flex", gap: 12,
                 }}>
                   <span style={{ color: "#EF4444", flexShrink: 0 }}>
-                    {EVENT_TYPE_TEXT[event.type] ?? `类型 ${event.type}`}
+                    {(() => {
+                      const key = kernelEventKey(event.type);
+                      return key ? t(key) : t("event.unknown", { type: event.type });
+                    })()}
                   </span>
                   <span style={{ color: "var(--text-caption)", flexShrink: 0 }}>pid {event.pid}</span>
                   <span style={{ color: "var(--text-label)", wordBreak: "break-all" }}>
@@ -814,14 +834,14 @@ function RunningPage({ instance, onChanged }: { instance: InstanceInfo; onChange
           onMouseUp={(e) => { if (locallyAvailable) e.currentTarget.style.backgroundColor = "#fff1f0"; }}
         >
           <Trash2 size={16} />
-          删除安全域实例
+          {t("instance.delete")}
         </button>
       </div>
 
       {/* 导入文件（dv instance import）：.sealed 会用安全域私钥解密后写入挂载目录 */}
       <Modal
         open={showImportModal}
-        title="导入文件到实例"
+        title={t("instance.importTitle")}
         width={560}
         onClose={importing ? undefined : () => { setShowImportModal(false); setImportPath(""); setImportJobId(null); }}
         footer={
@@ -829,15 +849,15 @@ function RunningPage({ instance, onChanged }: { instance: InstanceInfo; onChange
             <Button
               disabled={importing}
               onClick={() => { setShowImportModal(false); setImportPath(""); setImportJobId(null); }}
-            >取消</Button>
+            >{t("common.cancel")}</Button>
             <Button variant="primary" disabled={!importPath || importing} onClick={() => { void handleStartImport(); }}>
-              {importing ? "导入中…" : "导入"}
+              {importing ? t("instance.importing") : t("instance.import")}
             </Button>
           </>
         }
       >
         <div style={{ fontSize: "14px", color: "var(--text-label)", marginBottom: 12 }}>
-          <span style={{ color: "#ff4d4f" }}>*</span> 选择文件
+          <span style={{ color: "#ff4d4f" }}>*</span> {t("instance.pickFileLabel")}
         </div>
         <div style={{ display: "flex", gap: 8 }}>
           <div
@@ -853,23 +873,23 @@ function RunningPage({ instance, onChanged }: { instance: InstanceInfo; onChange
               whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis",
               textAlign: "left",
             }}>
-              {importPath || "未选择文件"}
+              {importPath || t("instance.noFileSelected")}
             </span>
           </div>
-          <Button disabled={importing} onClick={() => setShowImportPicker(true)}>浏览</Button>
+          <Button disabled={importing} onClick={() => setShowImportPicker(true)}>{t("common.browse")}</Button>
         </div>
 
         <div style={{ marginTop: 12, fontSize: "12px", color: "var(--text-caption)", lineHeight: 1.6 }}>
-          <code>.sealed</code> 文件会用安全域私钥自动解密后写入 <code>{mountPath}</code>。
+          <code>.sealed</code> {t("instance.importHintBefore")} <code>{mountPath}</code>{t("instance.importHintAfter")}
         </div>
 
         {importing && (
           <div style={{ marginTop: 24 }}>
-            <ProgressBar value={jobPercent(importJob)} label="导入进度" />
+            <ProgressBar value={jobPercent(importJob)} label={t("instance.importProgress")} />
             <div style={{ marginTop: 12, textAlign: "center", fontSize: "13px", color: "#8c8c8c" }}>
               {importJob.total
                 ? `${formatBytes(importJob.processed)} / ${formatBytes(importJob.total)}`
-                : "正在导入，请稍候…"}
+                : t("instance.importingWait")}
             </div>
           </div>
         )}
@@ -879,7 +899,7 @@ function RunningPage({ instance, onChanged }: { instance: InstanceInfo; onChange
             marginTop: 16, padding: "10px 12px", borderRadius: 4,
             background: "var(--bg-error, #fef2f2)", color: "var(--text-error, #b91c1c)", fontSize: "13px",
           }}>
-            导入失败：{importJob.message || "未知错误"}
+            {t("instance.importFailed", { reason: importJob.message || t("common.unknownError") })}
           </div>
         )}
       </Modal>
@@ -890,20 +910,20 @@ function RunningPage({ instance, onChanged }: { instance: InstanceInfo; onChange
           输入框，正是本次要消灭的那类问题。 */}
       <Modal
         open={showExportFileModal}
-        title="申请导出文件"
+        title={t("instance.exportTitle")}
         width={560}
         onClose={() => setShowExportFileModal(false)}
         footer={
           <>
-            <Button onClick={() => setShowExportFileModal(false)}>取消</Button>
+            <Button onClick={() => setShowExportFileModal(false)}>{t("common.cancel")}</Button>
             <Button variant="primary" disabled={!exportPath.trim() || exportSubmitting} onClick={() => { void handleSubmitExport(); }}>
-              {exportSubmitting ? "提交中…" : "提交申请"}
+              {exportSubmitting ? t("instanceCreate.submitting") : t("instanceCreate.submit")}
             </Button>
           </>
         }
       >
         <div style={{ fontSize: "14px", color: "var(--text-label)", marginBottom: 12 }}>
-          <span style={{ color: "#ff4d4f" }}>*</span> 待导出文件
+          <span style={{ color: "#ff4d4f" }}>*</span> {t("instance.exportFileLabel")}
         </div>
         <div style={{ display: "flex", gap: 8 }}>
           <div
@@ -918,34 +938,33 @@ function RunningPage({ instance, onChanged }: { instance: InstanceInfo; onChange
               fontSize: "14px", color: exportPath ? "var(--text-label)" : "#8c8c8c",
               whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis",
             }}>
-              {exportPath || "未选择文件"}
+              {exportPath || t("instance.noFileSelected")}
             </span>
           </div>
-          <Button onClick={() => setShowExportPicker(true)}>浏览</Button>
+          <Button onClick={() => setShowExportPicker(true)}>{t("common.browse")}</Button>
         </div>
         <div style={{ marginTop: 12, fontSize: "12px", color: "var(--text-caption)", lineHeight: 1.6 }}>
-          文件须位于实例挂载目录 <code>{mountPath}</code> 内。提交后需安全域创建者审核；
-          导出申请没有期限，审核通过后永久有效。
+          {t("instance.exportHintBefore")} <code>{mountPath}</code>{t("instance.exportHintAfter")}
         </div>
       </Modal>
 
       {/* 添加白名单（dv instance add-whitelist） */}
       <Modal
         open={showWhitelistModal}
-        title="添加应用白名单"
+        title={t("whitelist.addTitle")}
         width={560}
         onClose={() => setShowWhitelistModal(false)}
         footer={
           <>
-            <Button onClick={() => setShowWhitelistModal(false)}>取消</Button>
+            <Button onClick={() => setShowWhitelistModal(false)}>{t("common.cancel")}</Button>
             <Button variant="primary" disabled={!whitelistPath.trim() || whitelistSubmitting} onClick={() => { void handleAddWhitelist(); }}>
-              {whitelistSubmitting ? "提交中…" : "提交申请"}
+              {whitelistSubmitting ? t("instanceCreate.submitting") : t("instanceCreate.submit")}
             </Button>
           </>
         }
       >
         <div style={{ fontSize: "14px", color: "var(--text-label)", marginBottom: 12 }}>
-          <span style={{ color: "#ff4d4f" }}>*</span> 主程序路径
+          <span style={{ color: "#ff4d4f" }}>*</span> {t("whitelist.mainProgramLabel")}
         </div>
         <div style={{ display: "flex", gap: 8 }}>
           <div
@@ -960,14 +979,14 @@ function RunningPage({ instance, onChanged }: { instance: InstanceInfo; onChange
               fontSize: "14px", color: whitelistPath ? "var(--text-label)" : "#8c8c8c",
               whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis",
             }}>
-              {whitelistPath || "未选择程序"}
+              {whitelistPath || t("whitelist.noProgramSelected")}
             </span>
           </div>
-          <Button onClick={() => setShowWhitelistPicker(true)}>浏览</Button>
+          <Button onClick={() => setShowWhitelistPicker(true)}>{t("common.browse")}</Button>
         </div>
 
         <div style={{ fontSize: "14px", color: "var(--text-label)", margin: "20px 0 12px" }}>
-          授权期限<span style={{ fontSize: "13px", color: "#8c8c8c", marginLeft: 4 }}>（可选，留空为永久）</span>
+          {t("instance.expireAtPlain")}<span style={{ fontSize: "13px", color: "#8c8c8c", marginLeft: 4 }}>{t("whitelist.expireOptional")}</span>
         </div>
         <input
           type="date"
@@ -981,13 +1000,13 @@ function RunningPage({ instance, onChanged }: { instance: InstanceInfo; onChange
         />
 
         <div style={{ marginTop: 12, fontSize: "12px", color: "var(--text-caption)", lineHeight: 1.6 }}>
-          系统会自动解析该程序的动态库依赖一并提交。提交后需安全域创建者审核。
+          {t("whitelist.addHint")}
         </div>
       </Modal>
 
       <Modal
         open={showWhitelistDetailModal && selectedWhitelistDetail !== null}
-        title="应用白名单申请详情"
+        title={t("whitelist.detailTitle")}
         width={620}
         onClose={() => {
           setShowWhitelistDetailModal(false);
@@ -997,7 +1016,7 @@ function RunningPage({ instance, onChanged }: { instance: InstanceInfo; onChange
           <Button onClick={() => {
             setShowWhitelistDetailModal(false);
             setSelectedWhitelistDetail(null);
-          }}>关闭</Button>
+          }}>{t("common.close")}</Button>
         }
       >
         {selectedWhitelistDetail && (
@@ -1006,18 +1025,18 @@ function RunningPage({ instance, onChanged }: { instance: InstanceInfo; onChange
             gridTemplateColumns: "1fr 1fr",
             gap: "18px 24px",
           }}>
-            <InfoField label="申请编号" value={selectedWhitelistDetail.applyCode} />
-            <InfoField label="申请人" value={selectedWhitelistDetail.applicant} />
-            <InfoField label="应用名称" value={selectedWhitelistDetail.appName} />
-            <InfoField label="文件编号" value={selectedWhitelistDetail.fileCode} />
+            <InfoField label={t("audit.applyCode")} value={selectedWhitelistDetail.applyCode} />
+            <InfoField label={t("audit.applicant")} value={selectedWhitelistDetail.applicant} />
+            <InfoField label={t("whitelist.appName")} value={selectedWhitelistDetail.appName} />
+            <InfoField label={t("audit.fileCode")} value={selectedWhitelistDetail.fileCode} />
             <div style={{ display: "flex", flexDirection: "column", gap: 4, alignItems: "flex-start" }}>
-              <span style={{ fontSize: "14px", color: "var(--text-caption)" }}>状态</span>
+              <span style={{ fontSize: "14px", color: "var(--text-caption)" }}>{t("common.status")}</span>
               <StatusBadge status={selectedWhitelistDetail.status} />
             </div>
-            <InfoField label="申请时间" value={selectedWhitelistDetail.time} />
-            <InfoField label="授权期限" value={selectedWhitelistDetail.expiry} />
+            <InfoField label={t("instance.appliedAt")} value={selectedWhitelistDetail.time} />
+            <InfoField label={t("instance.expireAt")} value={selectedWhitelistDetail.expiry} />
             <div style={{ display: "flex", flexDirection: "column", gap: 4, gridColumn: "1 / -1" }}>
-              <span style={{ fontSize: "14px", color: "var(--text-caption)" }}>路径</span>
+              <span style={{ fontSize: "14px", color: "var(--text-caption)" }}>{t("common.path")}</span>
               <span style={{
                 fontSize: "16px",
                 color: "var(--text-label)",
@@ -1034,16 +1053,16 @@ function RunningPage({ instance, onChanged }: { instance: InstanceInfo; onChange
       <ServerFilePicker
         open={showImportPicker}
         mode="file"
-        title="选择要导入的文件"
+        title={t("instance.pickImportFile")}
         filter=".sealed"
-        confirmLabel="选择"
+        confirmLabel={t("common.select")}
         onPick={setImportPath}
         onClose={() => setShowImportPicker(false)}
       />
       <ServerFilePicker
         open={showExportPicker}
         mode="file"
-        title="选择要导出的文件"
+        title={t("instance.pickExportFile")}
         initialPath={mountPath}
         onPick={setExportPath}
         onClose={() => setShowExportPicker(false)}
@@ -1051,33 +1070,33 @@ function RunningPage({ instance, onChanged }: { instance: InstanceInfo; onChange
       <ServerFilePicker
         open={showWhitelistPicker}
         mode="file"
-        title="选择白名单主程序"
+        title={t("instanceCreate.pickMainProgram")}
         initialPath="/usr/bin"
-        confirmLabel="添加"
+        confirmLabel={t("common.add")}
         onPick={setWhitelistPath}
         onClose={() => setShowWhitelistPicker(false)}
       />
 
       <ConfirmDialog
         open={pendingRemoveCode !== null}
-        title="移除白名单"
-        message="移除后该程序将无法再访问实例中的数据，同时会同步移除内核白名单。确定移除吗？"
-        confirmLabel="移除"
+        title={t("whitelist.removeTitle")}
+        message={t("whitelist.removeConfirm")}
+        confirmLabel={t("common.remove")}
         danger
         onConfirm={() => { void handleRemoveWhitelist(pendingRemoveCode!); }}
         onCancel={() => setPendingRemoveCode(null)}
       />
       <ConfirmDialog
         open={showDeleteConfirm}
-        title="删除安全域实例"
+        title={t("instance.delete")}
         message={
           <>
-            删除将卸载并<b>格式化加密盘 {instance.diskPartition}</b>，实例中的数据不可恢复。
+            {t("instance.deleteRunningBefore")}<b>{t("instance.deleteRunningDisk", { disk: instance.diskPartition })}</b>{t("instance.deleteRunningAfter")}
             <br />
-            确定删除该实例吗？
+            {t("instance.deleteRunningConfirm2")}
           </>
         }
-        confirmLabel="删除"
+        confirmLabel={t("common.delete")}
         danger
         onConfirm={() => { void handleDeleteInstance(); }}
         onCancel={() => setShowDeleteConfirm(false)}
@@ -1094,6 +1113,7 @@ function RunningPage({ instance, onChanged }: { instance: InstanceInfo; onChange
  * `dv instance delete` 对它们本来就是放行的。
  */
 function EndedPage({ instance, onDeleted }: { instance: InstanceInfo; onDeleted?: () => void }) {
+  const t = useT();
   return (
     <>
       <header style={{ marginBottom: 32 }}>
@@ -1110,23 +1130,23 @@ function EndedPage({ instance, onDeleted }: { instance: InstanceInfo; onDeleted?
             gap: "24px 32px",
           }}>
             {/* 1行1列：实例编号，1行2列：名称 */}
-            <InfoField label="实例编号" value={instance.instanceCode} />
-            <InfoField label="名称" value={instance.instanceName} />
+            <InfoField label={t("instance.code")} value={instance.instanceCode} />
+            <InfoField label={t("instance.name")} value={instance.instanceName} />
 
             {/* 2行1列：状态，2行2列：磁盘分区 */}
             <div style={{ display: "flex", flexDirection: "column", gap: 4, alignItems: "flex-start" }}>
-              <span style={{ fontSize: "14px", color: "var(--text-caption)" }}>状态</span>
-              <EndedStatusBadge status={instance.statusText} />
+              <span style={{ fontSize: "14px", color: "var(--text-caption)" }}>{t("common.status")}</span>
+              <EndedStatusBadge status={instanceStatus(instance)} />
             </div>
-            <InfoField label="磁盘分区" value={instance.diskPartition} />
+            <InfoField label={t("instance.diskPartition")} value={instance.diskPartition} />
 
             {/* 3行1列：挂载路径，3行2列：创建时间 */}
-            <InfoField label="挂载路径" value="-" />
-            <InfoField label="创建时间" value={instance.createdAtText} />
+            <InfoField label={t("instance.mountPath")} value="-" />
+            <InfoField label={t("instance.createdAt")} value={instance.createdAtText} />
 
             {/* 4行1列：授权期限，4行2列：剩余运行时长 */}
-            <InfoField label="授权期限" value={formatExpireAt(instance.expireAt)} />
-            <InfoField label="剩余运行时长" value={remainingDaysText(instance.expireAt)} />
+            <InfoField label={t("instance.expireAt")} value={formatExpireAt(t, instance.expireAt)} />
+            <InfoField label={t("instance.remainingRuntime")} value={remainingDaysText(t, instance.expireAt)} />
           </div>
         </Card>
 
@@ -1137,6 +1157,7 @@ function EndedPage({ instance, onDeleted }: { instance: InstanceInfo; onDeleted?
 }
 
 function RejectedPage({ instance, creatorName }: { instance: InstanceInfo; creatorName: string }) {
+  const t = useT();
   const navigate = useNavigate();
 
   const handleReapply = () => {
@@ -1159,30 +1180,30 @@ function RejectedPage({ instance, creatorName }: { instance: InstanceInfo; creat
             gap: "24px 32px",
           }}>
             <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-              <span style={{ fontSize: "14px", color: "var(--text-caption)" }}>实例编号</span>
+              <span style={{ fontSize: "14px", color: "var(--text-caption)" }}>{t("instance.code")}</span>
               <span style={{ fontSize: "16px", color: "var(--text-label)", fontWeight: 500 }}>
                 {instance.instanceCode}
               </span>
             </div>
             <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-              <span style={{ fontSize: "14px", color: "var(--text-caption)" }}>名称</span>
+              <span style={{ fontSize: "14px", color: "var(--text-caption)" }}>{t("instance.name")}</span>
               <span style={{ fontSize: "16px", color: "var(--text-label)", fontWeight: 500 }}>
                 {instance.instanceName}
               </span>
             </div>
             <div style={{ display: "flex", flexDirection: "column", gap: 4, alignItems: "flex-start" }}>
-              <span style={{ fontSize: "14px", color: "var(--text-caption)" }}>状态</span>
-              <RejectedStatusBadge status="已拒绝" />
+              <span style={{ fontSize: "14px", color: "var(--text-caption)" }}>{t("common.status")}</span>
+              <RejectedStatusBadge status={instanceStatus(instance)} />
             </div>
             <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-              <span style={{ fontSize: "14px", color: "var(--text-caption)" }}>路径</span>
+              <span style={{ fontSize: "14px", color: "var(--text-caption)" }}>{t("common.path")}</span>
               <span style={{ fontSize: "16px", color: "var(--color-primary)", cursor: "pointer", display: "flex", alignItems: "center", gap: 4 }}>
                 {instance.diskPartition}
                 <ExternalLink size={14} />
               </span>
             </div>
             <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-              <span style={{ fontSize: "14px", color: "var(--text-caption)" }}>安全域创建方</span>
+              <span style={{ fontSize: "14px", color: "var(--text-caption)" }}>{t("instance.domainCreator")}</span>
               <span style={{ fontSize: "16px", color: "var(--text-label)", fontWeight: 500 }}>
                 {creatorName}
               </span>
@@ -1190,7 +1211,7 @@ function RejectedPage({ instance, creatorName }: { instance: InstanceInfo; creat
             <div></div>
             {/* 同上：没有"拒绝时间"字段，展示申请时间。 */}
             <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-              <span style={{ fontSize: "14px", color: "var(--text-caption)" }}>申请时间</span>
+              <span style={{ fontSize: "14px", color: "var(--text-caption)" }}>{t("instance.appliedAt")}</span>
               <span style={{ fontSize: "16px", color: "var(--text-label)", fontWeight: 500 }}>
                 {instance.createdAtText}
               </span>
@@ -1207,7 +1228,7 @@ function RejectedPage({ instance, creatorName }: { instance: InstanceInfo; creat
           alignItems: "center",
           justifyContent: "center",
         }}>
-          <div style={{ fontSize: "17px", color: "#DC2626" }}>申请被拒绝</div>
+          <div style={{ fontSize: "17px", color: "#DC2626" }}>{t("instance.rejectedTitle")}</div>
         </div>
 
         <div style={{
@@ -1222,7 +1243,7 @@ function RejectedPage({ instance, creatorName }: { instance: InstanceInfo; creat
             onMouseEnter={(e) => { e.currentTarget.style.color = "var(--link-hover)"; }}
             onMouseLeave={(e) => { e.currentTarget.style.color = "var(--color-primary)"; }}
           >
-            重新申请
+            {t("instance.reapply")}
           </div>
         </div>
       </div>
@@ -1242,6 +1263,7 @@ function CreateFailedPage({ instance, onDeleted }: {
   instance: InstanceInfo;
   onDeleted?: () => void;
 }) {
+  const t = useT();
   const navigate = useNavigate();
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
   const [deleteError, setDeleteError] = useState("");
@@ -1269,19 +1291,19 @@ function CreateFailedPage({ instance, onDeleted }: {
         <Card>
           <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "24px 32px" }}>
             {/* 1行1列：实例编号，1行2列：名称 */}
-            <InfoField label="实例编号" value={instance.instanceCode} />
-            <InfoField label="名称" value={instance.instanceName} />
+            <InfoField label={t("instance.code")} value={instance.instanceCode} />
+            <InfoField label={t("instance.name")} value={instance.instanceName} />
 
             {/* 2行1列：状态，2行2列：磁盘分区 */}
             <div style={{ display: "flex", flexDirection: "column", gap: 4, alignItems: "flex-start" }}>
-              <span style={{ fontSize: "14px", color: "var(--text-caption)" }}>状态</span>
-              <RejectedStatusBadge status={instance.statusText} />
+              <span style={{ fontSize: "14px", color: "var(--text-caption)" }}>{t("common.status")}</span>
+              <RejectedStatusBadge status={instanceStatus(instance)} />
             </div>
-            <InfoField label="磁盘分区" value={instance.diskPartition} />
+            <InfoField label={t("instance.diskPartition")} value={instance.diskPartition} />
 
             {/* 3行1列：创建时间，3行2列：授权期限 */}
-            <InfoField label="创建时间" value={instance.createdAtText} />
-            <InfoField label="授权期限" value={formatExpireAt(instance.expireAt)} />
+            <InfoField label={t("instance.createdAt")} value={instance.createdAtText} />
+            <InfoField label={t("instance.expireAt")} value={formatExpireAt(t, instance.expireAt)} />
           </div>
         </Card>
 
@@ -1295,9 +1317,9 @@ function CreateFailedPage({ instance, onDeleted }: {
           alignItems: "center",
           gap: 8,
         }}>
-          <div style={{ fontSize: "17px", color: "#DC2626" }}>实例创建失败</div>
+          <div style={{ fontSize: "17px", color: "#DC2626" }}>{t("instance.createFailedTitle")}</div>
           <div style={{ fontSize: "var(--font-body)", color: "var(--text-caption)", textAlign: "center" }}>
-            这条记录只存在于本机，未同步到服务端，无法审核或启动。删除后可重新创建。
+            {t("instance.createFailedHint")}
           </div>
         </div>
 
@@ -1310,25 +1332,25 @@ function CreateFailedPage({ instance, onDeleted }: {
         <div style={{ display: "flex", justifyContent: "center", gap: 12 }}>
           <Button variant="danger" onClick={() => setShowDeleteConfirm(true)}>
             <Trash2 size={16} />
-            删除
+            {t("common.delete")}
           </Button>
           <Button variant="secondary" onClick={() => navigate(`/domains/${instance.domainCode}/instances/create`)}>
-            重新创建
+            {t("instance.recreate")}
           </Button>
         </div>
       </div>
 
       <ConfirmDialog
         open={showDeleteConfirm}
-        title="删除安全域实例"
+        title={t("instance.delete")}
         message={
           <>
-            该实例未同步到服务端，删除只会清理本机记录，不影响磁盘 {instance.diskPartition} 上的数据。
+            {t("instance.deleteCreateFailedHint", { disk: instance.diskPartition })}
             <br />
-            确定删除吗？
+            {t("instance.deleteConfirmShort")}
           </>
         }
-        confirmLabel="删除"
+        confirmLabel={t("common.delete")}
         danger
         onConfirm={() => { void handleDelete(); }}
         onCancel={() => setShowDeleteConfirm(false)}
@@ -1352,6 +1374,7 @@ function CreateFailedPage({ instance, onDeleted }: {
  * 放行，且不带格式化警告：加密盘要到 start 才初始化，这时候删除还没碰过磁盘。
  */
 function AuthorizedPage({ instance, onChanged }: { instance: InstanceInfo; onChanged?: () => void }) {
+  const t = useT();
   const navigate = useNavigate();
   const [starting, setStarting] = useState(false);
   const [startError, setStartError] = useState("");
@@ -1363,7 +1386,8 @@ function AuthorizedPage({ instance, onChanged }: { instance: InstanceInfo; onCha
   const status = useInstanceStatus(watching ? instance.instanceCode : null);
   // 数据卷不在本机（多机登录同一账号，记录是从别的机器同步来的）就没法启动。
   const locallyAvailable = isInstanceLocallyAvailable(instance);
-  const unavailableReason = instance.localityReason || "该实例的数据盘不在本机";
+  const localityKey = localityReasonKey(instance.locality);
+  const unavailableReason = localityKey ? t(localityKey) : t("locality.notOnThisMachine");
   const startDisabled = starting || !locallyAvailable;
 
   useEffect(() => {
@@ -1433,7 +1457,7 @@ function AuthorizedPage({ instance, onChanged }: { instance: InstanceInfo; onCha
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
             <polygon points="5 3 19 12 5 21 5 3" />
           </svg>
-          {starting ? "启动中…" : "启动实例"}
+          {starting ? t("instance.starting") : t("instance.start")}
         </button>
       </header>
 
@@ -1449,25 +1473,25 @@ function AuthorizedPage({ instance, onChanged }: { instance: InstanceInfo; onCha
               fontSize: "var(--font-body)",
             }}
           >
-            {unavailableReason}。请在持有该数据盘的机器上启动本实例。
+            {t("instance.startRemote", { reason: unavailableReason })}
           </div>
         )}
         <Card>
           <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "24px 32px" }}>
             {/* 1行1列：实例编号，1行2列：名称 */}
-            <InfoField label="实例编号" value={instance.instanceCode} />
-            <InfoField label="名称" value={instance.instanceName} />
+            <InfoField label={t("instance.code")} value={instance.instanceCode} />
+            <InfoField label={t("instance.name")} value={instance.instanceName} />
 
             {/* 2行1列：状态，2行2列：磁盘分区 */}
             <div style={{ display: "flex", flexDirection: "column", gap: 4, alignItems: "flex-start" }}>
-              <span style={{ fontSize: "14px", color: "var(--text-caption)" }}>状态</span>
-              <AuthorizedStatusBadge status={instance.statusText} />
+              <span style={{ fontSize: "14px", color: "var(--text-caption)" }}>{t("common.status")}</span>
+              <AuthorizedStatusBadge status={instanceStatus(instance)} />
             </div>
-            <InfoField label="磁盘分区" value={instance.diskPartition} />
+            <InfoField label={t("instance.diskPartition")} value={instance.diskPartition} />
 
             {/* 3行1列：申请时间，3行2列：授权期限 */}
-            <InfoField label="申请时间" value={instance.createdAtText} />
-            <InfoField label="授权期限" value={formatExpireAt(instance.expireAt)} />
+            <InfoField label={t("instance.appliedAt")} value={instance.createdAtText} />
+            <InfoField label={t("instance.expireAt")} value={formatExpireAt(t, instance.expireAt)} />
           </div>
         </Card>
 
@@ -1477,7 +1501,7 @@ function AuthorizedPage({ instance, onChanged }: { instance: InstanceInfo; onCha
             background: "var(--bg-error, #fef2f2)", border: "1px solid var(--border-error, #fecaca)",
             color: "var(--text-error, #b91c1c)", fontSize: "14px",
           }}>
-            启动失败：{startError}
+            {t("instance.startFailed", { reason: startError })}
           </div>
         )}
 
@@ -1489,11 +1513,11 @@ function AuthorizedPage({ instance, onChanged }: { instance: InstanceInfo; onCha
                 background: status?.running ? "#52c41a" : "#d9d9d9",
               }} />
               <span style={{ fontSize: "14px", color: "var(--text-label)" }}>
-                {status?.running ? "实例已运行" : "等待实例进入运行状态…"}
+                {status?.running ? t("instance.isRunning") : t("instance.waitingRunning")}
               </span>
               {status?.mountPoint && (
                 <span style={{ fontSize: "13px", color: "var(--text-caption)", fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace" }}>
-                  挂载于 {status.mountPoint}
+                  {t("instance.mountedAt", { path: status.mountPoint })}
                 </span>
               )}
             </div>
@@ -1515,7 +1539,7 @@ function AuthorizedPage({ instance, onChanged }: { instance: InstanceInfo; onCha
             <line x1="12" y1="8" x2="12.01" y2="8" />
           </svg>
           <span style={{ fontSize: "14px", color: "var(--text-label)" }}>
-            此安全域实例化申请已被授权通过，点击「启动实例」即可解锁加密盘并挂载使用。
+            {t("instance.approvedHint")}
           </span>
         </div>
 
@@ -1525,7 +1549,7 @@ function AuthorizedPage({ instance, onChanged }: { instance: InstanceInfo; onCha
             background: "var(--bg-error, #fef2f2)", border: "1px solid var(--border-error, #fecaca)",
             color: "var(--text-error, #b91c1c)", fontSize: "14px",
           }}>
-            删除失败：{deleteError}
+            {t("instance.deleteFailed", { reason: deleteError })}
           </div>
         )}
       </div>
@@ -1554,37 +1578,37 @@ function AuthorizedPage({ instance, onChanged }: { instance: InstanceInfo; onCha
           onMouseUp={(e) => { e.currentTarget.style.backgroundColor = "#fff1f0"; }}
         >
           <Trash2 size={16} />
-          删除安全域实例
+          {t("instance.delete")}
         </button>
       </div>
 
       <ConfirmDialog
         open={showConfirm}
-        title="启动安全域实例"
+        title={t("instance.startTitle")}
         message={
           <>
-            启动将解锁磁盘分区 <b>{instance.diskPartition}</b> 并挂载到{" "}
-            <b>/mnt/{instance.instanceCode}</b>。
+            {t("instance.startConfirmBefore")} <b>{instance.diskPartition}</b>{" "}
+            {t("instance.startConfirmMiddle")} <b>/mnt/{instance.instanceCode}</b>{t("instance.startConfirmAfter")}
             <br />
-            确定要启动该实例吗？
+            {t("instance.startConfirm2")}
           </>
         }
-        confirmLabel="启动"
+        confirmLabel={t("instance.start")}
         pending={starting}
         onConfirm={() => { void handleStart(); }}
         onCancel={() => setShowConfirm(false)}
       />
       <ConfirmDialog
         open={showDeleteConfirm}
-        title="删除安全域实例"
+        title={t("instance.delete")}
         message={
           <>
-            该实例尚未启动，加密盘还未初始化，删除不会影响磁盘 {instance.diskPartition} 上的数据。
+            {t("instance.deleteApprovedHint", { disk: instance.diskPartition })}
             <br />
-            确定删除吗？
+            {t("instance.deleteConfirmShort")}
           </>
         }
-        confirmLabel="删除"
+        confirmLabel={t("common.delete")}
         danger
         onConfirm={() => { void handleDelete(); }}
         onCancel={() => setShowDeleteConfirm(false)}
@@ -1600,6 +1624,7 @@ export default function InstanceDetailPage({ instances, session, onUpdateInstanc
   /** 实例发生变更后通知外壳重新拉取列表。 */
   onUpdateInstance?: () => void;
 }) {
+  const t = useT();
   const { instanceCode = "" } = useParams();
   const [instance, setInstance] = useState<InstanceInfo | null>(null);
   const [loadError, setLoadError] = useState("");
@@ -1613,7 +1638,7 @@ export default function InstanceDetailPage({ instances, session, onUpdateInstanc
       .then(setInstance)
       .catch((e: ApiError) => {
         setInstance(null);
-        setLoadError(e.message || "未找到该实例");
+        setLoadError(e.message || t("instance.notFound"));
       });
   }, [instanceCode]);
 
@@ -1644,27 +1669,30 @@ export default function InstanceDetailPage({ instances, session, onUpdateInstanc
 
   if (loadError) return <EmptyState text={loadError} />;
 
-  if (!instance) return <div style={{ padding: "40px 0", textAlign: "center", color: "var(--text-caption)" }}>加载中…</div>;
+  if (!instance) return <div style={{ padding: "40px 0", textAlign: "center", color: "var(--text-caption)" }}>{t("common.loading")}</div>;
 
-  switch (instance.statusText) {
-    case "待审核":
+  // 按**数值状态码**分发，不再 switch 网关下发的中文 statusText——那串在英文
+  // 界面下一条也匹配不上，整页会集体落到 default。instanceStatus() 已经把
+  // "创建失败优先于状态码"的判定算进去了（见 utils/status.ts）。
+  const status = instanceStatus(instance);
+  switch (status.key) {
+    case "pending":
       return <PendingPage instance={instance} onDeleted={onUpdateInstance} />;
-    case "运行中":
+    case "running":
       return <RunningPage instance={instance} onChanged={handleChanged} />;
-    // 终态三兄弟共用只读详情页：EndedPage 直接展示 statusText，不写死文案。
-    // 后端的实例状态是 0-6，网关的 InstanceStatusText 把 4/5/6 分别渲染成
-    // "已结束"/"已暂停"/"已过期"——5 是欠费停服（BillingScheduleTask 的
-    // arrearsEnforceJob 把运行中压过来的），6 是授权到期。三个都必须显式列出，
-    // 漏一个就会落到 default 上，用户点进去只看到"未知的实例状态：已暂停"。
-    case "已结束":
-    case "已暂停":
-    case "已过期":
+    // 终态三兄弟共用只读详情页：EndedPage 直接展示状态徽标，不写死文案。
+    // 后端的实例状态是 0-6，4/5/6 分别是已结束/已暂停/已过期——5 是欠费停服
+    // （BillingScheduleTask 的 arrearsEnforceJob 把运行中压过来的），6 是授权到期。
+    // 三个都必须显式列出，漏一个就会落到 default 上。
+    case "ended":
+    case "paused":
+    case "expired":
       return <EndedPage instance={instance} onDeleted={onUpdateInstance} />;
-    case "已拒绝":
+    case "rejected":
       return <RejectedPage instance={instance} creatorName={creatorName} />;
-    case "已授权":
+    case "approved":
       return <AuthorizedPage instance={instance} onChanged={handleChanged} />;
-    case "创建失败":
+    case "createFailed":
       return (
         <CreateFailedPage
           instance={instance}
@@ -1674,6 +1702,6 @@ export default function InstanceDetailPage({ instances, session, onUpdateInstanc
     default:
       // 兜底不再走 PendingPage：把未知状态显示成"待审核"正是创建失败被误标的那个
       // 老问题。宁可明确说不认识，也不要糊一个看起来正常的状态。
-      return <EmptyState text={`未知的实例状态：${instance.statusText}`} />;
+      return <EmptyState text={t("instance.unknownStatus", { code: status.code })} />;
   }
 }

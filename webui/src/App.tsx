@@ -7,6 +7,7 @@ import {
 } from "./api/client";
 import ArrearsBanner from "./components/ArrearsBanner";
 import Sidebar from "./components/Sidebar";
+import { useT } from "./i18n";
 import { ErrorNotice } from "./components/ui";
 import AboutPage from "./pages/AboutPage";
 import DomainCreatePage from "./pages/DomainCreatePage";
@@ -15,9 +16,11 @@ import InstanceCreatePage from "./pages/InstanceCreatePage";
 import InstanceDetailPage from "./pages/InstanceDetailPage";
 import LoginPage from "./pages/LoginPage";
 import MessagesPage from "./pages/MessagesPage";
+import SettingsPage from "./pages/SettingsPage";
 import FileTransferPage from "./pages/FileTransferPage";
 
 export default function App() {
+  const t = useT();
   const [session, setSession] = useState<SessionInfo | null>(null);
   const [ready, setReady] = useState(false);
   const [domains, setDomains] = useState<DomainInfo[]>([]);
@@ -79,8 +82,8 @@ export default function App() {
           <Routes>
             <Route path="/" element={
               <div style={{ height: "100%", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center" }}>
-                <img src={logosvg} alt="数据安全柜" style={{ width: 100, height: 100, marginBottom: 16 }} />
-                <div style={{ fontSize: "24px", fontWeight: "bold", color: "var(--color-primary)" }}>数据安全柜控制台</div>
+                <img src={logosvg} alt={t("app.title")} style={{ width: 100, height: 100, marginBottom: 16 }} />
+                <div style={{ fontSize: "24px", fontWeight: "bold", color: "var(--color-primary)" }}>{t("app.consoleTitle")}</div>
               </div>
             } />
             {/* 创建成功后重新拉取，而不是把前端合成的对象塞进列表：创建者、公钥、
@@ -94,6 +97,7 @@ export default function App() {
             {/* 传输历史（/transfer-history）已移除：系统尚无传输记录的持久化存储，
                 该页面只能渲染编造的历史。等后端补上记录能力后再恢复。 */}
             <Route path="/file-transfer" element={<FileTransferPage />} />
+            <Route path="/settings" element={<SettingsPage />} />
             <Route path="/about" element={<AboutPage />} />
           </Routes>
         </div>

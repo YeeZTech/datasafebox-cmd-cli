@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Modal, Button } from "./ui";
 import { errorText } from "../api/useAsyncAction";
+import { useT } from "../i18n";
 
 /**
  * "添加可见用户"弹窗，创建安全域页与安全域详情页共用同一份实现。
@@ -33,6 +34,7 @@ export function AddVisibleUserModal({
   disableSubmit?: boolean;
   disableSubmitReason?: string;
 }) {
+  const t = useT();
   const [account, setAccount] = useState("");
   const [error, setError] = useState("");
   const [pending, setPending] = useState(false);
@@ -50,11 +52,11 @@ export function AddVisibleUserModal({
     const trimmed = account.trim();
     if (!trimmed || pending) return;
     if (currentUserAccount && trimmed === currentUserAccount) {
-      setError("不能添加自己为可见用户");
+      setError(t("visibleUser.cannotAddSelf"));
       return;
     }
     if (existingAccounts.includes(trimmed)) {
-      setError("该典枢号已在列表中");
+      setError(t("visibleUser.alreadyInList"));
       return;
     }
     setError("");
@@ -73,24 +75,24 @@ export function AddVisibleUserModal({
   return (
     <Modal
       open={open}
-      title="添加可见用户"
+      title={t("visibleUser.addTitle")}
       onClose={pending ? undefined : close}
       footer={
         <>
-          <Button accent onClick={close} disabled={pending}>取消</Button>
+          <Button accent onClick={close} disabled={pending}>{t("common.cancel")}</Button>
           <Button
             variant="primary"
             onClick={() => void handleAdd()}
             disabled={!account.trim() || pending || disableSubmit}
             title={disableSubmit ? disableSubmitReason : undefined}
           >
-            {pending ? "校验中…" : "添加"}
+            {pending ? t("visibleUser.verifying") : t("common.add")}
           </Button>
         </>
       }
     >
       <label style={{ display: "block", fontSize: "14px", color: "var(--text-label)", fontWeight: 500, marginBottom: 8 }}>
-        典枢号：
+        {t("visibleUser.dianshuIdLabel")}
       </label>
       <input
         type="text"
@@ -100,7 +102,7 @@ export function AddVisibleUserModal({
         onBlur={() => setFocused(false)}
         onMouseEnter={() => setHovered(true)}
         onMouseLeave={() => setHovered(false)}
-        placeholder="请输入对方的典枢号以添加可见用户"
+        placeholder={t("visibleUser.accountPlaceholder")}
         style={{
           width: "100%",
           height: 36,
@@ -139,7 +141,7 @@ export function AddVisibleUserModal({
           onMouseEnter={(e) => { e.currentTarget.style.color = "var(--link-hover)"; e.currentTarget.style.textDecoration = "underline"; }}
           onMouseLeave={(e) => { e.currentTarget.style.color = "var(--color-primary)"; e.currentTarget.style.textDecoration = "none"; }}
         >
-          什么是典枢号？
+          {t("visibleUser.whatIsDianshuId")}
         </a>
       </div>
     </Modal>

@@ -4,6 +4,8 @@
 // （0 成功；2 参数；3 未登录/已过期/会话被接管；4 权限；5 未找到；6 重名；7 状态非法）。
 // 前端据 code 分支，而不是去解析 message 文案。
 
+import { tr } from "../i18n";
+
 export interface ApiErrorBody {
   code: number;
   message: string;
@@ -54,9 +56,9 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     // 超时与网络失败在 fetch 里都是 reject，这里统一翻成 ApiError，
     // 免得各处调用方还要分辨 DOMException 与 TypeError。
     if ((err as DOMException | undefined)?.name === "AbortError" && controller) {
-      throw new ApiError(1, `请求超时（${kRequestTimeoutMs / 1000} 秒），服务可能繁忙。`, 0);
+      throw new ApiError(1, tr("error.timeout", { seconds: kRequestTimeoutMs / 1000 }), 0);
     }
-    throw new ApiError(1, "网络错误：无法连接到服务。", 0);
+    throw new ApiError(1, tr("error.network"), 0);
   } finally {
     if (timer !== undefined) {
       window.clearTimeout(timer);
@@ -70,13 +72,15 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
       payload = JSON.parse(text);
     } catch {
       // 非 JSON 响应（例如反向代理返回的错误页）不应让前端崩在 JSON.parse 上。
-      throw new ApiError(1, `服务返回了非 JSON 响应（HTTP ${response.status}）`, response.status);
+      throw new ApiError(1, tr("error.nonJson", { status: response.status }), response.status);
     }
   }
 
   if (!response.ok) {
     const body = payload as ApiErrorBody | undefined;
-    throw new ApiError(body?.code ?? 1, body?.message ?? `请求失败（HTTP ${response.status}）`,
+    // body.message 是网关/守护进程/Java 后端下发的中文自由文本，翻不了（见
+    // i18n/index.tsx 顶部的"已知限制"）；只有前端自己兜底的这句能翻。
+    throw new ApiError(body?.code ?? 1, body?.message ?? tr("error.requestFailed", { status: response.status }),
                        response.status);
   }
   return payload as T;
@@ -305,14 +309,8 @@ export interface KernelEvent {
   filePath: string;
 }
 
-/** 内核事件类型文案，与 dv events 的输出保持一致。 */
-export const EVENT_TYPE_TEXT: Record<number, string> = {
-  0: "域内文件读写被拒",
-  1: "数据外泄被拒",
-  2: "网络访问被拒",
-  3: "IPC 被拒",
-  4: "ptrace 被拒",
-};
+// 内核事件类型文案见 utils/status.ts 的 kernelEventKey()——和其余「数值码 →
+// 展示文案」的映射放在一起，这里只留数据形状。
 
 export const authApi = {
   session: () => api.get<SessionInfo>("/api/auth/session"),

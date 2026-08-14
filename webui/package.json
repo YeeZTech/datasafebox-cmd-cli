@@ -6,8 +6,9 @@
   "description": "数据安全柜可视化命令行客户端前端（由 dvwebd 托管）",
   "scripts": {
     "dev": "vite",
-    "build": "tsc --noEmit && vite build",
-    "preview": "vite preview"
+    "build": "node scripts/check-i18n.mjs && tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "check-i18n": "node scripts/check-i18n.mjs"
   },
   "dependencies": {
     "@tailwindcss/vite": "^4.3.3",

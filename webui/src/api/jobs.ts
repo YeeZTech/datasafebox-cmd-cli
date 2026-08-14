@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { tr } from "../i18n";
 import { JobEvent } from "./client";
 import { limitStreamRetries } from "./sse";
 
@@ -54,7 +55,7 @@ export function useJobStream(jobId: string | null): JobState {
         const payload = JSON.parse(event.data) as JobEvent;
         setState((prev) => ({ ...prev, ...payload, done: true }));
       } catch {
-        setState((prev) => ({ ...prev, done: true, ok: false, message: "作业结果解析失败" }));
+        setState((prev) => ({ ...prev, done: true, ok: false, message: tr("error.jobResultParse") }));
       }
       source.close();
     };
@@ -64,7 +65,7 @@ export function useJobStream(jobId: string | null): JobState {
     const close = limitStreamRetries(source, {
       onError: () => {
         // done 之后服务端会关闭连接，EventSource 照例报一次 error——那不是故障。
-        setState((prev) => (prev.done ? prev : { ...prev, streamError: "进度连接已断开" }));
+        setState((prev) => (prev.done ? prev : { ...prev, streamError: tr("error.progressStreamLost") }));
       },
     });
 
@@ -113,7 +114,7 @@ export function useTransferStream(transferId: string | null): JobState {
         const payload = JSON.parse(event.data) as JobEvent;
         setState((prev) => ({ ...prev, ...payload, done: true }));
       } catch {
-        setState((prev) => ({ ...prev, done: true, ok: false, message: "传输结果解析失败" }));
+        setState((prev) => ({ ...prev, done: true, ok: false, message: tr("error.transferResultParse") }));
       }
       source.close();
     };
@@ -123,7 +124,7 @@ export function useTransferStream(transferId: string | null): JobState {
 
     return limitStreamRetries(source, {
       onError: () => {
-        setState((prev) => (prev.done ? prev : { ...prev, streamError: "进度连接已断开" }));
+        setState((prev) => (prev.done ? prev : { ...prev, streamError: tr("error.progressStreamLost") }));
       },
     });
   }, [transferId]);

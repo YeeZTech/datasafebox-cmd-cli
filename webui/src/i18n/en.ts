@@ -1,0 +1,490 @@
+import type { MsgKey } from "./zh";
+
+/**
+ * 英文词典。
+ *
+ * 类型写成 Record<MsgKey, string> 而不是 `as const`：这样 zh.ts 里加了键而这里
+ * 没跟上时，`tsc --noEmit` 会直接报错，漏译不可能进到构建产物里。
+ *
+ * 措辞尽量沿用桌面客户端 DataSafeboxClientQT/translations/qml_zh_cn.ts 里已有的
+ * 英文原文（那份 .ts 的源语言就是英文），保证两端术语一致：
+ * Security Domain / Security Domain Instance / Visible User / Pickup Code…
+ * 新补的条目按同样的风格走。
+ */
+export const en: Record<MsgKey, string> = {
+  // ---- 应用级 ----
+  "app.title": "DataSafebox",
+  "app.consoleTitle": "DataSafebox Console",
+
+  // ---- 通用 ----
+  "common.ok": "OK",
+  "common.cancel": "Cancel",
+  "common.confirm": "Confirm",
+  "common.save": "Save",
+  "common.edit": "Edit",
+  "common.delete": "Delete",
+  "common.remove": "Remove",
+  "common.close": "Close",
+  "common.refresh": "Refresh",
+  "common.loading": "Loading…",
+  "common.processing": "Processing…",
+  "common.permanent": "Permanent",
+  "common.none": "None",
+  "common.unknown": "Unknown",
+  "common.copy": "Copy",
+  "common.copied": "Copied",
+  "common.search": "Search",
+  "common.select": "Select",
+  "common.add": "Add",
+  "common.back": "Back",
+  "common.retry": "Retry",
+  "common.yes": "Yes",
+  "common.no": "No",
+
+  // ---- 状态文案 ----
+  "status.normal": "Normal",
+  "status.running": "Running",
+  "status.closed": "Closed",
+  "status.createFailed": "Creation Failed",
+  "status.pending": "Pending Review",
+  "status.approved": "Authorized",
+  "status.rejected": "Rejected",
+  "status.ended": "Ended",
+  "status.paused": "Paused",
+  "status.expired": "Expired",
+  "status.suspended": "Suspended",
+  "status.unknown": "Unknown status ({code})",
+
+  // ---- 费用承担方 ----
+  "payer.free": "No Payment Required",
+  "payer.user": "User",
+  "payer.creator": "Creator",
+
+  // ---- 数据盘位置 ----
+  "locality.notOnThisMachine":
+    "This instance's data disk is not on this machine. Please operate from the machine holding the disk.",
+  "locality.deviceMissing":
+    "This instance's data disk is not connected. Please attach the disk and try again.",
+
+  // ---- 传输阶段 ----
+  "stage.creatingRoom": "Requesting pickup code",
+  "stage.waitingPeer": "Waiting for peer",
+  "stage.connecting": "Connecting",
+  "stage.transferring": "Transferring",
+  "stage.finished": "Ended",
+
+  // ---- 传输流水 ----
+  "transferStatus.transferring": "Transferring",
+  "transferStatus.completed": "Transfer Complete",
+  "transferStatus.failed": "Transfer Failed",
+  "transferStatus.canceled": "Canceled",
+  "transferStatus.unknown": "Unknown",
+  "transferDirection.send": "Send",
+  "transferDirection.receive": "Receive",
+
+  // ---- 内核事件类型 ----
+  "event.fileAccessDenied": "In-domain file access denied",
+  "event.exfiltrationDenied": "Data exfiltration denied",
+  "event.networkDenied": "Network access denied",
+  "event.ipcDenied": "IPC denied",
+  "event.ptraceDenied": "ptrace denied",
+  "event.unknown": "Type {type}",
+
+  // ---- 侧边栏与导航 ----
+  "nav.createDomain": "Create Security Domain",
+  "nav.domains": "Security Domains",
+  "nav.archived": "Archive",
+  "nav.instances": "Security Domain Instances",
+  "nav.fileTransfer": "File Transfer",
+  "nav.userInfo": "User Info",
+  "nav.myBills": "My Bills",
+  "nav.messages": "Messages",
+  "nav.viewDocs": "View Documentation",
+  "nav.settings": "Settings",
+  "nav.about": "About",
+  "nav.logout": "Logout",
+  "nav.notLoggedIn": "Not logged in",
+
+  // ---- 设置页 ----
+  "settings.title": "Settings",
+  "settings.language": "Language",
+  "settings.interfaceLanguage": "Interface Language:",
+  "settings.languageHint": "Takes effect immediately. Your choice is saved in this browser.",
+
+  // ---- 关于页 ----
+  "about.title": "About",
+  "about.version": "Current Version: {version}",
+  "about.userAgreement": "User Agreement",
+  "about.versionHistory": "Version History",
+  "about.copyright": "Copyright © Beijing YeeZTech Co., Ltd. All Rights Reserved",
+  "about.icp": "京公网安备11010802038645号 | 京ICP备20022436号-3 | 京EDI证京B2-20220639号",
+  "about.blockchainRecord": "Blockchain Filing No. 1101082276223860002X",
+
+  // ---- 登录页 ----
+  "login.redirecting": "Redirecting to the login page…",
+  "login.retry": "Retry Login",
+
+  // ---- 欠费提示条 ----
+  "arrears.pausedBefore":
+    "Your account has been suspended and the related functions are unavailable. Please recharge in ",
+  "arrears.pausedAfter": " as soon as possible to ensure business continuity.",
+  "arrears.arrearsBefore":
+    "Your account is in arrears and related services will be suspended soon. Please recharge in ",
+  "arrears.arrearsAfter": " as soon as possible to ensure business continuity.",
+  "arrears.billLink": "My Bills",
+
+  // ---- 添加可见用户弹窗 ----
+  "visibleUser.addTitle": "Add Visible User",
+  "visibleUser.dianshuIdLabel": "Dianshu ID:",
+  "visibleUser.accountPlaceholder": "Please enter the other party's Dianshu ID to add as visible user",
+  "visibleUser.whatIsDianshuId": "What is Dianshu ID?",
+  "visibleUser.verifying": "Verifying…",
+  "visibleUser.cannotAddSelf": "You cannot add yourself as a visible user",
+  "visibleUser.alreadyInList": "This Dianshu ID is already in the list",
+
+  // ---- 磁盘选择器 ----
+  "diskPicker.title": "Select Disk Partition",
+  "diskPicker.formatWarning":
+    "Creating an instance formats the selected partition as a LUKS encrypted disk. Existing data cannot be recovered.",
+  "diskPicker.empty": "No available block device detected",
+  "diskPicker.noFilesystem": "No filesystem",
+  "diskPicker.removable": "Removable",
+  "diskPicker.eligible": "Available",
+
+  // ---- 服务端文件选择器 ----
+  "filePicker.selectFile": "Select File",
+  "filePicker.selectDirectory": "Select Folder",
+  "filePicker.pathPlaceholder": "Type an absolute path and press Enter",
+  "filePicker.go": "Go",
+  "filePicker.parent": "Up",
+  "filePicker.showHidden": "Show hidden files",
+  "filePicker.truncated":
+    "Too many entries in this directory; only the first {limit} are shown. Use the path bar above to navigate directly.",
+  "filePicker.emptyDirectory": "Nothing selectable in this directory",
+  "filePicker.symlink": "link",
+  "filePicker.willUseDirectory": "Directory to use: ",
+  "filePicker.selected": "Selected: ",
+  "filePicker.nothingSelected": "(nothing selected)",
+  "filePicker.hintFile":
+    "Double-click a folder to enter, single-click a file to select. You are browsing files on the host running the DataSafebox service.",
+  "filePicker.hintDirectory":
+    "Double-click a folder to enter. You are browsing files on the host running the DataSafebox service.",
+
+  // ---- 通用（续）----
+  "common.actions": "Actions",
+  "common.status": "Status",
+  "common.size": "Size",
+
+  // ---- 消息中心 ----
+  "messages.filterAll": "All",
+  "messages.filterUnread": "Unread",
+  "messages.markAllRead": "Mark All as Read",
+  "messages.empty": "No messages",
+  "messages.emptyUnread": "No unread messages",
+  "messages.deleteTitle": "Delete Message",
+  "messages.deleteConfirm": "This cannot be undone. Delete this message?",
+
+  // ---- 创建安全域 ----
+  "domainCreate.nameLabel": "Name:",
+  "domainCreate.namePlaceholder": "Please enter the security domain name",
+  "domainCreate.nameLengthError": "Name must be between 2 and 32 characters",
+  "domainCreate.nameCharsError":
+    "Name contains invalid characters. Only Chinese, English letters, digits, _ and - are allowed",
+  "domainCreate.payerLabel": "Payer:",
+  "domainCreate.payerTooltip":
+    "Creating a security domain instance will incur fees (1 CNY/GB·Month). The fee can be borne by the security domain creator or the instance user.",
+  "domainCreate.visibleUsersLabel": "Visible Users:",
+  "domainCreate.colAccount": "Account",
+  "domainCreate.colName": "Name",
+  "domainCreate.descriptionLabel": "Description:",
+  "domainCreate.descriptionPlaceholder":
+    "Describe the purpose of this security domain so other users understand what it is for.",
+  "domainCreate.submitting": "Creating…",
+
+  // ---- 实例化安全域 ----
+  "instanceCreate.title": "Instantiate Security Domain",
+  "instanceCreate.domainLabel": "Security Domain:",
+  "instanceCreate.nameLabel": "Instance Name:",
+  "instanceCreate.namePlaceholder": "Please enter the instance name",
+  "instanceCreate.diskLabel": "Instance Disk Partition:",
+  "instanceCreate.diskPlaceholder": "Please select a disk partition",
+  "instanceCreate.selectDisk": "Select Disk",
+  "instanceCreate.expireLabel": "Authorization Period:",
+  "instanceCreate.expireHint": "Valid until 23:59:59 (UTC+8) on that day",
+  "instanceCreate.whitelistLabel": "Process Whitelist:",
+  "instanceCreate.whitelistUnset": "Not selected (can be added later in instance details)",
+  "instanceCreate.addProcess": "Add Process",
+  "instanceCreate.hint":
+    "Only whitelisted programs can access data inside the instance. Once you pick a main program, its dynamic library dependencies are resolved and whitelisted automatically. The selected disk partition will be formatted as an encrypted disk and existing data cannot be recovered.",
+  "instanceCreate.pickMainProgram": "Select whitelist main program",
+  "instanceCreate.submit": "Submit Application",
+  "instanceCreate.submitting": "Submitting…",
+
+  // ---- 文件传输 ----
+  "transfer.pickAndSend": "Select File and Send",
+  "transfer.pickTitle": "Select the encrypted file to send",
+  "transfer.pickupCode": "Pickup Code",
+  "transfer.copyRecvCommand": "Copy Receive Command",
+  "transfer.cancel": "Cancel Transfer",
+  "transfer.introSealed": "Pick a",
+  "transfer.introPickup":
+    "encrypted file on this machine (the host running the DataSafebox service). A 6-digit pickup code is generated; the recipient runs",
+  "transfer.introRecv": "on their own machine to collect it.",
+  "transfer.introP2p":
+    "File content is transferred peer-to-peer and never passes through the server. The pickup code is valid for 1 hour and can be used only once.",
+  "transfer.introBackground":
+    "Transfers run in the background: closing this page does not interrupt them, and returning here reattaches to any transfer still in progress.",
+  "transfer.activeHeading": "In Progress ({count})",
+  "transfer.noActive": "No transfer in progress",
+  "transfer.recordsHeading": "Transfer Records ({count})",
+  "transfer.noRecords": "No transfer records",
+  "transfer.colDirection": "Direction",
+  "transfer.colFileName": "File Name",
+  "transfer.colStartedAt": "Started At",
+  "transfer.deleteRecordTitle": "Delete Transfer Record",
+  "transfer.deleteRecordConfirm":
+    "This only removes the local record; files already transferred are unaffected. Delete it?",
+
+  // ---- 通用（续 2）----
+  "common.path": "Path",
+  "common.browse": "Browse",
+  "common.unknownError": "Unknown error",
+
+  // ---- 审核条目通用列 ----
+  "audit.applyCode": "Application ID",
+  "audit.applicant": "Applicant",
+  "audit.fileCode": "File ID",
+  "audit.fileSize": "File Size",
+
+  // ---- 实例详情 ----
+  "instance.code": "Instance ID",
+  "instance.name": "Name",
+  "instance.diskPartition": "Disk Partition",
+  "instance.createdAt": "Created At",
+  "instance.appliedAt": "Applied At",
+  "instance.expireAt": "Authorization Period",
+  "instance.expireAtPlain": "Authorization Period",
+  "instance.remainingRuntime": "Remaining Runtime",
+  "instance.mountPath": "Mount Path",
+  "instance.mountNotApplicable": "N/A (data disk is not on this machine)",
+  "instance.mountedAt": "Mounted at {path}",
+  "instance.domainCreator": "Security Domain Creator",
+  "instance.alreadyExpired": "Expired",
+  "instance.remainingDays": "{days} day(s)",
+  "instance.notFound": "Instance not found",
+  "instance.unknownStatus": "Unknown instance status (code {code})",
+
+  "instance.delete": "Delete Security Domain Instance",
+  "instance.deleteConfirm": "Are you sure you want to delete this security domain instance? This cannot be undone.",
+  "instance.deleteConfirmShort": "Delete it?",
+  "instance.deleteRunningBefore": "Deleting will unmount and ",
+  "instance.deleteRunningDisk": "format the encrypted disk {disk}",
+  "instance.deleteRunningAfter": ". Data in the instance cannot be recovered.",
+  "instance.deleteRunningConfirm2": "Delete this instance?",
+  "instance.deleteApprovedHint":
+    "This instance has not been started and its encrypted disk is not yet initialized; deleting it will not affect data on disk {disk}.",
+  "instance.deleteCreateFailedHint":
+    "This instance was never synced to the server; deleting it only clears the local record and does not affect data on disk {disk}.",
+  "instance.deleteFailed": "Delete failed: {reason}",
+
+  "instance.start": "Start Instance",
+  "instance.starting": "Starting…",
+  "instance.startTitle": "Start Security Domain Instance",
+  "instance.startConfirmBefore": "Starting will unlock disk partition",
+  "instance.startConfirmMiddle": "and mount it at",
+  "instance.startConfirmAfter": ".",
+  "instance.startConfirm2": "Are you sure you want to start this instance?",
+  "instance.startFailed": "Failed to start: {reason}",
+  "instance.startRemote": "{reason}. Please start this instance from the machine holding the data disk.",
+  "instance.approvedHint":
+    "This instantiation application has been approved. Click \u201cStart Instance\u201d to unlock and mount the encrypted disk.",
+  "instance.isRunning": "Instance is running",
+  "instance.waitingRunning": "Waiting for the instance to start…",
+  "instance.readOnlyRemote":
+    "{reason}. This page is read-only; import, export, whitelist and delete must be performed on the machine holding the data disk.",
+
+  "instance.import": "Import File",
+  "instance.importTitle": "Import File into Instance",
+  "instance.importing": "Importing…",
+  "instance.importingWait": "Importing, please wait…",
+  "instance.importProgress": "Import Progress",
+  "instance.imported": "File imported into the instance",
+  "instance.importFailed": "Import failed: {reason}",
+  "instance.importHintBefore": "files are decrypted with the security domain private key and written to",
+  "instance.importHintAfter": ".",
+  "instance.pickFileLabel": "Select File",
+  "instance.pickImportFile": "Select the file to import",
+  "instance.noFileSelected": "No file selected",
+
+  "instance.exportSection": "File Export",
+  "instance.exportFile": "Export File",
+  "instance.exportFileLabel": "File to Export",
+  "instance.exportTitle": "Apply to Export File",
+  "instance.exportEmpty": "No file export applications",
+  "instance.exportSubmitted": "Export application submitted, awaiting review by the security domain creator",
+  "instance.pickExportFile": "Select the file to export",
+  "instance.exportHintBefore": "The file must be located inside the instance mount directory",
+  "instance.exportHintAfter":
+    ". After submission it requires review by the security domain creator; export applications have no deadline and remain valid once approved.",
+
+  "instance.liveStatus": "Live Status",
+  "instance.stopped": "Stopped",
+  "instance.connecting": "Connecting…",
+  "instance.kernelEvents": "Recent kernel interception events ({count})",
+  "instance.noKernelEvents": "No interception events",
+
+  "instance.rejectedTitle": "Application Rejected",
+  "instance.reapply": "Apply Again",
+  "instance.createFailedTitle": "Instance Creation Failed",
+  "instance.createFailedHint":
+    "This record exists only on this machine and was never synced to the server, so it cannot be reviewed or started. You can recreate it after deleting.",
+  "instance.recreate": "Create Again",
+
+  // ---- 应用白名单 ----
+  "whitelist.section": "Application Whitelist",
+  "whitelist.add": "Add to Whitelist",
+  "whitelist.addTitle": "Add Application Whitelist",
+  "whitelist.addHint":
+    "The program's dynamic library dependencies are resolved and submitted along with it. Requires review by the security domain creator.",
+  "whitelist.appName": "Application Name",
+  "whitelist.empty": "No application whitelist applications",
+  "whitelist.detailTitle": "Application Whitelist Details",
+  "whitelist.mainProgramLabel": "Main Program Path",
+  "whitelist.noProgramSelected": "No program selected",
+  "whitelist.expireOptional": "(optional, leave empty for permanent)",
+  "whitelist.removeTitle": "Remove from Whitelist",
+  "whitelist.removeConfirm":
+    "Once removed, the program can no longer access data in the instance, and the kernel whitelist entry is removed as well. Remove it?",
+  "whitelist.submitted": "Whitelist application submitted, awaiting review by the security domain creator",
+
+  // ---- 通用（续 3）----
+  "common.view": "View",
+  "common.noData": "No data",
+
+  // ---- 审核（续）----
+  "audit.approve": "Approve",
+  "audit.reject": "Reject",
+  "audit.validUntil": "Requested Authorization Valid Until",
+  "audit.belongsToDomain": "Security Domain",
+  "audit.belongsToInstance": "Instance",
+
+  // ---- 创建安全域（续）----
+  "domainCreate.payerPlain": "Payer",
+  "domainCreate.visibleUsersPlain": "Visible Users",
+
+  // ---- 实例化安全域（续）----
+  "instanceCreate.nameLabelPlain": "Instance Name",
+
+  // ---- 安全域详情 ----
+  "domain.code": "ID",
+  "domain.creator": "Creator",
+  "domain.creatorDianshuId": "Creator Dianshu ID",
+  "domain.dianshuId": "Dianshu ID",
+  "domain.nickname": "Nickname",
+  "domain.closedAt": "Deactivated At",
+  "domain.descriptionPlain": "Description",
+  "domain.descriptionPlaceholder": "Please enter a security domain description",
+  "domain.noDescription": "No description",
+  "domain.instanceSize": "Instance Size",
+  "domain.payerTooltipShort": "Who pays the fees incurred after the security domain is instantiated",
+  "domain.inactiveNotSupported": "Security domain is deactivated, this operation is not supported",
+  "domain.onlyCreatorCanRemoveUser": "Only the creator can remove visible users",
+
+  "domain.createInstance": "Create Security Domain Instance",
+  "domain.relatedInstances": "Related Security Domain Instances",
+  "domain.whitelistAudits": "Application Whitelist Review",
+  "domain.exportAudits": "File Export Review",
+  "domain.instanceApplyDetail": "Security Domain Instance Application",
+  "domain.whitelistApply": "Application Whitelist Request",
+  "domain.whitelistDetail": "Application Whitelist Details",
+  "domain.whitelistDependencies": "Whitelist Dependency Files",
+  "domain.executableName": "Executable Name",
+  "domain.hash": "Hash",
+  "domain.exportDetail": "File Export Details",
+  "domain.exportedFile": "File Requested for Export",
+
+  "domain.encryptedFiles": "Encrypted Files",
+  "domain.encryptRecordsHint": "Encryption records of this security domain",
+  "domain.encryptFile": "Encrypt File",
+  "domain.encryptToDomain": "Encrypt File into This Security Domain",
+  "domain.encryptCreatorOnly":
+    "Encryption can only be performed by the security domain creator. As a user, you only need to receive the encrypted files and import them into a security domain instance to use them normally.",
+  "domain.encryptEmpty": "No records yet. Click \u201cEncrypt File into This Security Domain\u201d at the top right to start.",
+  "domain.encryptedAt": "Encrypted At",
+  "domain.saveDirectory": "Save Directory",
+  "domain.encrypting": "Encrypting…",
+  "domain.encryptingWait": "Encrypting the file, please wait…",
+  "domain.encryptProgress": "Encryption Progress",
+  "domain.encryptedBytes": "Encrypted {processed} / {total}",
+  "domain.encryptFailed": "Encryption failed: {reason}",
+  "domain.encryptFailedShort": "Encryption failed",
+  "domain.encryptStreamLost":
+    "{reason}. Encryption continues in the background; refresh the page later and check the result in the Encrypted Files list below.",
+  "domain.encryptSuccess": "Encryption Succeeded",
+  "domain.encryptSuccessHint":
+    "The file was encrypted successfully. You can send it to the user, who can import it into a security domain instance and use it normally.",
+  "domain.outputPath": "Output Path",
+  "domain.outputPathOptional": "(optional, defaults to the source file's directory)",
+  "domain.noPathSelected": "No path selected",
+  "domain.pickEncryptSource": "Select the file to encrypt",
+  "domain.pickEncryptOutDir": "Select the encryption output directory",
+
+  "domain.sendEncryptedFile": "Send Encrypted File",
+  "domain.transferFile": "Transfer File",
+  "domain.generatePickupCode": "Generate Pickup Code",
+  "domain.pickupCodeHint": "Pickup code (valid for 1 hour, single use)",
+  "domain.recvCommandHint": "The recipient runs the following command to receive the file",
+  "domain.transferCloseHint":
+    "Closing this dialog does not interrupt the transfer; the pickup code remains usable while valid.",
+  "domain.fileToSend": "File to send",
+
+  "domain.deactivate": "Deactivate This Security Domain",
+  "domain.remove": "Remove This Security Domain",
+  "domain.removeConfirmTitle": "Remove This Security Domain?",
+  "domain.removeConfirmHint":
+    "After removal, this security domain will disappear from the list. This operation cannot be undone.",
+  "domain.archive": "Archive This Security Domain",
+  "domain.restore": "Restore This Security Domain",
+  "domain.archiveHint": "Move this security domain to the archive directory; data and features remain unchanged",
+  "domain.restoreHint": "Move this security domain back to the security domain directory; original configuration remains unchanged",
+  "domain.archived": "Archived",
+  "domain.restored": "Restored",
+
+  // ---- 功能介绍引导 ----
+  "guide.viewIntro": "View Feature Guide",
+  "guide.prev": "Previous",
+  "guide.next": "Next",
+  "guide.dontShowAgain": "Don't show again",
+  "guide.visibleUserList": "Visible User List",
+  "guide.instanceList": "Security Domain Instance List",
+  "guide.whitelistList": "Application Whitelist Review List",
+  "guide.exportList": "File Export Review List",
+  "guide.step1":
+    "Encrypt ordinary files into security-domain-exclusive encrypted files usable only within this domain's instances. Once encrypted, they can be transferred directly to domain users, keeping files secure and controlled during transfer and use.",
+  "guide.step2":
+    "Click the button to create a security domain instance. An instance is the domain's encrypted storage space on a device; after creation it must be reviewed and authorized by the domain creator before it can be mounted and used.",
+  "guide.step3":
+    "Manage who can view this security domain. Added users can view the domain and apply for instances; the creator can add or remove visible users anytime.",
+  "guide.step4":
+    "Shows every instance requested by domain users under this security domain, including instance details, running state and storage. The domain creator can review applications here and manage the full instance lifecycle.",
+  "guide.step5":
+    "Review process/application whitelist requests submitted by domain users. Once approved, the process or application can run and read/write files inside domain instances; non-whitelisted applications cannot access encrypted data in the instance.",
+  "guide.step6":
+    "Review file export requests submitted by domain users; the creator can approve or reject them. Only approved files can be exported outside the instance per the authorization policy, keeping data secure and controlled.",
+  "guide.instanceStatusLegend": "Instance status legend:",
+  "guide.legendPending": "Pending Review: the domain user has submitted an instance application awaiting the creator's review",
+  "guide.legendApproved": "Authorized: the application is approved and the instance is ready to start",
+  "guide.legendRunning": "Running: the instance has started and is in use",
+  "guide.legendRejected": "Rejected: the instance application was not approved",
+  "guide.legendEnded": "Ended: the instance has stopped running",
+
+  // ---- 请求层错误 ----
+  "error.timeout": "Request timed out after {seconds}s. The service may be busy.",
+  "error.network": "Network error: cannot reach the service.",
+  "error.nonJson": "The service returned a non-JSON response (HTTP {status})",
+  "error.requestFailed": "Request failed (HTTP {status})",
+  "error.actionFailed": "Operation failed",
+  "error.jobResultParse": "Failed to parse the job result",
+  "error.transferResultParse": "Failed to parse the transfer result",
+  "error.progressStreamLost": "Progress connection lost",
+};

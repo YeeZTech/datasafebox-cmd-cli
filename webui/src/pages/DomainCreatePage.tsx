@@ -4,23 +4,38 @@ import { domainApi, userApi, type SessionInfo } from "../api/client";
 import { errorText } from "../api/useAsyncAction";
 import { Toast } from "../components/ui";
 import { AddVisibleUserModal } from "../components/AddVisibleUserModal";
+import { useT } from "../i18n";
+import type { MsgKey } from "../i18n/zh";
 
-/** 名称校验规则与错误文案取自 Qt 端 SecurityDomainForm.qml 的 domainNameError。 */
-function domainNameError(trimmed: string): string {
-  if (trimmed.length === 0) return "";
-  if (trimmed.length < 2 || trimmed.length > 32) return "名称必须介于2到32个字符之间";
-  if (!/^[A-Za-z0-9_\-一-鿿]+$/.test(trimmed)) return "名称包含非法字符，仅支持中文、英文、数字、_和-";
-  return "";
+/**
+ * 名称校验规则取自 Qt 端 SecurityDomainForm.qml 的 domainNameError。
+ *
+ * 返回的是词典键而不是文案：校验函数不在组件里，取不到 hook；而且规则本身
+ * （长度、字符集）与语言无关。正则里的 `一-鿿` 是**数据规则**——安全域名允许
+ * 用中文，跟界面语言没有关系，不要跟着翻译动它。
+ */
+function domainNameErrorKey(trimmed: string): MsgKey | null {
+  if (trimmed.length === 0) return null;
+  if (trimmed.length < 2 || trimmed.length > 32) return "domainCreate.nameLengthError";
+  if (!/^[A-Za-z0-9_\-一-鿿]+$/.test(trimmed)) return "domainCreate.nameCharsError";
+  return null;
 }
 
+/** 费用承担方，值与 payType 同源：1 = 创建方，2 = 使用方（见 bridge::PayerText）。 */
+const PAY_TYPE_CREATOR = 1;
+const PAY_TYPE_USER = 2;
+
 export default function DomainCreatePage({ session, onDomainCreated }: { session?: SessionInfo | null; onDomainCreated?: () => void }) {
+  const t = useT();
   const navigate = useNavigate();
   const [domainName, setDomainName] = useState("");
   const [nameFocused, setNameFocused] = useState(false);
   const [nameHovered, setNameHovered] = useState(false);
   // 默认不选中：对应 Qt 端 SecurityDomainForm.qml 的 payer: ""——费用承担方虽然
   // 有默认惯例，但谁掏钱必须是用户主动点出来的，不能替他们悄悄选好。
-  const [payer, setPayer] = useState("");
+  // 存 payType 数值而不是中文文案："使用方" 这种串一旦进了 state，切到英文
+  // 界面后 payer === "使用方" 就永远为假，提交上去的付费方会静默变成创建方。
+  const [payer, setPayer] = useState<number | null>(null);
   const [showPayerTooltip, setShowPayerTooltip] = useState(false);
   const [visibleUsers, setVisibleUsers] = useState<{ id: string; account: string; name: string }[]>([]);
   const [description, setDescription] = useState("");
@@ -31,8 +46,9 @@ export default function DomainCreatePage({ session, onDomainCreated }: { session
   const [submitError, setSubmitError] = useState("");
 
   const trimmedName = domainName.trim();
-  const nameError = domainNameError(trimmedName);
-  const isDisabled = !trimmedName || !!nameError || !payer || submitting;
+  const nameErrorKey = domainNameErrorKey(trimmedName);
+  const nameError = nameErrorKey ? t(nameErrorKey) : "";
+  const isDisabled = !trimmedName || !!nameError || payer === null || submitting;
 
   const handleSubmit = async () => {
     if (isDisabled) return;
@@ -43,7 +59,7 @@ export default function DomainCreatePage({ session, onDomainCreated }: { session
       // src/cli/commands/domain/create_command.cpp 与 bridge::PayerText）。
       const result = await domainApi.create({
         name: domainName.trim(),
-        payType: payer === "使用方" ? 2 : 1,
+        payType: payer ?? PAY_TYPE_CREATOR,
         remarks: description.trim() || undefined,
         users: visibleUsers.map((u) => u.account),
       });
@@ -90,7 +106,7 @@ export default function DomainCreatePage({ session, onDomainCreated }: { session
       boxSizing: "border-box",
     }}>
       <h1 style={{ fontSize: "24px", fontWeight: "bold", color: "var(--text-heading)", margin: 0, marginBottom: 32 }}>
-        创建安全域
+        {t("nav.createDomain")}
       </h1>
 
       <div style={{
@@ -115,7 +131,7 @@ export default function DomainCreatePage({ session, onDomainCreated }: { session
               paddingTop: 8,
               flexShrink: 0,
             }}>
-              <span style={{ color: "var(--required-marker)" }}>*</span>名称：
+              <span style={{ color: "var(--required-marker)" }}>*</span>{t("domainCreate.nameLabel")}
             </label>
             <div style={{ flex: 1 }}>
               <input
@@ -126,7 +142,7 @@ export default function DomainCreatePage({ session, onDomainCreated }: { session
                 onBlur={() => setNameFocused(false)}
                 onMouseEnter={() => setNameHovered(true)}
                 onMouseLeave={() => setNameHovered(false)}
-                placeholder="请输入安全域名称"
+                placeholder={t("domainCreate.namePlaceholder")}
                 style={{
                   width: "100%",
                   height: 36,
@@ -161,7 +177,7 @@ export default function DomainCreatePage({ session, onDomainCreated }: { session
               flexShrink: 0,
               whiteSpace: "nowrap",
             }}>
-              <span style={{ color: "var(--required-marker)" }}>*</span>费用承担方：
+              <span style={{ color: "var(--required-marker)" }}>*</span>{t("domainCreate.payerLabel")}
               <span
                 style={{
                   position: "relative",
@@ -197,7 +213,7 @@ export default function DomainCreatePage({ session, onDomainCreated }: { session
                     zIndex: 100,
                     boxShadow: "0 2px 8px rgba(0,0,0,0.15)",
                   }}>
-                    创建安全域实例将产生费用（1元/GB·月）。费用可由安全域创建者或实例使用者承担。
+                    {t("domainCreate.payerTooltip")}
                   </div>
                 )}
               </span>
@@ -215,16 +231,16 @@ export default function DomainCreatePage({ session, onDomainCreated }: { session
                   <input
                     type="radio"
                     name="payer"
-                    value="创建方"
-                    checked={payer === "创建方"}
-                    onChange={(e) => setPayer(e.target.value)}
+                    value={PAY_TYPE_CREATOR}
+                    checked={payer === PAY_TYPE_CREATOR}
+                    onChange={() => setPayer(PAY_TYPE_CREATOR)}
                     style={{
                       width: 16,
                       height: 16,
                       accentColor: "var(--color-primary)",
                     }}
                   />
-                  创建方
+                  {t("payer.creator")}
                 </label>
                 <label style={{
                   display: "flex",
@@ -237,16 +253,16 @@ export default function DomainCreatePage({ session, onDomainCreated }: { session
                   <input
                     type="radio"
                     name="payer"
-                    value="使用方"
-                    checked={payer === "使用方"}
-                    onChange={(e) => setPayer(e.target.value)}
+                    value={PAY_TYPE_USER}
+                    checked={payer === PAY_TYPE_USER}
+                    onChange={() => setPayer(PAY_TYPE_USER)}
                     style={{
                       width: 16,
                       height: 16,
                       accentColor: "var(--color-primary)",
                     }}
                   />
-                  使用方
+                  {t("payer.user")}
                 </label>
               </div>
             </div>
@@ -265,7 +281,7 @@ export default function DomainCreatePage({ session, onDomainCreated }: { session
               paddingTop: 8,
               flexShrink: 0,
             }}>
-              可见用户：
+              {t("domainCreate.visibleUsersLabel")}
             </label>
             <div style={{ flex: 1 }}>
               <button
@@ -296,15 +312,15 @@ export default function DomainCreatePage({ session, onDomainCreated }: { session
                   <line x1="19" y1="8" x2="19" y2="14" />
                   <line x1="16" y1="11" x2="22" y2="11" />
                 </svg>
-                添加可见用户
+                {t("visibleUser.addTitle")}
               </button>
 
               {visibleUsers.length > 0 && (
                 <div style={{ border: "1px solid var(--border-field)", borderRadius: 6, overflow: "hidden", marginTop: 8 }}>
                   <div style={{ display: "flex", minHeight: 40, alignItems: "center", padding: "0 8px", borderBottom: "1px solid rgba(0,0,0,0.1)" }}>
-                    <div style={{ flex: 1, fontSize: "16px", color: "var(--text-label)", fontWeight: 500, textAlign: "left", paddingLeft: 8 }}>账号</div>
-                    <div style={{ flex: 1, fontSize: "16px", color: "var(--text-label)", fontWeight: 500, textAlign: "left", paddingLeft: 48 }}>名称</div>
-                    <div style={{ width: 96, fontSize: "16px", color: "var(--text-label)", fontWeight: 500, textAlign: "right" }}>操作</div>
+                    <div style={{ flex: 1, fontSize: "16px", color: "var(--text-label)", fontWeight: 500, textAlign: "left", paddingLeft: 8 }}>{t("domainCreate.colAccount")}</div>
+                    <div style={{ flex: 1, fontSize: "16px", color: "var(--text-label)", fontWeight: 500, textAlign: "left", paddingLeft: 48 }}>{t("domainCreate.colName")}</div>
+                    <div style={{ width: 96, fontSize: "16px", color: "var(--text-label)", fontWeight: 500, textAlign: "right" }}>{t("common.actions")}</div>
                   </div>
                   {visibleUsers.map((user, i) => (
                     <div
@@ -330,7 +346,7 @@ export default function DomainCreatePage({ session, onDomainCreated }: { session
                           }}
                           onMouseEnter={(e) => { e.currentTarget.style.backgroundColor = "rgba(251,44,54,0.1)"; }}
                           onMouseLeave={(e) => { e.currentTarget.style.backgroundColor = "transparent"; }}
-                        >移除</span>
+                        >{t("common.remove")}</span>
                       </div>
                     </div>
                   ))}
@@ -352,7 +368,7 @@ export default function DomainCreatePage({ session, onDomainCreated }: { session
               paddingTop: 8,
               flexShrink: 0,
             }}>
-              描述：
+              {t("domainCreate.descriptionLabel")}
             </label>
             <div style={{ flex: 1 }}>
               <textarea
@@ -362,7 +378,7 @@ export default function DomainCreatePage({ session, onDomainCreated }: { session
                 onBlur={() => setDescFocused(false)}
                 onMouseEnter={() => setDescHovered(true)}
                 onMouseLeave={() => setDescHovered(false)}
-                placeholder="请描述安全域的用途等信息，以便其他用户了解该安全域的用途。"
+                placeholder={t("domainCreate.descriptionPlaceholder")}
                 maxLength={500}
                 style={{
                   width: "100%",
@@ -434,7 +450,7 @@ export default function DomainCreatePage({ session, onDomainCreated }: { session
               }
             }}
           >
-            {submitting ? "创建中…" : "创建安全域"}
+            {submitting ? t("domainCreate.submitting") : t("nav.createDomain")}
           </button>
         </div>
       </div>

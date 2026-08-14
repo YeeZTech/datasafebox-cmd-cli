@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { BlockDevice, fsApi } from "../api/client";
 import { errorText } from "../api/useAsyncAction";
+import { useT } from "../i18n";
 import { Button, Modal } from "./ui";
 
 // 磁盘选择器（对应 dv instance create --disk）。
@@ -12,6 +13,7 @@ export function DiskPicker({ open, onPick, onClose }: {
   onPick: (device: BlockDevice) => void;
   onClose: () => void;
 }) {
+  const t = useT();
   const [devices, setDevices] = useState<BlockDevice[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
@@ -33,14 +35,14 @@ export function DiskPicker({ open, onPick, onClose }: {
   return (
     <Modal
       open={open}
-      title="选择磁盘分区"
+      title={t("diskPicker.title")}
       width={680}
       onClose={onClose}
       footer={
         <>
-          <Button onClick={onClose}>取消</Button>
+          <Button onClick={onClose}>{t("common.cancel")}</Button>
           <Button variant="primary" disabled={!selected} onClick={() => { if (selected) { onPick(selected); onClose(); } }}>
-            选择
+            {t("common.select")}
           </Button>
         </>
       }
@@ -56,15 +58,15 @@ export function DiskPicker({ open, onPick, onClose }: {
         padding: "10px 12px", marginBottom: 12, borderRadius: 4,
         background: "#fffbe6", color: "#874d00", fontSize: "12px", lineHeight: 1.6,
       }}>
-        创建实例会把选中的分区格式化为 LUKS 加密盘，原有数据将不可恢复。
+        {t("diskPicker.formatWarning")}
       </div>
 
       <div style={{ maxHeight: 360, overflowY: "auto", border: "1px solid var(--border-separator, #e8e8e8)", borderRadius: 4 }}>
         {loading ? (
-          <div style={{ padding: "40px 0", textAlign: "center", color: "var(--text-caption)", fontSize: "13px" }}>加载中…</div>
+          <div style={{ padding: "40px 0", textAlign: "center", color: "var(--text-caption)", fontSize: "13px" }}>{t("common.loading")}</div>
         ) : devices.length === 0 ? (
           <div style={{ padding: "40px 0", textAlign: "center", color: "var(--text-caption)", fontSize: "13px" }}>
-            未检测到可用的块设备
+            {t("diskPicker.empty")}
           </div>
         ) : (
           devices.map((device) => {
@@ -88,13 +90,13 @@ export function DiskPicker({ open, onPick, onClose }: {
                 <div style={{ flex: 1 }}>
                   <div style={{ fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace" }}>{device.path}</div>
                   <div style={{ fontSize: "12px", color: "var(--text-caption)", marginTop: 2 }}>
-                    {[device.model, device.fsType || "无文件系统", device.label].filter(Boolean).join(" · ")}
-                    {device.removable ? " · 可移动" : ""}
+                    {[device.model, device.fsType || t("diskPicker.noFilesystem"), device.label].filter(Boolean).join(" · ")}
+                    {device.removable ? ` · ${t("diskPicker.removable")}` : ""}
                   </div>
                 </div>
                 <div style={{ width: 90, textAlign: "right" }}>{device.sizeText}</div>
                 <div style={{ width: 190, textAlign: "right", fontSize: "12px", color: device.eligible ? "#1a7f45" : "#b45309" }}>
-                  {device.eligible ? "可用" : device.ineligibleReason}
+                  {device.eligible ? t("diskPicker.eligible") : device.ineligibleReason}
                 </div>
               </div>
             );

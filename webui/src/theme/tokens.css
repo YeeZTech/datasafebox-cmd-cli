@@ -79,18 +79,21 @@
   --font-family: "Inter", "Microsoft YaHei", system-ui, -apple-system, sans-serif;
 }
 
-/* 状态徽标色板：键为后端返回的中文状态值，与 Colors.qml 的 statusColors 一一对应。 */
-.badge[data-status="待审核"] { --badge-bg: #fef3c6; --badge-border: #fee685; --badge-text: #bb4d00; --badge-dot: #f0b100; }
-.badge[data-status="已授权"] { --badge-bg: #dcfce7; --badge-border: #b9f8cf; --badge-text: #008236; --badge-dot: #00c950; }
-.badge[data-status="已拒绝"] { --badge-bg: #ffe2e2; --badge-border: #ffc9c9; --badge-text: #c10007; --badge-dot: #d4183d; }
-.badge[data-status="创建失败"] { --badge-bg: #ffe2e2; --badge-border: #ffc9c9; --badge-text: #c10007; --badge-dot: #d4183d; }
-.badge[data-status="正常"] { --badge-bg: #dcfce7; --badge-border: #b9f8cf; --badge-text: #008236; --badge-dot: #00c950; }
-.badge[data-status="运行中"] { --badge-bg: #dcfce7; --badge-border: #b9f8cf; --badge-text: #008236; --badge-dot: #00c950; }
-.badge[data-status="已关闭"] { --badge-bg: #f1f5f9; --badge-border: #e2e8f0; --badge-text: #314158; --badge-dot: #90a1b9; }
-.badge[data-status="停用"], .badge[data-status="已停用"] { --badge-bg: #ffe2e2; --badge-border: #ffc9c9; --badge-text: #c10007; --badge-dot: #d4183d; }
-.badge[data-status="已结束"] { --badge-bg: #f1f5f9; --badge-border: #e2e8f0; --badge-text: #314158; --badge-dot: #90a1b9; }
-.badge[data-status="已暂停"] { --badge-bg: #f1f5f9; --badge-border: #e2e8f0; --badge-text: #314158; --badge-dot: #90a1b9; }
-.badge[data-status="已过期"] { --badge-bg: #f1f5f9; --badge-border: #e2e8f0; --badge-text: #314158; --badge-dot: #90a1b9; }
+/* 状态徽标色板。
+   键是 utils/status.ts 的 StatusKey（语义码），**不是**后端返回的中文文案——
+   界面切到英文后中文选择器一条也匹配不上，徽标会集体退化成默认灰。色值本身
+   与 Colors.qml 的 statusColors 一一对应，没有变。 */
+.badge[data-status="pending"] { --badge-bg: #fef3c6; --badge-border: #fee685; --badge-text: #bb4d00; --badge-dot: #f0b100; }
+.badge[data-status="approved"] { --badge-bg: #dcfce7; --badge-border: #b9f8cf; --badge-text: #008236; --badge-dot: #00c950; }
+.badge[data-status="rejected"] { --badge-bg: #ffe2e2; --badge-border: #ffc9c9; --badge-text: #c10007; --badge-dot: #d4183d; }
+.badge[data-status="createFailed"] { --badge-bg: #ffe2e2; --badge-border: #ffc9c9; --badge-text: #c10007; --badge-dot: #d4183d; }
+.badge[data-status="normal"] { --badge-bg: #dcfce7; --badge-border: #b9f8cf; --badge-text: #008236; --badge-dot: #00c950; }
+.badge[data-status="running"] { --badge-bg: #dcfce7; --badge-border: #b9f8cf; --badge-text: #008236; --badge-dot: #00c950; }
+.badge[data-status="closed"] { --badge-bg: #f1f5f9; --badge-border: #e2e8f0; --badge-text: #314158; --badge-dot: #90a1b9; }
+.badge[data-status="suspended"] { --badge-bg: #ffe2e2; --badge-border: #ffc9c9; --badge-text: #c10007; --badge-dot: #d4183d; }
+.badge[data-status="ended"] { --badge-bg: #f1f5f9; --badge-border: #e2e8f0; --badge-text: #314158; --badge-dot: #90a1b9; }
+.badge[data-status="paused"] { --badge-bg: #f1f5f9; --badge-border: #e2e8f0; --badge-text: #314158; --badge-dot: #90a1b9; }
+.badge[data-status="expired"] { --badge-bg: #f1f5f9; --badge-border: #e2e8f0; --badge-text: #314158; --badge-dot: #90a1b9; }
 
 * { box-sizing: border-box; }
 

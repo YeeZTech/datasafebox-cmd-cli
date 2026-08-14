@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 
 import { ApiError, messageApi, type MessageInfo } from "../api/client";
 import { ConfirmDialog, ErrorNotice, Pagination } from "../components/ui";
+import { useT } from "../i18n";
 
 // 对应桌面端 AppConfig::MESSAGE_CENTER_PAGE_SIZE。
 const PAGE_SIZE = 10;
@@ -17,6 +18,7 @@ function formatDate(text: string): string {
 }
 
 export default function MessagesPage({ onMessagesChanged }: { onMessagesChanged?: () => void }) {
+  const t = useT();
   const [messages, setMessages] = useState<MessageInfo[]>([]);
   const [error, setError] = useState("");
   const [filter, setFilter] = useState<Filter>("all");
@@ -68,16 +70,16 @@ export default function MessagesPage({ onMessagesChanged }: { onMessagesChanged?
 
   return (
     <>
-      <h1 style={{ fontSize: "var(--font-h1)", fontWeight: 500, color: "var(--text-primary)", marginBottom: 24 }}>消息</h1>
+      <h1 style={{ fontSize: "var(--font-h1)", fontWeight: 500, color: "var(--text-primary)", marginBottom: 24 }}>{t("nav.messages")}</h1>
       {error && <ErrorNotice message={error} />}
 
       <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 16 }}>
         <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-          <FilterTab label="全部" active={filter === "all"} onClick={() => changeFilter("all")} />
+          <FilterTab label={t("messages.filterAll")} active={filter === "all"} onClick={() => changeFilter("all")} />
           <span style={{ fontSize: "var(--font-h3)", color: "var(--border)" }}>/</span>
-          <FilterTab label="未读" active={filter === "unread"} onClick={() => changeFilter("unread")} />
+          <FilterTab label={t("messages.filterUnread")} active={filter === "unread"} onClick={() => changeFilter("unread")} />
         </div>
-        <MarkAllReadButton onClick={markAllRead} />
+        <MarkAllReadButton label={t("messages.markAllRead")} onClick={markAllRead} />
       </div>
 
       {shown.length === 0 ? (
@@ -85,7 +87,7 @@ export default function MessagesPage({ onMessagesChanged }: { onMessagesChanged?
           height: 200, display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center",
           gap: 8, color: "var(--text-counter)", fontSize: "var(--font-body)",
         }}>
-          {filter === "unread" ? "暂无未读消息" : "暂无消息"}
+          {filter === "unread" ? t("messages.emptyUnread") : t("messages.empty")}
         </div>
       ) : (
         <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
@@ -99,9 +101,9 @@ export default function MessagesPage({ onMessagesChanged }: { onMessagesChanged?
 
       <ConfirmDialog
         open={pendingDelete !== null}
-        title="删除消息"
-        message="删除后不可恢复，确定删除这条消息吗？"
-        confirmLabel="删除"
+        title={t("messages.deleteTitle")}
+        message={t("messages.deleteConfirm")}
+        confirmLabel={t("common.delete")}
         danger
         onConfirm={confirmDelete}
         onCancel={() => setPendingDelete(null)}
@@ -139,7 +141,7 @@ function FilterTab({ label, active, onClick }: { label: string; active: boolean;
 }
 
 // 对应 MessageCenter.qml 右上角的"一键已读"按钮（描边 + 图标）。
-function MarkAllReadButton({ onClick }: { onClick: () => void }) {
+function MarkAllReadButton({ label, onClick }: { label: string; onClick: () => void }) {
   const [hovered, setHovered] = useState(false);
   return (
     <button
@@ -165,7 +167,7 @@ function MarkAllReadButton({ onClick }: { onClick: () => void }) {
         <polyline points="18 6 7 17 2 12" />
         <polyline points="22 6 11 17 9 15" />
       </svg>
-      全部标记已读
+      {label}
     </button>
   );
 }

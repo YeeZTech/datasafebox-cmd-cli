@@ -3,6 +3,8 @@ import { NavLink, useLocation, useNavigate } from "react-router-dom";
 
 import type { DomainInfo, InstanceInfo, SessionInfo } from "../api/client";
 import { HELP_DOCS_URL, userCenterUrl, walletUrl } from "../config/appLinks";
+import { useT } from "../i18n";
+import { domainStatus, instanceStatus, type StatusKey } from "../utils/status";
 
 // 菜单项图标组件
 function MenuIcon({ icon }: { icon: string }) {
@@ -125,26 +127,26 @@ function MenuItem({ icon, label, active, to, onClick, onClose, badge }: { icon: 
   return content;
 }
 
-const STATUS_COLORS: Record<string, string> = {
-  "运行中": "#00c950",
-  "正常": "#00c950",
-  "待审核": "#f0b100",
-  "已授权": "#0f4c81",
-  "已拒绝": "#d4183d",
-  "已关闭": "#90a1b9",
-  "已结束": "#90a1b9",
-  // 欠费停服与授权到期：与已结束同为终态灰。显式写出来，别指望 getStatusColor
-  // 的默认灰"碰巧对"——后端再扩一个状态，那个默认值就未必还合适了。
-  "已暂停": "#90a1b9",
-  "已过期": "#90a1b9",
-  "已停用": "#90a1b9",
-  "创建失败": "#d4183d",
-  "停用": "#d4183d",
+// 导航项前面那颗状态圆点的颜色。键是 utils/status.ts 的 StatusKey，不是中文
+// 文案——英文界面下中文键一条也匹配不上，圆点会集体变灰。
+//
+// 写成 Record<StatusKey, string> 而不是 Record<string, string>：StatusKey 再加
+// 一个成员时 tsc 会逼着这里补上颜色，不会静默落到某个"碰巧对"的默认值。
+const STATUS_COLORS: Record<StatusKey, string> = {
+  running: "#00c950",
+  normal: "#00c950",
+  pending: "#f0b100",
+  approved: "#0f4c81",
+  rejected: "#d4183d",
+  closed: "#90a1b9",
+  ended: "#90a1b9",
+  // 欠费停服与授权到期：与已结束同为终态灰。
+  paused: "#90a1b9",
+  expired: "#90a1b9",
+  suspended: "#90a1b9",
+  createFailed: "#d4183d",
+  unknown: "#90a1b9",
 };
-
-function getStatusColor(status: string): string {
-  return STATUS_COLORS[status] || "#90a1b9";
-}
 
 // 按创建时间由近及远排序（最新的排在最前）。
 function byCreatedAtDesc(a: { createdAtText: string }, b: { createdAtText: string }): number {
@@ -228,6 +230,7 @@ export default function Sidebar({
   unread: number;
   onLogout: () => void;
 }) {
+  const t = useT();
   const navigate = useNavigate();
   const location = useLocation();
   const [isMenuOpen, setIsMenuOpen] = useState(false);
@@ -262,7 +265,7 @@ export default function Sidebar({
         fontSize: "var(--font-h3)",
         marginBottom: 16,
       }}>
-        数据安全柜
+        {t("app.title")}
       </div>
 
       <button
@@ -293,11 +296,11 @@ export default function Sidebar({
           e.currentTarget.style.backgroundColor = "var(--color-primary)";
         }}
       >
-        创建安全域
+        {t("nav.createDomain")}
       </button>
 
       <nav className="thin-scrollbar" style={{ display: "flex", flexDirection: "column", gap: 4, flex: 1, overflowY: "auto" }}>
-        <CollapsibleGroup title="安全域">
+        <CollapsibleGroup title={t("nav.domains")}>
           {domains.filter((d) => !d.isArchived).sort(byCreatedAtDesc).map((d) => (
             <NavLink
               key={d.domainCode}
@@ -326,7 +329,7 @@ export default function Sidebar({
                   height: 6,
                   borderRadius: "50%",
                   flexShrink: 0,
-                  background: getStatusColor(d.statusText),
+                  background: STATUS_COLORS[domainStatus(d).key],
                 }}
               />
               <span title={d.domainName} style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
@@ -337,7 +340,7 @@ export default function Sidebar({
 
           {/* 归档子分组 - 仅当有归档时显示 */}
           {domains.filter((d) => d.isArchived).length > 0 && (
-            <CollapsibleGroup title="归档" defaultOpen={false} scrollable={false} titlePadding="12px 10px 10px">
+            <CollapsibleGroup title={t("nav.archived")} defaultOpen={false} scrollable={false} titlePadding="12px 10px 10px">
               {domains.filter((d) => d.isArchived).sort(byCreatedAtDesc).map((d) => (
                 <NavLink
                   key={d.domainCode}
@@ -366,7 +369,7 @@ export default function Sidebar({
                       height: 6,
                       borderRadius: "50%",
                       flexShrink: 0,
-                      background: getStatusColor(d.statusText),
+                      background: STATUS_COLORS[domainStatus(d).key],
                     }}
                   />
                   <span title={d.domainName} style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
@@ -378,7 +381,7 @@ export default function Sidebar({
           )}
         </CollapsibleGroup>
 
-        <CollapsibleGroup title="安全域实例">
+        <CollapsibleGroup title={t("nav.instances")}>
           {instances.slice().sort(byCreatedAtDesc).map((i) => (
             <NavLink
               key={i.instanceCode}
@@ -407,7 +410,7 @@ export default function Sidebar({
                   height: 6,
                   borderRadius: "50%",
                   flexShrink: 0,
-                  background: getStatusColor(i.statusText),
+                  background: STATUS_COLORS[instanceStatus(i).key],
                 }}
               />
               <span title={i.instanceName} style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
@@ -442,7 +445,7 @@ export default function Sidebar({
               <path d="M21 13v2a4 4 0 0 1-4 4H3" />
             </svg>
           </span>
-          文件传输
+          {t("nav.fileTransfer")}
         </NavLink>
       </nav>
 
@@ -465,7 +468,7 @@ export default function Sidebar({
           <div style={{ flex: 1, minWidth: 0 }}>
             <div style={{ fontSize: "var(--font-body)", color: "var(--text-label)", fontWeight: 500, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}
               title={session?.userName ?? ""}>
-              {session?.displayName || session?.userName || "未登录"}
+              {session?.displayName || session?.userName || t("nav.notLoggedIn")}
             </div>
           </div>
           {!isMenuOpen && <BadgeIndicator count={unread} />}
@@ -495,25 +498,27 @@ export default function Sidebar({
             }}
           >
             {/* 菜单项，顺序/文案/跳转目标与数据安全柜控制台（QT）左下角用户菜单对齐。
-                「设置」在桌面端管理的是本地解密文件缓存路径，web 端没有对应的本地
-                文件系统功能，故暂不列出这一项——放一个点了没反应的入口，和放一份
-                假数据是同一类问题。 */}
-            <MenuItem icon="user" label="用户信息"
+                「设置」在桌面端管的是本地解密文件缓存路径（web 端没有对应功能），
+                这里管的是界面语言——同 SettingsPage.qml 的第一段。 */}
+            <MenuItem icon="user" label={t("nav.userInfo")}
               onClick={() => window.open(userCenterUrl(session?.env), "_blank", "noopener,noreferrer")}
               onClose={() => setIsMenuOpen(false)} />
-            <MenuItem icon="bill" label="我的账单"
+            <MenuItem icon="bill" label={t("nav.myBills")}
               onClick={() => window.open(walletUrl(session?.env), "_blank", "noopener,noreferrer")}
               onClose={() => setIsMenuOpen(false)} />
-            <MenuItem icon="message" label="消息" badge={unread}
+            <MenuItem icon="message" label={t("nav.messages")} badge={unread}
               active={location.pathname === "/messages"} to="/messages" onClose={() => setIsMenuOpen(false)} />
-            <MenuItem icon="question" label="查看文档"
+            <MenuItem icon="question" label={t("nav.viewDocs")}
               onClick={() => window.open(HELP_DOCS_URL, "_blank", "noopener,noreferrer")}
               onClose={() => setIsMenuOpen(false)} />
-            <MenuItem icon="file" label="关于" active={location.pathname === "/about"} to="/about" onClose={() => setIsMenuOpen(false)} />
+            <MenuItem icon="setting" label={t("nav.settings")}
+              active={location.pathname === "/settings"} to="/settings" onClose={() => setIsMenuOpen(false)} />
+            <MenuItem icon="file" label={t("nav.about")}
+              active={location.pathname === "/about"} to="/about" onClose={() => setIsMenuOpen(false)} />
 
             {/* 分割线 + 退出登录 */}
             <div style={{ borderTop: "1px solid #f0f0f0", margin: "4px 0" }} />
-            <MenuItem icon="logout" label="退出登录" onClick={onLogout} onClose={() => setIsMenuOpen(false)} />
+            <MenuItem icon="logout" label={t("nav.logout")} onClick={onLogout} onClose={() => setIsMenuOpen(false)} />
           </div>
         )}
       </div>

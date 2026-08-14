@@ -5,7 +5,9 @@ import { jobPercent, useTransferStream } from "../api/jobs";
 import { errorText } from "../api/useAsyncAction";
 import { ServerFilePicker } from "../components/FilePicker";
 import { Button, Card, ConfirmDialog, EmptyState, ProgressBar, Toast } from "../components/ui";
+import { useT } from "../i18n";
 import { formatBytes } from "../utils/format";
+import { stageKey, transferDirectionKey, transferStatusKey } from "../utils/status";
 
 // 文件传输（发送端）+ 传输记录。
 //
@@ -23,6 +25,7 @@ function TransferCard({ transferId, filePath, onFinished, onCancel }: {
   onFinished: () => void;
   onCancel: (transferId: string) => void;
 }) {
+  const t = useT();
   const job = useTransferStream(transferId);
   const [copied, setCopied] = useState(false);
   const percent = jobPercent(job);
@@ -31,7 +34,12 @@ function TransferCard({ transferId, filePath, onFinished, onCancel }: {
   const fileName = job.fileName || filePath.split("/").pop() || filePath;
   const recvCommand = job.roomCode ? `dv transfer recv ${job.roomCode}` : "";
 
-  const statusText = failed ? "传输失败" : succeeded ? "传输完成" : (job.stageText || "申请取件码中");
+  const stage = stageKey(job.stage);
+  const statusText = failed
+    ? t("transferStatus.failed")
+    : succeeded
+      ? t("transferStatus.completed")
+      : t(stage ?? "stage.creatingRoom");
   const statusColor = failed ? "#ff4d4f" : succeeded ? "#52c41a" : "var(--color-primary)";
 
   useEffect(() => {
@@ -54,7 +62,7 @@ function TransferCard({ transferId, filePath, onFinished, onCancel }: {
         display: "flex", alignItems: "center", gap: 16,
         padding: "12px 16px", background: "#f8fafc", borderRadius: 8, marginBottom: 12,
       }}>
-        <span style={{ fontSize: "13px", color: "var(--text-caption)" }}>取件码</span>
+        <span style={{ fontSize: "13px", color: "var(--text-caption)" }}>{t("transfer.pickupCode")}</span>
         <span style={{
           fontSize: "22px", fontWeight: "bold", letterSpacing: 6,
           fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace",
@@ -80,7 +88,7 @@ function TransferCard({ transferId, filePath, onFinished, onCancel }: {
             onMouseLeave={(e) => { e.currentTarget.style.backgroundColor = "#FFFFFF"; }}
             onMouseDown={(e) => { e.currentTarget.style.backgroundColor = "#BEDBFF"; }}
             onMouseUp={(e) => { e.currentTarget.style.backgroundColor = "#E8F8FF"; }}
-          >{copied ? "已复制" : "复制接收命令"}</button>
+          >{copied ? t("common.copied") : t("transfer.copyRecvCommand")}</button>
         )}
       </div>
 
@@ -99,17 +107,17 @@ function TransferCard({ transferId, filePath, onFinished, onCancel }: {
       <div style={{ display: "flex", justifyContent: "space-between", fontSize: "13px", color: "var(--text-caption)", marginTop: 8 }}>
         <span>
           {failed
-            ? (job.message || "传输失败")
+            ? (job.message || t("transferStatus.failed"))
             : job.total
               ? `${formatBytes(job.processed)} / ${formatBytes(job.total)}`
-              : "等待对方取件"}
+              : t("stage.waitingPeer")}
         </span>
         <span>{percent === null ? "" : `${percent}%`}</span>
       </div>
 
       {!job.done && (
         <div style={{ display: "flex", justifyContent: "flex-end", marginTop: 12 }}>
-          <Button onClick={() => onCancel(transferId)}>取消传输</Button>
+          <Button onClick={() => onCancel(transferId)}>{t("transfer.cancel")}</Button>
         </div>
       )}
     </Card>
@@ -117,6 +125,7 @@ function TransferCard({ transferId, filePath, onFinished, onCancel }: {
 }
 
 export default function FileTransferPage() {
+  const t = useT();
   const [active, setActive] = useState<{ transferId: string; filePath: string }[]>([]);
   const [records, setRecords] = useState<TransferRecord[]>([]);
   const [showPicker, setShowPicker] = useState(false);
@@ -165,26 +174,26 @@ export default function FileTransferPage() {
   return (
     <>
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-        <h1 style={{ fontSize: "var(--font-h1)", color: "var(--text-heading)" }}>文件传输</h1>
-        <Button variant="primary" onClick={() => setShowPicker(true)}>选择文件并发送</Button>
+        <h1 style={{ fontSize: "var(--font-h1)", color: "var(--text-heading)" }}>{t("nav.fileTransfer")}</h1>
+        <Button variant="primary" onClick={() => setShowPicker(true)}>{t("transfer.pickAndSend")}</Button>
       </div>
 
       <Card style={{ marginBottom: 16 }}>
         <div style={{ fontSize: "14px", color: "var(--text-label)", lineHeight: 1.8 }}>
-          选择本机（数据安全柜服务所在主机）上的 <code>.sealed</code> 加密文件后，系统会生成一个
-          6 位取件码；接收方在自己的机器上执行 <code>dv transfer recv &lt;取件码&gt;</code> 即可取件。
+          {t("transfer.introSealed")} <code>.sealed</code> {t("transfer.introPickup")}{" "}
+          <code>dv transfer recv &lt;{t("transfer.pickupCode")}&gt;</code> {t("transfer.introRecv")}
           <br />
-          文件内容通过点对点直传，不经过服务器。取件码 1 小时内有效，且仅可使用一次。
+          {t("transfer.introP2p")}
           <br />
-          传输在后台进行：关闭页面不会中断，回到本页会自动接上仍在进行的任务。
+          {t("transfer.introBackground")}
         </div>
       </Card>
 
       <h2 style={{ fontSize: "var(--font-body)", color: "var(--text-caption)", marginBottom: 12 }}>
-        进行中（{active.length}）
+        {t("transfer.activeHeading", { count: active.length })}
       </h2>
       {active.length === 0
-        ? <Card style={{ marginBottom: 16 }}><EmptyState text="暂无进行中的传输" /></Card>
+        ? <Card style={{ marginBottom: 16 }}><EmptyState text={t("transfer.noActive")} /></Card>
         : active.map((task) => (
             <TransferCard
               key={task.transferId}
@@ -196,22 +205,25 @@ export default function FileTransferPage() {
           ))}
 
       <h2 style={{ fontSize: "var(--font-body)", color: "var(--text-caption)", margin: "24px 0 12px" }}>
-        传输记录（{records.length}）
+        {t("transfer.recordsHeading", { count: records.length })}
       </h2>
       <Card>
         {records.length === 0 ? (
-          <EmptyState text="暂无传输记录" />
+          <EmptyState text={t("transfer.noRecords")} />
         ) : (
           <div style={{ overflowX: "auto" }}>
             <table style={{ width: "100%", borderCollapse: "collapse", fontSize: "var(--font-body)" }}>
               <thead>
                 <tr>
-                  {["方向", "文件名称", "大小", "取件码", "状态", "开始时间", "操作"].map((title) => (
-                    <th key={title} style={{
+                  {([
+                    "transfer.colDirection", "transfer.colFileName", "common.size", "transfer.pickupCode",
+                    "common.status", "transfer.colStartedAt", "common.actions",
+                  ] as const).map((key) => (
+                    <th key={key} style={{
                       textAlign: "left", padding: "10px 12px", whiteSpace: "nowrap",
                       color: "var(--text-caption)", fontSize: "var(--font-caption)", fontWeight: 500,
                       borderBottom: "1px solid var(--border-separator)",
-                    }}>{title}</th>
+                    }}>{t(key)}</th>
                   ))}
                 </tr>
               </thead>
@@ -224,7 +236,7 @@ export default function FileTransferPage() {
                     onMouseLeave={(e) => { e.currentTarget.style.backgroundColor = "transparent"; }}
                   >
                     <td style={{ padding: 12, borderBottom: "1px solid var(--border-separator)", color: "var(--text-label)" }}>
-                      {record.directionText}
+                      {t(transferDirectionKey(record.direction))}
                     </td>
                     <td style={{ padding: 12, borderBottom: "1px solid var(--border-separator)", color: "var(--text-label)" }}
                         title={record.filePath}>
@@ -239,13 +251,13 @@ export default function FileTransferPage() {
                     <td style={{ padding: 12, borderBottom: "1px solid var(--border-separator)",
                                  color: record.status === 1 ? "#1a7f45" : record.status === 0 ? "var(--color-primary)" : "#b45309" }}
                         title={record.error}>
-                      {record.statusText}
+                      {t(transferStatusKey(record.status))}
                     </td>
                     <td style={{ padding: 12, borderBottom: "1px solid var(--border-separator)", color: "var(--text-label)", whiteSpace: "nowrap" }}>
                       {record.startedAtText}
                     </td>
                     <td style={{ padding: 12, borderBottom: "1px solid var(--border-separator)" }}>
-                      <Button variant="danger" onClick={() => setPendingDelete(record.id)}>删除</Button>
+                      <Button variant="danger" onClick={() => setPendingDelete(record.id)}>{t("common.delete")}</Button>
                     </td>
                   </tr>
                 ))}
@@ -258,17 +270,17 @@ export default function FileTransferPage() {
       <ServerFilePicker
         open={showPicker}
         mode="file"
-        title="选择要发送的加密文件"
+        title={t("transfer.pickTitle")}
         filter=".sealed"
-        confirmLabel="发送"
+        confirmLabel={t("transferDirection.send")}
         onPick={(path) => { void startSend(path); }}
         onClose={() => setShowPicker(false)}
       />
       <ConfirmDialog
         open={pendingDelete !== null}
-        title="删除传输记录"
-        message="仅删除本地流水记录，不影响已经传输过的文件。确定删除吗？"
-        confirmLabel="删除"
+        title={t("transfer.deleteRecordTitle")}
+        message={t("transfer.deleteRecordConfirm")}
+        confirmLabel={t("common.delete")}
         danger
         onConfirm={confirmDelete}
         onCancel={() => setPendingDelete(null)}

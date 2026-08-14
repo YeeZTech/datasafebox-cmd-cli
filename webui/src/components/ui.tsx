@@ -2,7 +2,9 @@
 // 形状与尺寸取自 Qt：按钮高 36 圆角 8，卡片圆角 14 内边距 24，徽标圆角 6。
 import { Fragment, forwardRef, useEffect, useState } from "react";
 import type { CSSProperties, MouseEventHandler, ReactNode } from "react";
+import { useT } from "../i18n";
 import { truncateMiddle } from "../utils/format";
+import { useStatusText, type Status, type StatusKey } from "../utils/status";
 
 /**
  * 圆形图标按钮的 hover/pressed 底色：对应 Qt BaseDialog 关闭按钮
@@ -126,12 +128,18 @@ export function Button({ variant = "secondary", accent, disabled, onClick, child
   );
 }
 
-/** 状态徽标：颜色由 tokens.css 里的 .badge[data-status=...] 提供，与 Qt 色板一致。 */
-export function StatusBadge({ status }: { status: string }) {
+/**
+ * 状态徽标：颜色由 tokens.css 里的 .badge[data-status=...] 提供，与 Qt 色板一致。
+ *
+ * 收的是 utils/status.ts 的 Status（语义 key + 原始码）而不是中文文案——
+ * data-status 要跟着 key 走，否则英文界面下 CSS 一条也匹配不上。
+ */
+export function StatusBadge({ status }: { status: Status }) {
+  const statusText = useStatusText();
   return (
     <span
       className="badge"
-      data-status={status}
+      data-status={status.key}
       style={{
         display: "inline-flex", alignItems: "center", gap: 6, height: 24, paddingLeft: 8, paddingRight: 8, paddingTop: 0, paddingBottom: 0,
         borderRadius: "var(--radius-badge)", fontSize: "var(--font-small)",
@@ -144,7 +152,7 @@ export function StatusBadge({ status }: { status: string }) {
         width: 6, height: 6, borderRadius: "50%",
         background: "var(--badge-dot, #90a1b9)",
       }} />
-      {status}
+      {statusText(status)}
     </span>
   );
 }
@@ -313,38 +321,41 @@ export function Modal({ open, title, width = 550, onClose, footer, children }: {
  * statusColors。DomainDetailPage 与 InstanceDetailPage 的审核类表格、详情弹窗
  * 都从这一份取色，保证同一状态在两个页面里颜色一致。
  */
-export const DIALOG_STATUS_COLORS: Record<string, { bg: string; border: string; text: string }> = {
-  "待审核": { bg: "#fef3c6", border: "#fee685", text: "#bb4d00" },
-  "已授权": { bg: "#dcfce7", border: "#b9f8cf", text: "#008236" },
-  "已拒绝": { bg: "#ffe2e2", border: "#ffc9c9", text: "#c10007" },
-  "创建失败": { bg: "#ffe2e2", border: "#ffc9c9", text: "#c10007" },
-  "正常": { bg: "#dcfce7", border: "#b9f8cf", text: "#008236" },
-  "运行中": { bg: "#dcfce7", border: "#b9f8cf", text: "#008236" },
-  "已关闭": { bg: "#f1f5f9", border: "#e2e8f0", text: "#314158" },
-  "停用": { bg: "#ffe2e2", border: "#ffc9c9", text: "#c10007" },
-  "已停用": { bg: "#ffe2e2", border: "#ffc9c9", text: "#c10007" },
-  "已结束": { bg: "#f1f5f9", border: "#e2e8f0", text: "#314158" },
-  "已暂停": { bg: "#f1f5f9", border: "#e2e8f0", text: "#314158" },
-  "已过期": { bg: "#f1f5f9", border: "#e2e8f0", text: "#314158" },
+export const DIALOG_STATUS_COLORS: Record<StatusKey, { bg: string; border: string; text: string }> = {
+  pending: { bg: "#fef3c6", border: "#fee685", text: "#bb4d00" },
+  approved: { bg: "#dcfce7", border: "#b9f8cf", text: "#008236" },
+  rejected: { bg: "#ffe2e2", border: "#ffc9c9", text: "#c10007" },
+  createFailed: { bg: "#ffe2e2", border: "#ffc9c9", text: "#c10007" },
+  normal: { bg: "#dcfce7", border: "#b9f8cf", text: "#008236" },
+  running: { bg: "#dcfce7", border: "#b9f8cf", text: "#008236" },
+  closed: { bg: "#f1f5f9", border: "#e2e8f0", text: "#314158" },
+  suspended: { bg: "#ffe2e2", border: "#ffc9c9", text: "#c10007" },
+  ended: { bg: "#f1f5f9", border: "#e2e8f0", text: "#314158" },
+  paused: { bg: "#f1f5f9", border: "#e2e8f0", text: "#314158" },
+  expired: { bg: "#f1f5f9", border: "#e2e8f0", text: "#314158" },
+  // 未知状态码走终态灰。写成 Record<StatusKey, …> 而不是 Record<string, …>：
+  // StatusKey 再加一个成员时，tsc 会逼着这里补上配色，不会静默落到兜底色。
+  unknown: { bg: "#f1f5f9", border: "#e2e8f0", text: "#314158" },
 };
 export const DIALOG_INSTANCE_AUTHORIZED_COLOR = { bg: "#dbeafe", border: "#bedbff", text: "#1447e6" };
 
 /** 状态徽标：26px 高、圆角 8、无小圆点，取自 Qt BaseDialog 系弹窗内联样式。 */
-export function DialogStatusBadge({ status, instance }: { status: string; instance?: boolean }) {
-  const c = (instance && status === "已授权")
+export function DialogStatusBadge({ status, instance }: { status: Status; instance?: boolean }) {
+  const statusText = useStatusText();
+  const c = (instance && status.key === "approved")
     ? DIALOG_INSTANCE_AUTHORIZED_COLOR
-    : (DIALOG_STATUS_COLORS[status] || DIALOG_STATUS_COLORS["已关闭"]);
+    : DIALOG_STATUS_COLORS[status.key];
   return (
     <span style={{
       display: "inline-flex", alignItems: "center", justifyContent: "center",
       height: 26, padding: "0 9px", borderRadius: 8, fontSize: "14px", fontWeight: 500,
       background: c.bg, border: `1px solid ${c.border}`, color: c.text, whiteSpace: "nowrap",
-    }}>{status}</span>
+    }}>{statusText(status)}</span>
   );
 }
 
 /** 确认弹窗，替代散落各处的 window.confirm。 */
-export function ConfirmDialog({ open, title, message, confirmLabel = "确定", danger, pending, onConfirm, onCancel }: {
+export function ConfirmDialog({ open, title, message, confirmLabel, danger, pending, onConfirm, onCancel }: {
   open: boolean;
   title: string;
   message: ReactNode;
@@ -354,6 +365,9 @@ export function ConfirmDialog({ open, title, message, confirmLabel = "确定", d
   onConfirm: () => void;
   onCancel: () => void;
 }) {
+  const t = useT();
+  // 默认文案不能再写在参数默认值里——那是函数签名，取不到 hook。
+  const confirmText = confirmLabel ?? t("common.ok");
   return (
     <Modal
       open={open}
@@ -362,9 +376,9 @@ export function ConfirmDialog({ open, title, message, confirmLabel = "确定", d
       onClose={pending ? undefined : onCancel}
       footer={
         <>
-          <Button onClick={onCancel} disabled={pending}>取消</Button>
+          <Button onClick={onCancel} disabled={pending}>{t("common.cancel")}</Button>
           <Button variant={danger ? "danger" : "primary"} onClick={onConfirm} disabled={pending}>
-            {pending ? "处理中…" : confirmLabel}
+            {pending ? t("common.processing") : confirmText}
           </Button>
         </>
       }

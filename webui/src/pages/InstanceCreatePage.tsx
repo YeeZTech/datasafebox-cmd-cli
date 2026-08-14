@@ -6,6 +6,7 @@ import { errorText } from "../api/useAsyncAction";
 import { DiskPicker } from "../components/DiskPicker";
 import { ServerFilePicker } from "../components/FilePicker";
 import { Card, ErrorNotice, Toast } from "../components/ui";
+import { useT } from "../i18n";
 
 const LABEL_STYLE = {
   fontSize: "var(--font-body)",
@@ -45,6 +46,7 @@ function defaultExpireDate(): string {
 }
 
 export default function InstanceCreatePage({ domains, onInstanceCreated }: { domains: DomainInfo[]; onInstanceCreated?: () => void }) {
+  const t = useT();
   const { code = "" } = useParams();
   const navigate = useNavigate();
   const [domain, setDomain] = useState<DomainInfo | null>(null);
@@ -98,17 +100,17 @@ export default function InstanceCreatePage({ domains, onInstanceCreated }: { dom
 
   const pickDisk = (device: BlockDevice) => {
     setDiskPartition(device.path);
-    setDiskHint([device.sizeText, device.model, device.fsType || "无文件系统"].filter(Boolean).join(" · "));
+    setDiskHint([device.sizeText, device.model, device.fsType || t("diskPicker.noFilesystem")].filter(Boolean).join(" · "));
   };
 
   if (error) return <ErrorNotice message={error} />;
-  if (!domain) return <div style={{ padding: "40px 0", textAlign: "center", color: "var(--text-caption)" }}>加载中…</div>;
+  if (!domain) return <div style={{ padding: "40px 0", textAlign: "center", color: "var(--text-caption)" }}>{t("common.loading")}</div>;
 
   return (
     <div style={{ display: "flex", flexDirection: "column", minHeight: "100%" }}>
       <header style={{ marginBottom: 32 }}>
         <h1 style={{ fontSize: "var(--font-h1)", color: "var(--text-heading)", margin: 0 }}>
-          实例化安全域
+          {t("instanceCreate.title")}
         </h1>
       </header>
 
@@ -116,7 +118,7 @@ export default function InstanceCreatePage({ domains, onInstanceCreated }: { dom
         <Card>
           <div style={{ display: "flex", flexDirection: "column", gap: 16, padding: "0 80px" }}>
             <div style={{ display: "flex", alignItems: "center" }}>
-              <span style={LABEL_STYLE}>安全域：</span>
+              <span style={LABEL_STYLE}>{t("instanceCreate.domainLabel")}</span>
               <span style={{ fontSize: "var(--font-body)", color: "var(--text-label)", fontWeight: 500 }}>
                 {domain.domainName}
               </span>
@@ -124,14 +126,14 @@ export default function InstanceCreatePage({ domains, onInstanceCreated }: { dom
 
             <div style={{ display: "flex", alignItems: "center" }}>
               <span style={LABEL_STYLE}>
-                <span style={{ color: "#fb2c36", marginRight: 2 }}>*</span>实例名称：
+                <span style={{ color: "#fb2c36", marginRight: 2 }}>*</span>{t("instanceCreate.nameLabel")}
               </span>
               <div style={{ display: "flex", flex: 1, maxWidth: 400 }}>
                 <input
                   type="text"
                   value={instanceName}
                   onChange={(e) => setInstanceName(e.target.value)}
-                  placeholder="请输入实例名称"
+                  placeholder={t("instanceCreate.namePlaceholder")}
                   style={FIELD_STYLE}
                 />
               </div>
@@ -139,14 +141,14 @@ export default function InstanceCreatePage({ domains, onInstanceCreated }: { dom
 
             <div style={{ display: "flex", alignItems: "center" }}>
               <span style={LABEL_STYLE}>
-                <span style={{ color: "#fb2c36", marginRight: 2 }}>*</span>实例磁盘分区：
+                <span style={{ color: "#fb2c36", marginRight: 2 }}>*</span>{t("instanceCreate.diskLabel")}
               </span>
               <div style={{ display: "flex", flex: 1, maxWidth: 400 }}>
                 <input
                   type="text"
                   value={diskPartition}
                   onChange={(e) => { setDiskPartition(e.target.value); setDiskHint(""); }}
-                  placeholder="请选择磁盘分区"
+                  placeholder={t("instanceCreate.diskPlaceholder")}
                   style={FIELD_STYLE}
                 />
                 <button
@@ -172,7 +174,7 @@ export default function InstanceCreatePage({ domains, onInstanceCreated }: { dom
                   onMouseDown={(e) => { e.currentTarget.style.backgroundColor = "var(--color-primary-pressed)"; }}
                   onMouseUp={(e) => { e.currentTarget.style.backgroundColor = "var(--color-primary-hover)"; }}
                 >
-                  选择磁盘
+                  {t("instanceCreate.selectDisk")}
                 </button>
               </div>
             </div>
@@ -184,7 +186,7 @@ export default function InstanceCreatePage({ domains, onInstanceCreated }: { dom
 
             <div style={{ display: "flex", alignItems: "center" }}>
               <span style={LABEL_STYLE}>
-                <span style={{ color: "#fb2c36", marginRight: 2 }}>*</span>授权期限：
+                <span style={{ color: "#fb2c36", marginRight: 2 }}>*</span>{t("instanceCreate.expireLabel")}
               </span>
               <div style={{ display: "flex", flex: 1, alignItems: "center", gap: 12 }}>
                 <input
@@ -194,13 +196,13 @@ export default function InstanceCreatePage({ domains, onInstanceCreated }: { dom
                   style={{ ...FIELD_STYLE, flex: "0 0 200px" }}
                 />
                 <span style={{ fontSize: "var(--font-caption)", color: "var(--text-caption)", whiteSpace: "nowrap" }}>
-                  该日 23:59:59（UTC+8）前有效
+                  {t("instanceCreate.expireHint")}
                 </span>
               </div>
             </div>
 
             <div style={{ display: "flex", alignItems: "center" }}>
-              <span style={LABEL_STYLE}>进程白名单：</span>
+              <span style={LABEL_STYLE}>{t("instanceCreate.whitelistLabel")}</span>
               <div style={{ display: "flex", flex: 1, maxWidth: 400, gap: 8, alignItems: "center" }}>
                 <div
                   style={{ ...FIELD_STYLE, display: "flex", alignItems: "center", overflow: "hidden" }}
@@ -211,7 +213,7 @@ export default function InstanceCreatePage({ domains, onInstanceCreated }: { dom
                     color: whitelistPath ? "var(--text-label)" : "#8c8c8c",
                     whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis",
                   }}>
-                    {whitelistPath || "未选择（可稍后在实例详情中添加）"}
+                    {whitelistPath || t("instanceCreate.whitelistUnset")}
                   </span>
                 </div>
                 <button
@@ -233,7 +235,7 @@ export default function InstanceCreatePage({ domains, onInstanceCreated }: { dom
                   onMouseDown={(e) => { e.currentTarget.style.backgroundColor = "var(--btn-secondary-pressed)"; }}
                   onMouseUp={(e) => { e.currentTarget.style.backgroundColor = "var(--btn-secondary-hover)"; }}
                 >
-                  添加进程
+                  {t("instanceCreate.addProcess")}
                 </button>
               </div>
             </div>
@@ -248,8 +250,7 @@ export default function InstanceCreatePage({ domains, onInstanceCreated }: { dom
               marginLeft: 140,
               border: "0.65px solid var(--color-primary)",
             }}>
-              仅白名单内的程序可以访问实例中的数据。选定主程序后，系统会自动解析其动态库依赖
-              一并加入白名单。所选磁盘分区将被格式化为加密盘，原有数据不可恢复。
+              {t("instanceCreate.hint")}
             </div>
           </div>
         </Card>
@@ -276,7 +277,7 @@ export default function InstanceCreatePage({ domains, onInstanceCreated }: { dom
           onMouseDown={(e) => { if (canSubmit) e.currentTarget.style.backgroundColor = "var(--color-primary-pressed)"; }}
           onMouseUp={(e) => { if (canSubmit) e.currentTarget.style.backgroundColor = "var(--color-primary-hover)"; }}
         >
-          {submitting ? "提交中…" : "提交申请"}
+          {submitting ? t("instanceCreate.submitting") : t("instanceCreate.submit")}
         </button>
       </div>
 
@@ -284,9 +285,9 @@ export default function InstanceCreatePage({ domains, onInstanceCreated }: { dom
       <ServerFilePicker
         open={showProcessPicker}
         mode="file"
-        title="选择白名单主程序"
+        title={t("instanceCreate.pickMainProgram")}
         initialPath="/usr/bin"
-        confirmLabel="添加"
+        confirmLabel={t("common.add")}
         onPick={setWhitelistPath}
         onClose={() => setShowProcessPicker(false)}
       />

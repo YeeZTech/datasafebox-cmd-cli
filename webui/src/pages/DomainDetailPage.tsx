@@ -9,19 +9,25 @@ import { jobPercent, useJobStream, useTransferStream } from "../api/jobs";
 import { userNameOr, warmUserNames } from "../api/userNames";
 import { errorText } from "../api/useAsyncAction";
 import { formatBytes } from "../utils/format";
-import { isDomainInactiveStatus } from "../utils/status";
+import {
+  auditStatus, domainStatus, instanceStatus, isDomainInactive, payerKey, stageKey, useStatusText,
+  type Status,
+} from "../utils/status";
 import { ServerFilePicker } from "../components/FilePicker";
 import {
   Card, DIALOG_INSTANCE_AUTHORIZED_COLOR, DIALOG_STATUS_COLORS, DialogStatusBadge,
   ErrorNotice, GridTable, Pagination, ProgressBar, Toast,
 } from "../components/ui";
 import { AddVisibleUserModal } from "../components/AddVisibleUserModal";
+import { useT } from "../i18n";
 
-function StatusBadge({ status }: { status: string }) {
-  // 后端 DomainStatusText 只吐 "运行中" / "已关闭" / "创建失败"。三种值都在
-  // DIALOG_STATUS_COLORS 里（与 Qt 的 Colors.statusColors 同一份），直接查表——
-  // 原先是 `已关闭 ? 灰 : 绿` 的二元判断，"创建失败" 落进 else 分支被涂成了绿色。
-  const c = DIALOG_STATUS_COLORS[status] || DIALOG_STATUS_COLORS["已关闭"];
+function StatusBadge({ status }: { status: Status }) {
+  // 按 StatusKey 查 DIALOG_STATUS_COLORS（与 Qt 的 Colors.statusColors 同一份色板）。
+  // 早先这里是 `已关闭 ? 灰 : 绿` 的二元判断，"创建失败" 落进 else 分支被涂成绿色；
+  // 后来改成查表但仍以中文串为键，英文界面下会整体退化成兜底色。现在键是语义码，
+  // 且 Record<StatusKey, …> 保证漏一个状态就编译不过。
+  const statusText = useStatusText();
+  const c = DIALOG_STATUS_COLORS[status.key];
   return (
     <span
       style={{
@@ -38,7 +44,7 @@ function StatusBadge({ status }: { status: string }) {
         whiteSpace: "nowrap",
       }}
     >
-      {status}
+      {statusText(status)}
     </span>
   );
 }
@@ -65,6 +71,7 @@ function DialogHeader({ title, onClose }: { title: string; onClose: () => void }
 
 /** 三个详情弹窗共用的"拒绝/同意"操作按钮：颜色、圆角取自 Qt SecondaryButton(accent)/PrimaryButton。 */
 function DialogAuditActions({ onReject, onApprove }: { onReject: () => void; onApprove: () => void }) {
+  const t = useT();
   return (
     <div style={{ display: "flex", justifyContent: "flex-end", gap: 8, marginTop: 12 }}>
       <button
@@ -78,7 +85,7 @@ function DialogAuditActions({ onReject, onApprove }: { onReject: () => void; onA
         onMouseLeave={(e) => { e.currentTarget.style.background = "#FFFFFF"; e.currentTarget.style.borderColor = "var(--border-field)"; }}
         onMouseDown={(e) => { e.currentTarget.style.background = "#BEDBFF"; e.currentTarget.style.borderColor = "#ADD3E6"; }}
         onMouseUp={(e) => { e.currentTarget.style.background = "#E8F8FF"; e.currentTarget.style.borderColor = "#79AECD"; }}
-      >拒绝</button>
+      >{t("audit.reject")}</button>
       <button
         onClick={onApprove}
         style={{
@@ -90,7 +97,7 @@ function DialogAuditActions({ onReject, onApprove }: { onReject: () => void; onA
         onMouseLeave={(e) => { e.currentTarget.style.background = "var(--color-primary)"; }}
         onMouseDown={(e) => { e.currentTarget.style.background = "#063367"; }}
         onMouseUp={(e) => { e.currentTarget.style.background = "#2A6A9A"; }}
-      >同意</button>
+      >{t("audit.approve")}</button>
     </div>
   );
 }
@@ -108,6 +115,7 @@ export default function DomainDetailPage({
   /** 任何安全域变更成功后调用，让外壳重新拉取（后端可能同时改了别的字段）。 */
   onDomainChanged?: () => void;
 }) {
+  const t = useT();
   const { code = "" } = useParams();
   const navigate = useNavigate();
   const [domain, setDomain] = useState<DomainInfo | null>(null);
@@ -122,7 +130,7 @@ export default function DomainDetailPage({
     name: string;
     created: string;
     expiry: string;
-    status: string;
+    status: Status;
     instanceCode: string;
     size: string;
     fee: string;
@@ -137,7 +145,7 @@ export default function DomainDetailPage({
     app: string;
     created: string;
     expiry: string;
-    status: string;
+    status: Status;
     files: number;
     dependencyFiles: { name: string; hash: string }[];
     // 回传给 auditApi.decide 的申请编号。
@@ -156,7 +164,7 @@ export default function DomainDetailPage({
     instanceCode: string;
     fileSize: string;
     created: string;
-    status: string;
+    status: Status;
     files: number;
     fileName: string;
     // 回传给 auditApi.decide 的申请编号/文件编号。
@@ -377,7 +385,7 @@ export default function DomainDetailPage({
     name: string;
     created: string;
     expiry: string;
-    status: string;
+    status: Status;
     instanceCode: string;
     size: string;
     fee: string;
@@ -389,7 +397,7 @@ export default function DomainDetailPage({
     app: string;
     files: number;
     created: string;
-    status: string;
+    status: Status;
     applyCode?: string;
     /** 授权期限文案，由后端按 UTC+8 渲染（0 = 永久授权）。 */
     expiry?: string;
@@ -403,7 +411,7 @@ export default function DomainDetailPage({
     instanceCode: string;
     fileSize: string;
     created: string;
-    status: string;
+    status: Status;
     applyCode?: string;
     fileCode?: string;
     fileName?: string;
@@ -436,8 +444,13 @@ export default function DomainDetailPage({
     return instances?.find(i => i.instanceCode === instanceCode)?.instanceName || instanceCode;
   }
 
+  // 这里刻意不用 toLocaleDateString()：它跟随**浏览器**语言，会和页面上其他所有
+  // 日期（网关按 yyyy-MM-dd HH:mm:ss / UTC+8 渲染好后下发）对不上，而且和界面
+  // 语言设置也不同步——切成英文界面时它未必跟着变。yyyy-MM-dd 本身是语言中立的。
   function formatDate(ms: number): string {
-    return new Date(ms).toLocaleDateString();
+    const d = new Date(ms);
+    const pad = (n: number) => String(n).padStart(2, "0");
+    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
   }
 
   function formatFileSize(bytes: number): string {
@@ -469,8 +482,8 @@ export default function DomainDetailPage({
           applicant: resolveDisplayName(i.creatorUserId),
           name: i.instanceName,
           created: i.createdAtText,
-          expiry: i.expireAt ? formatDate(i.expireAt) : "永久",
-          status: i.statusText,
+          expiry: i.expireAt ? formatDate(i.expireAt) : t("common.permanent"),
+          status: instanceStatus(i),
           instanceCode: i.instanceCode,
           size: formatBytes(i.volumnSize),
           fee: "-",
@@ -501,11 +514,13 @@ export default function DomainDetailPage({
             app: first.fileName || "-",
             files: group.length,
             created: first.createdAtText,
-            status: first.statusText,
+            status: auditStatus(first.status),
             applyCode: first.applyCode,
-            // 后端已按 UTC+8 渲染好并标注了时区（0 = 永久授权），前端不再二次格式化：
-            // 期限以 GMT+8 存储，按本机时区重排会显示成与用户填写不同的日期。
-            expiry: first.expireAtText || "-",
+            // 后端已按 UTC+8 渲染好并标注了时区，前端不再二次格式化：期限以 GMT+8
+            // 存储，按本机时区重排会显示成与用户填写不同的日期。
+            // 但 expireAt <= 0 时后端给的是中文"永久"（utils::FormatExpireDate），
+            // 那一句必须走词典——日期部分是语言中立的，只有它不是。
+            expiry: first.expireAt ? (first.expireAtText || "-") : t("common.permanent"),
             dependencyFiles: group.map(g => ({ name: g.fileName, hash: g.fileHash || "-" })),
             fileCode: first.fileCode,
           };
@@ -527,7 +542,7 @@ export default function DomainDetailPage({
           instanceCode: a.instanceCode,
           fileSize: formatFileSize(a.fileSize),
           created: a.createdAtText,
-          status: a.statusText,
+          status: auditStatus(a.status),
           applyCode: a.applyCode,
           fileCode: a.fileCode,
           fileName: a.fileName,
@@ -560,10 +575,11 @@ export default function DomainDetailPage({
 
   // 颜色取自 Colors.qml 的 statusColors；仅安全域实例表的"已授权"按
   // getInstanceStatusColor 显示为蓝色，白名单/导出表的"已授权"保持绿色。
-  function StatusTag({ status, instance }: { status: string; instance?: boolean }) {
-    const c = (instance && status === "已授权")
+  function StatusTag({ status, instance }: { status: Status; instance?: boolean }) {
+    const statusText = useStatusText();
+    const c = (instance && status.key === "approved")
       ? DIALOG_INSTANCE_AUTHORIZED_COLOR
-      : (DIALOG_STATUS_COLORS[status] || DIALOG_STATUS_COLORS["已关闭"]);
+      : DIALOG_STATUS_COLORS[status.key];
     return (
       <span style={{
         display: "inline-flex",
@@ -577,7 +593,7 @@ export default function DomainDetailPage({
         border: `0.65px solid ${c.border}`,
         color: c.text,
         whiteSpace: "nowrap",
-      }}>{status}</span>
+      }}>{statusText(status)}</span>
     );
   }
 
@@ -594,8 +610,8 @@ export default function DomainDetailPage({
 
   // 停用态 = 已关闭 **或** 创建失败，与桌面端 DomainUtils.isDomainInactiveStatus
   // 和网关的 IsDomainInactive 同口径。创建失败的安全域同样不能再编辑描述、加可见
-  // 用户或建实例，只能移除。
-  const isDeactivated = isDomainInactiveStatus(domain?.statusText);
+  // 用户或建实例，只能移除。判据来自数值码，不比对网关下发的中文文案。
+  const isDeactivated = isDomainInactive(domain ?? undefined);
   // canManage 由守护进程用 dscc::ops::IsDomainManager 算好下发（见 proto 注释）。
   // 不再在前端比 creatorUserId===userId——CLI/网关/浏览器/控制台此前各写一遍，
   // 口径会漂移（一个入口显示按钮、另一个不显示，点了又被后端 403 拒绝）。
@@ -691,7 +707,7 @@ export default function DomainDetailPage({
       ? domainApi.unarchive(domain.domainCode)
       : domainApi.archive(domain.domainCode)));
     if (ok) {
-      setActionNotice(wasArchived ? "恢复成功" : "归档成功");
+      setActionNotice(wasArchived ? t("domain.restored") : t("domain.archived"));
       onDomainChanged?.();
     }
   };
@@ -707,7 +723,7 @@ export default function DomainDetailPage({
   };
 
   if (error) return <ErrorNotice message={error} />;
-  if (!domain) return <div style={{ padding: "40px 0", textAlign: "center", color: "var(--text-caption)" }}>加载中…</div>;
+  if (!domain) return <div style={{ padding: "40px 0", textAlign: "center", color: "var(--text-caption)" }}>{t("common.loading")}</div>;
 
   return (
     <div style={{ display: "flex", flexDirection: "column", minHeight: "100%" }}>
@@ -723,7 +739,7 @@ export default function DomainDetailPage({
             onMouseEnter={(e) => { e.currentTarget.style.color = "var(--link-hover)"; e.currentTarget.style.textDecoration = "underline"; }}
             onMouseLeave={(e) => { e.currentTarget.style.color = "var(--color-primary)"; e.currentTarget.style.textDecoration = "none"; }}
           >
-            查看功能介绍
+            {t("guide.viewIntro")}
           </a>
           <button
             ref={createInstanceBtnRef}
@@ -762,7 +778,7 @@ export default function DomainDetailPage({
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
               <polygon points="5 3 19 12 5 21 5 3" />
             </svg>
-            创建安全域实例
+            {t("domain.createInstance")}
           </button>
           <div style={{ position: "relative" }}>
             {/* 加密入口按钮：对应 Qt 端 DomainInfoHeader.qml 的 encryptFileButton——
@@ -803,7 +819,7 @@ export default function DomainDetailPage({
                 <polyline points="7 10 12 15 17 10" />
                 <line x1="12" y1="15" x2="12" y2="3" />
               </svg>
-              加密文件至此安全域
+              {t("domain.encryptToDomain")}
             </button>
           </div>
           {/* 发送已有的 .sealed 文件（对应控制台的「发送到命令行客户端」）。
@@ -834,7 +850,7 @@ export default function DomainDetailPage({
               <line x1="22" y1="2" x2="11" y2="13" />
               <polygon points="22 2 15 22 11 13 2 9 22 2" />
             </svg>
-            发送加密文件
+            {t("domain.sendEncryptedFile")}
           </button>
         </div>
       </header>
@@ -847,30 +863,30 @@ export default function DomainDetailPage({
             gap: "24px 32px",
           }}>
             <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-              <span style={{ fontSize: "14px", color: "var(--text-caption)" }}>编号</span>
+              <span style={{ fontSize: "14px", color: "var(--text-caption)" }}>{t("domain.code")}</span>
               <span style={{ fontSize: "16px", color: "var(--text-label)", fontWeight: 500 }}>
                 {domain.domainCode}
               </span>
             </div>
             <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-              <span style={{ fontSize: "14px", color: "var(--text-caption)" }}>创建方典枢号</span>
+              <span style={{ fontSize: "14px", color: "var(--text-caption)" }}>{t("domain.creatorDianshuId")}</span>
               <span style={{ fontSize: "16px", color: "var(--text-label)", fontWeight: 500 }}>
                 {resolveDisplayName(domain.creatorUserId)}
               </span>
             </div>
             <div style={{ display: "flex", flexDirection: "column", gap: 4, alignItems: "flex-start" }}>
-              <span style={{ fontSize: "14px", color: "var(--text-caption)" }}>状态</span>
-              <StatusBadge status={domain.statusText} />
+              <span style={{ fontSize: "14px", color: "var(--text-caption)" }}>{t("common.status")}</span>
+              <StatusBadge status={domainStatus(domain)} />
             </div>
             <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-              <span style={{ fontSize: "14px", color: "var(--text-caption)" }}>创建时间</span>
+              <span style={{ fontSize: "14px", color: "var(--text-caption)" }}>{t("instance.createdAt")}</span>
               <span style={{ fontSize: "16px", color: "var(--text-label)", fontWeight: 500 }}>
                 {domain.createdAtText}
               </span>
             </div>
             <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
               <div style={{ display: "flex", alignItems: "center", gap: 4 }}>
-                <span style={{ fontSize: "14px", color: "var(--text-caption)" }}>费用承担方</span>
+                <span style={{ fontSize: "14px", color: "var(--text-caption)" }}>{t("domainCreate.payerPlain")}</span>
                 <div
                   style={{
                     position: "relative",
@@ -908,20 +924,20 @@ export default function DomainDetailPage({
                       zIndex: 100,
                       boxShadow: "0 2px 8px rgba(0,0,0,0.15)",
                     }}>
-                      安全域实例化后产生的费用由谁支付
+                      {t("domain.payerTooltipShort")}
                     </div>
                   )}
                 </div>
               </div>
               <span style={{ fontSize: "16px", color: "var(--text-label)", fontWeight: 500 }}>
-                {domain.payerText || "安全域创建方"}
+                {t(payerKey(domain.payType))}
               </span>
             </div>
             {/* 停用时间：对应 Qt 端 DomainBasicInfoCard.qml:229，比的是 "已关闭" 本身而不是
                 停用态谓词——创建失败的安全域从没被停用过，updatedAt 不是停用时刻。 */}
-            {domain.statusText === "已关闭" && (
+            {domainStatus(domain).key === "closed" && (
               <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-                <span style={{ fontSize: "14px", color: "var(--text-caption)" }}>停用时间</span>
+                <span style={{ fontSize: "14px", color: "var(--text-caption)" }}>{t("domain.closedAt")}</span>
                 <span style={{ fontSize: "16px", color: "var(--text-label)", fontWeight: 500 }}>
                   {domain.updatedAtText}
                 </span>
@@ -930,7 +946,7 @@ export default function DomainDetailPage({
           </div>
           <div style={{ display: "flex", flexDirection: "column", gap: 4, marginTop: 24 }}>
             <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
-              <span style={{ fontSize: "14px", color: "var(--text-caption)" }}>描述</span>
+              <span style={{ fontSize: "14px", color: "var(--text-caption)" }}>{t("domain.descriptionPlain")}</span>
               {/* 编辑入口：对应 Qt 端 DomainBasicInfoCard.qml，仅创建者可见——
                   非创建者连编辑态都不能进入，跟其他创建者专属操作口径一致。 */}
               {isCreator && !editingDescription && (
@@ -949,7 +965,7 @@ export default function DomainDetailPage({
                     <path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z" />
                     <polyline points="13 2 13 9 16 9" />
                   </svg>
-                  编辑
+                  {t("common.edit")}
                 </a>
               )}
             </div>
@@ -958,7 +974,7 @@ export default function DomainDetailPage({
                 <textarea
                   value={editDescriptionText}
                   onChange={(e) => setEditDescriptionText(e.target.value)}
-                  placeholder="请输入安全域描述"
+                  placeholder={t("domain.descriptionPlaceholder")}
                   maxLength={500}
                   style={{
                     width: "100%",
@@ -994,11 +1010,11 @@ export default function DomainDetailPage({
                       }}
                       onMouseEnter={(e) => { e.currentTarget.style.backgroundColor = "#E8F0FE"; }}
                       onMouseLeave={(e) => { e.currentTarget.style.backgroundColor = "#FFFFFF"; }}
-                    >取消</button>
+                    >{t("common.cancel")}</button>
                     <button
                       onClick={() => { void handleSaveDescription(); }}
                       disabled={actionPending || isDeactivated}
-                      title={isDeactivated ? "安全域已停用，暂不支持该操作" : undefined}
+                      title={isDeactivated ? t("domain.inactiveNotSupported") : undefined}
                       style={{
                         height: 32,
                         padding: "0 16px",
@@ -1012,13 +1028,13 @@ export default function DomainDetailPage({
                       }}
                       onMouseEnter={(e) => { if (!isDeactivated) e.currentTarget.style.backgroundColor = "#2A6A9A"; }}
                       onMouseLeave={(e) => { if (!isDeactivated) e.currentTarget.style.backgroundColor = "var(--color-primary)"; }}
-                    >保存</button>
+                    >{t("common.save")}</button>
                   </div>
                 </div>
               </div>
             ) : (
               <p style={{ fontSize: "16px", color: "var(--text-label)", fontWeight: 500, lineHeight: 1.6, margin: 0 }}>
-                {domain.remarks || "暂无描述"}
+                {domain.remarks || t("domain.noDescription")}
               </p>
             )}
           </div>
@@ -1035,7 +1051,7 @@ export default function DomainDetailPage({
           }}
         >
           <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 16 }}>
-            <h3 style={{ fontSize: "var(--font-body)", color: "var(--text-heading)", margin: 0 }}>可见用户</h3>
+            <h3 style={{ fontSize: "var(--font-body)", color: "var(--text-heading)", margin: 0 }}>{t("domainCreate.visibleUsersPlain")}</h3>
             {/* 添加按钮：对应 Qt 端 DomainVisibleUsersCard.qml，只按 isCreator 门禁——
                 创建者即使在已停用的安全域下也能打开弹窗（弹窗内提交按钮再按状态置灰），
                 不像其余"使用方"按钮那样按 isDeactivated 门禁。 */}
@@ -1072,7 +1088,7 @@ export default function DomainDetailPage({
                 <path d="M12 5v14" />
                 <path d="M5 12h14" />
               </svg>
-              添加
+              {t("common.add")}
             </button>
           </div>
           {domain.visibleUsers && domain.visibleUsers.length > 0 && (
@@ -1082,19 +1098,19 @@ export default function DomainDetailPage({
               columns={[
                 // 认证名而不是 displayName：本地 visible_user 表没有 display_name 列，
                 // 读回来是空的，典枢号这一列此前一直是空白。
-                { key: "authName", title: "典枢号", value: (u) => resolveDisplayName(u.authUserId) },
-                { key: "account", title: "用户昵称", width: "280px", align: "center", value: (u) => u.account },
+                { key: "authName", title: t("domain.dianshuId"), value: (u) => resolveDisplayName(u.authUserId) },
+                { key: "account", title: t("domain.nickname"), width: "280px", align: "center", value: (u) => u.account },
                 {
                   // 移除是即时操作、没有二次弹窗，所以直接在这一颗按钮上同时按
                   // isCreator 和 !isDeactivated 门禁（对应 DomainVisibleUsersCard.qml
                   // 的 !isDomainReadOnly = isCreator && !isDomainInactive）。
-                  key: "action", title: "操作", align: "right", render: (u) => {
+                  key: "action", title: t("common.actions"), align: "right", render: (u) => {
                     const removable = isCreator && !isDeactivated;
                     return (
                       <button
                         onClick={() => { if (removable) void handleRemoveUser(u.authUserId); }}
                         disabled={!removable}
-                        title={!isCreator ? "仅创建者可移除可见用户" : (isDeactivated ? "安全域已停用，暂不支持该操作" : undefined)}
+                        title={!isCreator ? t("domain.onlyCreatorCanRemoveUser") : (isDeactivated ? t("domain.inactiveNotSupported") : undefined)}
                         style={{
                           border: "none", background: "none",
                           color: removable ? "#ff4d4f" : "#d9d9d9",
@@ -1103,7 +1119,7 @@ export default function DomainDetailPage({
                         }}
                         onMouseEnter={(e) => { if (removable) { e.currentTarget.style.color = "#d9363e"; e.currentTarget.style.textDecoration = "underline"; } }}
                         onMouseLeave={(e) => { if (removable) { e.currentTarget.style.color = "#ff4d4f"; e.currentTarget.style.textDecoration = "none"; } }}
-                      >移除</button>
+                      >{t("common.remove")}</button>
                     );
                   },
                 },
@@ -1122,41 +1138,41 @@ export default function DomainDetailPage({
           onAdd={handleAddUser}
           onClose={() => setShowUserModal(false)}
           disableSubmit={isDeactivated}
-          disableSubmitReason="安全域已停用，暂不支持该操作"
+          disableSubmitReason={t("domain.inactiveNotSupported")}
         />
 
         {/* 加密文件（本次会话内的真实结果；系统尚无加密历史的持久化存储） */}
         <Card>
           <div style={{ marginBottom: 16, display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-            <h3 style={{ fontSize: "var(--font-body)", color: "var(--text-heading)", margin: 0 }}>加密文件</h3>
-            <span style={{ fontSize: "12px", color: "var(--text-caption)" }}>本安全域的加密记录</span>
+            <h3 style={{ fontSize: "var(--font-body)", color: "var(--text-heading)", margin: 0 }}>{t("domain.encryptedFiles")}</h3>
+            <span style={{ fontSize: "12px", color: "var(--text-caption)" }}>{t("domain.encryptRecordsHint")}</span>
           </div>
           <GridTable
             rowKey={(f) => f.id}
             rows={encryptedFiles}
             columns={[
-              { key: "name", title: "文件名称", width: "320px", value: (f) => f.dstPath.split("/").pop() || f.dstPath },
+              { key: "name", title: t("transfer.colFileName"), width: "320px", value: (f) => f.dstPath.split("/").pop() || f.dstPath },
               {
-                key: "path", title: "文件保存目录", width: "480px", render: (f) => (
+                key: "path", title: t("domain.saveDirectory"), width: "480px", render: (f) => (
                   <div
                     title={f.dstPath}
                     style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", fontSize: "14px", color: "var(--color-primary)" }}
                   >{f.dstPath}</div>
                 ),
               },
-              { key: "size", title: "文件大小", value: (f) => f.sizeText },
-              { key: "time", title: "加密时间", value: (f) => f.createdAtText },
+              { key: "size", title: t("audit.fileSize"), value: (f) => f.sizeText },
+              { key: "time", title: t("domain.encryptedAt"), value: (f) => f.createdAtText },
               {
-                key: "action", title: "操作", align: "right", render: (f) => (
+                key: "action", title: t("common.actions"), align: "right", render: (f) => (
                   f.ok ? (
                     <span
                       style={{ color: "var(--color-primary)", cursor: "pointer", fontSize: "14px", transition: "color 120ms" }}
                       onClick={() => { void startTransfer(f.dstPath); }}
                       onMouseEnter={(e) => { e.currentTarget.style.color = "var(--link-hover)"; e.currentTarget.style.textDecoration = "underline"; }}
                       onMouseLeave={(e) => { e.currentTarget.style.color = "var(--color-primary)"; e.currentTarget.style.textDecoration = "none"; }}
-                    >生成取件码</span>
+                    >{t("domain.generatePickupCode")}</span>
                   ) : (
-                    <span style={{ color: "#ff4d4f", fontSize: "14px" }} title={f.error}>加密失败</span>
+                    <span style={{ color: "#ff4d4f", fontSize: "14px" }} title={f.error}>{t("domain.encryptFailedShort")}</span>
                   )
                 ),
               },
@@ -1164,7 +1180,7 @@ export default function DomainDetailPage({
           />
           {encryptedFiles.length === 0 && (
             <div style={{ padding: "28px 0", textAlign: "center", color: "var(--text-caption)", fontSize: "13px" }}>
-              暂无记录。点击右上角「加密文件至此安全域」开始。
+              {t("domain.encryptEmpty")}
             </div>
           )}
         </Card>
@@ -1181,19 +1197,19 @@ export default function DomainDetailPage({
           }}
         >
           <div style={{ display: "flex", alignItems: "center", marginBottom: 16 }}>
-            <h3 style={{ fontSize: "var(--font-body)", color: "var(--text-heading)", margin: 0 }}>相关安全域实例</h3>
+            <h3 style={{ fontSize: "var(--font-body)", color: "var(--text-heading)", margin: 0 }}>{t("domain.relatedInstances")}</h3>
           </div>
           <GridTable
             rowKey={(_, i) => i}
             rows={instanceRows.slice((instancePage - 1) * pageSize, instancePage * pageSize)}
             columns={[
-              { key: "instanceCode", title: "实例编号", value: (item) => item.instanceCode },
-              { key: "applicant", title: "申请人", value: (item) => item.applicant },
-              { key: "name", title: "实例名称", width: "320px", value: (item) => item.name },
-              { key: "status", title: "状态", render: (item) => <StatusTag status={item.status} instance /> },
-              { key: "created", title: "创建时间", value: (item) => item.created },
+              { key: "instanceCode", title: t("instance.code"), value: (item) => item.instanceCode },
+              { key: "applicant", title: t("audit.applicant"), value: (item) => item.applicant },
+              { key: "name", title: t("instanceCreate.nameLabelPlain"), width: "320px", value: (item) => item.name },
+              { key: "status", title: t("common.status"), render: (item) => <StatusTag status={item.status} instance /> },
+              { key: "created", title: t("instance.createdAt"), value: (item) => item.created },
               {
-                key: "action", title: "操作", align: "right", render: (item) => (
+                key: "action", title: t("common.actions"), align: "right", render: (item) => (
                   <span
                     style={{ color: "var(--color-primary)", cursor: "pointer", fontSize: "14px", transition: "color 120ms" }}
                     onClick={() => {
@@ -1202,7 +1218,7 @@ export default function DomainDetailPage({
                     }}
                     onMouseEnter={(e) => { e.currentTarget.style.color = "var(--link-hover)"; e.currentTarget.style.textDecoration = "underline"; }}
                     onMouseLeave={(e) => { e.currentTarget.style.color = "var(--color-primary)"; e.currentTarget.style.textDecoration = "none"; }}
-                  >查看</span>
+                  >{t("common.view")}</span>
                 ),
               },
             ]}
@@ -1222,20 +1238,20 @@ export default function DomainDetailPage({
           }}
         >
           <div style={{ display: "flex", alignItems: "center", marginBottom: 16 }}>
-            <h3 style={{ fontSize: "var(--font-body)", color: "var(--text-heading)", margin: 0 }}>应用白名单审核</h3>
+            <h3 style={{ fontSize: "var(--font-body)", color: "var(--text-heading)", margin: 0 }}>{t("domain.whitelistAudits")}</h3>
           </div>
           <GridTable
             rowKey={(_, i) => i}
             rows={whitelistRows.slice((whitelistPage - 1) * pageSize, whitelistPage * pageSize)}
             columns={[
-              { key: "applyId", title: "申请编号", value: (item) => item.applyCode || "-" },
-              { key: "applicant", title: "申请人", value: (item) => item.applicant },
-              { key: "app", title: "应用名称", width: "320px", value: (item) => item.app },
-              { key: "instance", title: "所属实例", width: "320px", value: (item) => item.instanceCode },
-              { key: "status", title: "状态", render: (item) => <StatusTag status={item.status} /> },
-              { key: "created", title: "申请时间", value: (item) => item.created },
+              { key: "applyId", title: t("audit.applyCode"), value: (item) => item.applyCode || "-" },
+              { key: "applicant", title: t("audit.applicant"), value: (item) => item.applicant },
+              { key: "app", title: t("whitelist.appName"), width: "320px", value: (item) => item.app },
+              { key: "instance", title: t("audit.belongsToInstance"), width: "320px", value: (item) => item.instanceCode },
+              { key: "status", title: t("common.status"), render: (item) => <StatusTag status={item.status} /> },
+              { key: "created", title: t("instance.appliedAt"), value: (item) => item.created },
               {
-                key: "action", title: "操作", align: "right", render: (item) => (
+                key: "action", title: t("common.actions"), align: "right", render: (item) => (
                   <span
                     style={{ color: "var(--color-primary)", cursor: "pointer", fontSize: "14px", transition: "color 120ms" }}
                     onMouseEnter={(e) => { e.currentTarget.style.color = "var(--link-hover)"; e.currentTarget.style.textDecoration = "underline"; }}
@@ -1257,7 +1273,7 @@ export default function DomainDetailPage({
                       });
                       setShowWhitelistModal(true);
                     }}
-                  >查看</span>
+                  >{t("common.view")}</span>
                 ),
               },
             ]}
@@ -1277,21 +1293,21 @@ export default function DomainDetailPage({
           }}
         >
           <div style={{ display: "flex", alignItems: "center", marginBottom: 16 }}>
-            <h3 style={{ fontSize: "var(--font-body)", color: "var(--text-heading)", margin: 0 }}>文件导出审核</h3>
+            <h3 style={{ fontSize: "var(--font-body)", color: "var(--text-heading)", margin: 0 }}>{t("domain.exportAudits")}</h3>
           </div>
           <GridTable
             rowKey={(_, i) => i}
             rows={exportRows.slice((exportPage - 1) * pageSize, exportPage * pageSize)}
             columns={[
-              { key: "applyId", title: "申请编号", value: (item) => item.applyCode || "-" },
-              { key: "applicant", title: "申请人", value: (item) => item.applicant },
-              { key: "fileName", title: "文件名称", width: "320px", value: (item) => item.fileName || "-" },
-              { key: "fileSize", title: "文件大小", value: (item) => item.fileSize },
-              { key: "instance", title: "所属实例", width: "320px", value: (item) => item.instanceCode },
-              { key: "status", title: "状态", render: (item) => <StatusTag status={item.status} /> },
-              { key: "created", title: "申请时间", value: (item) => item.created },
+              { key: "applyId", title: t("audit.applyCode"), value: (item) => item.applyCode || "-" },
+              { key: "applicant", title: t("audit.applicant"), value: (item) => item.applicant },
+              { key: "fileName", title: t("transfer.colFileName"), width: "320px", value: (item) => item.fileName || "-" },
+              { key: "fileSize", title: t("audit.fileSize"), value: (item) => item.fileSize },
+              { key: "instance", title: t("audit.belongsToInstance"), width: "320px", value: (item) => item.instanceCode },
+              { key: "status", title: t("common.status"), render: (item) => <StatusTag status={item.status} /> },
+              { key: "created", title: t("instance.appliedAt"), value: (item) => item.created },
               {
-                key: "action", title: "操作", align: "right", render: (item) => (
+                key: "action", title: t("common.actions"), align: "right", render: (item) => (
                   <span
                     style={{ color: "var(--color-primary)", cursor: "pointer", fontSize: "14px", transition: "color 120ms" }}
                     onMouseEnter={(e) => { e.currentTarget.style.color = "var(--link-hover)"; e.currentTarget.style.textDecoration = "underline"; }}
@@ -1312,7 +1328,7 @@ export default function DomainDetailPage({
                       });
                       setShowExportModal(true);
                     }}
-                  >查看</span>
+                  >{t("common.view")}</span>
                 ),
               },
             ]}
@@ -1347,7 +1363,7 @@ export default function DomainDetailPage({
           onMouseDown={(e) => { e.currentTarget.style.backgroundColor = "#ffccc7"; }}
           onMouseUp={(e) => { e.currentTarget.style.backgroundColor = "#FFFFFF"; }}
         >
-          {isDeactivated ? "移除此安全域" : "停用此安全域"}
+          {isDeactivated ? t("domain.remove") : t("domain.deactivate")}
         </button>
         )}
 
@@ -1380,7 +1396,7 @@ export default function DomainDetailPage({
               transition: "background-color 120ms",
             }}
           >
-            {domain?.isArchived ? "恢复此安全域" : "归档此安全域"}
+            {domain?.isArchived ? t("domain.restore") : t("domain.archive")}
           </button>
           {/* Tooltip */}
           <div
@@ -1404,8 +1420,8 @@ export default function DomainDetailPage({
             }}
           >
             {domain?.isArchived
-              ? "将此安全域移回安全域目录，原有配置保持不变"
-              : "将此安全域移至归档目录，数据与功能保持不变"}
+              ? t("domain.restoreHint")
+              : t("domain.archiveHint")}
             <div style={{
               position: "absolute",
               top: "100%",
@@ -1446,7 +1462,7 @@ export default function DomainDetailPage({
             }}
           >
             <DialogHeader
-              title="安全域实例申请详情"
+              title={t("domain.instanceApplyDetail")}
               onClose={() => { setShowInstanceModal(false); setSelectedInstance(null); }}
             />
 
@@ -1458,7 +1474,7 @@ export default function DomainDetailPage({
               rowGap: 12,
             }}>
               <div style={{ display: "flex", flexDirection: "column", gap: 4, minWidth: 0 }}>
-                <span style={{ fontSize: "14px", color: "var(--text-caption)" }}>实例编号</span>
+                <span style={{ fontSize: "14px", color: "var(--text-caption)" }}>{t("instance.code")}</span>
                 <span
                   style={{ fontSize: "16px", color: "#000", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}
                   title={selectedInstance.instanceCode}
@@ -1466,12 +1482,12 @@ export default function DomainDetailPage({
               </div>
 
               <div style={{ display: "flex", flexDirection: "column", gap: 4, alignItems: "flex-start" }}>
-                <span style={{ fontSize: "14px", color: "var(--text-caption)" }}>状态</span>
+                <span style={{ fontSize: "14px", color: "var(--text-caption)" }}>{t("common.status")}</span>
                 <DialogStatusBadge status={selectedInstance.status} instance />
               </div>
 
               <div style={{ display: "flex", flexDirection: "column", gap: 4, minWidth: 0 }}>
-                <span style={{ fontSize: "14px", color: "var(--text-caption)" }}>创建者</span>
+                <span style={{ fontSize: "14px", color: "var(--text-caption)" }}>{t("domain.creator")}</span>
                 <span
                   style={{ fontSize: "16px", color: "#000", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}
                   title={selectedInstance.applicant}
@@ -1479,23 +1495,23 @@ export default function DomainDetailPage({
               </div>
 
               <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-                <span style={{ fontSize: "14px", color: "var(--text-caption)" }}>安全域实例大小</span>
+                <span style={{ fontSize: "14px", color: "var(--text-caption)" }}>{t("domain.instanceSize")}</span>
                 <span style={{ fontSize: "16px", color: "#000" }}>{selectedInstance.size}</span>
               </div>
 
               <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-                <span style={{ fontSize: "14px", color: "var(--text-caption)" }}>申请时间</span>
+                <span style={{ fontSize: "14px", color: "var(--text-caption)" }}>{t("instance.appliedAt")}</span>
                 <span style={{ fontSize: "16px", color: "#000" }}>{selectedInstance.created}</span>
               </div>
 
               <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-                <span style={{ fontSize: "14px", color: "var(--text-caption)" }}>申请授权有效期至</span>
+                <span style={{ fontSize: "14px", color: "var(--text-caption)" }}>{t("audit.validUntil")}</span>
                 <span style={{ fontSize: "16px", color: "#000" }}>{selectedInstance.expiry}</span>
               </div>
             </div>
 
             {/* 弹窗底部：仅待审核状态显示操作按钮 */}
-            {selectedInstance.status === "待审核" && (
+            {selectedInstance.status.key === "pending" && (
               <DialogAuditActions
                 onReject={async () => {
                   try {
@@ -1552,7 +1568,7 @@ export default function DomainDetailPage({
             }}
           >
             <DialogHeader
-              title={selectedWhitelist.status === "待审核" ? "应用白名单申请" : "应用白名单详情"}
+              title={selectedWhitelist.status.key === "pending" ? t("domain.whitelistApply") : t("domain.whitelistDetail")}
               onClose={() => { setShowWhitelistModal(false); setSelectedWhitelist(null); }}
             />
 
@@ -1565,7 +1581,7 @@ export default function DomainDetailPage({
               marginBottom: 12,
             }}>
               <div style={{ display: "flex", flexDirection: "column", gap: 4, minWidth: 0 }}>
-                <span style={{ fontSize: "14px", color: "var(--text-caption)" }}>申请编号</span>
+                <span style={{ fontSize: "14px", color: "var(--text-caption)" }}>{t("audit.applyCode")}</span>
                 <span
                   style={{ fontSize: "16px", color: "#000", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}
                   title={selectedWhitelist.applyId}
@@ -1573,12 +1589,12 @@ export default function DomainDetailPage({
               </div>
 
               <div style={{ display: "flex", flexDirection: "column", gap: 4, alignItems: "flex-start" }}>
-                <span style={{ fontSize: "14px", color: "var(--text-caption)" }}>状态</span>
+                <span style={{ fontSize: "14px", color: "var(--text-caption)" }}>{t("common.status")}</span>
                 <DialogStatusBadge status={selectedWhitelist.status} />
               </div>
 
               <div style={{ display: "flex", flexDirection: "column", gap: 4, minWidth: 0 }}>
-                <span style={{ fontSize: "14px", color: "var(--text-caption)" }}>申请人</span>
+                <span style={{ fontSize: "14px", color: "var(--text-caption)" }}>{t("audit.applicant")}</span>
                 <span
                   style={{ fontSize: "16px", color: "#000", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}
                   title={selectedWhitelist.applicant}
@@ -1586,7 +1602,7 @@ export default function DomainDetailPage({
               </div>
 
               <div style={{ display: "flex", flexDirection: "column", gap: 4, minWidth: 0 }}>
-                <span style={{ fontSize: "14px", color: "var(--text-caption)" }}>所属安全域</span>
+                <span style={{ fontSize: "14px", color: "var(--text-caption)" }}>{t("audit.belongsToDomain")}</span>
                 <span
                   style={{ fontSize: "16px", color: "#000", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}
                   title={selectedWhitelist.instanceCode}
@@ -1594,12 +1610,12 @@ export default function DomainDetailPage({
               </div>
 
               <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-                <span style={{ fontSize: "14px", color: "var(--text-caption)" }}>申请时间</span>
+                <span style={{ fontSize: "14px", color: "var(--text-caption)" }}>{t("instance.appliedAt")}</span>
                 <span style={{ fontSize: "16px", color: "#000" }}>{selectedWhitelist.created}</span>
               </div>
 
               <div style={{ display: "flex", flexDirection: "column", gap: 4, minWidth: 0 }}>
-                <span style={{ fontSize: "14px", color: "var(--text-caption)" }}>应用名称</span>
+                <span style={{ fontSize: "14px", color: "var(--text-caption)" }}>{t("whitelist.appName")}</span>
                 <span
                   style={{ fontSize: "16px", color: "#000", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}
                   title={selectedWhitelist.app}
@@ -1607,14 +1623,14 @@ export default function DomainDetailPage({
               </div>
 
               <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-                <span style={{ fontSize: "14px", color: "var(--text-caption)" }}>申请授权有效期至</span>
+                <span style={{ fontSize: "14px", color: "var(--text-caption)" }}>{t("audit.validUntil")}</span>
                 <span style={{ fontSize: "16px", color: "#000" }}>{selectedWhitelist.expiry}</span>
               </div>
             </div>
 
             {/* 依赖文件表格 */}
             <div style={{ fontSize: "14px", color: "var(--text-caption)", marginBottom: 8 }}>
-              应用白名单依赖文件
+              {t("domain.whitelistDependencies")}
             </div>
             <div style={{ border: "1px solid var(--border-separator)", borderRadius: 8, overflow: "hidden" }}>
               <div style={{
@@ -1625,13 +1641,13 @@ export default function DomainDetailPage({
                 alignItems: "center",
                 padding: "0 8px",
               }}>
-                <div style={{ flex: 1, fontSize: "14px", color: "var(--text-caption)", textAlign: "center" }}>可执行文件名</div>
-                <div style={{ flex: 1, fontSize: "14px", color: "var(--text-caption)", textAlign: "center" }}>哈希值</div>
+                <div style={{ flex: 1, fontSize: "14px", color: "var(--text-caption)", textAlign: "center" }}>{t("domain.executableName")}</div>
+                <div style={{ flex: 1, fontSize: "14px", color: "var(--text-caption)", textAlign: "center" }}>{t("domain.hash")}</div>
               </div>
               <div style={{ maxHeight: 36 * 5, overflowY: "auto" }}>
                 {selectedWhitelist.dependencyFiles.length === 0 ? (
                   <div style={{ height: 40, display: "flex", alignItems: "center", justifyContent: "center", fontSize: "14px", color: "var(--text-counter)" }}>
-                    无数据
+                    {t("common.noData")}
                   </div>
                 ) : (
                   selectedWhitelist.dependencyFiles.map((file, i) => (
@@ -1660,7 +1676,7 @@ export default function DomainDetailPage({
             </div>
 
             {/* 弹窗底部：仅待审核状态显示操作按钮 */}
-            {selectedWhitelist.status === "待审核" && (
+            {selectedWhitelist.status.key === "pending" && (
               <DialogAuditActions
                 onReject={async () => {
                   if (!selectedWhitelist.applyCode) {
@@ -1726,7 +1742,7 @@ export default function DomainDetailPage({
             }}
           >
             <DialogHeader
-              title="文件导出详情"
+              title={t("domain.exportDetail")}
               onClose={() => { setShowExportModal(false); setSelectedExport(null); }}
             />
 
@@ -1739,7 +1755,7 @@ export default function DomainDetailPage({
               marginBottom: 12,
             }}>
               <div style={{ display: "flex", flexDirection: "column", gap: 4, minWidth: 0 }}>
-                <span style={{ fontSize: "14px", color: "var(--text-caption)" }}>申请编号</span>
+                <span style={{ fontSize: "14px", color: "var(--text-caption)" }}>{t("audit.applyCode")}</span>
                 <span
                   style={{ fontSize: "16px", color: "#000", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}
                   title={selectedExport.applyId}
@@ -1747,12 +1763,12 @@ export default function DomainDetailPage({
               </div>
 
               <div style={{ display: "flex", flexDirection: "column", gap: 4, alignItems: "flex-start" }}>
-                <span style={{ fontSize: "14px", color: "var(--text-caption)" }}>状态</span>
+                <span style={{ fontSize: "14px", color: "var(--text-caption)" }}>{t("common.status")}</span>
                 <DialogStatusBadge status={selectedExport.status} />
               </div>
 
               <div style={{ display: "flex", flexDirection: "column", gap: 4, minWidth: 0 }}>
-                <span style={{ fontSize: "14px", color: "var(--text-caption)" }}>申请人</span>
+                <span style={{ fontSize: "14px", color: "var(--text-caption)" }}>{t("audit.applicant")}</span>
                 <span
                   style={{ fontSize: "16px", color: "#000", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}
                   title={selectedExport.applicant}
@@ -1760,7 +1776,7 @@ export default function DomainDetailPage({
               </div>
 
               <div style={{ display: "flex", flexDirection: "column", gap: 4, minWidth: 0 }}>
-                <span style={{ fontSize: "14px", color: "var(--text-caption)" }}>所属安全域</span>
+                <span style={{ fontSize: "14px", color: "var(--text-caption)" }}>{t("audit.belongsToDomain")}</span>
                 <span
                   style={{ fontSize: "16px", color: "#000", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}
                   title={selectedExport.instanceCode}
@@ -1768,19 +1784,19 @@ export default function DomainDetailPage({
               </div>
 
               <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-                <span style={{ fontSize: "14px", color: "var(--text-caption)" }}>申请时间</span>
+                <span style={{ fontSize: "14px", color: "var(--text-caption)" }}>{t("instance.appliedAt")}</span>
                 <span style={{ fontSize: "16px", color: "#000" }}>{selectedExport.created}</span>
               </div>
 
               <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-                <span style={{ fontSize: "14px", color: "var(--text-caption)" }}>文件大小</span>
+                <span style={{ fontSize: "14px", color: "var(--text-caption)" }}>{t("audit.fileSize")}</span>
                 <span style={{ fontSize: "16px", color: "#000" }}>{selectedExport.fileSize}</span>
               </div>
             </div>
 
             {/* 申请导出的文件 */}
             <div style={{ fontSize: "14px", color: "var(--text-caption)", marginBottom: 8 }}>
-              申请导出的文件
+              {t("domain.exportedFile")}
             </div>
             <div style={{
               border: "1px solid var(--border-field)",
@@ -1801,7 +1817,7 @@ export default function DomainDetailPage({
             </div>
 
             {/* 弹窗底部：仅待审核状态显示操作按钮 */}
-            {selectedExport.status === "待审核" && (
+            {selectedExport.status.key === "pending" && (
               <DialogAuditActions
                 onReject={async () => {
                   if (!selectedExport.applyCode || !selectedExport.fileCode) {
@@ -1854,7 +1870,7 @@ export default function DomainDetailPage({
             style={{ width: 480, background: "#FFFFFF", borderRadius: 8, padding: 32, boxShadow: "0 4px 20px rgba(0,0,0,0.15)" }}
           >
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 24 }}>
-              <h2 style={{ fontSize: "22px", fontWeight: "bold", color: "var(--text-heading)", margin: 0 }}>加密文件</h2>
+              <h2 style={{ fontSize: "22px", fontWeight: "bold", color: "var(--text-heading)", margin: 0 }}>{t("domain.encryptFile")}</h2>
               <button
                 onClick={() => setShowEncryptHint(false)}
                 style={{
@@ -1868,7 +1884,7 @@ export default function DomainDetailPage({
               >×</button>
             </div>
             <p style={{ fontSize: "14px", color: "var(--text-caption)", lineHeight: 1.7, margin: "0 0 32px" }}>
-              加密操作仅由安全域创建方执行。使用方只需接收加密文件，并将其导入安全域实例，即可正常使用。
+              {t("domain.encryptCreatorOnly")}
             </p>
             <div style={{ display: "flex", justifyContent: "flex-end", gap: 12 }}>
               <button
@@ -1880,7 +1896,7 @@ export default function DomainDetailPage({
                 }}
                 onMouseEnter={(e) => { e.currentTarget.style.backgroundColor = "#f5f5f5"; }}
                 onMouseLeave={(e) => { e.currentTarget.style.backgroundColor = "#FFFFFF"; }}
-              >取消</button>
+              >{t("common.cancel")}</button>
               <button
                 onClick={() => setShowEncryptHint(false)}
                 style={{
@@ -1890,7 +1906,7 @@ export default function DomainDetailPage({
                 }}
                 onMouseEnter={(e) => { e.currentTarget.style.backgroundColor = "#2A6A9A"; }}
                 onMouseLeave={(e) => { e.currentTarget.style.backgroundColor = "var(--color-primary)"; }}
-              >确定</button>
+              >{t("common.ok")}</button>
             </div>
           </div>
         </div>
@@ -1923,7 +1939,7 @@ export default function DomainDetailPage({
             {/* 弹窗头部 */}
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 32 }}>
               <h2 style={{ fontSize: "20px", fontWeight: "bold", color: "var(--text-heading)", margin: 0 }}>
-                加密文件至此安全域
+                {t("domain.encryptToDomain")}
               </h2>
               <button
                 onClick={() => { if (!isEncrypting) closeEncryptModal(); }}
@@ -1942,7 +1958,7 @@ export default function DomainDetailPage({
             <div style={{ marginBottom: isEncrypting ? 24 : 40 }}>
               {/* 选择文件 */}
               <div style={{ fontSize: "16px", color: "var(--text-label)", marginBottom: 12 }}>
-                <span style={{ color: "#ff4d4f" }}>*</span>选择文件
+                <span style={{ color: "#ff4d4f" }}>*</span>{t("instance.pickFileLabel")}
               </div>
               <div style={{ display: "flex", gap: 8 }}>
                 <div
@@ -1967,7 +1983,7 @@ export default function DomainDetailPage({
                     overflow: "hidden",
                     textOverflow: "ellipsis",
                   }}>
-                    {encryptSrcPath || "未选择文件"}
+                    {encryptSrcPath || t("instance.noFileSelected")}
                   </span>
                 </div>
                 <button
@@ -1988,13 +2004,13 @@ export default function DomainDetailPage({
                   }}
                   onMouseEnter={(e) => { if (!isEncrypting) e.currentTarget.style.background = "#E8F0FE"; }}
                   onMouseLeave={(e) => { e.currentTarget.style.background = "#FFFFFF"; }}
-                >浏览</button>
+                >{t("common.browse")}</button>
               </div>
 
               {/* 输出路径（非必选） */}
               <div style={{ marginTop: 24 }}>
                 <div style={{ fontSize: "16px", color: "var(--text-label)", marginBottom: 12 }}>
-                  输出路径<span style={{ fontSize: "13px", color: "#8c8c8c", marginLeft: 4 }}>（可选，默认与源文件同目录）</span>
+                  {t("domain.outputPath")}<span style={{ fontSize: "13px", color: "#8c8c8c", marginLeft: 4 }}>{t("domain.outputPathOptional")}</span>
                 </div>
                 <div style={{ display: "flex", gap: 8 }}>
                   <div
@@ -2019,7 +2035,7 @@ export default function DomainDetailPage({
                       overflow: "hidden",
                       textOverflow: "ellipsis",
                     }}>
-                      {encryptOutDir || "未选择路径"}
+                      {encryptOutDir || t("domain.noPathSelected")}
                     </span>
                   </div>
                   <button
@@ -2040,19 +2056,19 @@ export default function DomainDetailPage({
                     }}
                     onMouseEnter={(e) => { if (!isEncrypting) e.currentTarget.style.background = "#E8F0FE"; }}
                     onMouseLeave={(e) => { e.currentTarget.style.background = "#FFFFFF"; }}
-                  >浏览</button>
+                  >{t("common.browse")}</button>
                 </div>
               </div>
 
               {/* 加密进度：由守护进程的真实字节进度驱动 */}
               {isEncrypting && (
                 <div style={{ marginTop: 32 }}>
-                  <ProgressBar value={jobPercent(encryptJob)} label="加密进度" />
+                  <ProgressBar value={jobPercent(encryptJob)} label={t("domain.encryptProgress")} />
                   <div style={{ marginTop: 20, display: "flex", justifyContent: "center" }}>
                     <span style={{ fontSize: "14px", color: "#8c8c8c" }}>
                       {encryptJob.total
-                        ? `已加密 ${formatBytes(encryptJob.processed)} / ${formatBytes(encryptJob.total)}`
-                        : "正在加密文件，请稍候..."}
+                        ? t("domain.encryptedBytes", { processed: formatBytes(encryptJob.processed), total: formatBytes(encryptJob.total) })
+                        : t("domain.encryptingWait")}
                     </span>
                   </div>
                 </div>
@@ -2066,8 +2082,7 @@ export default function DomainDetailPage({
                   marginTop: 24, padding: "10px 12px", borderRadius: 4,
                   background: "#fffbe6", color: "#874d00", fontSize: "13px", lineHeight: 1.6,
                 }}>
-                  {encryptJob.streamError}：加密仍在后台继续，请稍后刷新页面并在下方
-                  「已加密文件」列表中确认结果。
+                  {t("domain.encryptStreamLost", { reason: encryptJob.streamError })}
                 </div>
               )}
 
@@ -2077,7 +2092,7 @@ export default function DomainDetailPage({
                   marginTop: 24, padding: "10px 12px", borderRadius: 4,
                   background: "var(--bg-error, #fef2f2)", color: "var(--text-error, #b91c1c)", fontSize: "13px",
                 }}>
-                  加密失败：{encryptJob.message || "未知错误"}
+                  {t("domain.encryptFailed", { reason: encryptJob.message || t("common.unknownError") })}
                 </div>
               )}
             </div>
@@ -2100,11 +2115,11 @@ export default function DomainDetailPage({
                 }}
                 onMouseEnter={(e) => { if (!isEncrypting) e.currentTarget.style.backgroundColor = "#E8F0FE"; }}
                 onMouseLeave={(e) => { e.currentTarget.style.backgroundColor = "#FFFFFF"; }}
-              >取消</button>
+              >{t("common.cancel")}</button>
               <button
                 onClick={() => { void startEncrypt(); }}
                 disabled={!encryptSrcPath || isEncrypting || isDeactivated}
-                title={isDeactivated ? "安全域已停用，暂不支持该操作" : undefined}
+                title={isDeactivated ? t("domain.inactiveNotSupported") : undefined}
                 style={{
                   height: 36,
                   padding: "0 20px",
@@ -2122,7 +2137,7 @@ export default function DomainDetailPage({
                 onMouseLeave={(e) => {
                   if (encryptSrcPath && !isEncrypting && !isDeactivated) e.currentTarget.style.backgroundColor = "var(--color-primary)";
                 }}
-              >{isEncrypting ? "加密中…" : "加密文件"}</button>
+              >{isEncrypting ? t("domain.encrypting") : t("domain.encryptFile")}</button>
             </div>
           </div>
         </div>
@@ -2132,21 +2147,21 @@ export default function DomainDetailPage({
       <ServerFilePicker
         open={showSrcPicker}
         mode="file"
-        title="选择待加密的文件"
+        title={t("domain.pickEncryptSource")}
         onPick={setEncryptSrcPath}
         onClose={() => setShowSrcPicker(false)}
       />
       <ServerFilePicker
         open={showOutPicker}
         mode="directory"
-        title="选择加密输出目录"
+        title={t("domain.pickEncryptOutDir")}
         onPick={setEncryptOutDir}
         onClose={() => setShowOutPicker(false)}
       />
       <ServerFilePicker
         open={showTransferPicker}
         mode="file"
-        title="选择要发送的加密文件"
+        title={t("transfer.pickTitle")}
         filter=".sealed"
         onPick={(path) => { void startTransfer(path); }}
         onClose={() => setShowTransferPicker(false)}
@@ -2179,7 +2194,7 @@ export default function DomainDetailPage({
             {/* 弹窗头部 */}
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 40 }}>
               <h2 style={{ fontSize: "20px", fontWeight: "bold", color: "var(--text-heading)", margin: 0 }}>
-                加密文件至此安全域
+                {t("domain.encryptToDomain")}
               </h2>
               <button
                 onClick={() => setShowEncryptSuccessModal(false)}
@@ -2211,10 +2226,10 @@ export default function DomainDetailPage({
                 </svg>
               </div>
               <div style={{ fontSize: "18px", color: "var(--text-heading)", marginTop: 16 }}>
-                加密成功
+                {t("domain.encryptSuccess")}
               </div>
               <div style={{ fontSize: "13px", color: "#8c8c8c", marginTop: 12, textAlign: "center", padding: "0 20px", lineHeight: 1.5 }}>
-                文件加密成功!您可将加密文件发送给使用方，对方将加密文件导入至安全域实例后即可正常使用。
+                {t("domain.encryptSuccessHint")}
               </div>
               {/* 展示守护进程实际落盘的路径：重名时会带 " (N)" 后缀，用户需要知道
                   真正生成的是哪个文件。原先这里是「查看加密记录」「查看本地文件」两个
@@ -2248,7 +2263,7 @@ export default function DomainDetailPage({
                   }}
                   onMouseEnter={(e) => { e.currentTarget.style.backgroundColor = "#E8F0FE"; }}
                   onMouseLeave={(e) => { e.currentTarget.style.backgroundColor = "#FFFFFF"; }}
-                >关闭</button>
+                >{t("common.close")}</button>
                 <button
                   onClick={() => {
                     setShowEncryptSuccessModal(false);
@@ -2268,7 +2283,7 @@ export default function DomainDetailPage({
                   }}
                   onMouseEnter={(e) => { e.currentTarget.style.backgroundColor = "#2A6A9A"; }}
                   onMouseLeave={(e) => { e.currentTarget.style.backgroundColor = "var(--color-primary)"; }}
-                >传输文件</button>
+                >{t("domain.transferFile")}</button>
               </div>
             </div>
           </div>
@@ -2302,7 +2317,7 @@ export default function DomainDetailPage({
             {/* 弹窗头部 */}
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 24 }}>
               <h2 style={{ fontSize: "22px", fontWeight: "bold", color: "var(--text-heading)", margin: 0 }}>
-                确定移除此安全域吗？
+                {t("domain.removeConfirmTitle")}
               </h2>
               <button
                 onClick={() => setShowRemoveConfirmModal(false)}
@@ -2334,7 +2349,7 @@ export default function DomainDetailPage({
                 <line x1="12" y1="16" x2="12.01" y2="16" />
               </svg>
               <span style={{ fontSize: "14px", color: "var(--text-label)", lineHeight: 1.5 }}>
-                移除后该安全域将从列表中消失，该操作不可恢复。
+                {t("domain.removeConfirmHint")}
               </span>
             </div>
 
@@ -2355,7 +2370,7 @@ export default function DomainDetailPage({
                 }}
                 onMouseEnter={(e) => { e.currentTarget.style.backgroundColor = "#f5f5f5"; }}
                 onMouseLeave={(e) => { e.currentTarget.style.backgroundColor = "#FFFFFF"; }}
-              >取消</button>
+              >{t("common.cancel")}</button>
               <button
                 onClick={() => { void handleDeleteDomain(); }}
                 disabled={actionPending}
@@ -2372,7 +2387,7 @@ export default function DomainDetailPage({
                 }}
                 onMouseEnter={(e) => { e.currentTarget.style.backgroundColor = "#f5222d"; }}
                 onMouseLeave={(e) => { e.currentTarget.style.backgroundColor = "#ff4d4f"; }}
-              >确定</button>
+              >{t("common.ok")}</button>
             </div>
           </div>
         </div>
@@ -2409,7 +2424,7 @@ export default function DomainDetailPage({
             {/* 弹窗头部 */}
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 32 }}>
               <h2 style={{ fontSize: "20px", fontWeight: "bold", color: "var(--text-heading)", margin: 0 }}>
-                文件传输
+                {t("nav.fileTransfer")}
               </h2>
               <button
                 onClick={() => setShowTransferModal(false)}
@@ -2428,10 +2443,10 @@ export default function DomainDetailPage({
               const failed = transferJob.done && !transferJob.ok;
               const succeeded = transferJob.done && transferJob.ok;
               const statusText = failed
-                ? "传输失败"
+                ? t("transferStatus.failed")
                 : succeeded
-                  ? "传输完成"
-                  : (transferJob.stageText || "申请取件码中");
+                  ? t("transferStatus.completed")
+                  : t(stageKey(transferJob.stage) ?? "stage.creatingRoom");
               const statusColor = failed ? "#ff4d4f" : succeeded ? "#52c41a" : "var(--color-primary)";
               const recvCommand = pickupCode ? `dv transfer recv ${pickupCode}` : "";
               const percent = jobPercent(transferJob);
@@ -2440,7 +2455,7 @@ export default function DomainDetailPage({
                 <div style={{ display: "flex", flexDirection: "column", gap: 20 }}>
                   {/* 第一行：取件码标题与状态 */}
                   <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                    <span style={{ fontSize: "14px", color: "var(--text-caption)" }}>取件码（1 小时内有效，仅可使用一次）</span>
+                    <span style={{ fontSize: "14px", color: "var(--text-caption)" }}>{t("domain.pickupCodeHint")}</span>
                     <span style={{ fontSize: "14px", color: statusColor }}>{statusText}</span>
                   </div>
 
@@ -2478,7 +2493,7 @@ export default function DomainDetailPage({
 
                   {/* 第三行：操作提示 */}
                   <div style={{ fontSize: "14px", color: "var(--text-caption)", textAlign: "center" }}>
-                    接收方执行下述命令完成文件接收
+                    {t("domain.recvCommandHint")}
                   </div>
 
                   {/* 第四行：命令行代码块 —— 与上方展示的取件码同源 */}
@@ -2526,7 +2541,7 @@ export default function DomainDetailPage({
                   }}>
                     <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 12 }}>
                       <span style={{ fontSize: "16px", fontWeight: "bold", color: "var(--text-label)" }}>
-                        {transferJob.fileName || transferPath.split("/").pop() || "待发送文件"}
+                        {transferJob.fileName || transferPath.split("/").pop() || t("domain.fileToSend")}
                       </span>
                       <span style={{ fontSize: "14px", color: "var(--text-caption)" }}>
                         {transferJob.total
@@ -2538,7 +2553,7 @@ export default function DomainDetailPage({
                     <ProgressBar value={percent} height={14} />
 
                     <div style={{ display: "flex", justifyContent: "space-between", fontSize: "14px", color: "var(--text-caption)", marginTop: 8 }}>
-                      <span>{failed ? (transferJob.message || "传输失败") : statusText}</span>
+                      <span>{failed ? (transferJob.message || t("transferStatus.failed")) : statusText}</span>
                       <span>{percent === null ? "" : `${percent}%`}</span>
                     </div>
                   </div>
@@ -2563,11 +2578,11 @@ export default function DomainDetailPage({
                         onMouseLeave={(e) => { e.currentTarget.style.backgroundColor = "#FFFFFF"; }}
                         onMouseDown={(e) => { e.currentTarget.style.backgroundColor = "var(--btn-secondary-pressed)"; }}
                         onMouseUp={(e) => { e.currentTarget.style.backgroundColor = "var(--btn-secondary-hover)"; }}
-                      >取消传输</button>
+                      >{t("transfer.cancel")}</button>
                     </div>
                   )}
                   <div style={{ fontSize: "12px", color: "var(--text-caption)", textAlign: "center" }}>
-                    关闭本弹窗不会中断传输，取件码在有效期内仍可使用。
+                    {t("domain.transferCloseHint")}
                   </div>
                 </div>
               );
@@ -2624,7 +2639,12 @@ export default function DomainDetailPage({
             alignItems: "center",
           }}>
             <span style={{ fontSize: "18px", fontWeight: "bold", color: "#FFFFFF" }}>
-              {guideStep === 1 ? "加密文件" : guideStep === 2 ? "创建安全域实例" : guideStep === 3 ? "可见用户列表" : guideStep === 4 ? "安全域实例列表" : guideStep === 5 ? "应用白名单审核列表" : "文件导出审核列表"}
+              {guideStep === 1 ? t("domain.encryptFile")
+                : guideStep === 2 ? t("domain.createInstance")
+                : guideStep === 3 ? t("guide.visibleUserList")
+                : guideStep === 4 ? t("guide.instanceList")
+                : guideStep === 5 ? t("guide.whitelistList")
+                : t("guide.exportList")}
             </span>
             <span style={{ fontSize: "14px", color: "#FFFFFF" }}>{guideStep}/6</span>
           </div>
@@ -2637,30 +2657,30 @@ export default function DomainDetailPage({
             lineHeight: 1.6,
           }}>
             {guideStep === 1
-              ? "将普通文件加密为安全域专属的加密文件，仅能在本安全域的实例内使用。加密后可直接传输给安全域使用方，保障文件在传输与使用过程中安全可控。"
+              ? t("guide.step1")
               : guideStep === 2
-              ? "点击按钮创建安全域实例。实例是安全域在设备上的加密存储空间，创建后需由安全域创建者审核授权，审核通过即可挂载使用。"
+              ? t("guide.step2")
               : guideStep === 3
-              ? "管理可查看该安全域的用户。被添加用户可查看安全域并申请实例化，创建者可随时添加或移除可见用户。"
+              ? t("guide.step3")
               : guideStep === 4
               ? <>
                   <div style={{ marginBottom: 16 }}>
-                    展示该安全域下所有由安全域使用方申请的实例，支持查看实例详情、运行状态、存储空间等信息，安全域创建者可在此对实例申请进行审核、管理实例全生命周期。
+                    {t("guide.step4")}
                   </div>
                   <div style={{ fontWeight: "bold", marginBottom: 8 }}>
-                    实例状态说明：
+                    {t("guide.instanceStatusLegend")}
                   </div>
                   <ul style={{ margin: 0, paddingLeft: 20 }}>
-                    <li style={{ marginBottom: 4 }}>待审核：安全域使用方已提交实例申请，安全域创建方可进行审核</li>
-                    <li style={{ marginBottom: 4 }}>已授权：实例申请已审核通过，可启动使用</li>
-                    <li style={{ marginBottom: 4 }}>运行中：实例已启动并正常使用</li>
-                    <li style={{ marginBottom: 4 }}>已拒绝：实例申请未审核通过</li>
-                    <li>已结束：实例已停止运行</li>
+                    <li style={{ marginBottom: 4 }}>{t("guide.legendPending")}</li>
+                    <li style={{ marginBottom: 4 }}>{t("guide.legendApproved")}</li>
+                    <li style={{ marginBottom: 4 }}>{t("guide.legendRunning")}</li>
+                    <li style={{ marginBottom: 4 }}>{t("guide.legendRejected")}</li>
+                    <li>{t("guide.legendEnded")}</li>
                   </ul>
                 </>
               : guideStep === 5
-              ? "查看安全域使用方提交的进程 / 应用白名单申请。审核通过后，该进程 / 应用可在安全域实例内正常运行、读写文件；未加入白名单的应用无法访问实例内加密数据。"
-              : "查看安全域使用方提交的文件导出申请，创建者可审批通过或拒绝。仅审核通过的文件可按授权策略导出至实例外部，保障数据安全可控。"
+              ? t("guide.step5")
+              : t("guide.step6")
             }
           </div>
 
@@ -2699,7 +2719,7 @@ export default function DomainDetailPage({
                   cursor: "pointer",
                 }}
               />
-              不再提示
+              {t("guide.dontShowAgain")}
             </label>
             <div style={{ display: "flex", gap: 12 }}>
               {guideStep > 1 && (
@@ -2735,7 +2755,7 @@ export default function DomainDetailPage({
                   }}
                   onMouseDown={(e) => { e.currentTarget.style.background = "rgba(255,255,255,0.15)"; }}
                   onMouseUp={(e) => { e.currentTarget.style.background = "rgba(255,255,255,0.08)"; }}
-                >上一个</button>
+                >{t("guide.prev")}</button>
               )}
               <button
                 onClick={() => {
@@ -2765,7 +2785,7 @@ export default function DomainDetailPage({
                 onMouseLeave={(e) => { e.currentTarget.style.background = "#FFFFFF"; }}
                 onMouseDown={(e) => { e.currentTarget.style.background = "#c8d8ea"; }}
                 onMouseUp={(e) => { e.currentTarget.style.background = "#e8f0f8"; }}
-              >下一个</button>
+              >{t("guide.next")}</button>
             </div>
           </div>
         </div>

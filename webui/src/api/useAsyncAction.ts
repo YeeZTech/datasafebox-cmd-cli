@@ -1,4 +1,5 @@
 import { useCallback, useState } from "react";
+import { tr } from "../i18n";
 import { ApiError } from "./client";
 
 // 变更类操作的统一包装：pending 态 + 错误文案。
@@ -17,7 +18,7 @@ export interface AsyncAction<A extends unknown[]> {
 export function errorText(error: unknown): string {
   if (error instanceof ApiError) return error.message;
   if (error instanceof Error) return error.message;
-  return "操作失败";
+  return tr("error.actionFailed");
 }
 
 /**

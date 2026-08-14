@@ -1,5 +1,6 @@
 import type { ArrearsOverview } from "../api/client";
 import { walletUrl } from "../config/appLinks";
+import { useT, type TFunc } from "../i18n";
 
 /**
  * 账号欠费/停服提示条，对应桌面客户端 main.qml 的 arrearsAlertPopup
@@ -8,18 +9,19 @@ import { walletUrl } from "../config/appLinks";
  * 与桌面端唯一的实现差异：那边是 Overlay 上的悬浮 Popup，得靠 contentTopOffset
  * 逐页补 topMargin 才不遮内容；这里直接放进正常文档流，视觉结果一致但不用手算偏移。
  *
- * 文案取自 translations/qml_zh_cn.ts:2230-2236，一字不改。停服优先于欠费——
+ * 中英文案都取自 translations/qml_zh_cn.ts:2230-2236，一字不改。停服优先于欠费——
  * isPaused 为真时 isArrears 必然也为真（余额已是负数），先说更严重的那件事。
+ *
+ * 句子夹着「我的账单」链接，所以按 before/after 两段存词典而不是拼 %1：中英
+ * 语序不同，两段各自成句才不会在换语言时把链接甩到奇怪的位置。
  */
 
-const BILL_LINK_TEXT = "我的账单";
-
-function messageFor(arrears: ArrearsOverview): [string, string] | null {
+function messageFor(t: TFunc, arrears: ArrearsOverview): [string, string] | null {
   if (arrears.isPaused) {
-    return ['您的账户已暂停，相关功能不可用。请尽快在"', '"中充值以确保业务连续性。'];
+    return [t("arrears.pausedBefore"), t("arrears.pausedAfter")];
   }
   if (arrears.isArrears) {
-    return ['您的账户已欠费，相关服务即将暂停。请尽快在"', '"中充值，以确保业务连续性。'];
+    return [t("arrears.arrearsBefore"), t("arrears.arrearsAfter")];
   }
   return null;
 }
@@ -28,7 +30,8 @@ export default function ArrearsBanner({ arrears, env }: {
   arrears: ArrearsOverview | null;
   env: string | undefined;
 }) {
-  const parts = arrears ? messageFor(arrears) : null;
+  const t = useT();
+  const parts = arrears ? messageFor(t, arrears) : null;
   if (!parts) return null;
   const [before, after] = parts;
 
@@ -74,7 +77,7 @@ export default function ArrearsBanner({ arrears, env }: {
           target="_blank"
           rel="noopener noreferrer"
           style={{ color: "#b91c1c", textDecoration: "underline" }}
-        >{BILL_LINK_TEXT}</a>
+        >{t("arrears.billLink")}</a>
         {after}
       </span>
     </div>

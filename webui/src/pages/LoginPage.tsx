@@ -5,9 +5,11 @@ import { useEffect, useState } from "react";
 
 import { ApiError, authApi } from "../api/client";
 import { Button, Card, ErrorNotice } from "../components/ui";
+import { useT } from "../i18n";
 import logo from "../assets/SafeLogoRounded.svg";
 
 export default function LoginPage() {
+  const t = useT();
   const [error, setError] = useState("");
 
   function startLogin() {
@@ -39,18 +41,18 @@ export default function LoginPage() {
         <div style={{ textAlign: "center", marginBottom: 24 }}>
           <img src={logo} alt="" width={96} height={96} />
           <h1 style={{ fontSize: "var(--font-h1)", color: "var(--color-primary)", margin: "12px 0 0" }}>
-            数据安全柜
+            {t("app.title")}
           </h1>
         </div>
         <Card>
           {error ? (
             <>
               <ErrorNotice message={error} />
-              <Button variant="primary" onClick={startLogin}>重试登录</Button>
+              <Button variant="primary" onClick={startLogin}>{t("login.retry")}</Button>
             </>
           ) : (
             <p style={{ color: "var(--text-caption)", textAlign: "center", margin: 0 }}>
-              正在跳转到登录页…
+              {t("login.redirecting")}
             </p>
           )}
         </Card>
