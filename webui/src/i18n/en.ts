@@ -13,8 +13,8 @@ import type { MsgKey } from "./zh";
  */
 export const en: Record<MsgKey, string> = {
   // ---- 应用级 ----
-  "app.title": "DataSafebox",
-  "app.consoleTitle": "DataSafebox Console",
+  "app.title": "DataSafeBox",
+  "app.consoleTitle": "DataSafeBox Console",
 
   // ---- 通用 ----
   "common.ok": "OK",
@@ -92,18 +92,18 @@ export const en: Record<MsgKey, string> = {
 
   // ---- 侧边栏与导航 ----
   "nav.createDomain": "Create Security Domain",
-  "nav.domains": "Security Domains",
+  "nav.domains": "Security Domain",
   "nav.archived": "Archive",
-  "nav.instances": "Security Domain Instances",
+  "nav.instances": "Domain Instance",
   "nav.fileTransfer": "File Transfer",
   "nav.userInfo": "User Info",
   "nav.myBills": "My Bills",
-  "nav.messages": "Messages",
+  "nav.messages": "Message",
   "nav.viewDocs": "View Documentation",
   "nav.settings": "Settings",
   "nav.about": "About",
   "nav.logout": "Logout",
-  "nav.notLoggedIn": "Not logged in",
+  "nav.notLoggedIn": "Not signed in",
 
   // ---- 设置页 ----
   "settings.title": "Settings",
@@ -117,12 +117,12 @@ export const en: Record<MsgKey, string> = {
   "about.userAgreement": "User Agreement",
   "about.versionHistory": "Version History",
   "about.copyright": "Copyright © Beijing YeeZTech Co., Ltd. All Rights Reserved",
-  "about.icp": "京公网安备11010802038645号 | 京ICP备20022436号-3 | 京EDI证京B2-20220639号",
+  "about.icp": "Beijing Public Network Security No. 11010802038645 | Beijing ICP License No. 20022436-3 | Beijing EDI License No. B2-20220639",
   "about.blockchainRecord": "Blockchain Filing No. 1101082276223860002X",
 
   // ---- 登录页 ----
   "login.redirecting": "Redirecting to the login page…",
-  "login.retry": "Retry Login",
+  "login.retry": "Retry",
 
   // ---- 欠费提示条 ----
   "arrears.pausedBefore":
@@ -146,7 +146,7 @@ export const en: Record<MsgKey, string> = {
   "diskPicker.title": "Select Disk Partition",
   "diskPicker.formatWarning":
     "Creating an instance formats the selected partition as a LUKS encrypted disk. Existing data cannot be recovered.",
-  "diskPicker.empty": "No available block device detected",
+  "diskPicker.empty": "No block device available",
   "diskPicker.noFilesystem": "No filesystem",
   "diskPicker.removable": "Removable",
   "diskPicker.eligible": "Available",
@@ -160,15 +160,15 @@ export const en: Record<MsgKey, string> = {
   "filePicker.showHidden": "Show hidden files",
   "filePicker.truncated":
     "Too many entries in this directory; only the first {limit} are shown. Use the path bar above to navigate directly.",
-  "filePicker.emptyDirectory": "Nothing selectable in this directory",
+  "filePicker.emptyDirectory": "Nothing to select here",
   "filePicker.symlink": "link",
   "filePicker.willUseDirectory": "Directory to use: ",
   "filePicker.selected": "Selected: ",
   "filePicker.nothingSelected": "(nothing selected)",
   "filePicker.hintFile":
-    "Double-click a folder to enter, single-click a file to select. You are browsing files on the host running the DataSafebox service.",
+    "Double-click a folder to enter, single-click a file to select. You are browsing files on the host running the DataSafeBox service.",
   "filePicker.hintDirectory":
-    "Double-click a folder to enter. You are browsing files on the host running the DataSafebox service.",
+    "Double-click a folder to enter. You are browsing files on the host running the DataSafeBox service.",
 
   // ---- 通用（续）----
   "common.actions": "Actions",
@@ -178,7 +178,7 @@ export const en: Record<MsgKey, string> = {
   // ---- 消息中心 ----
   "messages.filterAll": "All",
   "messages.filterUnread": "Unread",
-  "messages.markAllRead": "Mark All as Read",
+  "messages.markAllRead": "Mark All Read",
   "messages.empty": "No messages",
   "messages.emptyUnread": "No unread messages",
   "messages.deleteTitle": "Delete Message",
@@ -186,56 +186,58 @@ export const en: Record<MsgKey, string> = {
 
   // ---- 创建安全域 ----
   "domainCreate.nameLabel": "Name:",
-  "domainCreate.namePlaceholder": "Please enter the security domain name",
+  "domainCreate.namePlaceholder": "Please enter security domain name",
   "domainCreate.nameLengthError": "Name must be between 2 and 32 characters",
   "domainCreate.nameCharsError":
-    "Name contains invalid characters. Only Chinese, English letters, digits, _ and - are allowed",
-  "domainCreate.payerLabel": "Payer:",
+    "Name contains illegal characters, only Chinese, English, numbers, _ and - are supported",
+  "domainCreate.payerLabel": "Cost Bearer:",
   "domainCreate.payerTooltip":
-    "Creating a security domain instance will incur fees (1 CNY/GB·Month). The fee can be borne by the security domain creator or the instance user.",
+    "Creating a security domain instance will incur fees (1 CNY/GB·Month). The fees can be borne by the security domain creator or the instance user.",
   "domainCreate.visibleUsersLabel": "Visible Users:",
   "domainCreate.colAccount": "Account",
   "domainCreate.colName": "Name",
   "domainCreate.descriptionLabel": "Description:",
   "domainCreate.descriptionPlaceholder":
-    "Describe the purpose of this security domain so other users understand what it is for.",
+    "Please describe the security domain's purpose so other users can understand it.",
   "domainCreate.submitting": "Creating…",
 
   // ---- 实例化安全域 ----
   "instanceCreate.title": "Instantiate Security Domain",
   "instanceCreate.domainLabel": "Security Domain:",
   "instanceCreate.nameLabel": "Instance Name:",
-  "instanceCreate.namePlaceholder": "Please enter the instance name",
+  "instanceCreate.namePlaceholder": "Please enter an instance name",
   "instanceCreate.diskLabel": "Instance Disk Partition:",
   "instanceCreate.diskPlaceholder": "Please select a disk partition",
   "instanceCreate.selectDisk": "Select Disk",
   "instanceCreate.expireLabel": "Authorization Period:",
   "instanceCreate.expireHint": "Valid until 23:59:59 (UTC+8) on that day",
   "instanceCreate.whitelistLabel": "Process Whitelist:",
-  "instanceCreate.whitelistUnset": "Not selected (can be added later in instance details)",
+  "instanceCreate.whitelistUnset": "Not selected (can be added later)",
   "instanceCreate.addProcess": "Add Process",
   "instanceCreate.hint":
     "Only whitelisted programs can access data inside the instance. Once you pick a main program, its dynamic library dependencies are resolved and whitelisted automatically. The selected disk partition will be formatted as an encrypted disk and existing data cannot be recovered.",
-  "instanceCreate.pickMainProgram": "Select whitelist main program",
+  "instanceCreate.pickMainProgram": "Select Main Program",
   "instanceCreate.submit": "Submit Application",
   "instanceCreate.submitting": "Submitting…",
 
   // ---- 文件传输 ----
-  "transfer.pickAndSend": "Select File and Send",
-  "transfer.pickTitle": "Select the encrypted file to send",
+  "transfer.pickAndSend": "Send File",
+  "transfer.pickTitle": "Select File to Send",
   "transfer.pickupCode": "Pickup Code",
-  "transfer.copyRecvCommand": "Copy Receive Command",
+  /** 命令行里的占位参数，与上面的列头文案分开：命令里要的是 CLI 写法。 */
+  "transfer.pickupCodeArg": "pickup-code",
+  "transfer.copyRecvCommand": "Copy Command",
   "transfer.cancel": "Cancel Transfer",
   "transfer.introSealed": "Pick a",
   "transfer.introPickup":
-    "encrypted file on this machine (the host running the DataSafebox service). A 6-digit pickup code is generated; the recipient runs",
+    "encrypted file on this machine (the host running the DataSafeBox service). A 6-digit pickup code is generated; the recipient runs",
   "transfer.introRecv": "on their own machine to collect it.",
   "transfer.introP2p":
     "File content is transferred peer-to-peer and never passes through the server. The pickup code is valid for 1 hour and can be used only once.",
   "transfer.introBackground":
     "Transfers run in the background: closing this page does not interrupt them, and returning here reattaches to any transfer still in progress.",
   "transfer.activeHeading": "In Progress ({count})",
-  "transfer.noActive": "No transfer in progress",
+  "transfer.noActive": "No active transfers",
   "transfer.recordsHeading": "Transfer Records ({count})",
   "transfer.noRecords": "No transfer records",
   "transfer.colDirection": "Direction",
@@ -251,22 +253,22 @@ export const en: Record<MsgKey, string> = {
   "common.unknownError": "Unknown error",
 
   // ---- 审核条目通用列 ----
-  "audit.applyCode": "Application ID",
+  "audit.applyCode": "Application No.",
   "audit.applicant": "Applicant",
   "audit.fileCode": "File ID",
   "audit.fileSize": "File Size",
 
   // ---- 实例详情 ----
-  "instance.code": "Instance ID",
+  "instance.code": "Instance No.",
   "instance.name": "Name",
   "instance.diskPartition": "Disk Partition",
   "instance.createdAt": "Created At",
-  "instance.appliedAt": "Applied At",
+  "instance.appliedAt": "Application Time",
   "instance.expireAt": "Authorization Period",
   "instance.expireAtPlain": "Authorization Period",
   "instance.remainingRuntime": "Remaining Runtime",
   "instance.mountPath": "Mount Path",
-  "instance.mountNotApplicable": "N/A (data disk is not on this machine)",
+  "instance.mountNotApplicable": "N/A (disk not on this machine)",
   "instance.mountedAt": "Mounted at {path}",
   "instance.domainCreator": "Security Domain Creator",
   "instance.alreadyExpired": "Expired",
@@ -274,7 +276,7 @@ export const en: Record<MsgKey, string> = {
   "instance.notFound": "Instance not found",
   "instance.unknownStatus": "Unknown instance status (code {code})",
 
-  "instance.delete": "Delete Security Domain Instance",
+  "instance.delete": "Delete Instance",
   "instance.deleteConfirm": "Are you sure you want to delete this security domain instance? This cannot be undone.",
   "instance.deleteConfirmShort": "Delete it?",
   "instance.deleteRunningBefore": "Deleting will unmount and ",
@@ -289,7 +291,7 @@ export const en: Record<MsgKey, string> = {
 
   "instance.start": "Start Instance",
   "instance.starting": "Starting…",
-  "instance.startTitle": "Start Security Domain Instance",
+  "instance.startTitle": "Start Instance",
   "instance.startConfirmBefore": "Starting will unlock disk partition",
   "instance.startConfirmMiddle": "and mount it at",
   "instance.startConfirmAfter": ".",
@@ -304,7 +306,7 @@ export const en: Record<MsgKey, string> = {
     "{reason}. This page is read-only; import, export, whitelist and delete must be performed on the machine holding the data disk.",
 
   "instance.import": "Import File",
-  "instance.importTitle": "Import File into Instance",
+  "instance.importTitle": "Import File",
   "instance.importing": "Importing…",
   "instance.importingWait": "Importing, please wait…",
   "instance.importProgress": "Import Progress",
@@ -313,7 +315,7 @@ export const en: Record<MsgKey, string> = {
   "instance.importHintBefore": "files are decrypted with the security domain private key and written to",
   "instance.importHintAfter": ".",
   "instance.pickFileLabel": "Select File",
-  "instance.pickImportFile": "Select the file to import",
+  "instance.pickImportFile": "Select file to import",
   "instance.noFileSelected": "No file selected",
 
   "instance.exportSection": "File Export",
@@ -321,8 +323,8 @@ export const en: Record<MsgKey, string> = {
   "instance.exportFileLabel": "File to Export",
   "instance.exportTitle": "Apply to Export File",
   "instance.exportEmpty": "No file export applications",
-  "instance.exportSubmitted": "Export application submitted, awaiting review by the security domain creator",
-  "instance.pickExportFile": "Select the file to export",
+  "instance.exportSubmitted": "Export request submitted, awaiting review by the security domain creator",
+  "instance.pickExportFile": "Select file to export",
   "instance.exportHintBefore": "The file must be located inside the instance mount directory",
   "instance.exportHintAfter":
     ". After submission it requires review by the security domain creator; export applications have no deadline and remain valid once approved.",
@@ -341,21 +343,21 @@ export const en: Record<MsgKey, string> = {
   "instance.recreate": "Create Again",
 
   // ---- 应用白名单 ----
-  "whitelist.section": "Application Whitelist",
-  "whitelist.add": "Add to Whitelist",
-  "whitelist.addTitle": "Add Application Whitelist",
+  "whitelist.section": "App Whitelist",
+  "whitelist.add": "Add Whitelist",
+  "whitelist.addTitle": "Add App Whitelist",
   "whitelist.addHint":
     "The program's dynamic library dependencies are resolved and submitted along with it. Requires review by the security domain creator.",
-  "whitelist.appName": "Application Name",
-  "whitelist.empty": "No application whitelist applications",
-  "whitelist.detailTitle": "Application Whitelist Details",
+  "whitelist.appName": "App Name",
+  "whitelist.empty": "No app whitelist applications",
+  "whitelist.detailTitle": "App Whitelist Application Details",
   "whitelist.mainProgramLabel": "Main Program Path",
   "whitelist.noProgramSelected": "No program selected",
   "whitelist.expireOptional": "(optional, leave empty for permanent)",
-  "whitelist.removeTitle": "Remove from Whitelist",
+  "whitelist.removeTitle": "Remove Program",
   "whitelist.removeConfirm":
     "Once removed, the program can no longer access data in the instance, and the kernel whitelist entry is removed as well. Remove it?",
-  "whitelist.submitted": "Whitelist application submitted, awaiting review by the security domain creator",
+  "whitelist.submitted": "Whitelist request submitted, awaiting review by the security domain creator",
 
   // ---- 通用（续 3）----
   "common.view": "View",
@@ -364,52 +366,52 @@ export const en: Record<MsgKey, string> = {
   // ---- 审核（续）----
   "audit.approve": "Approve",
   "audit.reject": "Reject",
-  "audit.validUntil": "Requested Authorization Valid Until",
-  "audit.belongsToDomain": "Security Domain",
+  "audit.validUntil": "Authorized Until",
+  "audit.belongsToDomain": "Belongs To Security Domain",
   "audit.belongsToInstance": "Instance",
 
   // ---- 创建安全域（续）----
-  "domainCreate.payerPlain": "Payer",
+  "domainCreate.payerPlain": "Fee Payer",
   "domainCreate.visibleUsersPlain": "Visible Users",
 
   // ---- 实例化安全域（续）----
   "instanceCreate.nameLabelPlain": "Instance Name",
 
   // ---- 安全域详情 ----
-  "domain.code": "ID",
+  "domain.code": "Code",
   "domain.creator": "Creator",
   "domain.creatorDianshuId": "Creator Dianshu ID",
   "domain.dianshuId": "Dianshu ID",
   "domain.nickname": "Nickname",
-  "domain.closedAt": "Deactivated At",
+  "domain.closedAt": "Deactivation Time",
   "domain.descriptionPlain": "Description",
-  "domain.descriptionPlaceholder": "Please enter a security domain description",
+  "domain.descriptionPlaceholder": "Enter a description",
   "domain.noDescription": "No description",
-  "domain.instanceSize": "Instance Size",
-  "domain.payerTooltipShort": "Who pays the fees incurred after the security domain is instantiated",
+  "domain.instanceSize": "Security Domain Instance Size",
+  "domain.payerTooltipShort": "Who pays the costs incurred after security domain instantiation",
   "domain.inactiveNotSupported": "Security domain is deactivated, this operation is not supported",
   "domain.onlyCreatorCanRemoveUser": "Only the creator can remove visible users",
 
-  "domain.createInstance": "Create Security Domain Instance",
+  "domain.createInstance": "Create Instance",
   "domain.relatedInstances": "Related Security Domain Instances",
-  "domain.whitelistAudits": "Application Whitelist Review",
+  "domain.whitelistAudits": "App Whitelist Review",
   "domain.exportAudits": "File Export Review",
-  "domain.instanceApplyDetail": "Security Domain Instance Application",
-  "domain.whitelistApply": "Application Whitelist Request",
-  "domain.whitelistDetail": "Application Whitelist Details",
-  "domain.whitelistDependencies": "Whitelist Dependency Files",
-  "domain.executableName": "Executable Name",
-  "domain.hash": "Hash",
+  "domain.instanceApplyDetail": "Security Domain Instance Application Details",
+  "domain.whitelistApply": "App Whitelist Application",
+  "domain.whitelistDetail": "App Whitelist Details",
+  "domain.whitelistDependencies": "App Whitelist Dependency Files",
+  "domain.executableName": "Executable File Name",
+  "domain.hash": "Hash Value",
   "domain.exportDetail": "File Export Details",
-  "domain.exportedFile": "File Requested for Export",
+  "domain.exportedFile": "Files Requested for Export",
 
   "domain.encryptedFiles": "Encrypted Files",
   "domain.encryptRecordsHint": "Encryption records of this security domain",
   "domain.encryptFile": "Encrypt File",
-  "domain.encryptToDomain": "Encrypt File into This Security Domain",
+  "domain.encryptToDomain": "Encrypt Files",
   "domain.encryptCreatorOnly":
     "Encryption can only be performed by the security domain creator. As a user, you only need to receive the encrypted files and import them into a security domain instance to use them normally.",
-  "domain.encryptEmpty": "No records yet. Click \u201cEncrypt File into This Security Domain\u201d at the top right to start.",
+  "domain.encryptEmpty": "No records yet. Click “Encrypt Files” at the top right to start.",
   "domain.encryptedAt": "Encrypted At",
   "domain.saveDirectory": "Save Directory",
   "domain.encrypting": "Encrypting…",
@@ -420,25 +422,25 @@ export const en: Record<MsgKey, string> = {
   "domain.encryptFailedShort": "Encryption failed",
   "domain.encryptStreamLost":
     "{reason}. Encryption continues in the background; refresh the page later and check the result in the Encrypted Files list below.",
-  "domain.encryptSuccess": "Encryption Succeeded",
+  "domain.encryptSuccess": "Encryption Successful",
   "domain.encryptSuccessHint":
-    "The file was encrypted successfully. You can send it to the user, who can import it into a security domain instance and use it normally.",
+    "File encryption successful! You can send the encrypted file to the recipient. After importing it into their security domain instance, they will be able to use it normally.",
   "domain.outputPath": "Output Path",
   "domain.outputPathOptional": "(optional, defaults to the source file's directory)",
   "domain.noPathSelected": "No path selected",
-  "domain.pickEncryptSource": "Select the file to encrypt",
-  "domain.pickEncryptOutDir": "Select the encryption output directory",
+  "domain.pickEncryptSource": "Select File to Encrypt",
+  "domain.pickEncryptOutDir": "Select Output Directory",
 
   "domain.sendEncryptedFile": "Send Encrypted File",
   "domain.transferFile": "Transfer File",
-  "domain.generatePickupCode": "Generate Pickup Code",
-  "domain.pickupCodeHint": "Pickup code (valid for 1 hour, single use)",
-  "domain.recvCommandHint": "The recipient runs the following command to receive the file",
+  "domain.generatePickupCode": "Generate Code",
+  "domain.pickupCodeHint": "Pickup Code (valid for 1 hour, single use)",
+  "domain.recvCommandHint": "The recipient runs the following command to complete the file transfer.",
   "domain.transferCloseHint":
     "Closing this dialog does not interrupt the transfer; the pickup code remains usable while valid.",
-  "domain.fileToSend": "File to send",
+  "domain.fileToSend": "Unnamed file",
 
-  "domain.deactivate": "Deactivate This Security Domain",
+  "domain.deactivate": "Disable This Security Domain",
   "domain.remove": "Remove This Security Domain",
   "domain.removeConfirmTitle": "Remove This Security Domain?",
   "domain.removeConfirmHint":
@@ -447,8 +449,8 @@ export const en: Record<MsgKey, string> = {
   "domain.restore": "Restore This Security Domain",
   "domain.archiveHint": "Move this security domain to the archive directory; data and features remain unchanged",
   "domain.restoreHint": "Move this security domain back to the security domain directory; original configuration remains unchanged",
-  "domain.archived": "Archived",
-  "domain.restored": "Restored",
+  "domain.archived": "Archived successfully",
+  "domain.restored": "Restored successfully",
 
   // ---- 功能介绍引导 ----
   "guide.viewIntro": "View Feature Guide",
@@ -457,7 +459,7 @@ export const en: Record<MsgKey, string> = {
   "guide.dontShowAgain": "Don't show again",
   "guide.visibleUserList": "Visible User List",
   "guide.instanceList": "Security Domain Instance List",
-  "guide.whitelistList": "Application Whitelist Review List",
+  "guide.whitelistList": "App Whitelist Review List",
   "guide.exportList": "File Export Review List",
   "guide.step1":
     "Encrypt ordinary files into security-domain-exclusive encrypted files usable only within this domain's instances. Once encrypted, they can be transferred directly to domain users, keeping files secure and controlled during transfer and use.",

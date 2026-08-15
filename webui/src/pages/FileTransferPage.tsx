@@ -181,7 +181,7 @@ export default function FileTransferPage() {
       <Card style={{ marginBottom: 16 }}>
         <div style={{ fontSize: "14px", color: "var(--text-label)", lineHeight: 1.8 }}>
           {t("transfer.introSealed")} <code>.sealed</code> {t("transfer.introPickup")}{" "}
-          <code>dv transfer recv &lt;{t("transfer.pickupCode")}&gt;</code> {t("transfer.introRecv")}
+          <code>dv transfer recv &lt;{t("transfer.pickupCodeArg")}&gt;</code> {t("transfer.introRecv")}
           <br />
           {t("transfer.introP2p")}
           <br />

@@ -211,6 +211,8 @@ export const zh = {
   "transfer.pickAndSend": "选择文件并发送",
   "transfer.pickTitle": "选择要发送的加密文件",
   "transfer.pickupCode": "取件码",
+  /** 命令行里的占位参数，与上面的列头文案分开：命令里要的是 CLI 写法。 */
+  "transfer.pickupCodeArg": "取件码",
   "transfer.copyRecvCommand": "复制接收命令",
   "transfer.cancel": "取消传输",
   "transfer.introSealed": "选择本机（数据安全柜服务所在主机）上的",
