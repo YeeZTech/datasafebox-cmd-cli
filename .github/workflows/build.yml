@@ -12,13 +12,23 @@ concurrency:
 
 jobs:
   build-linux:
-    name: Linux
-    runs-on: ubuntu-22.04
+    name: Linux (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x64
+            runner: ubuntu-22.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
     # Build inside an Ubuntu 20.04 container so all binaries/.so link against
     # glibc 2.31. Artifacts then run on 20.04, 22.04 and 24.04 (glibc is only
     # backward-compatible). 20.04 (glibc 2.31) is the oldest base on which
     # GitHub's mounted node20 for actions/checkout still runs; 18.04 (2.27)
-    # would break the actions.
+    # would break the actions. The arm64 leg pulls the arm64 variant of the
+    # same multi-arch image on the ubuntu-24.04-arm runner, so it already
+    # points apt at ports.ubuntu.com without any extra config.
     container:
       image: ubuntu:20.04
     env:
@@ -79,9 +89,10 @@ jobs:
       - name: Download DSCC SDK
         env:
           GH_TOKEN: ${{ secrets.DSCC_TOKEN }}
+          ARCH: ${{ matrix.arch }}
         run: |
           set -euo pipefail
-          asset="dscc-sdk-linux-x64.zip"
+          asset="dscc-sdk-linux-${ARCH}.zip"
           gh release download feature-build --repo YeeZTech/data-safebox-core \
             --pattern "${asset}" --dir dscc-zip
           mkdir -p dscc-sdk
@@ -230,26 +241,36 @@ jobs:
           echo "glibc baseline OK (all symbols <= GLIBC_2.31)"
 
       - name: Generate checksums
+        env:
+          ARCH: ${{ matrix.arch }}
         run: |
           set -euo pipefail
           cd dist
-          sha256sum datasafebox-cmd-cli_*.deb > SHA256SUMS
-          cat SHA256SUMS
+          sha256sum datasafebox-cmd-cli_*.deb > "SHA256SUMS-${ARCH}"
+          cat "SHA256SUMS-${ARCH}"
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
-          name: datasafebox-cmd-cli-linux
+          name: datasafebox-cmd-cli-deb-${{ matrix.arch }}
           path: |
             dist/datasafebox-cmd-cli_*.deb
-            dist/SHA256SUMS
+            dist/SHA256SUMS-${{ matrix.arch }}
             dist/trammel-obfuscation_*.json
           if-no-files-found: error
           retention-days: 30
 
   build-linux-rpm:
-    name: Linux (RPM)
-    runs-on: ubuntu-22.04
+    name: Linux RPM (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x64
+            runner: ubuntu-22.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
     # EL9 系（CentOS Stream 9 / Rocky Linux 9 / RHEL9 / AlmaLinux 9，同 ABI）专用。
     # 不覆盖 EL8：EL8 官方仓库 + EPEL8 都没有完整的 grpc-devel/grpc-plugins，本项目
     # 需要的 gRPC 开发包只有 EPEL9 才提供，从源码编译 grpc 的代价过高，故不支持 EL8。
@@ -306,9 +327,10 @@ jobs:
       - name: Download DSCC SDK
         env:
           GH_TOKEN: ${{ secrets.DSCC_TOKEN }}
+          ARCH: ${{ matrix.arch }}
         run: |
           set -euo pipefail
-          asset="dscc-sdk-linux-x64.zip"
+          asset="dscc-sdk-linux-${ARCH}.zip"
           gh release download feature-build --repo YeeZTech/data-safebox-core \
             --pattern "${asset}" --dir dscc-zip
           mkdir -p dscc-sdk
@@ -476,19 +498,21 @@ jobs:
           echo "glibc baseline OK (all symbols <= GLIBC_2.34)"
 
       - name: Generate checksums
+        env:
+          ARCH: ${{ matrix.arch }}
         run: |
           set -euo pipefail
           cd dist
-          sha256sum datasafebox-cmd-cli-*.rpm > SHA256SUMS-rpm
-          cat SHA256SUMS-rpm
+          sha256sum datasafebox-cmd-cli-*.rpm > "SHA256SUMS-rpm-${ARCH}"
+          cat "SHA256SUMS-rpm-${ARCH}"
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
-          name: datasafebox-cmd-cli-linux-rpm
+          name: datasafebox-cmd-cli-rpm-${{ matrix.arch }}
           path: |
             dist/datasafebox-cmd-cli-*.rpm
-            dist/SHA256SUMS-rpm
+            dist/SHA256SUMS-rpm-${{ matrix.arch }}
             dist/trammel-obfuscation_*.json
           if-no-files-found: error
           retention-days: 30
@@ -503,26 +527,28 @@ jobs:
       contents: write
 
     steps:
-      - name: Download deb artifact
+      - name: Download deb artifacts
         uses: actions/download-artifact@v4
         with:
-          name: datasafebox-cmd-cli-linux
+          pattern: datasafebox-cmd-cli-deb-*
           path: artifacts/linux
+          merge-multiple: true
 
-      - name: Download rpm artifact
+      - name: Download rpm artifacts
         uses: actions/download-artifact@v4
         with:
-          name: datasafebox-cmd-cli-linux-rpm
+          pattern: datasafebox-cmd-cli-rpm-*
           path: artifacts/rpm
+          merge-multiple: true
 
       - name: Create Release
         uses: softprops/action-gh-release@v2
         with:
           files: |
             artifacts/linux/datasafebox-cmd-cli_*.deb
-            artifacts/linux/SHA256SUMS
+            artifacts/linux/SHA256SUMS-*
             artifacts/rpm/datasafebox-cmd-cli-*.rpm
-            artifacts/rpm/SHA256SUMS-rpm
+            artifacts/rpm/SHA256SUMS-rpm-*
           generate_release_notes: true
           draft: false
           prerelease: ${{ contains(github.ref, 'alpha') || contains(github.ref, 'beta') }}
@@ -537,11 +563,12 @@ jobs:
     if: startsWith(github.ref, 'refs/tags/release/v')
 
     steps:
-      - name: Download artifact
+      - name: Download deb artifacts
         uses: actions/download-artifact@v4
         with:
-          name: datasafebox-cmd-cli-linux
+          pattern: datasafebox-cmd-cli-deb-*
           path: artifacts/linux
+          merge-multiple: true
 
       - name: Setup SSH
         run: |
@@ -558,14 +585,16 @@ jobs:
           APT_USER: ${{ secrets.APT_USER }}
         run: |
           set -euo pipefail
-          deb="$(find artifacts/linux -maxdepth 1 -name 'datasafebox-cmd-cli_*.deb' | head -n1)"
-          if [ -z "${deb}" ]; then
-            echo "::error::deb package not found under artifacts/linux"
+          mapfile -t debs < <(find artifacts/linux -maxdepth 1 -name 'datasafebox-cmd-cli_*.deb' | sort)
+          if [ "${#debs[@]}" -eq 0 ]; then
+            echo "::error::no deb packages found under artifacts/linux"
             exit 1
           fi
           target="/var/www/repo/pool/main/d/datasafebox-cmd-cli/"
           ssh -i ~/.ssh/id_ed25519 "${APT_USER}@${APT_HOST}" "mkdir -p '${target}'"
-          scp -i ~/.ssh/id_ed25519 "${deb}" "${APT_USER}@${APT_HOST}:${target}"
+          for deb in "${debs[@]}"; do
+            scp -i ~/.ssh/id_ed25519 "${deb}" "${APT_USER}@${APT_HOST}:${target}"
+          done
 
       - name: Regenerate repo index
         env:
@@ -576,7 +605,10 @@ jobs:
           ssh -i ~/.ssh/id_ed25519 "${APT_USER}@${APT_HOST}" 'bash -s' <<'EOF'
           set -euo pipefail
           cd /var/www/repo
-          dpkg-scanpackages pool /dev/null > dists/stable/main/binary-amd64/Packages
+          mkdir -p dists/stable/main/binary-amd64 dists/stable/main/binary-arm64
+          dpkg-scanpackages --arch amd64 pool /dev/null > dists/stable/main/binary-amd64/Packages
           gzip -kf dists/stable/main/binary-amd64/Packages
+          dpkg-scanpackages --arch arm64 pool /dev/null > dists/stable/main/binary-arm64/Packages
+          gzip -kf dists/stable/main/binary-arm64/Packages
           apt-ftparchive release dists/stable > dists/stable/Release
           EOF
