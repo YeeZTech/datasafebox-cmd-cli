@@ -5,6 +5,11 @@ on:
     branches: [feature/build]
     tags: ['release/v*']
   workflow_dispatch:
+    inputs:
+      publish:
+        description: 'Publish built packages to the apt/rpm repo (without pushing a release tag)'
+        type: boolean
+        default: false
 
 concurrency:
   group: build-${{ github.ref }}
@@ -557,10 +562,12 @@ jobs:
     name: Publish to APT repo
     needs: [build-linux]
     runs-on: ubuntu-22.04
-    # Only publish to the public APT repo on release tags. To also publish from
-    # the feature/build branch, relax this condition (a separate "testing" suite
-    # is recommended over mixing branch builds into stable).
-    if: startsWith(github.ref, 'refs/tags/release/v')
+    # Publish on release tags, or on a manual run with publish=true (for
+    # republishing an existing version — e.g. a CI-only rebuild — without
+    # pushing a new release tag). To also publish from every feature/build
+    # push, relax this further (a separate "testing" suite is recommended
+    # over mixing branch builds into stable).
+    if: startsWith(github.ref, 'refs/tags/release/v') || (github.event_name == 'workflow_dispatch' && inputs.publish)
 
     steps:
       - name: Download deb artifacts
@@ -591,8 +598,15 @@ jobs:
             exit 1
           fi
           target="/var/www/repo/pool/main/d/datasafebox-cmd-cli/"
-          ssh -i ~/.ssh/id_ed25519 "${APT_USER}@${APT_HOST}" "mkdir -p '${target}'"
+          backup_dir="/var/www/repo/backup/datasafebox-cmd-cli/"
+          ssh -i ~/.ssh/id_ed25519 "${APT_USER}@${APT_HOST}" "mkdir -p '${target}' '${backup_dir}'"
+          timestamp="$(date -u +%Y%m%dT%H%M%SZ)"
           for deb in "${debs[@]}"; do
+            base="$(basename "${deb}")"
+            # Same version republished (e.g. a CI-only rebuild): keep the
+            # previously published file instead of silently clobbering it.
+            ssh -i ~/.ssh/id_ed25519 "${APT_USER}@${APT_HOST}" \
+              "if [ -f '${target}${base}' ]; then mv '${target}${base}' '${backup_dir}${base}.bak-${timestamp}'; fi"
             scp -i ~/.ssh/id_ed25519 "${deb}" "${APT_USER}@${APT_HOST}:${target}"
           done
 
@@ -628,8 +642,9 @@ jobs:
     defaults:
       run:
         shell: bash
-    # Only publish to the public RPM repo on release tags, mirroring publish-apt.
-    if: startsWith(github.ref, 'refs/tags/release/v')
+    # Publish on release tags, or on a manual run with publish=true — see the
+    # matching condition on publish-apt for why.
+    if: startsWith(github.ref, 'refs/tags/release/v') || (github.event_name == 'workflow_dispatch' && inputs.publish)
 
     steps:
       - name: Install repo tooling
@@ -684,6 +699,19 @@ jobs:
               echo "::error::no ${arch} rpm found under artifacts/rpm"
               exit 1
             fi
+
+            # Same version+release republished (e.g. a CI-only rebuild): keep
+            # the previously published file instead of silently clobbering it.
+            # Named so it no longer ends in .rpm, so createrepo_c skips it.
+            timestamp="$(date -u +%Y%m%dT%H%M%SZ)"
+            mkdir -p "${local_dir}/backup/datasafebox-cmd-cli"
+            for new_rpm in "${new_rpms[@]}"; do
+              base="$(basename "${new_rpm}")"
+              existing="${local_dir}/datasafebox-cmd-cli/${base}"
+              if [ -f "${existing}" ]; then
+                mv "${existing}" "${local_dir}/backup/datasafebox-cmd-cli/${base}.bak-${timestamp}"
+              fi
+            done
             cp "${new_rpms[@]}" "${local_dir}/datasafebox-cmd-cli/"
 
             createrepo_c --update "${local_dir}"
