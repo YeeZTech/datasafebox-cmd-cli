@@ -10,6 +10,14 @@ on:
         description: 'Publish built packages to the apt/rpm repo (without pushing a release tag)'
         type: boolean
         default: false
+      skip_build:
+        description: 'Skip the build jobs entirely and re-publish artifacts from an existing run (requires source_run_id) — for iterating on publish-apt/publish-rpm without waiting on a full rebuild'
+        type: boolean
+        default: false
+      source_run_id:
+        description: 'Run ID to pull deb/rpm build artifacts from when skip_build is true'
+        type: string
+        default: ''
 
 concurrency:
   group: build-${{ github.ref }}
@@ -19,6 +27,7 @@ jobs:
   build-linux:
     name: Linux (${{ matrix.arch }})
     runs-on: ${{ matrix.runner }}
+    if: ${{ !inputs.skip_build }}
     strategy:
       fail-fast: false
       matrix:
@@ -268,6 +277,7 @@ jobs:
   build-linux-rpm:
     name: Linux RPM (${{ matrix.arch }})
     runs-on: ${{ matrix.runner }}
+    if: ${{ !inputs.skip_build }}
     strategy:
       fail-fast: false
       matrix:
@@ -579,13 +589,16 @@ jobs:
         id: artifacts
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # source_run_id lets skip_build=true runs re-publish an already-built
+          # run's artifacts instead of this run's own (which won't exist).
+          SOURCE_RUN_ID: ${{ inputs.source_run_id != '' && inputs.source_run_id || github.run_id }}
         run: |
           set -euo pipefail
-          ids="$(gh api "repos/${{ github.repository }}/actions/runs/${{ github.run_id }}/artifacts" --paginate \
+          ids="$(gh api "repos/${{ github.repository }}/actions/runs/${SOURCE_RUN_ID}/artifacts" --paginate \
             --jq '.artifacts[] | select(.name | startswith("datasafebox-cmd-cli-deb-")) | .id' | tr '\n' ' ')"
           ids="${ids% }"
           if [ -z "${ids}" ]; then
-            echo "::error::no datasafebox-cmd-cli-deb-* artifacts found on this run"
+            echo "::error::no datasafebox-cmd-cli-deb-* artifacts found on run ${SOURCE_RUN_ID}"
             exit 1
           fi
           echo "ids=${ids}" >> "$GITHUB_OUTPUT"
@@ -692,12 +705,17 @@ jobs:
           dnf install -y epel-release
           dnf install -y createrepo_c openssh-clients rsync
 
+      # run-id/github-token: lets skip_build=true runs re-publish an
+      # already-built run's artifacts instead of this run's own (which won't
+      # exist). Harmless when source_run_id is unset — same as the default.
       - name: Download rpm artifacts
         uses: actions/download-artifact@v4
         with:
           pattern: datasafebox-cmd-cli-rpm-*
           path: artifacts/rpm
           merge-multiple: true
+          run-id: ${{ inputs.source_run_id != '' && inputs.source_run_id || github.run_id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
 
       # Keys go under GITHUB_WORKSPACE, not ~/.ssh: this job runs inside a
       # `container:`, and a "Host key verification failed" here (while the
