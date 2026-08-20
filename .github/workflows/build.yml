@@ -709,8 +709,12 @@ jobs:
       - name: Install repo tooling
         run: |
           set -eux
-          dnf install -y epel-release
+          dnf install -y epel-release dnf-plugins-core
           dnf install -y createrepo_c openssh-clients rsync
+          # gh CLI is not in the base image; used below to resolve the
+          # finished-repo artifact's numeric ID via the Artifacts API.
+          dnf config-manager --add-repo https://cli.github.com/packages/rpm/gh-cli.repo
+          dnf install -y gh
 
       # run-id/github-token: lets skip_build=true runs re-publish an
       # already-built run's artifacts instead of this run's own (which won't
@@ -724,12 +728,13 @@ jobs:
           run-id: ${{ inputs.source_run_id != '' && inputs.source_run_id || github.run_id }}
           github-token: ${{ secrets.GITHUB_TOKEN }}
 
-      # Keys go under GITHUB_WORKSPACE, not ~/.ssh: this job runs inside a
-      # `container:`, and a "Host key verification failed" here (while the
-      # exact same secrets work fine in publish-apt's non-container job)
-      # points at container HOME/tilde resolution being unreliable, not at
-      # the known_hosts content. GITHUB_WORKSPACE is documented and set the
-      # same way for every job, containerized or not, so every ssh/rsync
+      # Keys go under GITHUB_WORKSPACE, not ~/.ssh: `container:` jobs run
+      # with HOME=/github/home (confirmed via debug logging), a bind-mounted
+      # path distinct from the image's real /root — writing known_hosts via
+      # `~` there and then reading it back via `~` in a later step isn't
+      # reliably the same file, which surfaced as "Host key verification
+      # failed" even with correct secret content. GITHUB_WORKSPACE is set
+      # the same way for every job, containerized or not, so every ssh/rsync
       # call below references these files by explicit path — no ~ anywhere.
       - name: Setup SSH
         run: |
@@ -738,15 +743,6 @@ jobs:
           chmod 600 "${GITHUB_WORKSPACE}/ssh_id_ed25519"
           printf '%s\n' "${{ secrets.APT_KNOWN_HOSTS }}" > "${GITHUB_WORKSPACE}/ssh_known_hosts"
           chmod 644 "${GITHUB_WORKSPACE}/ssh_known_hosts"
-
-      - name: Debug SSH environment
-        run: |
-          echo "HOME=${HOME:-<unset>}"
-          echo "GITHUB_WORKSPACE=${GITHUB_WORKSPACE}"
-          whoami
-          id
-          echo "--- known_hosts content (public keys, not sensitive) ---"
-          cat "${GITHUB_WORKSPACE}/ssh_known_hosts"
 
       # RPM repodata (unlike apt's Packages file) is not regenerated from a
       # flat scan of files just uploaded — createrepo_c needs every package
