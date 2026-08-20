@@ -699,14 +699,29 @@ jobs:
           path: artifacts/rpm
           merge-multiple: true
 
+      # Keys go under GITHUB_WORKSPACE, not ~/.ssh: this job runs inside a
+      # `container:`, and a "Host key verification failed" here (while the
+      # exact same secrets work fine in publish-apt's non-container job)
+      # points at container HOME/tilde resolution being unreliable, not at
+      # the known_hosts content. GITHUB_WORKSPACE is documented and set the
+      # same way for every job, containerized or not, so every ssh/rsync
+      # call below references these files by explicit path — no ~ anywhere.
       - name: Setup SSH
         run: |
           set -euo pipefail
-          mkdir -p ~/.ssh
-          printf '%s\n' "${{ secrets.APT_DEPLOY_KEY }}" > ~/.ssh/id_ed25519
-          chmod 600 ~/.ssh/id_ed25519
-          printf '%s\n' "${{ secrets.APT_KNOWN_HOSTS }}" > ~/.ssh/known_hosts
-          chmod 644 ~/.ssh/known_hosts
+          printf '%s\n' "${{ secrets.APT_DEPLOY_KEY }}" > "${GITHUB_WORKSPACE}/ssh_id_ed25519"
+          chmod 600 "${GITHUB_WORKSPACE}/ssh_id_ed25519"
+          printf '%s\n' "${{ secrets.APT_KNOWN_HOSTS }}" > "${GITHUB_WORKSPACE}/ssh_known_hosts"
+          chmod 644 "${GITHUB_WORKSPACE}/ssh_known_hosts"
+
+      - name: Debug SSH environment
+        run: |
+          echo "HOME=${HOME:-<unset>}"
+          echo "GITHUB_WORKSPACE=${GITHUB_WORKSPACE}"
+          whoami
+          id
+          echo "--- known_hosts content (public keys, not sensitive) ---"
+          cat "${GITHUB_WORKSPACE}/ssh_known_hosts"
 
       # RPM repodata (unlike apt's Packages file) is not regenerated from a
       # flat scan of files just uploaded — createrepo_c needs every package
@@ -722,15 +737,18 @@ jobs:
           APT_USER: ${{ secrets.APT_USER }}
         run: |
           set -euo pipefail
-          # $HOME, not ~: this string is handed to rsync's own exec, not a
-          # shell, so tilde expansion cannot be relied on here.
-          RSYNC_SSH="ssh -i ${HOME}/.ssh/id_ed25519"
+          SSH_KEY="${GITHUB_WORKSPACE}/ssh_id_ed25519"
+          SSH_KNOWN_HOSTS="${GITHUB_WORKSPACE}/ssh_known_hosts"
+          # This string is handed to rsync's own exec, not a shell, so
+          # quoting inside it must stay simple — no nested quotes needed
+          # since these paths never contain spaces.
+          RSYNC_SSH="ssh -i ${SSH_KEY} -o UserKnownHostsFile=${SSH_KNOWN_HOSTS}"
 
           for arch in x86_64 aarch64; do
             remote_dir="/var/www/repo/rpm/el9/${arch}/"
             local_dir="repo-${arch}/"
             mkdir -p "${local_dir}/datasafebox-cmd-cli"
-            ssh -i "${HOME}/.ssh/id_ed25519" "${APT_USER}@${APT_HOST}" "mkdir -p '${remote_dir}'"
+            ssh -i "${SSH_KEY}" -o "UserKnownHostsFile=${SSH_KNOWN_HOSTS}" "${APT_USER}@${APT_HOST}" "mkdir -p '${remote_dir}'"
             rsync -az -e "${RSYNC_SSH}" "${APT_USER}@${APT_HOST}:${remote_dir}" "${local_dir}"
 
             shopt -s nullglob
@@ -797,8 +815,8 @@ jobs:
           ARTIFACT_ID: ${{ steps.final.outputs.id }}
         run: |
           set -euo pipefail
-          ssh -i "${HOME}/.ssh/id_ed25519" "${APT_USER}@${APT_HOST}" \
-            bash -s -- "${GH_TOKEN}" "${REPO}" "${ARTIFACT_ID}" <<'REMOTE'
+          ssh -i "${GITHUB_WORKSPACE}/ssh_id_ed25519" -o "UserKnownHostsFile=${GITHUB_WORKSPACE}/ssh_known_hosts" \
+            "${APT_USER}@${APT_HOST}" bash -s -- "${GH_TOKEN}" "${REPO}" "${ARTIFACT_ID}" <<'REMOTE'
           set -euo pipefail
           GH_TOKEN="$1"; REPO="$2"; ARTIFACT_ID="$3"
           export http_proxy=http://127.0.0.1:8118
