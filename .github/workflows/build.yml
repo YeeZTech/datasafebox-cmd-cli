@@ -11,25 +11,6 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # TEMPORARY scratch check: confirms createrepo_c installs cleanly on the
-  # rockylinux:9 image before wiring the real publish-rpm job into a live
-  # run. Touches nothing outside the runner. Remove once verified.
-  scratch-verify-createrepo:
-    name: SCRATCH verify createrepo_c
-    runs-on: ubuntu-22.04
-    container:
-      image: rockylinux:9
-    defaults:
-      run:
-        shell: bash
-    steps:
-      - run: |
-          set -eux
-          dnf install -y epel-release
-          dnf install -y createrepo_c
-          createrepo_c --version
-          rpm -qi createrepo_c
-
   build-linux:
     name: Linux (${{ matrix.arch }})
     runs-on: ${{ matrix.runner }}
