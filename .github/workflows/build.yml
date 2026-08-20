@@ -579,7 +579,14 @@ jobs:
     # pushing a new release tag). To also publish from every feature/build
     # push, relax this further (a separate "testing" suite is recommended
     # over mixing branch builds into stable).
-    if: startsWith(github.ref, 'refs/tags/release/v') || (github.event_name == 'workflow_dispatch' && inputs.publish)
+    #
+    # always(): without it, a custom `if` still doesn't run when `needs:
+    # [build-linux]` was itself skipped (e.g. by skip_build=true) — GitHub
+    # Actions cascades that skip regardless of this job's own condition
+    # unless always() forces evaluation. Safe here even on a genuine
+    # build-linux failure: the artifact-lookup step below fails loudly if no
+    # matching deb artifacts exist for the resolved run.
+    if: always() && (startsWith(github.ref, 'refs/tags/release/v') || (github.event_name == 'workflow_dispatch' && inputs.publish))
 
     steps:
       # Resolved here (not on the host) because `gh` + the run's own token are
@@ -696,7 +703,7 @@ jobs:
         shell: bash
     # Publish on release tags, or on a manual run with publish=true — see the
     # matching condition on publish-apt for why.
-    if: startsWith(github.ref, 'refs/tags/release/v') || (github.event_name == 'workflow_dispatch' && inputs.publish)
+    if: always() && (startsWith(github.ref, 'refs/tags/release/v') || (github.event_name == 'workflow_dispatch' && inputs.publish))
 
     steps:
       - name: Install repo tooling
