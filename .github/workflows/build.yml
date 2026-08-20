@@ -11,6 +11,25 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # TEMPORARY scratch check: confirms createrepo_c installs cleanly on the
+  # rockylinux:9 image before wiring the real publish-rpm job into a live
+  # run. Touches nothing outside the runner. Remove once verified.
+  scratch-verify-createrepo:
+    name: SCRATCH verify createrepo_c
+    runs-on: ubuntu-22.04
+    container:
+      image: rockylinux:9
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - run: |
+          set -eux
+          dnf install -y epel-release
+          dnf install -y createrepo_c
+          createrepo_c --version
+          rpm -qi createrepo_c
+
   build-linux:
     name: Linux (${{ matrix.arch }})
     runs-on: ${{ matrix.runner }}
@@ -612,3 +631,80 @@ jobs:
           gzip -kf dists/stable/main/binary-arm64/Packages
           apt-ftparchive release dists/stable > dists/stable/Release
           EOF
+
+  publish-rpm:
+    name: Publish to RPM repo
+    needs: [build-linux-rpm]
+    runs-on: ubuntu-22.04
+    # createrepo_c is unavailable via apt on the repo host (plain Ubuntu 20.04,
+    # not in Focal's archives) and the host's Docker cannot reach Docker Hub to
+    # pull an EL9 image either. So repodata is generated here instead, inside
+    # the same rockylinux:9 image the RPM build already uses (where
+    # createrepo_c is a normal dnf package), then rsynced to the host — no new
+    # tooling needs installing on the shared repo server.
+    container:
+      image: rockylinux:9
+    defaults:
+      run:
+        shell: bash
+    # Only publish to the public RPM repo on release tags, mirroring publish-apt.
+    if: startsWith(github.ref, 'refs/tags/release/v')
+
+    steps:
+      - name: Install repo tooling
+        run: |
+          set -eux
+          dnf install -y epel-release
+          dnf install -y createrepo_c openssh-clients rsync
+
+      - name: Download rpm artifacts
+        uses: actions/download-artifact@v4
+        with:
+          pattern: datasafebox-cmd-cli-rpm-*
+          path: artifacts/rpm
+          merge-multiple: true
+
+      - name: Setup SSH
+        run: |
+          set -euo pipefail
+          mkdir -p ~/.ssh
+          printf '%s\n' "${{ secrets.APT_DEPLOY_KEY }}" > ~/.ssh/id_ed25519
+          chmod 600 ~/.ssh/id_ed25519
+          printf '%s\n' "${{ secrets.APT_KNOWN_HOSTS }}" > ~/.ssh/known_hosts
+          chmod 644 ~/.ssh/known_hosts
+
+      # RPM repodata (unlike apt's Packages file) is not regenerated from a
+      # flat scan of files just uploaded — createrepo_c needs every package
+      # ever published for this arch present on disk to keep old versions
+      # listed. So each run: pulls down whatever's already published, adds
+      # this run's new rpm, regenerates repodata locally, then pushes the
+      # whole arch directory (packages + repodata) back.
+      - name: Sync, regenerate repodata, and publish
+        env:
+          APT_HOST: ${{ secrets.APT_HOST }}
+          APT_USER: ${{ secrets.APT_USER }}
+        run: |
+          set -euo pipefail
+          # $HOME, not ~: this string is handed to rsync's own exec, not a
+          # shell, so tilde expansion cannot be relied on here.
+          RSYNC_SSH="ssh -i ${HOME}/.ssh/id_ed25519"
+
+          for arch in x86_64 aarch64; do
+            remote_dir="/var/www/repo/rpm/el9/${arch}/"
+            local_dir="repo-${arch}/"
+            mkdir -p "${local_dir}/datasafebox-cmd-cli"
+            ssh -i "${HOME}/.ssh/id_ed25519" "${APT_USER}@${APT_HOST}" "mkdir -p '${remote_dir}'"
+            rsync -az -e "${RSYNC_SSH}" "${APT_USER}@${APT_HOST}:${remote_dir}" "${local_dir}"
+
+            shopt -s nullglob
+            new_rpms=(artifacts/rpm/datasafebox-cmd-cli-*."${arch}".rpm)
+            shopt -u nullglob
+            if [ "${#new_rpms[@]}" -eq 0 ]; then
+              echo "::error::no ${arch} rpm found under artifacts/rpm"
+              exit 1
+            fi
+            cp "${new_rpms[@]}" "${local_dir}/datasafebox-cmd-cli/"
+
+            createrepo_c --update "${local_dir}"
+            rsync -az --delete -e "${RSYNC_SSH}" "${local_dir}" "${APT_USER}@${APT_HOST}:${remote_dir}"
+          done
