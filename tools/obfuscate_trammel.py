@@ -1626,6 +1626,44 @@ def is_include_only_block(lines: Sequence[str]) -> bool:
     return include_found
 
 
+def split_conditional_system_includes(
+    lines: Sequence[str],
+    simple_values: Dict[str, str],
+    boolean_conditions: Dict[str, str],
+    unconditional_includes: Set[str],
+) -> Tuple[List[str], List[str]]:
+    """Lift system includes from a mixed conditional block.
+
+    A flattened source can contain a platform-specific implementation with
+    system headers immediately before it.  Keep those headers in an equivalent
+    conditional block at the top of the generated file, while retaining the
+    implementation (and its original condition) in the body.
+    """
+    include_block: List[str] = []
+    body_block: List[str] = []
+    include_written = False
+
+    for line in lines:
+        kind, _ = parse_pp_directive(line)
+        if kind == "include":
+            normalized = normalize_system_include_line(line)
+            if normalized is not None:
+                if normalized not in unconditional_includes:
+                    include_block.append(normalized)
+                    include_written = True
+                continue
+
+        if kind in {"if", "ifdef", "ifndef", "elif", "else", "endif"}:
+            include_block.append(
+                rewrite_condition_line(line, simple_values, boolean_conditions)
+                if kind in {"if", "elif"}
+                else (line if line.endswith("\n") else line + "\n")
+            )
+        body_block.append(line)
+
+    return (include_block if include_written else []), body_block
+
+
 def extract_top_includes(
     text: str,
     simple_values: Dict[str, str],
@@ -1633,7 +1671,7 @@ def extract_top_includes(
 ) -> Tuple[List[str], str]:
     lines = text.splitlines(keepends=True)
     top_includes: List[str] = []
-    seen_includes: Set[str] = set()
+    unconditional_includes: Set[str] = set()
     seen_blocks: Set[str] = set()
     body: List[str] = []
     idx = 0
@@ -1644,8 +1682,8 @@ def extract_top_includes(
 
         if kind == "include":
             normalized = normalize_system_include_line(line)
-            if normalized is not None and normalized not in seen_includes:
-                seen_includes.add(normalized)
+            if normalized is not None and normalized not in unconditional_includes:
+                unconditional_includes.add(normalized)
                 top_includes.append(normalized)
             idx += 1
             continue
@@ -1659,8 +1697,7 @@ def extract_top_includes(
                     block_kind, _ = parse_pp_directive(block_line)
                     if block_kind == "include":
                         normalized = normalize_system_include_line(block_line)
-                        if normalized is not None and normalized not in seen_includes:
-                            seen_includes.add(normalized)
+                        if normalized is not None and normalized not in unconditional_includes:
                             rewritten.append(normalized)
                             include_count += 1
                         continue
@@ -1680,7 +1717,17 @@ def extract_top_includes(
                     seen_blocks.add(block_text)
                     top_includes.append(block_text)
             else:
-                body.extend(block)
+                include_block, body_block = split_conditional_system_includes(
+                    block,
+                    simple_values,
+                    boolean_conditions,
+                    unconditional_includes,
+                )
+                include_text = "".join(include_block)
+                if include_text and include_text not in seen_blocks:
+                    seen_blocks.add(include_text)
+                    top_includes.append(include_text)
+                body.extend(body_block)
             idx = next_idx
             continue
 
