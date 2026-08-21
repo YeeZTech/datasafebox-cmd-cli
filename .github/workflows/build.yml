@@ -10,6 +10,11 @@ on:
         description: 'Publish built packages to the apt/rpm repo (without pushing a release tag)'
         type: boolean
         default: false
+      publish_targets:
+        description: 'Which repos to publish to when publish is true — for testing one publish job in isolation'
+        type: choice
+        options: [both, rpm, apt]
+        default: both
       skip_build:
         description: 'Skip the build jobs entirely and re-publish artifacts from an existing run (requires source_run_id) — for iterating on publish-apt/publish-rpm without waiting on a full rebuild'
         type: boolean
@@ -586,7 +591,9 @@ jobs:
     # unless always() forces evaluation. Safe here even on a genuine
     # build-linux failure: the artifact-lookup step below fails loudly if no
     # matching deb artifacts exist for the resolved run.
-    if: always() && (startsWith(github.ref, 'refs/tags/release/v') || (github.event_name == 'workflow_dispatch' && inputs.publish))
+    # The trailing publish_targets clause is dispatch-only (for testing one
+    # publish job in isolation) and never gates a real release tag.
+    if: always() && (startsWith(github.ref, 'refs/tags/release/v') || (github.event_name == 'workflow_dispatch' && inputs.publish)) && (github.event_name != 'workflow_dispatch' || inputs.publish_targets != 'rpm')
 
     steps:
       # Resolved here (not on the host) because `gh` + the run's own token are
@@ -689,167 +696,171 @@ jobs:
     runs-on: ubuntu-22.04
     permissions:
       actions: read
-    # createrepo_c is unavailable via apt on the repo host (plain Ubuntu 20.04,
-    # not in Focal's archives) and the host's Docker cannot reach Docker Hub to
-    # pull an EL9 image either. So repodata is generated here instead, inside
-    # the same rockylinux:9 image the RPM build already uses (where
-    # createrepo_c is a normal dnf package). The finished tree is then handed
-    # to the host as an artifact for it to pull itself — see the note above
-    # the last step for why.
-    container:
-      image: rockylinux:9
-    defaults:
-      run:
-        shell: bash
     # Publish on release tags, or on a manual run with publish=true — see the
-    # matching condition on publish-apt for why.
-    if: always() && (startsWith(github.ref, 'refs/tags/release/v') || (github.event_name == 'workflow_dispatch' && inputs.publish))
+    # matching condition on publish-apt for why, including the always().
+    # The trailing publish_targets clause is dispatch-only (for testing one
+    # publish job in isolation) and never gates a real release tag.
+    if: always() && (startsWith(github.ref, 'refs/tags/release/v') || (github.event_name == 'workflow_dispatch' && inputs.publish)) && (github.event_name != 'workflow_dispatch' || inputs.publish_targets != 'apt')
 
     steps:
-      - name: Install repo tooling
+      # Resolved here (not on the host) because `gh` + the run's own token are
+      # already available on the runner; only the numeric IDs need to travel
+      # over SSH.
+      - name: Resolve rpm artifact IDs
+        id: artifacts
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # source_run_id lets skip_build=true runs re-publish an already-built
+          # run's artifacts instead of this run's own (which won't exist).
+          SOURCE_RUN_ID: ${{ inputs.source_run_id != '' && inputs.source_run_id || github.run_id }}
         run: |
-          set -eux
-          dnf install -y epel-release dnf-plugins-core
-          dnf install -y createrepo_c openssh-clients rsync
-          # gh CLI is not in the base image; used below to resolve the
-          # finished-repo artifact's numeric ID via the Artifacts API.
-          dnf config-manager --add-repo https://cli.github.com/packages/rpm/gh-cli.repo
-          dnf install -y gh
+          set -euo pipefail
+          ids="$(gh api "repos/${{ github.repository }}/actions/runs/${SOURCE_RUN_ID}/artifacts" --paginate \
+            --jq '.artifacts[] | select(.name | startswith("datasafebox-cmd-cli-rpm-")) | .id' | tr '\n' ' ')"
+          ids="${ids% }"
+          if [ -z "${ids}" ]; then
+            echo "::error::no datasafebox-cmd-cli-rpm-* artifacts found on run ${SOURCE_RUN_ID}"
+            exit 1
+          fi
+          echo "ids=${ids}" >> "$GITHUB_OUTPUT"
 
-      # run-id/github-token: lets skip_build=true runs re-publish an
-      # already-built run's artifacts instead of this run's own (which won't
-      # exist). Harmless when source_run_id is unset — same as the default.
-      - name: Download rpm artifacts
-        uses: actions/download-artifact@v4
-        with:
-          pattern: datasafebox-cmd-cli-rpm-*
-          path: artifacts/rpm
-          merge-multiple: true
-          run-id: ${{ inputs.source_run_id != '' && inputs.source_run_id || github.run_id }}
-          github-token: ${{ secrets.GITHUB_TOKEN }}
-
-      # Keys go under GITHUB_WORKSPACE, not ~/.ssh: `container:` jobs run
-      # with HOME=/github/home (confirmed via debug logging), a bind-mounted
-      # path distinct from the image's real /root — writing known_hosts via
-      # `~` there and then reading it back via `~` in a later step isn't
-      # reliably the same file, which surfaced as "Host key verification
-      # failed" even with correct secret content. GITHUB_WORKSPACE is set
-      # the same way for every job, containerized or not, so every ssh/rsync
-      # call below references these files by explicit path — no ~ anywhere.
       - name: Setup SSH
         run: |
           set -euo pipefail
-          printf '%s\n' "${{ secrets.APT_DEPLOY_KEY }}" > "${GITHUB_WORKSPACE}/ssh_id_ed25519"
-          chmod 600 "${GITHUB_WORKSPACE}/ssh_id_ed25519"
-          printf '%s\n' "${{ secrets.APT_KNOWN_HOSTS }}" > "${GITHUB_WORKSPACE}/ssh_known_hosts"
-          chmod 644 "${GITHUB_WORKSPACE}/ssh_known_hosts"
+          mkdir -p ~/.ssh
+          printf '%s\n' "${{ secrets.APT_DEPLOY_KEY }}" > ~/.ssh/id_ed25519
+          chmod 600 ~/.ssh/id_ed25519
+          printf '%s\n' "${{ secrets.APT_KNOWN_HOSTS }}" > ~/.ssh/known_hosts
+          chmod 644 ~/.ssh/known_hosts
 
-      # RPM repodata (unlike apt's Packages file) is not regenerated from a
-      # flat scan of files just uploaded — createrepo_c needs every package
-      # ever published for this arch present on disk to keep old versions
-      # listed. So: pull down whatever's already published (small — just
-      # historical package files, not this run's fresh build output — so a
-      # direct rsync from the host is fine here), add this run's new rpm,
-      # regenerate repodata locally. Publishing the result happens in a later
-      # step, not here.
-      - name: Pull existing repo state, add new rpms, regenerate repodata
-        env:
-          APT_HOST: ${{ secrets.APT_HOST }}
-          APT_USER: ${{ secrets.APT_USER }}
-        run: |
-          set -euo pipefail
-          SSH_KEY="${GITHUB_WORKSPACE}/ssh_id_ed25519"
-          SSH_KNOWN_HOSTS="${GITHUB_WORKSPACE}/ssh_known_hosts"
-          # This string is handed to rsync's own exec, not a shell, so
-          # quoting inside it must stay simple — no nested quotes needed
-          # since these paths never contain spaces.
-          RSYNC_SSH="ssh -i ${SSH_KEY} -o UserKnownHostsFile=${SSH_KNOWN_HOSTS}"
-
-          for arch in x86_64 aarch64; do
-            remote_dir="/var/www/repo/rpm/el9/${arch}/"
-            local_dir="repo-${arch}/"
-            mkdir -p "${local_dir}/datasafebox-cmd-cli"
-            ssh -i "${SSH_KEY}" -o "UserKnownHostsFile=${SSH_KNOWN_HOSTS}" "${APT_USER}@${APT_HOST}" "mkdir -p '${remote_dir}'"
-            rsync -az -e "${RSYNC_SSH}" "${APT_USER}@${APT_HOST}:${remote_dir}" "${local_dir}"
-
-            shopt -s nullglob
-            new_rpms=(artifacts/rpm/datasafebox-cmd-cli-*."${arch}".rpm)
-            shopt -u nullglob
-            if [ "${#new_rpms[@]}" -eq 0 ]; then
-              echo "::error::no ${arch} rpm found under artifacts/rpm"
-              exit 1
-            fi
-
-            # Same version+release republished (e.g. a CI-only rebuild): keep
-            # the previously published file instead of silently clobbering it.
-            # Named so it no longer ends in .rpm, so createrepo_c skips it.
-            timestamp="$(date -u +%Y%m%dT%H%M%SZ)"
-            mkdir -p "${local_dir}/backup/datasafebox-cmd-cli"
-            for new_rpm in "${new_rpms[@]}"; do
-              base="$(basename "${new_rpm}")"
-              existing="${local_dir}/datasafebox-cmd-cli/${base}"
-              if [ -f "${existing}" ]; then
-                mv "${existing}" "${local_dir}/backup/datasafebox-cmd-cli/${base}.bak-${timestamp}"
-              fi
-            done
-            cp "${new_rpms[@]}" "${local_dir}/datasafebox-cmd-cli/"
-
-            createrepo_c --update "${local_dir}"
-          done
-
-      - name: Upload finished repo trees
-        uses: actions/upload-artifact@v4
-        with:
-          name: rpm-repo-final
-          path: repo-*
-          retention-days: 1
-          if-no-files-found: error
-
-      - name: Resolve finished-repo artifact ID
-        id: final
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          set -euo pipefail
-          id="$(gh api "repos/${{ github.repository }}/actions/runs/${{ github.run_id }}/artifacts" --paginate \
-            --jq '.artifacts[] | select(.name == "rpm-repo-final") | .id' | head -n1)"
-          if [ -z "${id}" ]; then
-            echo "::error::rpm-repo-final artifact not found on this run"
-            exit 1
-          fi
-          echo "id=${id}" >> "$GITHUB_OUTPUT"
-
-      # Pushing tens of MB from the runner to the repo host over the open
-      # internet has been measured at tens of KB/s — the runner's network
-      # path to this host is poor. The host itself reaches github.com / Azure
-      # blob storage quickly through its own local proxy (privoxy on
-      # 127.0.0.1:8118), so instead of pushing, the runner just tells the
-      # host — over the cheap SSH control connection — to pull the finished
-      # repo tree itself, then swap it into place with a purely local rsync
-      # (no network involved at that point).
-      - name: Publish (host downloads via its own proxy)
+      # Identical shape to publish-apt: no package bytes ever cross the
+      # runner<->host link, in either direction. The runner hands the host a
+      # list of artifact IDs over the cheap SSH control connection and the
+      # host downloads them itself through its local proxy (privoxy on
+      # 127.0.0.1:8118) — measured at ~2.4MB/s, against ~100KB/s (and
+      # frequent connection resets) between runner and host.
+      - name: Pull and publish rpm (host downloads via its own proxy)
         env:
           APT_HOST: ${{ secrets.APT_HOST }}
           APT_USER: ${{ secrets.APT_USER }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REPO: ${{ github.repository }}
-          ARTIFACT_ID: ${{ steps.final.outputs.id }}
+          ARTIFACT_IDS: ${{ steps.artifacts.outputs.ids }}
         run: |
           set -euo pipefail
-          ssh -i "${GITHUB_WORKSPACE}/ssh_id_ed25519" -o "UserKnownHostsFile=${GITHUB_WORKSPACE}/ssh_known_hosts" \
-            "${APT_USER}@${APT_HOST}" bash -s -- "${GH_TOKEN}" "${REPO}" "${ARTIFACT_ID}" <<'REMOTE'
+          # ARTIFACT_IDS deliberately unquoted: word-splits into separate
+          # trailing args, same as GH_TOKEN/REPO become $1/$2 remotely.
+          ssh -i ~/.ssh/id_ed25519 "${APT_USER}@${APT_HOST}" \
+            bash -s -- "${GH_TOKEN}" "${REPO}" ${ARTIFACT_IDS} <<'REMOTE'
           set -euo pipefail
-          GH_TOKEN="$1"; REPO="$2"; ARTIFACT_ID="$3"
+          GH_TOKEN="$1"; REPO="$2"; shift 2
           export http_proxy=http://127.0.0.1:8118
           export https_proxy=http://127.0.0.1:8118
+          backup_dir="/var/www/repo/backup/datasafebox-cmd-cli/"
+          mkdir -p "${backup_dir}"
           work="$(mktemp -d)"
           trap 'rm -rf "${work}"' EXIT
-          curl -fsSL -H "Authorization: Bearer ${GH_TOKEN}" -H "Accept: application/vnd.github+json" \
-            "https://api.github.com/repos/${REPO}/actions/artifacts/${ARTIFACT_ID}/zip" -o "${work}/a.zip"
-          mkdir -p "${work}/extracted"
-          unzip -oq "${work}/a.zip" -d "${work}/extracted"
+          timestamp="$(date -u +%Y%m%dT%H%M%SZ)"
+          placed=""
+          for id in "$@"; do
+            curl -fsSL -H "Authorization: Bearer ${GH_TOKEN}" -H "Accept: application/vnd.github+json" \
+              "https://api.github.com/repos/${REPO}/actions/artifacts/${id}/zip" -o "${work}/${id}.zip"
+            mkdir -p "${work}/${id}"
+            unzip -oq "${work}/${id}.zip" -d "${work}/${id}"
+            # The artifact also carries SHA256SUMS and the obfuscation map;
+            # only the rpm files belong in the served tree.
+            for rpm in "${work}/${id}"/*.rpm; do
+              [ -e "${rpm}" ] || continue
+              base="$(basename "${rpm}")"
+              # Route on the arch rpm itself encodes in the filename
+              # (...-1.el9.x86_64.rpm). The artifact names use the build
+              # matrix's x64/arm64 spelling, but the repo tree is laid out by
+              # rpm's own arch strings, so don't key off the artifact name.
+              case "${base}" in
+                *.x86_64.rpm)  arch=x86_64 ;;
+                *.aarch64.rpm) arch=aarch64 ;;
+                *) echo "::error::unrecognised rpm arch in ${base}"; exit 1 ;;
+              esac
+              target="/var/www/repo/rpm/el9/${arch}/datasafebox-cmd-cli/"
+              mkdir -p "${target}"
+              # Same version+release republished (e.g. a CI-only rebuild):
+              # keep the previously published file instead of silently
+              # clobbering it. The backup lives outside the served tree, so
+              # createrepo_c never indexes it.
+              if [ -f "${target}${base}" ]; then
+                mv "${target}${base}" "${backup_dir}${base}.bak-${timestamp}"
+              fi
+              mv "${rpm}" "${target}${base}"
+              placed="${placed} ${arch}"
+            done
+          done
           for arch in x86_64 aarch64; do
-            mkdir -p "/var/www/repo/rpm/el9/${arch}"
-            rsync -a --delete "${work}/extracted/repo-${arch}/" "/var/www/repo/rpm/el9/${arch}/"
+            case " ${placed} " in
+              *" ${arch} "*) ;;
+              *) echo "::error::no ${arch} rpm found in the downloaded artifacts"; exit 1 ;;
+            esac
+          done
+          REMOTE
+
+      # Like apt's Packages file, rpm repodata must cover every version ever
+      # published — createrepo_c re-reads all package files on every run. That
+      # is exactly why this runs on the host: the packages already live here,
+      # so nothing has to be fetched in order to index them. Generating it on
+      # the runner instead meant rsync-ing the whole published tree back from
+      # the host first, which is the slow/unreliable direction (a single 46MB
+      # rpm took 7m45s, and the second arch died on a connection reset) and
+      # got worse with every release.
+      #
+      # createrepo_c is not packaged for the host's Ubuntu 20.04 — genuinely
+      # absent from focal main/universe/focal-updates — so it runs in a
+      # container. The base image is ubuntu:22.04 (jammy universe does carry
+      # createrepo-c) taken from the local Docker cache: this host cannot
+      # reach Docker Hub, but that image is already present and the apt mirror
+      # it installs from is the local Tencent Cloud one. The image is built
+      # once and reused; the check below rebuilds it if it ever goes missing.
+      - name: Regenerate repodata (createrepo_c in a container on the host)
+        env:
+          APT_HOST: ${{ secrets.APT_HOST }}
+          APT_USER: ${{ secrets.APT_USER }}
+        run: |
+          set -euo pipefail
+          ssh -i ~/.ssh/id_ed25519 "${APT_USER}@${APT_HOST}" 'bash -s' <<'REMOTE'
+          set -euo pipefail
+          IMAGE=createrepo-c:local
+          if ! docker image inspect "${IMAGE}" >/dev/null 2>&1; then
+            if ! docker image inspect ubuntu:22.04 >/dev/null 2>&1; then
+              echo "::error::base image ubuntu:22.04 is missing from the local Docker cache, and this host cannot reach Docker Hub to pull it"
+              exit 1
+            fi
+            work="$(mktemp -d)"
+            trap 'rm -rf "${work}"' EXIT
+            # rpm-common ships /usr/lib/rpm/rpmrc, which librpm reads at
+            # startup. It is only a Recommends, so --no-install-recommends
+            # drops it and createrepo_c then logs an error on every run.
+            cat > "${work}/Dockerfile" <<'DOCKERFILE'
+          FROM ubuntu:22.04
+          RUN sed -i -e 's@//archive.ubuntu.com@//mirrors.tencentyun.com@g' \
+                     -e 's@//security.ubuntu.com@//mirrors.tencentyun.com@g' \
+                     /etc/apt/sources.list \
+           && apt-get update \
+           && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+                createrepo-c rpm-common \
+           && rm -rf /var/lib/apt/lists/*
+          DOCKERFILE
+            docker build -t "${IMAGE}" "${work}"
+          fi
+
+          for arch in x86_64 aarch64; do
+            dir="/var/www/repo/rpm/el9/${arch}"
+            mkdir -p "${dir}"
+            # --user: keeps the generated metadata owned by the deploy user,
+            # matching the package files beside it rather than root.
+            docker run --rm --user "$(id -u):$(id -g)" -v "${dir}:/repo" "${IMAGE}" \
+              createrepo_c --database /repo
+            # createrepo_c renames the previous repodata/ aside and then fails
+            # to delete it from inside the container ("Failed to close file
+            # descriptor for child process"), leaving one repodata.old.* in
+            # the served tree per publish. Reap it here instead.
+            rm -rf "${dir}"/repodata.old.*
           done
           REMOTE
