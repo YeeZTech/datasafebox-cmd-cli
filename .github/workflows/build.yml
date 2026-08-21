@@ -5,6 +5,24 @@ on:
     branches: [feature/build]
     tags: ['release/v*']
   workflow_dispatch:
+    inputs:
+      publish:
+        description: 'Publish built packages to the apt/rpm repo (without pushing a release tag)'
+        type: boolean
+        default: false
+      publish_targets:
+        description: 'Which repos to publish to when publish is true — for testing one publish job in isolation'
+        type: choice
+        options: [both, rpm, apt]
+        default: both
+      skip_build:
+        description: 'Skip the build jobs entirely and re-publish artifacts from an existing run (requires source_run_id) — for iterating on publish-apt/publish-rpm without waiting on a full rebuild'
+        type: boolean
+        default: false
+      source_run_id:
+        description: 'Run ID to pull deb/rpm build artifacts from when skip_build is true'
+        type: string
+        default: ''
 
 concurrency:
   group: build-${{ github.ref }}
@@ -12,13 +30,24 @@ concurrency:
 
 jobs:
   build-linux:
-    name: Linux
-    runs-on: ubuntu-22.04
+    name: Linux (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    if: ${{ !inputs.skip_build }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x64
+            runner: ubuntu-22.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
     # Build inside an Ubuntu 20.04 container so all binaries/.so link against
     # glibc 2.31. Artifacts then run on 20.04, 22.04 and 24.04 (glibc is only
     # backward-compatible). 20.04 (glibc 2.31) is the oldest base on which
     # GitHub's mounted node20 for actions/checkout still runs; 18.04 (2.27)
-    # would break the actions.
+    # would break the actions. The arm64 leg pulls the arm64 variant of the
+    # same multi-arch image on the ubuntu-24.04-arm runner, so it already
+    # points apt at ports.ubuntu.com without any extra config.
     container:
       image: ubuntu:20.04
     env:
@@ -79,9 +108,10 @@ jobs:
       - name: Download DSCC SDK
         env:
           GH_TOKEN: ${{ secrets.DSCC_TOKEN }}
+          ARCH: ${{ matrix.arch }}
         run: |
           set -euo pipefail
-          asset="dscc-sdk-linux-x64.zip"
+          asset="dscc-sdk-linux-${ARCH}.zip"
           gh release download feature-build --repo YeeZTech/data-safebox-core \
             --pattern "${asset}" --dir dscc-zip
           mkdir -p dscc-sdk
@@ -230,26 +260,37 @@ jobs:
           echo "glibc baseline OK (all symbols <= GLIBC_2.31)"
 
       - name: Generate checksums
+        env:
+          ARCH: ${{ matrix.arch }}
         run: |
           set -euo pipefail
           cd dist
-          sha256sum datasafebox-cmd-cli_*.deb > SHA256SUMS
-          cat SHA256SUMS
+          sha256sum datasafebox-cmd-cli_*.deb > "SHA256SUMS-${ARCH}"
+          cat "SHA256SUMS-${ARCH}"
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
-          name: datasafebox-cmd-cli-linux
+          name: datasafebox-cmd-cli-deb-${{ matrix.arch }}
           path: |
             dist/datasafebox-cmd-cli_*.deb
-            dist/SHA256SUMS
+            dist/SHA256SUMS-${{ matrix.arch }}
             dist/trammel-obfuscation_*.json
           if-no-files-found: error
           retention-days: 30
 
   build-linux-rpm:
-    name: Linux (RPM)
-    runs-on: ubuntu-22.04
+    name: Linux RPM (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    if: ${{ !inputs.skip_build }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x64
+            runner: ubuntu-22.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
     # EL9 系（CentOS Stream 9 / Rocky Linux 9 / RHEL9 / AlmaLinux 9，同 ABI）专用。
     # 不覆盖 EL8：EL8 官方仓库 + EPEL8 都没有完整的 grpc-devel/grpc-plugins，本项目
     # 需要的 gRPC 开发包只有 EPEL9 才提供，从源码编译 grpc 的代价过高，故不支持 EL8。
@@ -306,9 +347,10 @@ jobs:
       - name: Download DSCC SDK
         env:
           GH_TOKEN: ${{ secrets.DSCC_TOKEN }}
+          ARCH: ${{ matrix.arch }}
         run: |
           set -euo pipefail
-          asset="dscc-sdk-linux-x64.zip"
+          asset="dscc-sdk-linux-${ARCH}.zip"
           gh release download feature-build --repo YeeZTech/data-safebox-core \
             --pattern "${asset}" --dir dscc-zip
           mkdir -p dscc-sdk
@@ -476,19 +518,21 @@ jobs:
           echo "glibc baseline OK (all symbols <= GLIBC_2.34)"
 
       - name: Generate checksums
+        env:
+          ARCH: ${{ matrix.arch }}
         run: |
           set -euo pipefail
           cd dist
-          sha256sum datasafebox-cmd-cli-*.rpm > SHA256SUMS-rpm
-          cat SHA256SUMS-rpm
+          sha256sum datasafebox-cmd-cli-*.rpm > "SHA256SUMS-rpm-${ARCH}"
+          cat "SHA256SUMS-rpm-${ARCH}"
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
-          name: datasafebox-cmd-cli-linux-rpm
+          name: datasafebox-cmd-cli-rpm-${{ matrix.arch }}
           path: |
             dist/datasafebox-cmd-cli-*.rpm
-            dist/SHA256SUMS-rpm
+            dist/SHA256SUMS-rpm-${{ matrix.arch }}
             dist/trammel-obfuscation_*.json
           if-no-files-found: error
           retention-days: 30
@@ -503,26 +547,28 @@ jobs:
       contents: write
 
     steps:
-      - name: Download deb artifact
+      - name: Download deb artifacts
         uses: actions/download-artifact@v4
         with:
-          name: datasafebox-cmd-cli-linux
+          pattern: datasafebox-cmd-cli-deb-*
           path: artifacts/linux
+          merge-multiple: true
 
-      - name: Download rpm artifact
+      - name: Download rpm artifacts
         uses: actions/download-artifact@v4
         with:
-          name: datasafebox-cmd-cli-linux-rpm
+          pattern: datasafebox-cmd-cli-rpm-*
           path: artifacts/rpm
+          merge-multiple: true
 
       - name: Create Release
         uses: softprops/action-gh-release@v2
         with:
           files: |
             artifacts/linux/datasafebox-cmd-cli_*.deb
-            artifacts/linux/SHA256SUMS
+            artifacts/linux/SHA256SUMS-*
             artifacts/rpm/datasafebox-cmd-cli-*.rpm
-            artifacts/rpm/SHA256SUMS-rpm
+            artifacts/rpm/SHA256SUMS-rpm-*
           generate_release_notes: true
           draft: false
           prerelease: ${{ contains(github.ref, 'alpha') || contains(github.ref, 'beta') }}
@@ -531,17 +577,45 @@ jobs:
     name: Publish to APT repo
     needs: [build-linux]
     runs-on: ubuntu-22.04
-    # Only publish to the public APT repo on release tags. To also publish from
-    # the feature/build branch, relax this condition (a separate "testing" suite
-    # is recommended over mixing branch builds into stable).
-    if: startsWith(github.ref, 'refs/tags/release/v')
+    permissions:
+      actions: read
+    # Publish on release tags, or on a manual run with publish=true (for
+    # republishing an existing version — e.g. a CI-only rebuild — without
+    # pushing a new release tag). To also publish from every feature/build
+    # push, relax this further (a separate "testing" suite is recommended
+    # over mixing branch builds into stable).
+    #
+    # always(): without it, a custom `if` still doesn't run when `needs:
+    # [build-linux]` was itself skipped (e.g. by skip_build=true) — GitHub
+    # Actions cascades that skip regardless of this job's own condition
+    # unless always() forces evaluation. Safe here even on a genuine
+    # build-linux failure: the artifact-lookup step below fails loudly if no
+    # matching deb artifacts exist for the resolved run.
+    # The trailing publish_targets clause is dispatch-only (for testing one
+    # publish job in isolation) and never gates a real release tag.
+    if: always() && (startsWith(github.ref, 'refs/tags/release/v') || (github.event_name == 'workflow_dispatch' && inputs.publish)) && (github.event_name != 'workflow_dispatch' || inputs.publish_targets != 'rpm')
 
     steps:
-      - name: Download artifact
-        uses: actions/download-artifact@v4
-        with:
-          name: datasafebox-cmd-cli-linux
-          path: artifacts/linux
+      # Resolved here (not on the host) because `gh` + the run's own token are
+      # already available on the runner; only the numeric IDs need to travel
+      # over SSH.
+      - name: Resolve deb artifact IDs
+        id: artifacts
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # source_run_id lets skip_build=true runs re-publish an already-built
+          # run's artifacts instead of this run's own (which won't exist).
+          SOURCE_RUN_ID: ${{ inputs.source_run_id != '' && inputs.source_run_id || github.run_id }}
+        run: |
+          set -euo pipefail
+          ids="$(gh api "repos/${{ github.repository }}/actions/runs/${SOURCE_RUN_ID}/artifacts" --paginate \
+            --jq '.artifacts[] | select(.name | startswith("datasafebox-cmd-cli-deb-")) | .id' | tr '\n' ' ')"
+          ids="${ids% }"
+          if [ -z "${ids}" ]; then
+            echo "::error::no datasafebox-cmd-cli-deb-* artifacts found on run ${SOURCE_RUN_ID}"
+            exit 1
+          fi
+          echo "ids=${ids}" >> "$GITHUB_OUTPUT"
 
       - name: Setup SSH
         run: |
@@ -552,20 +626,52 @@ jobs:
           printf '%s\n' "${{ secrets.APT_KNOWN_HOSTS }}" > ~/.ssh/known_hosts
           chmod 644 ~/.ssh/known_hosts
 
-      - name: Upload deb to pool
+      # Pushing the ~35-40MB deb files from the runner to the repo host over
+      # the open internet has been measured at tens of KB/s — the runner's
+      # network path to this host is poor. The host itself reaches
+      # github.com / Azure blob storage quickly through its own local proxy
+      # (privoxy on 127.0.0.1:8118), so instead of pushing, the runner just
+      # tells the host — over the cheap SSH control connection — to pull the
+      # already-uploaded build artifacts itself.
+      - name: Pull and publish deb (host downloads via its own proxy)
         env:
           APT_HOST: ${{ secrets.APT_HOST }}
           APT_USER: ${{ secrets.APT_USER }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          ARTIFACT_IDS: ${{ steps.artifacts.outputs.ids }}
         run: |
           set -euo pipefail
-          deb="$(find artifacts/linux -maxdepth 1 -name 'datasafebox-cmd-cli_*.deb' | head -n1)"
-          if [ -z "${deb}" ]; then
-            echo "::error::deb package not found under artifacts/linux"
-            exit 1
-          fi
+          # ARTIFACT_IDS deliberately unquoted: word-splits into separate
+          # trailing args, same as GH_TOKEN/REPO become $1/$2 remotely.
+          ssh -i ~/.ssh/id_ed25519 "${APT_USER}@${APT_HOST}" \
+            bash -s -- "${GH_TOKEN}" "${REPO}" ${ARTIFACT_IDS} <<'REMOTE'
+          set -euo pipefail
+          GH_TOKEN="$1"; REPO="$2"; shift 2
+          export http_proxy=http://127.0.0.1:8118
+          export https_proxy=http://127.0.0.1:8118
           target="/var/www/repo/pool/main/d/datasafebox-cmd-cli/"
-          ssh -i ~/.ssh/id_ed25519 "${APT_USER}@${APT_HOST}" "mkdir -p '${target}'"
-          scp -i ~/.ssh/id_ed25519 "${deb}" "${APT_USER}@${APT_HOST}:${target}"
+          backup_dir="/var/www/repo/backup/datasafebox-cmd-cli/"
+          mkdir -p "${target}" "${backup_dir}"
+          work="$(mktemp -d)"
+          trap 'rm -rf "${work}"' EXIT
+          timestamp="$(date -u +%Y%m%dT%H%M%SZ)"
+          for id in "$@"; do
+            curl -fsSL -H "Authorization: Bearer ${GH_TOKEN}" -H "Accept: application/vnd.github+json" \
+              "https://api.github.com/repos/${REPO}/actions/artifacts/${id}/zip" -o "${work}/${id}.zip"
+            mkdir -p "${work}/${id}"
+            unzip -oq "${work}/${id}.zip" -d "${work}/${id}"
+            for deb in "${work}/${id}"/*.deb; do
+              base="$(basename "${deb}")"
+              # Same version republished (e.g. a CI-only rebuild): keep the
+              # previously published file instead of silently clobbering it.
+              if [ -f "${target}${base}" ]; then
+                mv "${target}${base}" "${backup_dir}${base}.bak-${timestamp}"
+              fi
+              mv "${deb}" "${target}${base}"
+            done
+          done
+          REMOTE
 
       - name: Regenerate repo index
         env:
@@ -576,7 +682,185 @@ jobs:
           ssh -i ~/.ssh/id_ed25519 "${APT_USER}@${APT_HOST}" 'bash -s' <<'EOF'
           set -euo pipefail
           cd /var/www/repo
-          dpkg-scanpackages pool /dev/null > dists/stable/main/binary-amd64/Packages
+          mkdir -p dists/stable/main/binary-amd64 dists/stable/main/binary-arm64
+          dpkg-scanpackages --arch amd64 pool /dev/null > dists/stable/main/binary-amd64/Packages
           gzip -kf dists/stable/main/binary-amd64/Packages
+          dpkg-scanpackages --arch arm64 pool /dev/null > dists/stable/main/binary-arm64/Packages
+          gzip -kf dists/stable/main/binary-arm64/Packages
           apt-ftparchive release dists/stable > dists/stable/Release
           EOF
+
+  publish-rpm:
+    name: Publish to RPM repo
+    needs: [build-linux-rpm]
+    runs-on: ubuntu-22.04
+    permissions:
+      actions: read
+    # Publish on release tags, or on a manual run with publish=true — see the
+    # matching condition on publish-apt for why, including the always().
+    # The trailing publish_targets clause is dispatch-only (for testing one
+    # publish job in isolation) and never gates a real release tag.
+    if: always() && (startsWith(github.ref, 'refs/tags/release/v') || (github.event_name == 'workflow_dispatch' && inputs.publish)) && (github.event_name != 'workflow_dispatch' || inputs.publish_targets != 'apt')
+
+    steps:
+      # Resolved here (not on the host) because `gh` + the run's own token are
+      # already available on the runner; only the numeric IDs need to travel
+      # over SSH.
+      - name: Resolve rpm artifact IDs
+        id: artifacts
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # source_run_id lets skip_build=true runs re-publish an already-built
+          # run's artifacts instead of this run's own (which won't exist).
+          SOURCE_RUN_ID: ${{ inputs.source_run_id != '' && inputs.source_run_id || github.run_id }}
+        run: |
+          set -euo pipefail
+          ids="$(gh api "repos/${{ github.repository }}/actions/runs/${SOURCE_RUN_ID}/artifacts" --paginate \
+            --jq '.artifacts[] | select(.name | startswith("datasafebox-cmd-cli-rpm-")) | .id' | tr '\n' ' ')"
+          ids="${ids% }"
+          if [ -z "${ids}" ]; then
+            echo "::error::no datasafebox-cmd-cli-rpm-* artifacts found on run ${SOURCE_RUN_ID}"
+            exit 1
+          fi
+          echo "ids=${ids}" >> "$GITHUB_OUTPUT"
+
+      - name: Setup SSH
+        run: |
+          set -euo pipefail
+          mkdir -p ~/.ssh
+          printf '%s\n' "${{ secrets.APT_DEPLOY_KEY }}" > ~/.ssh/id_ed25519
+          chmod 600 ~/.ssh/id_ed25519
+          printf '%s\n' "${{ secrets.APT_KNOWN_HOSTS }}" > ~/.ssh/known_hosts
+          chmod 644 ~/.ssh/known_hosts
+
+      # Identical shape to publish-apt: no package bytes ever cross the
+      # runner<->host link, in either direction. The runner hands the host a
+      # list of artifact IDs over the cheap SSH control connection and the
+      # host downloads them itself through its local proxy (privoxy on
+      # 127.0.0.1:8118) — measured at ~2.4MB/s, against ~100KB/s (and
+      # frequent connection resets) between runner and host.
+      - name: Pull and publish rpm (host downloads via its own proxy)
+        env:
+          APT_HOST: ${{ secrets.APT_HOST }}
+          APT_USER: ${{ secrets.APT_USER }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          ARTIFACT_IDS: ${{ steps.artifacts.outputs.ids }}
+        run: |
+          set -euo pipefail
+          # ARTIFACT_IDS deliberately unquoted: word-splits into separate
+          # trailing args, same as GH_TOKEN/REPO become $1/$2 remotely.
+          ssh -i ~/.ssh/id_ed25519 "${APT_USER}@${APT_HOST}" \
+            bash -s -- "${GH_TOKEN}" "${REPO}" ${ARTIFACT_IDS} <<'REMOTE'
+          set -euo pipefail
+          GH_TOKEN="$1"; REPO="$2"; shift 2
+          export http_proxy=http://127.0.0.1:8118
+          export https_proxy=http://127.0.0.1:8118
+          backup_dir="/var/www/repo/backup/datasafebox-cmd-cli/"
+          mkdir -p "${backup_dir}"
+          work="$(mktemp -d)"
+          trap 'rm -rf "${work}"' EXIT
+          timestamp="$(date -u +%Y%m%dT%H%M%SZ)"
+          placed=""
+          for id in "$@"; do
+            curl -fsSL -H "Authorization: Bearer ${GH_TOKEN}" -H "Accept: application/vnd.github+json" \
+              "https://api.github.com/repos/${REPO}/actions/artifacts/${id}/zip" -o "${work}/${id}.zip"
+            mkdir -p "${work}/${id}"
+            unzip -oq "${work}/${id}.zip" -d "${work}/${id}"
+            # The artifact also carries SHA256SUMS and the obfuscation map;
+            # only the rpm files belong in the served tree.
+            for rpm in "${work}/${id}"/*.rpm; do
+              [ -e "${rpm}" ] || continue
+              base="$(basename "${rpm}")"
+              # Route on the arch rpm itself encodes in the filename
+              # (...-1.el9.x86_64.rpm). The artifact names use the build
+              # matrix's x64/arm64 spelling, but the repo tree is laid out by
+              # rpm's own arch strings, so don't key off the artifact name.
+              case "${base}" in
+                *.x86_64.rpm)  arch=x86_64 ;;
+                *.aarch64.rpm) arch=aarch64 ;;
+                *) echo "::error::unrecognised rpm arch in ${base}"; exit 1 ;;
+              esac
+              target="/var/www/repo/rpm/el9/${arch}/datasafebox-cmd-cli/"
+              mkdir -p "${target}"
+              # Same version+release republished (e.g. a CI-only rebuild):
+              # keep the previously published file instead of silently
+              # clobbering it. The backup lives outside the served tree, so
+              # createrepo_c never indexes it.
+              if [ -f "${target}${base}" ]; then
+                mv "${target}${base}" "${backup_dir}${base}.bak-${timestamp}"
+              fi
+              mv "${rpm}" "${target}${base}"
+              placed="${placed} ${arch}"
+            done
+          done
+          for arch in x86_64 aarch64; do
+            case " ${placed} " in
+              *" ${arch} "*) ;;
+              *) echo "::error::no ${arch} rpm found in the downloaded artifacts"; exit 1 ;;
+            esac
+          done
+          REMOTE
+
+      # Like apt's Packages file, rpm repodata must cover every version ever
+      # published — createrepo_c re-reads all package files on every run. That
+      # is exactly why this runs on the host: the packages already live here,
+      # so nothing has to be fetched in order to index them. Generating it on
+      # the runner instead meant rsync-ing the whole published tree back from
+      # the host first, which is the slow/unreliable direction (a single 46MB
+      # rpm took 7m45s, and the second arch died on a connection reset) and
+      # got worse with every release.
+      #
+      # createrepo_c is not packaged for the host's Ubuntu 20.04 — genuinely
+      # absent from focal main/universe/focal-updates — so it runs in a
+      # container. The base image is ubuntu:22.04 (jammy universe does carry
+      # createrepo-c) taken from the local Docker cache: this host cannot
+      # reach Docker Hub, but that image is already present and the apt mirror
+      # it installs from is the local Tencent Cloud one. The image is built
+      # once and reused; the check below rebuilds it if it ever goes missing.
+      - name: Regenerate repodata (createrepo_c in a container on the host)
+        env:
+          APT_HOST: ${{ secrets.APT_HOST }}
+          APT_USER: ${{ secrets.APT_USER }}
+        run: |
+          set -euo pipefail
+          ssh -i ~/.ssh/id_ed25519 "${APT_USER}@${APT_HOST}" 'bash -s' <<'REMOTE'
+          set -euo pipefail
+          IMAGE=createrepo-c:local
+          if ! docker image inspect "${IMAGE}" >/dev/null 2>&1; then
+            if ! docker image inspect ubuntu:22.04 >/dev/null 2>&1; then
+              echo "::error::base image ubuntu:22.04 is missing from the local Docker cache, and this host cannot reach Docker Hub to pull it"
+              exit 1
+            fi
+            work="$(mktemp -d)"
+            trap 'rm -rf "${work}"' EXIT
+            # rpm-common ships /usr/lib/rpm/rpmrc, which librpm reads at
+            # startup. It is only a Recommends, so --no-install-recommends
+            # drops it and createrepo_c then logs an error on every run.
+            cat > "${work}/Dockerfile" <<'DOCKERFILE'
+          FROM ubuntu:22.04
+          RUN sed -i -e 's@//archive.ubuntu.com@//mirrors.tencentyun.com@g' \
+                     -e 's@//security.ubuntu.com@//mirrors.tencentyun.com@g' \
+                     /etc/apt/sources.list \
+           && apt-get update \
+           && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+                createrepo-c rpm-common \
+           && rm -rf /var/lib/apt/lists/*
+          DOCKERFILE
+            docker build -t "${IMAGE}" "${work}"
+          fi
+
+          for arch in x86_64 aarch64; do
+            dir="/var/www/repo/rpm/el9/${arch}"
+            mkdir -p "${dir}"
+            # --user: keeps the generated metadata owned by the deploy user,
+            # matching the package files beside it rather than root.
+            docker run --rm --user "$(id -u):$(id -g)" -v "${dir}:/repo" "${IMAGE}" \
+              createrepo_c --database /repo
+            # createrepo_c renames the previous repodata/ aside and then fails
+            # to delete it from inside the container ("Failed to close file
+            # descriptor for child process"), leaving one repodata.old.* in
+            # the served tree per publish. Reap it here instead.
+            rm -rf "${dir}"/repodata.old.*
+          done
+          REMOTE
