@@ -25,6 +25,13 @@ QString SessionFilePath();
 QString CoreLogPath();
 QString UserDomainDbPath(const QString& user_id);
 
+// Sentry 的本地缓存/发送队列目录：<dataRoot>/sentry/<app_name>。
+// 按二进制名分子目录是必须的：dv 与 dvagentd 都钉在 HOME=/root，共享同一个
+// 数据根，两个进程指向同一个 Sentry 数据库会互相踩。dvwebd 的 HOME 是
+// /var/lib/dvweb，其单元文件 ProtectSystem=strict 只放行了这一个可写路径，
+// 所以路径必须落在数据根内才写得进去。
+QString SentryDbPath(const QString& app_name);
+
 // 确保当前环境的 data_root 与日志目录存在。
 bool EnsureDataRoot(QString* error = nullptr);
 

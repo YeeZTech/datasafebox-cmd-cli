@@ -1,5 +1,6 @@
 #include "command_support.h"
 
+#include "telemetry/sentry_client.h"
 #include "utils/table_printer.h"
 
 namespace cli_support {
@@ -38,6 +39,8 @@ int PrepareRuntime(CommandRuntime* runtime, const RuntimeOptions& options) {
   if (session.has_value()) {
     runtime->session = *session;
     RecoverSessionOwner(runtime);
+    // 只带 id 与 username：定位到人足够了，邮箱属于额外的 PII，不上报。
+    telemetry::SetUser(runtime->session.user_id, runtime->session.user_name);
   }
 
   if (options.require_login && !runtime->session.IsValid()) {

@@ -4,6 +4,7 @@
 #include "cli/command.h"
 #include "cli/command_support.h"
 #include "cli/commands/auth/actions.h"
+#include "telemetry/sentry_client.h"
 #include "utils/table_printer.h"
 
 namespace auth_commands {
@@ -33,6 +34,9 @@ int LogoutCommand::Run(const cli_support::AppContext& ctx, const CommandOptions&
     output::PrintError("清除登录会话失败");
     return cli_support::kGeneralErrorCode;
   }
+  // 会话已清掉，后续事件不应再挂在这个用户身上（PrepareRuntime 在本次进程里
+  // 已经 SetUser 过了）。
+  telemetry::ClearUser();
 
   std::cout << std::endl;
   output::PrintSuccess("已退出登录。");

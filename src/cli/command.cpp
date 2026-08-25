@@ -1,11 +1,13 @@
 #include "command.h"
 
+#include <QString>
 #include <algorithm>
 #include <iomanip>
 #include <iostream>
 #include <utility>
 
 #include "command_support.h"
+#include "telemetry/sentry_client.h"
 #include "utils/table_printer.h"
 
 namespace cli_support {
@@ -30,8 +32,14 @@ int CommandRegistry::Dispatch(const AppContext& ctx, const std::string& action,
   if (!match) {
     output::PrintError("未知操作: " + action);
     print_group_help();
+    telemetry::MarkUserInputError();
     return kUnknownActionErrorCode;
   }
+  // 这里是唯一同时知道"哪个命令"的位置（组名由各 <group>_commands.cpp 传入，
+  // 动作名在这一层解析）。打成 tag 后 Sentry 上就能按命令聚合与筛选。
+  telemetry::SetTag(QStringLiteral("command"), QString::fromStdString(action));
+  telemetry::AddBreadcrumb(QStringLiteral("command"), QStringLiteral("info"),
+                           QString::fromStdString("执行 " + action));
   return match->Run(ctx, options);
 }
 

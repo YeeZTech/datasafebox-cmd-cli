@@ -325,6 +325,9 @@ esac
 
 init_paths
 configure_and_build_cli
+# 必须早于 stage_cli_payload：进包的是 strip 之后的二进制，.debug 只留在
+# dist/debug/ 供 CI 上传给 Sentry。
+split_debug_symbols
 
 echo "[2/5] Prepare staging tree"
 mkdir -p "${DIST_DIR}"

@@ -15,6 +15,8 @@
 #include "dscc/core/db/domain_db.h"
 #include "dscc/core/interface/app_assets.h"
 #include "dscc/core/net/http/service_endpoints.h"
+#include "telemetry/dscc_log_sink.h"
+#include "telemetry/sentry_client.h"
 
 namespace bridge {
 namespace {
@@ -234,6 +236,11 @@ bool DsccBridge::InitializeApp(QString* error) {
   dscc::SetServiceEndpoints(QLatin1String(profile.sso_url), QLatin1String(profile.openbao_url));
   dscc::SetLogFilePath(app_paths::CoreLogPath());
 
+  // 把 CoreLib 诊断镜像进 Sentry。没有这一步，核心失败就只存在于上面那个日志
+  // 文件里：一部分 CoreLib 错误（WCDB 在非 Qt 工作线程上抛的错、schema 迁移
+  // 失败）根本不会变成 Notification，gRPC 那侧因此完全看不见。
+  telemetry::InstallDsccLogSink();
+
   dscc::AppAssets app_assets(app_paths::MetaDbPath());
   app_assets.AddTrustedServer(QLatin1String(profile.api_base_url), QStringLiteral("{}"));
   return true;
@@ -274,6 +281,10 @@ bool DsccBridge::StartUserSession(const Session& session, QString* error, bool* 
   if (assets_) {
     Shutdown();
   }
+
+  // 让守护进程侧的事件挂到同一个用户身上。没有这一步，dvagentd 的 Issue 只会
+  // 带 sentry-native 自动生成的安装 UUID，与 dv 侧同一次故障对不上号。
+  telemetry::SetUser(session.user_id, session.user_name);
 
   const QString domain_db_path = app_paths::UserDomainDbPath(session.user_id);
   QDir().mkpath(QFileInfo(domain_db_path).absolutePath());
@@ -319,6 +330,9 @@ bool DsccBridge::StartUserSession(const Session& session, QString* error, bool* 
 }
 
 void DsccBridge::Shutdown() {
+  // 先摘 sink 再关 CoreLib：下面的 UserAssets::Shutdown() 自己还会打日志，
+  // 而此时 telemetry 可能已经在关停路径上了。
+  telemetry::RemoveDsccLogSink();
   if (assets_) {
     assets_->Shutdown();
     assets_.reset();

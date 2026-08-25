@@ -28,6 +28,9 @@
 #ifndef PROD_TRANSFER_SIGNAL_URL
 #define PROD_TRANSFER_SIGNAL_URL ""
 #endif
+#ifndef PROD_SENTRY_DSN
+#define PROD_SENTRY_DSN ""
+#endif
 
 #ifndef TEST_DOMAIN_MGR_SERVICE_URL
 #define TEST_DOMAIN_MGR_SERVICE_URL ""
@@ -50,6 +53,9 @@
 #ifndef TEST_TRANSFER_SIGNAL_URL
 #define TEST_TRANSFER_SIGNAL_URL ""
 #endif
+#ifndef TEST_SENTRY_DSN
+#define TEST_SENTRY_DSN ""
+#endif
 
 namespace cli_config {
 namespace {
@@ -63,6 +69,7 @@ constexpr ServerProfile kProd{
     PROD_CASDOOR_REDIRECT_URI,
     PROD_CASDOOR_STATE_URL,
     PROD_TRANSFER_SIGNAL_URL,
+    PROD_SENTRY_DSN,
 };
 
 constexpr ServerProfile kTest{
@@ -74,6 +81,7 @@ constexpr ServerProfile kTest{
     TEST_CASDOOR_REDIRECT_URI,
     TEST_CASDOOR_STATE_URL,
     TEST_TRANSFER_SIGNAL_URL,
+    TEST_SENTRY_DSN,
 };
 
 // 本次进程的 --env 覆盖（命令解析层在分发前设置）。

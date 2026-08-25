@@ -8,6 +8,7 @@
 #include "app_context.h"
 #include "bridge/session_store.h"
 #include "command_parser.h"
+#include "telemetry/sentry_client.h"
 #include "utils/table_printer.h"
 
 namespace cli_support {
@@ -84,6 +85,9 @@ int DispatchCommandGroup(const std::string& command_group, const std::string& ac
 
   output::PrintError("未知命令组: " + command_group);
   print_help();
+  // 敲错命令组返回的是通用错误码 1，与真实故障同码，所以必须显式标记，
+  // 否则 main() 会把它当成一次失败的命令报上去。
+  telemetry::MarkUserInputError();
   return kGeneralErrorCode;
 }
 

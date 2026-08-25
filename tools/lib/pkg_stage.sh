@@ -61,8 +61,10 @@ if [[ -z "${VERSION}" ]]; then
 fi
 
 # 单个 dv 二进制内置 test/prod 两套端点配置，打包时同时注入两套（前缀 PROD_/TEST_）。
-# 这些是 CLI CMake 实际消费的编译期端点；.env 中其余字段（Sentry/maintenance/
-# enable 开关等）当前 CLI 构建未使用，故不再传入 cmake。
+# 这些是 CLI CMake 实际消费的编译期配置；.env 中其余字段（maintenance/enable
+# 开关等）当前 CLI 构建未使用，故不再传入 cmake。
+# SENTRY_DSN 两个环境通常填同一个值——Sentry 侧是同一个 project，靠 environment
+# 区分；留空即该环境不上报。
 PROFILE_KEYS=(
   DOMAIN_MGR_SERVICE_URL
   DIANSHU_SSO_SERVICE_URL
@@ -71,6 +73,7 @@ PROFILE_KEYS=(
   CASDOOR_REDIRECT_URI
   CASDOOR_STATE_URL
   TRANSFER_SIGNAL_URL
+  SENTRY_DSN
 )
 BUILD_ENV=""
 
@@ -203,14 +206,44 @@ configure_and_build_cli() {
     CMAKE_PROFILE_ARGS+=("-DDSCC_DIR=${DSCC_DIR}")
   fi
 
+  # RelWithDebInfo 而非 Release：Sentry 的 native 栈没有 DWARF 就只剩函数名，
+  # 崩溃基本不可读。调试信息随后由 split_debug_symbols 拆出来单独归档，发行
+  # 二进制仍然是 strip 过的，包体不会变大。
   cmake -S "${ROOT_DIR}" -B "${BUILD_DIR}" \
-    -DCMAKE_BUILD_TYPE=Release \
+    -DCMAKE_BUILD_TYPE=RelWithDebInfo \
     "${CMAKE_PROFILE_ARGS[@]}"
   cmake --build "${BUILD_DIR}" -j"$(nproc)"
 
   DV_BIN_SOURCE="$(resolve_dv_binary)"
   DVAGENT_BIN_SOURCE="$(resolve_dvagentd_binary)"
   DVWEBD_BIN_SOURCE="$(resolve_dvwebd_binary)"
+}
+
+# 把调试信息从三个发行二进制里拆出来，放进 dist/debug/，然后 strip 掉原件。
+#
+# 必须在 stage 之前跑：staging 之后的拷贝进包，.debug 不进包（它们只上传给
+# Sentry）。--add-gnu-debuglink 让本地 gdb 仍能顺着找回符号；Sentry 侧靠的是
+# GNU build-id，与 debuglink 无关，两条路都留着。
+split_debug_symbols() {
+  echo "[1.5/5] Split debug symbols"
+  if ! command -v objcopy >/dev/null 2>&1; then
+    fail "objcopy not found (binutils); required to split debug symbols for Sentry upload"
+  fi
+
+  local debug_dir="${DIST_DIR}/debug"
+  rm -rf "${debug_dir}"
+  mkdir -p "${debug_dir}"
+
+  local bin name
+  for bin in "${DV_BIN_SOURCE}" "${DVAGENT_BIN_SOURCE}" "${DVWEBD_BIN_SOURCE}"; do
+    [[ -f "${bin}" ]] || fail "binary not found while splitting debug symbols: ${bin}"
+    name="$(basename "${bin}")"
+    objcopy --only-keep-debug "${bin}" "${debug_dir}/${name}.debug" \
+      || fail "objcopy --only-keep-debug failed for ${bin}"
+    objcopy --strip-debug --add-gnu-debuglink="${debug_dir}/${name}.debug" "${bin}" \
+      || fail "objcopy --strip-debug failed for ${bin}"
+    echo "  ${name} -> ${debug_dir}/${name}.debug"
+  done
 }
 
 prepare_stage_tree() {

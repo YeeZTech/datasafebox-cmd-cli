@@ -30,6 +30,11 @@ set(OPENBAO_SERVICE_URL "" CACHE STRING "Legacy single-env OpenBao base URL (fal
 
 set(TRANSFER_SIGNAL_URL "" CACHE STRING "Legacy single-env file transfer signaling base URL (fallback)")
 
+# 崩溃/错误上报的 Sentry DSN。留空即完全关闭上报（telemetry::Init 变成 no-op），
+# 因此开发构建无需提供。test/prod 通常填同一个 DSN——Sentry 侧是同一个 project，
+# 靠 environment 区分（与桌面客户端一致）。
+set(SENTRY_DSN "" CACHE STRING "Legacy single-env Sentry DSN (fallback)")
+
 set(DV_ENV_KEYS
     DOMAIN_MGR_SERVICE_URL
     DIANSHU_SSO_SERVICE_URL
@@ -37,7 +42,8 @@ set(DV_ENV_KEYS
     CASDOOR_CLIENT_ID
     CASDOOR_REDIRECT_URI
     CASDOOR_STATE_URL
-    TRANSFER_SIGNAL_URL)
+    TRANSFER_SIGNAL_URL
+    SENTRY_DSN)
 
 foreach(env PROD TEST)
     foreach(key ${DV_ENV_KEYS})
@@ -124,6 +130,30 @@ message(STATUS "WCDB library: ${WCDB_LIBRARY}")
 
 find_package(Qt5 5.12 REQUIRED COMPONENTS Core Network)
 
+# ---- sentry-native (崩溃与错误上报) ----
+# 版本对齐桌面客户端（其上报事件里的 SDK 为 sentry.native 0.16.0），保证两端的
+# 事件形状、结构化 Logs API 行为一致。
+#
+# 静态库 + inproc 后端：静态避免了往 /opt/datasafebox-cmd-cli/lib 里再塞一个 .so，
+# inproc 则免去投递并定位 crashpad_handler 可执行文件——对三个二进制、两种包格式
+# 来说这是明显更省事的组合。代价是崩溃时在崩溃进程内收集栈，极端情况下不如
+# crashpad 可靠；本项目没有 GUI 主循环，可接受。
+#
+# transport 用 curl：Linux 上 sentry-native 的默认选择。它给三个二进制引入
+# libcurl 依赖，其闭包会被 pkg_stage.sh 自动打进包内——与接入 Sentry 之前的
+# 历史版本行为一致。
+include(FetchContent)
+set(SENTRY_BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
+set(SENTRY_BACKEND "inproc" CACHE STRING "" FORCE)
+set(SENTRY_TRANSPORT "curl" CACHE STRING "" FORCE)
+set(SENTRY_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+set(SENTRY_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
+FetchContent_Declare(sentry
+    GIT_REPOSITORY https://github.com/getsentry/sentry-native.git
+    GIT_TAG        0.16.0
+    GIT_SHALLOW    TRUE)
+FetchContent_MakeAvailable(sentry)
+
 # ---- gRPC / protobuf (dv <-> dvagentd IPC) ----
 # Discovered via pkg-config; the daemon (dvagentd) and the thin client (dv) both
 # link the generated stub. protoc + grpc_cpp_plugin generate the C++ sources at
@@ -178,6 +208,11 @@ set(DV_SHARED_SOURCES
     # 会拒绝的名字，`POST /api/domains` 也必须拒绝。权威规则在 CoreLib 的
     # ops::ValidateDomainName 并由 OpTask 强制执行，这里只是瘦客户端的前置副本。
     src/utils/utils.cpp
+    # Sentry 上报门面与启动上下文采集。放进共享层是因为 dv / dvwebd / dvagentd
+    # 三个进程都要上报，且必须给出同一套 tag/context 形状——否则同一次故障在
+    # Sentry 上会分裂成互相对不上的三种事件。
+    src/telemetry/sentry_client.cpp
+    src/telemetry/sentry_context.cpp
     ${PROTO_SRCS}
 )
 
@@ -266,6 +301,7 @@ function(dv_configure_target target)
         Qt5::Network
         PkgConfig::GRPCPP
         PkgConfig::PROTOBUF
+        sentry::sentry
         pthread
         dl
     )
@@ -327,6 +363,11 @@ set(DAEMON_SOURCES
     src/daemon/kernel_channel.cpp
     src/daemon/instance_monitor.cpp
     src/daemon/event_dispatcher.cpp
+    src/telemetry/sentry_client.cpp
+    src/telemetry/sentry_context.cpp
+    # CoreLib 日志 -> Sentry 的桥接。只有 dvagentd 链接 libdscc_core（logger.cpp
+    # 属于该库），所以这个文件也只在守护进程里编译。
+    src/telemetry/dscc_log_sink.cpp
     ${PROTO_SRCS}
 )
 add_executable(dvagentd src/daemon/dvagentd_main.cpp ${DAEMON_SOURCES})
@@ -351,6 +392,7 @@ target_link_libraries(dvagentd PRIVATE
     PkgConfig::GRPCPP
     PkgConfig::PROTOBUF
     PkgConfig::LIBNL_GENL
+    sentry::sentry
     pthread
     dl
 )

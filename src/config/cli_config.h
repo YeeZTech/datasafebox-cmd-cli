@@ -21,6 +21,9 @@ struct ServerProfile {
   // 加密文件点对点传输的信令服务（file-transfer-go）根地址。
   // 为空表示该环境未部署传输服务，`dv transfer recv` 在该环境下不可用。
   const char* transfer_signal_url;
+  // 崩溃/错误上报的 Sentry DSN。为空表示该环境不上报（telemetry::Init 变 no-op）。
+  // 两个环境通常填同一个 DSN——Sentry 侧是同一个 project，靠 environment 区分。
+  const char* sentry_dsn;
 };
 
 // 仅 "test" / "prod" 为合法值（大小写不敏感由调用方先归一化）。

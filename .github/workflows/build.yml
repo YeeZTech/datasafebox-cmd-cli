@@ -102,6 +102,7 @@ jobs:
             libnl-genl-3-dev \
             libcryptsetup-dev \
             libssl-dev \
+            libcurl4-openssl-dev \
             unzip \
             python3
 
@@ -135,6 +136,7 @@ jobs:
           PROD_CASDOOR_REDIRECT_URI: ${{ secrets.PROD_CASDOOR_REDIRECT_URI }}
           PROD_CASDOOR_STATE_URL: ${{ secrets.PROD_CASDOOR_STATE_URL }}
           PROD_TRANSFER_SIGNAL_URL: ${{ secrets.PROD_TRANSFER_SIGNAL_URL }}
+          PROD_SENTRY_DSN: ${{ secrets.PROD_SENTRY_DSN }}
           TEST_DOMAIN_MGR_SERVICE_URL: ${{ secrets.TEST_DOMAIN_MGR_SERVICE_URL }}
           TEST_DIANSHU_SSO_SERVICE_URL: ${{ secrets.TEST_DIANSHU_SSO_SERVICE_URL }}
           TEST_OPENBAO_SERVICE_URL: ${{ secrets.TEST_OPENBAO_SERVICE_URL }}
@@ -142,6 +144,7 @@ jobs:
           TEST_CASDOOR_REDIRECT_URI: ${{ secrets.TEST_CASDOOR_REDIRECT_URI }}
           TEST_CASDOOR_STATE_URL: ${{ secrets.TEST_CASDOOR_STATE_URL }}
           TEST_TRANSFER_SIGNAL_URL: ${{ secrets.TEST_TRANSFER_SIGNAL_URL }}
+          TEST_SENTRY_DSN: ${{ secrets.TEST_SENTRY_DSN }}
         run: |
           set -euo pipefail
           mkdir -p tools/build_env
@@ -157,6 +160,9 @@ jobs:
               printf 'CASDOOR_REDIRECT_URI=%q\n' "$(printenv "${prefix}_CASDOOR_REDIRECT_URI")"
               printf 'CASDOOR_STATE_URL=%q\n' "$(printenv "${prefix}_CASDOOR_STATE_URL")"
               printf 'TRANSFER_SIGNAL_URL=%q\n' "$(printenv "${prefix}_TRANSFER_SIGNAL_URL")"
+              # Sentry DSN 是可选的（留空 = 该环境不上报），所以在 secret 尚未
+              # 创建、变量根本不存在时也不能让 set -e 把整个构建打掉。
+              printf 'SENTRY_DSN=%q\n' "$(printenv "${prefix}_SENTRY_DSN" || true)"
             } > "${file}"
           }
 
@@ -268,6 +274,25 @@ jobs:
           sha256sum datasafebox-cmd-cli_*.deb > "SHA256SUMS-${ARCH}"
           cat "SHA256SUMS-${ARCH}"
 
+      - name: Upload debug symbols to Sentry
+        # 没配 token 就跳过，让 fork / 未配置密钥的构建仍然能跑完。
+        if: ${{ env.SENTRY_AUTH_TOKEN != '' }}
+        env:
+          SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
+          SENTRY_URL: https://trace.dianshudata.com
+          SENTRY_ORG: sentry
+          SENTRY_PROJECT: datasafebox-cmd-cli
+        run: |
+          set -euo pipefail
+          # 直接取官方发布的静态二进制，不经 npm：rpm 那个 job 的容器里没有 node，
+          # 两个 job 用同一种取法才好维护。
+          curl -sL https://sentry.io/get-cli/ | INSTALL_DIR=/usr/local/bin bash
+          version="$(sed -n 's/^project(dv VERSION \([0-9][0-9.]*\).*/\1/p' CMakeLists.txt | head -n 1)"
+          sentry-cli debug-files upload --include-sources dist/debug/
+          sentry-cli releases new "dv@${version}"
+          sentry-cli releases set-commits "dv@${version}" --auto --ignore-missing
+          sentry-cli releases finalize "dv@${version}"
+
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
@@ -276,6 +301,16 @@ jobs:
             dist/datasafebox-cmd-cli_*.deb
             dist/SHA256SUMS-${{ matrix.arch }}
             dist/trammel-obfuscation_*.json
+          if-no-files-found: error
+          retention-days: 30
+
+      # .debug 不进包（只上传给 Sentry），但仍然留档：Sentry 侧若丢了符号，
+      # 或者需要本地 gdb 调一个已发布版本，这里是唯一的来源。
+      - name: Upload debug symbols artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: datasafebox-cmd-cli-debug-deb-${{ matrix.arch }}
+          path: dist/debug/*.debug
           if-no-files-found: error
           retention-days: 30
 
@@ -339,6 +374,7 @@ jobs:
             libnl3-devel \
             cryptsetup-devel \
             openssl-devel \
+            libcurl-devel \
             unzip \
             python3 \
             rpm-build \
@@ -374,6 +410,7 @@ jobs:
           PROD_CASDOOR_REDIRECT_URI: ${{ secrets.PROD_CASDOOR_REDIRECT_URI }}
           PROD_CASDOOR_STATE_URL: ${{ secrets.PROD_CASDOOR_STATE_URL }}
           PROD_TRANSFER_SIGNAL_URL: ${{ secrets.PROD_TRANSFER_SIGNAL_URL }}
+          PROD_SENTRY_DSN: ${{ secrets.PROD_SENTRY_DSN }}
           TEST_DOMAIN_MGR_SERVICE_URL: ${{ secrets.TEST_DOMAIN_MGR_SERVICE_URL }}
           TEST_DIANSHU_SSO_SERVICE_URL: ${{ secrets.TEST_DIANSHU_SSO_SERVICE_URL }}
           TEST_OPENBAO_SERVICE_URL: ${{ secrets.TEST_OPENBAO_SERVICE_URL }}
@@ -381,6 +418,7 @@ jobs:
           TEST_CASDOOR_REDIRECT_URI: ${{ secrets.TEST_CASDOOR_REDIRECT_URI }}
           TEST_CASDOOR_STATE_URL: ${{ secrets.TEST_CASDOOR_STATE_URL }}
           TEST_TRANSFER_SIGNAL_URL: ${{ secrets.TEST_TRANSFER_SIGNAL_URL }}
+          TEST_SENTRY_DSN: ${{ secrets.TEST_SENTRY_DSN }}
         run: |
           set -euo pipefail
           mkdir -p tools/build_env
@@ -396,6 +434,9 @@ jobs:
               printf 'CASDOOR_REDIRECT_URI=%q\n' "$(printenv "${prefix}_CASDOOR_REDIRECT_URI")"
               printf 'CASDOOR_STATE_URL=%q\n' "$(printenv "${prefix}_CASDOOR_STATE_URL")"
               printf 'TRANSFER_SIGNAL_URL=%q\n' "$(printenv "${prefix}_TRANSFER_SIGNAL_URL")"
+              # Sentry DSN 是可选的（留空 = 该环境不上报），所以在 secret 尚未
+              # 创建、变量根本不存在时也不能让 set -e 把整个构建打掉。
+              printf 'SENTRY_DSN=%q\n' "$(printenv "${prefix}_SENTRY_DSN" || true)"
             } > "${file}"
           }
 
@@ -526,6 +567,24 @@ jobs:
           sha256sum datasafebox-cmd-cli-*.rpm > "SHA256SUMS-rpm-${ARCH}"
           cat "SHA256SUMS-rpm-${ARCH}"
 
+      - name: Upload debug symbols to Sentry
+        # 没配 token 就跳过，让 fork / 未配置密钥的构建仍然能跑完。
+        if: ${{ env.SENTRY_AUTH_TOKEN != '' }}
+        env:
+          SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
+          SENTRY_URL: https://trace.dianshudata.com
+          SENTRY_ORG: sentry
+          SENTRY_PROJECT: datasafebox-cmd-cli
+        run: |
+          set -euo pipefail
+          curl -sL https://sentry.io/get-cli/ | INSTALL_DIR=/usr/local/bin bash
+          version="$(sed -n 's/^project(dv VERSION \([0-9][0-9.]*\).*/\1/p' CMakeLists.txt | head -n 1)"
+          # release 由 deb job 先建，这里两个 job 都跑一遍是幂等的：符号按
+          # build-id 归属，与 release 无关；releases new 对已存在的 release 是 no-op。
+          sentry-cli debug-files upload --include-sources dist/debug/
+          sentry-cli releases new "dv@${version}"
+          sentry-cli releases finalize "dv@${version}"
+
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
@@ -534,6 +593,14 @@ jobs:
             dist/datasafebox-cmd-cli-*.rpm
             dist/SHA256SUMS-rpm-${{ matrix.arch }}
             dist/trammel-obfuscation_*.json
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Upload debug symbols artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: datasafebox-cmd-cli-debug-rpm-${{ matrix.arch }}
+          path: dist/debug/*.debug
           if-no-files-found: error
           retention-days: 30
 

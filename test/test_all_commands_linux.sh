@@ -14,6 +14,10 @@ set -o pipefail
 #   DV_TEST_ARREARS_RESULT_DESC=<desc>  # optional override used by dv arrears precheck mock
 #   STRICT=1                    # exit non-zero if any covered command fails
 #   KEEP_TEST_ARTIFACTS=1       # keep temp files
+#   DV_TEST_SENTRY_DSN=<dsn>    # override the built-in Sentry DSN for this run;
+#                               # left empty (the default below) it disables
+#                               # reporting, so a coverage run that deliberately
+#                               # fails commands does not flood the Issues list
 
 TOTAL=0
 FAILED=0

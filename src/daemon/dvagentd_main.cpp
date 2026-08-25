@@ -8,6 +8,7 @@
 #include "bridge/app_paths.h"
 #include "config/cli_config.h"
 #include "daemon/dvagent_daemon.h"
+#include "telemetry/sentry_client.h"
 
 namespace {
 
@@ -48,11 +49,21 @@ int main(int argc, char* argv[]) {
   sigaddset(&sigset, SIGTERM);
   pthread_sigmask(SIG_BLOCK, &sigset, nullptr);
 
+  // 放在 SIG_BLOCK 之后：sentry-native 的 inproc 后端只接管 SIGSEGV/SIGBUS/
+  // SIGILL/SIGFPE/SIGABRT，与这里同步处理的 SIGINT/SIGTERM 不相交，先屏蔽再初始化
+  // 可以确保 sentry 自己起的工作线程继承的是已屏蔽的掩码，不会替我们把终止信号收走。
+  // 环境解析要读 --env 覆盖，因此也必须晚于上面的 argv 扫描。
+  telemetry::Init(QStringLiteral("dvagentd"));
+
   daemon_rt::DvAgentDaemon daemon;
   const std::string socket_path = SocketPath();
   std::string error;
   if (!daemon.Start(socket_path, &error)) {
     std::cerr << "dvagentd 启动失败: " << error << std::endl;
+    telemetry::CaptureError(
+        QStringLiteral("dvagentd"),
+        QStringLiteral("守护进程启动失败: %1").arg(QString::fromStdString(error)));
+    telemetry::Shutdown();
     return 1;
   }
   std::cout << "dvagentd 正在监听 unix://" << socket_path << std::endl;
@@ -74,5 +85,6 @@ int main(int argc, char* argv[]) {
 
   daemon.Wait();  // blocks until Stop() shuts the gRPC server
   signal_thread.join();
+  telemetry::Shutdown();
   return 0;
 }

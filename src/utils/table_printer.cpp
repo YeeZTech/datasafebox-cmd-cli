@@ -1,9 +1,11 @@
 #include "table_printer.h"
 
+#include <QString>
 #include <algorithm>
 #include <iomanip>
 #include <sstream>
 
+#include "telemetry/sentry_client.h"
 #include "utils.h"
 
 TablePrinter::TablePrinter() : color_enabled_(true) {}
@@ -205,14 +207,37 @@ void TablePrinter::PrintJson() const {
 }
 
 namespace output {
+namespace {
 
-void PrintSuccess(const std::string& message) { std::cout << message << std::endl; }
+// 这一层是整个 CLI 唯一的用户可见输出出口，所以在这里插一次桩就等于覆盖了全部
+// 调用点。刻意只发 breadcrumb 而不发事件：被删掉的旧实现把每次 PrintError 都
+// 变成 Issue，结果用户敲错命令也占一条。真正的 Issue 由 main() 按退出码决定。
+void Breadcrumb(const char* level, const std::string& message) {
+  telemetry::AddBreadcrumb(QStringLiteral("cli"), QLatin1String(level),
+                           QString::fromStdString(message));
+}
 
-void PrintError(const std::string& message) { std::cerr << "错误: " << message << std::endl; }
+}  // namespace
 
-void PrintWarning(const std::string& message) { std::cout << "警告: " << message << std::endl; }
+void PrintSuccess(const std::string& message) {
+  std::cout << message << std::endl;
+  Breadcrumb("info", message);
+}
 
-void PrintInfo(const std::string& message) { std::cout << message << std::endl; }
+void PrintError(const std::string& message) {
+  std::cerr << "错误: " << message << std::endl;
+  Breadcrumb("error", message);
+}
+
+void PrintWarning(const std::string& message) {
+  std::cout << "警告: " << message << std::endl;
+  Breadcrumb("warning", message);
+}
+
+void PrintInfo(const std::string& message) {
+  std::cout << message << std::endl;
+  Breadcrumb("info", message);
+}
 
 void PrintKeyValue(const std::string& key, const std::string& value) {
   std::cout << key << ": " << value << std::endl;

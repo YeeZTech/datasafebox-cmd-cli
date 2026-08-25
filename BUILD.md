@@ -86,10 +86,31 @@ sudo dnf install -y dkms kernel-devel rpm-build
 | `<ENV>_CASDOOR_REDIRECT_URI` | CLI 登录的 OAuth 回调地址 |
 | `<ENV>_CASDOOR_STATE_URL` | CLI 登录的 OAuth state 地址 |
 | `<ENV>_TRANSFER_SIGNAL_URL` | 加密文件传输的信令服务地址（`file-transfer-go`），供 `dv transfer recv`。留空则该环境下 `dv transfer recv` 不可用 |
+| `<ENV>_SENTRY_DSN` | 崩溃/错误上报的 Sentry DSN。留空即该环境完全不上报。两套通常填**同一个** DSN——Sentry 侧是同一个 project（`datasafebox-cmd-cli`），靠 `environment`（`production`/`test`）区分，与桌面客户端一致 |
 
 > 说明：所有端点均无默认值，缺省即注入空串。空端点仍可编译（便于纯编译验证），
 > 但运行期相关命令会因端点为空而失败。正式包由 `tools/build_deb.sh` 从
 > `tools/build_env/{prod,test}.env` 注入两套真值。
+
+### 3.1 Sentry 上报
+
+`dv` / `dvagentd` / `dvwebd` 三个二进制都接入了 Sentry（sentry-native 0.16.0，由
+CMake `FetchContent` 静态链入，`SENTRY_BACKEND=inproc`）。因此构建机需要
+**libcurl 开发包**（`libcurl4-openssl-dev` / `libcurl-devel`）与可访问 GitHub 的网络；
+除此之外无需预装 sentry-native，也不产生新的 `.so` 打包项。
+
+运行期开关（按优先级）：
+
+| 变量 | 作用 |
+| --- | --- |
+| `DV_SENTRY_DSN` | 覆盖编译期 DSN。**导出空串即彻底关闭上报** |
+| `DV_TEST_SENTRY_DSN` | 同上，供 `test/test_all_commands_linux.sh` 在覆盖测试期间抑制上报 |
+| `DV_SENTRY_DEBUG` | 打开 sentry-native 自身的诊断输出（走 stderr，不污染 stdout） |
+
+打包时 `tools/lib/pkg_stage.sh` 用 `RelWithDebInfo` 构建，随后把调试信息拆到
+`dist/debug/*.debug` 并 strip 发行二进制（包体不受影响），CI 再用 `sentry-cli
+debug-files upload` 上传符号——没有这一步，Sentry 上的 native 栈只有函数名、
+没有文件行号。
 
 ## 4. 构建步骤
 

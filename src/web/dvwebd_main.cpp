@@ -8,6 +8,7 @@
 #include "bridge/app_paths.h"
 #include "cli/sdk_facade.h"
 #include "config/cli_config.h"
+#include "telemetry/sentry_client.h"
 #include "web/web_server.h"
 #include "web/web_session.h"
 
@@ -160,9 +161,16 @@ int main(int argc, char* argv[]) {
   sigaddset(&sigset, SIGTERM);
   pthread_sigmask(SIG_BLOCK, &sigset, nullptr);
 
+  // 必须晚于上面的环境解析：Sentry 缓存目录按环境隔离的数据根来定，而本单元
+  // 的 ProtectSystem=strict 只放行了 /var/lib/dvweb（见 packaging/dvweb.service）。
+  telemetry::Init(QStringLiteral("dvwebd"));
+
   web::WebServer server(config);
   if (!server.Start(&error)) {
     std::cerr << "dvwebd 启动失败: " << error.toStdString() << std::endl;
+    telemetry::CaptureError(QStringLiteral("dvwebd"),
+                            QStringLiteral("网关启动失败: %1").arg(error));
+    telemetry::Shutdown();
     return 1;
   }
 
@@ -188,5 +196,6 @@ int main(int argc, char* argv[]) {
 
   server.Wait();
   signal_thread.join();
+  telemetry::Shutdown();
   return 0;
 }

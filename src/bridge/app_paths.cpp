@@ -27,6 +27,10 @@ QString SessionFilePath() { return QDir(DataRoot()).filePath(QStringLiteral("ses
 
 QString CoreLogPath() { return QDir(DataRoot()).filePath(QStringLiteral("logs/dscc-core.log")); }
 
+QString SentryDbPath(const QString& app_name) {
+  return QDir(DataRoot()).filePath(QStringLiteral("sentry/%1").arg(app_name));
+}
+
 QString UserDomainDbPath(const QString& user_id) {
   const QByteArray digest =
       QCryptographicHash::hash(user_id.toUtf8(), QCryptographicHash::Sha256).toHex();
