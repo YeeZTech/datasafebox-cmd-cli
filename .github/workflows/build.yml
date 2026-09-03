@@ -275,8 +275,6 @@ jobs:
           cat "SHA256SUMS-${ARCH}"
 
       - name: Upload debug symbols to Sentry
-        # 没配 token 就跳过，让 fork / 未配置密钥的构建仍然能跑完。
-        if: ${{ env.SENTRY_AUTH_TOKEN != '' }}
         env:
           SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
           SENTRY_URL: https://trace.dianshudata.com
@@ -284,13 +282,23 @@ jobs:
           SENTRY_PROJECT: datasafebox-cmd-cli
         run: |
           set -euo pipefail
+          # 没配 token 就跳过，让 fork / 未配置密钥的构建仍然能跑完。判断写在脚本里
+          # 而不是 step 的 if：if 的 env 上下文看不到本 step 自己声明的 env，写成
+          # if 会让这一步永远被跳过。
+          if [ -z "${SENTRY_AUTH_TOKEN:-}" ]; then
+            echo "::warning::SENTRY_AUTH_TOKEN not set -- skipping Sentry debug symbol upload"
+            exit 0
+          fi
           # 直接取官方发布的静态二进制，不经 npm：rpm 那个 job 的容器里没有 node，
           # 两个 job 用同一种取法才好维护。
           curl -sL https://sentry.io/get-cli/ | INSTALL_DIR=/usr/local/bin bash
           version="$(sed -n 's/^project(dv VERSION \([0-9][0-9.]*\).*/\1/p' CMakeLists.txt | head -n 1)"
           sentry-cli debug-files upload --include-sources dist/debug/
           sentry-cli releases new "dv@${version}"
-          sentry-cli releases set-commits "dv@${version}" --auto --ignore-missing
+          # commit 关联依赖 Sentry 侧配好仓库集成，没配好时不要让构建失败：符号这时
+          # 已经传完，关联不上只影响 release 页面的 commit 列表。
+          sentry-cli releases set-commits "dv@${version}" --auto --ignore-missing \
+            || echo "::warning::set-commits failed -- release has no commit association"
           sentry-cli releases finalize "dv@${version}"
 
       - name: Upload artifact
@@ -568,8 +576,6 @@ jobs:
           cat "SHA256SUMS-rpm-${ARCH}"
 
       - name: Upload debug symbols to Sentry
-        # 没配 token 就跳过，让 fork / 未配置密钥的构建仍然能跑完。
-        if: ${{ env.SENTRY_AUTH_TOKEN != '' }}
         env:
           SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
           SENTRY_URL: https://trace.dianshudata.com
@@ -577,6 +583,13 @@ jobs:
           SENTRY_PROJECT: datasafebox-cmd-cli
         run: |
           set -euo pipefail
+          # 没配 token 就跳过，让 fork / 未配置密钥的构建仍然能跑完。判断写在脚本里
+          # 而不是 step 的 if：if 的 env 上下文看不到本 step 自己声明的 env，写成
+          # if 会让这一步永远被跳过。
+          if [ -z "${SENTRY_AUTH_TOKEN:-}" ]; then
+            echo "::warning::SENTRY_AUTH_TOKEN not set -- skipping Sentry debug symbol upload"
+            exit 0
+          fi
           curl -sL https://sentry.io/get-cli/ | INSTALL_DIR=/usr/local/bin bash
           version="$(sed -n 's/^project(dv VERSION \([0-9][0-9.]*\).*/\1/p' CMakeLists.txt | head -n 1)"
           # release 由 deb job 先建，这里两个 job 都跑一遍是幂等的：符号按
