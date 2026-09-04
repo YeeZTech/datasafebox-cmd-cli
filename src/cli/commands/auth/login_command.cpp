@@ -30,7 +30,9 @@ int LoginCommand::Run(const cli_support::AppContext& ctx, const CommandOptions& 
   const auto existing = bridge::session_store::Load();
   // 只有"仍然可用"的会话才短路。两类名存实亡的会话必须放行重新登录，否则用户
   // 只剩先 logout 再 login 一条路：
-  // - owner 为空：缺少组织信息的旧会话，拦下会陷入"补不到 owner 又无法重登"的死锁；
+  // - owner 为空：缺少组织信息的旧会话，拦下会陷入"补不到 owner 又无法重登"的死锁。
+  //   仅为历史遗留的 session.json 保留——owner 现在会随 LoginRequest 一起交给守护
+  //   进程，不会再在登录后被回写抹掉（那会让这条兜底变成每次登录都触发）；
   // - token 已过期：业务命令此时一律提示"登录已过期，请使用 dv auth login 重新登录"，
   //   这里再答"无需重复登录"就是自相矛盾。
   const bool session_expired = existing.has_value() && bridge::IsJwtExpired(existing->access_token);

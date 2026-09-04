@@ -16,6 +16,7 @@
 #include <thread>
 
 #include "bridge/jwt_claims.h"
+#include "bridge/session_proto.h"
 #include "bridge/session_store.h"
 #include "config/cli_config.h"
 #include "daemon/fs_browser.h"
@@ -44,8 +45,6 @@ void SetFromOp(StatusReply* s, const bridge::OpResult& r) {
     s->set_message(r.error.toStdString());
   }
 }
-
-constexpr const char* kSessionExpiredMessage = "登录已过期，请使用 'dv auth login' 重新登录。";
 
 // 阶段文案一律取自 CoreLib：接收端（dv transfer recv）直接调 dscc::transfer::StageText，
 // 发送端经这里下发同一份文本，两个入口因此对同一阶段说同样的话。网关与浏览器
@@ -115,7 +114,7 @@ bool DvAgentServiceImpl::EnsureSession(StatusReply* reply) {
   // 使会话中途过期也能被每条命令感知，而不是继续静默用本地缓存。
   if (bridge::IsJwtExpired(session->access_token)) {
     reply->set_code(3);
-    reply->set_message(kSessionExpiredMessage);
+    reply->set_message(bridge::kSessionExpiredMessage);
     return false;
   }
   if (bridge_.Ready()) {
@@ -128,7 +127,7 @@ bool DvAgentServiceImpl::EnsureSession(StatusReply* reply) {
     if (auth_failed) {
       reply->set_code(3);
       reply->set_message(QStringLiteral("%1（%2）")
-                             .arg(QString::fromUtf8(kSessionExpiredMessage), error)
+                             .arg(QString::fromUtf8(bridge::kSessionExpiredMessage), error)
                              .toStdString());
     } else {
       reply->set_code(1);
@@ -246,15 +245,10 @@ grpc::Status DvAgentServiceImpl::Login(grpc::ServerContext*, const dvagent::v1::
                                        dvagent::v1::LoginReply* reply) {
   std::lock_guard<std::mutex> lock(op_mutex_);
   return executor_.Run([&]() -> grpc::Status {
-    bridge::Session session;
-    session.user_id = QString::fromStdString(req->user_id());
-    session.user_name = QString::fromStdString(req->user_name());
-    session.display_name = QString::fromStdString(req->display_name());
-    session.access_token = QString::fromStdString(req->access_token());
-    session.refresh_token = QString::fromStdString(req->refresh_token());
-    session.server_url = QString::fromStdString(req->server_url());
-    session.login_time =
-        QDateTime::currentDateTime().toString(QStringLiteral("yyyy-MM-dd HH:mm:ss"));
+    // 这里是在用请求重建 Session 去覆写 session.json：客户端送来什么就得存
+    // 什么，漏读一个字段等于登录成功的瞬间把它从磁盘上抹掉。还原与填充是
+    // bridge/session_proto.h 里对称的一对，不在两处各抄一遍。
+    const bridge::Session session = bridge::SessionFromLoginRequest(*req);
 
     if (!session.IsValid()) {
       reply->mutable_status()->set_code(2);
@@ -321,6 +315,15 @@ grpc::Status DvAgentServiceImpl::WhoAmI(grpc::ServerContext*, const dvagent::v1:
   reply->mutable_user()->set_user_name(session->user_name.toStdString());
   reply->mutable_user()->set_display_name(session->display_name.toStdString());
   reply->set_login_time(session->login_time.toStdString());
+  // 过期同样是"登录态无效"，只是原因不同：身份照常回填（调用方要拿它区分
+  // "尚无会话"与"会话已过期"，也要用它显示是谁的登录过期了），但状态必须
+  // 如实报 code=3，否则会话过期后 whoami 类查询会一直宣称已登录。
+  if (bridge::IsJwtExpired(session->access_token)) {
+    reply->set_expired(true);
+    reply->mutable_status()->set_code(3);
+    reply->mutable_status()->set_message(bridge::kSessionExpiredMessage);
+    return grpc::Status::OK;
+  }
   SetOk(reply->mutable_status());
   return grpc::Status::OK;
 }
@@ -344,6 +347,13 @@ grpc::Status DvAgentServiceImpl::CheckArrears(grpc::ServerContext*, const dvagen
     if (!session.has_value() || !session->IsValid()) {
       reply->set_code(3);
       reply->set_message("未登录");
+      return grpc::Status::OK;
+    }
+    // token 过期时后端会拒绝欠费查询，报出的"欠费检查失败"会掩盖真实原因；
+    // 与命令行侧 CommandParser::EnsureCommandAllowedByArrears 保持同一口径。
+    if (bridge::IsJwtExpired(session->access_token)) {
+      reply->set_code(3);
+      reply->set_message(bridge::kSessionExpiredMessage);
       return grpc::Status::OK;
     }
     if (!backend_.Enabled()) {
@@ -1112,7 +1122,7 @@ bool DvAgentServiceImpl::HasLiveSession(dvagent::v1::StatusReply* reply) {
   }
   if (bridge::IsJwtExpired(session->access_token)) {
     reply->set_code(3);
-    reply->set_message(kSessionExpiredMessage);
+    reply->set_message(bridge::kSessionExpiredMessage);
     return false;
   }
   return true;

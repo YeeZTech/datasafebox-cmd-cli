@@ -57,7 +57,18 @@ int ExitCodeForStatus(int status_code);
 // 返回 false；成功返回 true。
 bool CheckQueryStatus(const bridge::OpResult& status, int* rc);
 
+// 登录态三态。只有"有没有会话文件"这一层是不够的：token 过期的会话在磁盘上
+// 与正常会话长得一模一样，把它报成"已登录"就会出现 whoami/config show 说已登录、
+// 业务命令说登录已过期的自相矛盾。
+enum class LoginState {
+  kLoggedOut,  // 没有会话
+  kActive,     // 会话有效
+  kExpired,    // 有会话，但 access_token 的 exp 已过
+};
+LoginState CurrentLoginState();
+
 int RequireLoggedIn();
+// 是否存在会话（不判断是否过期）。需要区分过期时用 CurrentLoginState()。
 bool IsLoggedIn();
 std::string GetCurrentUser();
 

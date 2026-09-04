@@ -262,6 +262,9 @@ struct DaemonIdentity {
   QString login_time;
   // 守护进程当前生效的环境（"test"/"prod"）。未登录时同样有效。
   QString env;
+  // 会话存在但 token 已过期。user_id 仍会填充，调用方据此区分"尚无会话"
+  // 与"会话已过期"。
+  bool expired = false;
 };
 
 // gRPC client for dvagentd. Mirrors the former in-process DsccBridge API so the

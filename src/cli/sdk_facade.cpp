@@ -6,6 +6,7 @@
 
 #include <grpcpp/grpcpp.h>
 
+#include "bridge/session_proto.h"
 #include "dvagent.grpc.pb.h"
 
 namespace bridge {
@@ -175,12 +176,9 @@ bool DsccBridge::SyncData(int) { return true; }
 
 bool DsccBridge::Login(const Session& session, QString* error) {
   dvagent::v1::LoginRequest req;
-  req.set_user_id(S(session.user_id));
-  req.set_user_name(S(session.user_name));
-  req.set_display_name(S(session.display_name));
-  req.set_access_token(S(session.access_token));
-  req.set_refresh_token(S(session.refresh_token));
-  req.set_server_url(S(session.server_url));
+  // 逐字段填充只写在 bridge::SessionToLoginRequest 一处，守护进程用对称的
+  // SessionFromLoginRequest 还原：两边各抄一遍就会漏字段（owner 丢过一次）。
+  SessionToLoginRequest(session, &req);
   dvagent::v1::LoginReply reply;
   auto ctx = Impl::Context(kOpTimeoutMs);
   const auto st = impl_->stub->Login(ctx.get(), req, &reply);
@@ -237,6 +235,7 @@ std::optional<DaemonIdentity> DsccBridge::WhoAmI(QString* error) const {
   identity.display_name = Q(reply.user().display_name());
   identity.login_time = Q(reply.login_time());
   identity.env = Q(reply.env());
+  identity.expired = reply.expired();
   return identity;
 }
 

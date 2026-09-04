@@ -193,6 +193,7 @@ set(DV_SHARED_SOURCES
     src/config/cli_config.cpp
     src/bridge/app_paths.cpp
     src/bridge/session_store.cpp
+    src/bridge/session_proto.cpp
     src/bridge/jwt_claims.cpp
     src/bridge/backend_client.cpp
     src/bridge/casdoor_client.cpp
@@ -353,6 +354,7 @@ set(DAEMON_SOURCES
     src/config/cli_config.cpp
     src/bridge/app_paths.cpp
     src/bridge/session_store.cpp
+    src/bridge/session_proto.cpp
     src/bridge/jwt_claims.cpp
     src/bridge/backend_client.cpp
     src/bridge/dscc_bridge.cpp
@@ -455,6 +457,32 @@ target_link_libraries(web_session_contract PRIVATE
     pthread
 )
 add_test(NAME web_session_contract COMMAND web_session_contract)
+
+# 登录态判定与会话字段往返的契约（whoami/业务命令必须对"已登录"给出同一个答案；
+# Session 的字段必须能完整穿过 CLI -> 守护进程的 gRPC 边界）。
+# 只用消息类型(dvagent.pb.cc)，不需要 gRPC 桩：这条测试不起服务、不发 RPC。
+add_executable(session_contract
+    test/session_contract.cpp
+    src/bridge/jwt_claims.cpp
+    src/bridge/session_store.cpp
+    src/bridge/session_proto.cpp
+    src/bridge/app_paths.cpp
+    src/config/cli_config.cpp
+    ${PROTO_GEN_DIR}/dvagent.pb.cc
+)
+add_dependencies(session_contract dvagent_proto)
+target_compile_definitions(session_contract PRIVATE ${BACKEND_COMPILE_DEFINITIONS})
+target_include_directories(session_contract PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/src
+    ${PROTO_GEN_DIR}
+)
+target_link_libraries(session_contract PRIVATE
+    Qt5::Core
+    Qt5::Network
+    PkgConfig::PROTOBUF
+    pthread
+)
+add_test(NAME session_contract COMMAND session_contract)
 
 # 服务端文件浏览的安全契约（拒绝清单是一道真实边界：能列出 session.json 就能把
 # 守护进程自己的 token 加密导出）。只依赖自由函数，不需要守护进程或会话。
