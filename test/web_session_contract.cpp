@@ -50,10 +50,18 @@ int main(int argc, char* argv[]) {
                   "a tampered payload must be rejected");
   }
 
-  // 篡改签名同样必须被拒绝。
+  // 篡改签名同样必须被拒绝。翻转的是签名的首字符而不是末字符：签名是 32 字节
+  // HMAC 的 base64url（无填充）编码，43 个字符里最后一个只承载 4 个有效比特，
+  // 低 2 位在解码时被丢弃。当末字符恰好是 'A' 时（HMAC 末字节低 4 位为 0，约
+  // 1/16 的概率）把它改成 'B' 解出的仍是同一串字节，签名照样通过，这一断言就会
+  // 随机失败。首字符的 6 个比特全部落在第 0 字节里，改动必然改变解码结果。
   {
     std::string tampered = cookie;
-    tampered[tampered.size() - 1] = (tampered.back() == 'A' ? 'B' : 'A');
+    const size_t dot = tampered.rfind('.');
+    CHECK_OR_FAIL(dot != std::string::npos && dot + 1 < tampered.size(),
+                  "cookie should contain a non-empty signature");
+    const size_t sig = dot + 1;
+    tampered[sig] = (tampered[sig] == 'a' ? 'b' : 'a');
     CHECK_OR_FAIL(!web::SessionSigner::Verify(tampered).has_value(),
                   "a tampered signature must be rejected");
   }
