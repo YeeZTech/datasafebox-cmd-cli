@@ -1,5 +1,6 @@
 #include "web/runtime_guard.h"
 
+#include "bridge/jwt_claims.h"
 #include "web/json_mapper.h"
 
 namespace web {
@@ -65,6 +66,14 @@ GuardOutcome PrepareImpl(const cli_support::AppContext& ctx,
   // 本地 session.json 同样要对得上：它是网关执行业务时实际使用的凭据来源。
   if (session->user_id.trimmed() != cookie->user_id.trimmed()) {
     return Fail(3, QStringLiteral("本地会话与当前登录身份不一致，请重新登录。"));
+  }
+
+  // 过期判定放在这里而不是只交给 EnsureSession：订阅路径（PrepareForSubscription）
+  // 刻意不调 EnsureSession 以避开守护进程的 op_mutex_，若只靠它，过期会话订阅 SSE
+  // 就会静默挂着、永远收不到事件也收不到错误。上面那次 WhoAmI 已经把过期标志带回
+  // 来了，直接用，不额外发 RPC。
+  if (daemon_identity.expired) {
+    return Fail(3, QString::fromUtf8(bridge::kSessionExpiredMessage));
   }
 
   // 交给守护进程校验并按需惰性启动用户会话；token 过期时返回 code=3。

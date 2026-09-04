@@ -1,5 +1,6 @@
 #include "command_support.h"
 
+#include "bridge/jwt_claims.h"
 #include "telemetry/sentry_client.h"
 #include "utils/table_printer.h"
 
@@ -102,7 +103,19 @@ bool CheckQueryStatus(const bridge::OpResult& status, int* rc) {
   return false;
 }
 
+LoginState CurrentLoginState() {
+  const auto session = bridge::session_store::Load();
+  if (!session.has_value()) {
+    return LoginState::kLoggedOut;
+  }
+  return bridge::IsJwtExpired(session->access_token) ? LoginState::kExpired : LoginState::kActive;
+}
+
 int RequireLoggedIn() {
+  // 刻意只判"有没有会话"，不判过期：这是命令组入口的廉价前置闸，真正的登录态
+  // 裁决在 PrepareRuntime -> EnsureSession（凡是需要活会话的命令都会走到，并报
+  // 统一的过期文案）。在这里连过期一起拦，会顺带拦掉 dv transfer recv ——
+  // 纯 P2P 取件不经守护进程、也不需要有效 token，凭房间码即可完成。
   if (IsLoggedIn()) {
     return 0;
   }

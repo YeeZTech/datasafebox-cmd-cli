@@ -242,7 +242,7 @@ int CommandParser::EnsureCommandAllowedByArrears() const {
   // token 已过期时后端会拒绝欠费查询，报出的"欠费检查失败"会掩盖真实原因，
   // 这里先本地判定并按统一文案提示重新登录。
   if (bridge::IsJwtExpired(session->access_token)) {
-    output::PrintError("登录已过期，请使用 'dv auth login' 重新登录。");
+    output::PrintError(bridge::kSessionExpiredMessage);
     return cli_support::kLoginRequiredErrorCode;
   }
 

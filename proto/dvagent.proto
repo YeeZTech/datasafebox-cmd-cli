@@ -119,12 +119,23 @@ message StatusReply {
 message LoginRequest {
   // The browser three-party login + backend token exchange happen on the
   // client; the resulting session is handed to the daemon here.
+  //
+  // 本消息必须与 bridge::Session 逐字段对齐：守护进程收到后是用这些字段
+  // 重新构造一个 Session 并覆写 session.json 的，漏一个字段就等于登录成功
+  // 的瞬间把它抹掉（owner 曾经就这样丢过，导致每次 dv auth login 都不肯短路）。
+  // 往 Session 里加字段时，这里也要加。
   string user_id = 1;
   string user_name = 2;
   string display_name = 3;
   string access_token = 4;
   string refresh_token = 5;
   string server_url = 6;
+  // casdoor 组织。缺失会导致按用户名检索用户失败（"会话缺少组织信息"）。
+  string owner = 7;
+  string avatar = 8;
+  // 由客户端提供，避免客户端与守护进程各写一个时间戳。留空时守护进程回退到
+  // 当前时间（兼容不带此字段的旧版 dv）。
+  string login_time = 9;
 }
 
 message UserInfo {
@@ -149,6 +160,10 @@ message WhoAmIReply {
   // "网关按 prod 拼登录端点、守护进程却跑在 test" 的分叉。
   // 未登录时也必须填充：网关首次启动时通常尚无会话。
   string env = 4;
+  // 会话存在但 access_token 的 exp 已过。user 字段照常填充，调用方据此把
+  // "尚无会话" 与 "会话已过期" 区分开——网关的 SSE 订阅路径不调 EnsureSession
+  // （避开守护进程的 op_mutex_），只能靠这个标志发现过期。
+  bool expired = 5;
 }
 
 message UserRef { string auth_user_id = 1; }

@@ -37,8 +37,17 @@ int UseCommand::Run(const cli_support::AppContext& ctx, const CommandOptions& op
 
   output::PrintSuccess("默认环境已切换为 " + ToStd(cli_config::CurrentEnvId()));
   // 切换后当前环境若尚未登录，提示用户登录（数据按环境隔离，互不影响）。
-  if (!cli_support::IsLoggedIn()) {
-    output::PrintInfo("该环境尚未登录，请运行: dv auth login");
+  // 会话已过期与尚未登录一样都需要重新登录，否则用户会带着一个用不了的会话
+  // 进入新环境，直到第一条业务命令才发现。
+  switch (cli_support::CurrentLoginState()) {
+    case cli_support::LoginState::kLoggedOut:
+      output::PrintInfo("该环境尚未登录，请运行: dv auth login");
+      break;
+    case cli_support::LoginState::kExpired:
+      output::PrintInfo("该环境的登录已过期，请运行: dv auth login");
+      break;
+    case cli_support::LoginState::kActive:
+      break;
   }
   return 0;
 }

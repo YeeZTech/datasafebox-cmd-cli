@@ -1,6 +1,7 @@
 #include <iostream>
 #include <memory>
 
+#include "bridge/jwt_claims.h"
 #include "cli/command.h"
 #include "cli/command_support.h"
 #include "cli/commands/auth/actions.h"
@@ -40,6 +41,17 @@ int WhoAmICommand::Run(const cli_support::AppContext& ctx, const CommandOptions&
     std::cout << "登录时间: " << ToStd(session->login_time) << std::endl;
   }
 
+  // 过期判定必须和业务命令同源（守护进程 EnsureSession 用的是同一个
+  // IsJwtExpired）。只报身份不报过期，就会出现 whoami 说已登录、domain list
+  // 说登录已过期这种自相矛盾。退出码与业务命令一致，脚本可直接用 $? 判断。
+  if (bridge::IsJwtExpired(session->access_token)) {
+    std::cout << "登录状态: 已过期" << std::endl;
+    std::cout << std::endl;
+    output::PrintError(bridge::kSessionExpiredMessage);
+    return cli_support::kLoginRequiredErrorCode;
+  }
+  std::cout << "登录状态: 有效" << std::endl;
+
   return 0;
 }
 
@@ -47,6 +59,10 @@ void WhoAmICommand::PrintHelp() const {
   std::cout << "查看当前用户 (dv auth whoami)" << std::endl;
   std::cout << std::endl;
   std::cout << "用法: dv auth whoami" << std::endl;
+  std::cout << std::endl;
+  std::cout << "说明:" << std::endl;
+  std::cout << "  登录已过期时仍会打印身份信息，但会额外提示重新登录，并以退出码 3" << std::endl;
+  std::cout << "  结束（与其他命令的登录态判定一致）。" << std::endl;
   std::cout << std::endl;
   std::cout << "示例:" << std::endl;
   std::cout << "  dv auth whoami" << std::endl;
