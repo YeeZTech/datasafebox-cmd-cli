@@ -198,24 +198,29 @@ struct BlockDeviceInfo {
   QString ineligible_reason;
 };
 
-// ---- 后台点对点文件传输（发送端）----
+// ---- 后台点对点文件传输 ----
 // 一次传输过程中的最新状态。stage 与 room_code 在每一帧都重复携带，便于中途接入
 // 的订阅者（SSE 重连的浏览器）立刻取回取件码。
 struct TransferUpdate {
-  int stage = 0;  // 0 申请取件码 1 等待对端 2 建连 3 传输中 4 结束
+  int stage = 0;      // 0 申请取件码 1 等待对端 2 建连 3 传输中 4 结束
+  int direction = 1;  // 1 发送，2 接收（同 dscc::kTransferDirection*）
   QString room_code;
   QString file_name;
   quint64 processed = 0;
   quint64 total = 0;
+  // 仅接收：实际落盘的绝对路径。收完之前为空。
+  QString file_path;
 };
 
 // 仍在进行中的一次传输（守护进程内 TransferManager 的快照）。
 struct ActiveTransferInfo {
   QString transfer_id;
+  int direction = 1;  // 1 发送，2 接收
   QString file_path;
   QString file_name;
   QString room_code;
   QString domain_code;
+  QString output_dir;  // 仅接收：落盘目录
   int stage = 0;
   quint64 processed = 0;
   quint64 total = 0;
@@ -373,17 +378,23 @@ class DsccBridge {
                             const std::function<bool(const InstanceStatusInfo&)>& on_status,
                             QString* error = nullptr);
 
-  // ---- 后台点对点文件传输（发送端）----
+  // ---- 后台点对点文件传输 ----
   //
   // 传输的生命周期归守护进程内的 TransferManager，不绑定在任何一次 RPC 上：
   // StartTransfer 立即返回 transfer_id；WatchTransfer 只是挂上去看，断开**不会**
   // 中止传输（取件码有效期 1 小时，对方随时可能来取）。中止只能显式 CancelTransfer。
   OpResult StartTransfer(const QString& file_path, const QString& domain_code,
                          QString* transfer_id);
+  // 取件。语义与 StartTransfer 完全一致，之后的 Watch/Cancel/ListActive 也共用。
+  // 只有 Web 端走这条：`dv transfer recv` 仍在自己的进程内直连（落盘文件属调用
+  // 用户而非 root）。output_dir 为空时由守护进程退回自己的 HOME。
+  OpResult StartReceive(const QString& room_code, const QString& output_dir, QString* transfer_id);
   // on_update 返回 false 即停止观察（内部走 ctx.TryCancel()，约定同 StreamEvents）。
   // 刻意**不设 deadline**：等对方输入取件码本就可能花上几分钟。
+  // result_path 接收取件任务的落盘路径（同 EncryptFile 的同名出参）；发送任务恒为空。
   using TransferFn = std::function<bool(const TransferUpdate&)>;
-  OpResult WatchTransfer(const QString& transfer_id, const TransferFn& on_update);
+  OpResult WatchTransfer(const QString& transfer_id, const TransferFn& on_update,
+                         QString* result_path = nullptr);
   OpResult CancelTransfer(const QString& transfer_id);
   QList<ActiveTransferInfo> ListActiveTransfers(OpResult* status = nullptr) const;
 

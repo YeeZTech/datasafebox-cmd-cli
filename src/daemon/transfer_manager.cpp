@@ -40,8 +40,10 @@ int ToStage(dscc::transfer::Stage stage) {
 
 struct TransferManager::Transfer {
   std::string id;
+  int direction = kTransferDirectionSend;
   QString file_path;
   QString domain_code;
+  QString output_dir;  // 仅接收任务
 
   mutable std::mutex mutex;
   std::condition_variable cv;
@@ -65,7 +67,9 @@ struct TransferManager::Transfer {
   TransferSnapshot SnapshotLocked() const {
     TransferSnapshot snapshot;
     snapshot.id = id;
+    snapshot.direction = direction;
     snapshot.file_path = file_path;
+    snapshot.output_dir = output_dir;
     snapshot.file_name = file_name;
     snapshot.room_code = room_code;
     snapshot.domain_code = domain_code;
@@ -119,48 +123,95 @@ void TransferManager::EmitRecord(const TransferRecordUpdate& update) const {
   }
 }
 
+std::shared_ptr<TransferManager::Transfer> TransferManager::Admit(int direction, QString* error) {
+  auto transfer = std::make_shared<Transfer>();
+  std::lock_guard<std::mutex> lock(mutex_);
+  EvictLocked();
+  int active = 0;
+  for (const auto& entry : transfers_) {
+    std::lock_guard<std::mutex> entry_lock(entry.second->mutex);
+    if (!entry.second->finished) {
+      ++active;
+    }
+  }
+  if (active >= kMaxConcurrent) {
+    if (error != nullptr) {
+      *error = QStringLiteral("并发传输数量已达上限，请等待正在进行的传输完成");
+    }
+    return nullptr;
+  }
+  transfer->id =
+      "TR_" + std::to_string(QDateTime::currentSecsSinceEpoch()) + "_" + std::to_string(next_id_++);
+  transfer->direction = direction;
+  transfer->started_at = QDateTime::currentSecsSinceEpoch();
+  transfers_[transfer->id] = transfer;
+  return transfer;
+}
+
 std::string TransferManager::Start(const QString& file_path, const QString& domain_code,
                                    const QString& signaling_url, bool tls_insecure,
                                    QString* error) {
-  auto transfer = std::make_shared<Transfer>();
+  const std::shared_ptr<Transfer> transfer = Admit(kTransferDirectionSend, error);
+  if (transfer == nullptr) {
+    return std::string();
+  }
+  TransferRecordUpdate record;
   {
-    std::lock_guard<std::mutex> lock(mutex_);
-    EvictLocked();
-    int active = 0;
-    for (const auto& entry : transfers_) {
-      std::lock_guard<std::mutex> entry_lock(entry.second->mutex);
-      if (!entry.second->finished) {
-        ++active;
-      }
-    }
-    if (active >= kMaxConcurrent) {
-      if (error != nullptr) {
-        *error = QStringLiteral("并发传输数量已达上限，请等待正在进行的传输完成");
-      }
-      return std::string();
-    }
-    transfer->id = "TR_" + std::to_string(QDateTime::currentSecsSinceEpoch()) + "_" +
-                   std::to_string(next_id_++);
+    std::lock_guard<std::mutex> lock(transfer->mutex);
     transfer->file_path = file_path;
     transfer->domain_code = domain_code;
     transfer->file_name = QFileInfo(file_path).fileName();
     transfer->total = static_cast<uint64_t>(std::max<qint64>(0, QFileInfo(file_path).size()));
-    transfer->started_at = QDateTime::currentSecsSinceEpoch();
-    transfers_[transfer->id] = transfer;
-  }
 
-  // 先落一条"进行中"的流水：即便守护进程随后崩溃，用户也能看到这次传输发生过。
-  // 收尾时按同一个 transfer_id 更新这一行（见 record_ops.cpp 的 Upsert）。
-  TransferRecordUpdate record;
-  record.transfer_id = QString::fromStdString(transfer->id);
-  record.file_path = file_path;
-  record.file_name = transfer->file_name;
-  record.size = transfer->total;
-  record.domain_code = domain_code;
-  record.started_at = transfer->started_at;
-  record.status = kTransferStatusRunning;
+    // 先落一条「进行中」的流水：即便守护进程随后崩溃，用户也能看到这次传输发生过。
+    // 收尾时按同一个 transfer_id 更新这一行（见 record_ops.cpp 的 Upsert）。
+    record.transfer_id = QString::fromStdString(transfer->id);
+    record.direction = kTransferDirectionSend;
+    record.file_path = file_path;
+    record.file_name = transfer->file_name;
+    record.size = transfer->total;
+    record.domain_code = domain_code;
+    record.started_at = transfer->started_at;
+    record.status = kTransferStatusRunning;
+  }
   EmitRecord(record);
 
+  Launch(transfer, signaling_url, tls_insecure);
+  return transfer->id;
+}
+
+std::string TransferManager::StartReceive(const QString& room_code, const QString& output_dir,
+                                          const QString& signaling_url, bool tls_insecure,
+                                          QString* error) {
+  const std::shared_ptr<Transfer> transfer = Admit(kTransferDirectionRecv, error);
+  if (transfer == nullptr) {
+    return std::string();
+  }
+  TransferRecordUpdate record;
+  {
+    std::lock_guard<std::mutex> lock(transfer->mutex);
+    transfer->room_code = room_code;
+    transfer->output_dir = output_dir;
+    // 取件直接从「进房建连」起步：ReceiveFile 不会报 kCreatingRoom（取件码是给定的，
+    // 不需要申请），停在「申请取件码中」会让人以为卡住了。
+    transfer->stage = kStageConnecting;
+
+    // 同发送端，先落一条「进行中」的流水。文件名与大小此刻还不知道——那要等对端把
+    // file-list 发过来（on_file_begin），收尾时按同一个 transfer_id 补上。
+    record.transfer_id = QString::fromStdString(transfer->id);
+    record.direction = kTransferDirectionRecv;
+    record.room_code = room_code;
+    record.started_at = transfer->started_at;
+    record.status = kTransferStatusRunning;
+  }
+  EmitRecord(record);
+
+  Launch(transfer, signaling_url, tls_insecure);
+  return transfer->id;
+}
+
+void TransferManager::Launch(const std::shared_ptr<Transfer>& transfer,
+                             const QString& signaling_url, bool tls_insecure) {
   dscc::transfer::Config config;
   config.signaling_url = signaling_url.toStdString();
   config.tls_insecure = tls_insecure;
@@ -177,9 +228,12 @@ std::string TransferManager::Start(const QString& file_path, const QString& doma
   };
 
   dscc::transfer::Callbacks callbacks;
-  callbacks.on_room_code = [transfer, bump](const std::string& room_code) {
-    bump([&]() { transfer->room_code = QString::fromStdString(room_code); });
-  };
+  // 接收端不装 on_room_code：取件码是调用方给的，进房之前就已经填好了。
+  if (transfer->direction == kTransferDirectionSend) {
+    callbacks.on_room_code = [transfer, bump](const std::string& room_code) {
+      bump([&]() { transfer->room_code = QString::fromStdString(room_code); });
+    };
+  }
   callbacks.on_stage = [transfer, bump](dscc::transfer::Stage stage) {
     bump([&]() { transfer->stage = ToStage(stage); });
   };
@@ -198,11 +252,17 @@ std::string TransferManager::Start(const QString& file_path, const QString& doma
     });
   };
 
-  // 工作线程持有 shared_ptr，因此传输对象与状态一定活到 SendFile 返回之后；
-  // detach 之后没有任何 RPC 生命周期能牵制它。
+  // 工作线程持有 shared_ptr，因此传输对象与状态一定活到 SendFile/ReceiveFile 返回
+  // 之后；detach 之后没有任何 RPC 生命周期能牵制它。
   std::thread([this, transfer, callbacks]() {
+    const bool sending = transfer->direction == kTransferDirectionSend;
+    // file_path / room_code / output_dir 在起跑前就已定稿、之后不再被回调改写，
+    // 故这里可以不持锁读。
     const dscc::transfer::Result result =
-        transfer->file_transfer->SendFile(transfer->file_path.toStdString(), callbacks);
+        sending
+            ? transfer->file_transfer->SendFile(transfer->file_path.toStdString(), callbacks)
+            : transfer->file_transfer->ReceiveFile(transfer->room_code.toStdString(),
+                                                   transfer->output_dir.toStdString(), callbacks);
     TransferRecordUpdate done;
     {
       std::lock_guard<std::mutex> lock(transfer->mutex);
@@ -216,9 +276,15 @@ std::string TransferManager::Start(const QString& file_path, const QString& doma
       if (result.bytes != 0) {
         transfer->processed = result.bytes;
       }
+      // 接收端的落盘路径只有传输结果知道：同名文件不会被覆盖，而是被追加
+      // " (1)"、" (2)" 后缀，客户端拿目录加文件名拼不出来。
+      if (!sending && !result.file_path.empty()) {
+        transfer->file_path = QString::fromStdString(result.file_path);
+      }
       ++transfer->version;
 
       done.transfer_id = QString::fromStdString(transfer->id);
+      done.direction = transfer->direction;
       done.file_path = transfer->file_path;
       done.file_name = transfer->file_name;
       done.size = transfer->total;
@@ -237,8 +303,6 @@ std::string TransferManager::Start(const QString& file_path, const QString& doma
     transfer->cv.notify_all();
     EmitRecord(done);
   }).detach();
-
-  return transfer->id;
 }
 
 bool TransferManager::Watch(const std::string& id,
@@ -295,8 +359,8 @@ bool TransferManager::Cancel(const std::string& id) {
     ++transfer->version;
     file_transfer = transfer->file_transfer;
   }
-  // Cancel 是线程安全的，会唤醒阻塞中的 SendFile，后者从正常路径带着失败 Result
-  // 返回，由工作线程统一收尾（含写流水）。
+  // Cancel 是线程安全的，会唤醒阻塞中的 SendFile/ReceiveFile，后者从正常路径带着
+  // 失败 Result 返回，由工作线程统一收尾（含写流水）。
   if (file_transfer) {
     file_transfer->Cancel();
   }

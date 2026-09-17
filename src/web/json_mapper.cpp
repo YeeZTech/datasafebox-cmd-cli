@@ -191,10 +191,12 @@ QJsonObject ToJson(const bridge::BlockDeviceInfo& info) {
 QJsonObject ToJson(const bridge::ActiveTransferInfo& info) {
   QJsonObject object;
   object.insert(QStringLiteral("transferId"), info.transfer_id);
+  object.insert(QStringLiteral("direction"), info.direction);
   object.insert(QStringLiteral("filePath"), info.file_path);
   object.insert(QStringLiteral("fileName"), info.file_name);
   object.insert(QStringLiteral("roomCode"), info.room_code);
   object.insert(QStringLiteral("domainCode"), info.domain_code);
+  object.insert(QStringLiteral("outputDir"), info.output_dir);
   object.insert(QStringLiteral("stage"), info.stage);
   object.insert(QStringLiteral("stageText"), JobStageText(static_cast<JobStage>(info.stage)));
   object.insert(QStringLiteral("processed"), static_cast<qint64>(info.processed));

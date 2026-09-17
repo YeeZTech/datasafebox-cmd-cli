@@ -6,6 +6,7 @@
 #include <QList>
 #include <QStringList>
 #include <atomic>
+#include <cctype>
 #include <chrono>
 #include <condition_variable>
 #include <iostream>
@@ -51,6 +52,19 @@ void SetFromOp(StatusReply* s, const bridge::OpResult& r) {
 // 只负责显示，不再自带一套措辞。
 std::string StageTextFor(int stage) {
   return dscc::transfer::StageText(static_cast<dscc::transfer::Stage>(stage));
+}
+
+// 取件码归一化。与 `dv transfer recv` 的 NormalizeRoomCode 同一条规则：只留
+// 字母数字，把用户粘进来的 "A1B2-C3"、"dv transfer recv A1B2C3" 里的杂质剔掉。
+// 两端必须同口径，否则同一个码在命令行能取、在 Web 上取不到。
+std::string NormalizeRoomCode(const std::string& raw) {
+  std::string code;
+  for (char c : raw) {
+    if (std::isalnum(static_cast<unsigned char>(c)) != 0) {
+      code.push_back(c);
+    }
+  }
+  return code;
 }
 
 // 删除实例成功后，SDK 已卸载加密分区，但挂载点目录仍残留。
@@ -1172,6 +1186,67 @@ grpc::Status DvAgentServiceImpl::StartTransfer(grpc::ServerContext*,
   return grpc::Status::OK;
 }
 
+// ---- 后台文件传输（接收端，仅 Web）----
+//
+// 落盘文件属 root：守护进程就是以 root 跑的。这与 Web 端的加密产物、导入产物
+// 归属一致，不是这里新开的口子；命令行取件仍走 dv 自己的进程，文件属调用用户。
+grpc::Status DvAgentServiceImpl::StartReceive(grpc::ServerContext*,
+                                              const dvagent::v1::RecvFileRequest* req,
+                                              dvagent::v1::StartTransferReply* reply) {
+  if (!HasLiveSession(reply->mutable_status())) {
+    return grpc::Status::OK;
+  }
+
+  const QString signaling_url =
+      QString::fromStdString(cli_config::CurrentProfile().transfer_signal_url);
+  if (signaling_url.isEmpty()) {
+    reply->mutable_status()->set_code(7);
+    reply->mutable_status()->set_message("当前环境未配置文件传输信令服务");
+    return grpc::Status::OK;
+  }
+
+  const std::string room_code = NormalizeRoomCode(req->room_code());
+  if (room_code.empty()) {
+    reply->mutable_status()->set_code(2);
+    reply->mutable_status()->set_message("请提供取件码（数据安全柜控制台加密文件后生成的 6 位码）");
+    return grpc::Status::OK;
+  }
+
+  // 落盘目录：空则退回守护进程的 HOME，与"选择文件"对话框的默认起点一致。
+  // 必须在 realpath 之后判定禁区，否则一条软链就能把文件收进守护进程自己的
+  // 凭据目录（app_paths::DataRoot() 下有 session.json 与加密域库）。
+  std::string output_dir = req->output_dir();
+  if (QString::fromStdString(output_dir).trimmed().isEmpty()) {
+    output_dir = QDir::homePath().toStdString();
+  }
+  output_dir = fs_browser::CanonicalizePath(output_dir);
+  const QFileInfo dir_info(QString::fromStdString(output_dir));
+  if (!dir_info.isDir()) {
+    reply->mutable_status()->set_code(5);
+    reply->mutable_status()->set_message("保存目录不存在: " + output_dir);
+    return grpc::Status::OK;
+  }
+  if (fs_browser::IsDeniedPath(output_dir) || !dir_info.isWritable()) {
+    reply->mutable_status()->set_code(4);
+    reply->mutable_status()->set_message("保存目录不可写入: " + output_dir);
+    return grpc::Status::OK;
+  }
+
+  QString error;
+  const std::string transfer_id = TransferManager::Instance().StartReceive(
+      QString::fromStdString(room_code), QString::fromStdString(output_dir), signaling_url,
+      // 自签名信令服务只在 test 环境容忍，prod 必须校验证书。
+      cli_config::CurrentEnvId() == QStringLiteral("test"), &error);
+  if (transfer_id.empty()) {
+    reply->mutable_status()->set_code(7);
+    reply->mutable_status()->set_message(error.toStdString());
+    return grpc::Status::OK;
+  }
+  reply->set_transfer_id(transfer_id);
+  SetOk(reply->mutable_status());
+  return grpc::Status::OK;
+}
+
 grpc::Status DvAgentServiceImpl::WatchTransfer(
     grpc::ServerContext* ctx, const dvagent::v1::TransferRef* req,
     grpc::ServerWriter<dvagent::v1::TransferProgress>* writer) {
@@ -1196,6 +1271,12 @@ grpc::Status DvAgentServiceImpl::WatchTransfer(
         frame.set_file_name(snapshot.file_name.toStdString());
         frame.set_processed_bytes(snapshot.processed);
         frame.set_total_bytes(snapshot.total);
+        frame.set_direction(snapshot.direction);
+        // 接收端的落盘路径要等收完才有，但每一帧都带上：中途挂载的观察者不需要
+        // 回放缓冲，理由同 room_code。
+        if (snapshot.direction == kTransferDirectionRecv) {
+          frame.set_file_path(snapshot.file_path.toStdString());
+        }
         if (snapshot.finished) {
           frame.set_finished(true);
           if (snapshot.ok) {
@@ -1254,6 +1335,8 @@ grpc::Status DvAgentServiceImpl::ListActiveTransfers(grpc::ServerContext*,
     out->set_processed_bytes(snapshot.processed);
     out->set_total_bytes(snapshot.total);
     out->set_started_at(snapshot.started_at);
+    out->set_direction(snapshot.direction);
+    out->set_output_dir(snapshot.output_dir.toStdString());
   }
   SetOk(reply->mutable_status());
   return grpc::Status::OK;
@@ -1349,7 +1432,10 @@ bool DvAgentServiceImpl::WriteTransferRecord(const TransferRecordUpdate& update)
     }
     dscc::TransferRecordInfo record;
     record.transfer_id = update.transfer_id;
-    record.direction = dscc::kTransferDirectionSend;
+    // Web 端的取件也归 TransferManager，这条流水因此可能是接收方向——不能再
+    // 按「凡是从这里进来的都是发送」硬编码。
+    record.direction = update.direction == kTransferDirectionRecv ? dscc::kTransferDirectionRecv
+                                                                  : dscc::kTransferDirectionSend;
     record.file_path = update.file_path;
     record.file_name = update.file_name;
     record.size = update.size;

@@ -4,11 +4,15 @@
 这一步过去靠 U 盘或 scp 人工搬运。本特性把它集成进产品：控制台生成一个 6 位**取件码**，
 命令行客户端凭码把文件直接拉过来。
 
+取件有两个等价的入口：终端里的 `dv transfer recv <取件码>`，以及 Web 端「文件传输」页的
+「凭码接收」。两者收到的文件都落在**数据安全柜服务所在主机**上，区别只在由谁落盘
+（见 §4）。
+
 文件内容走 WebRTC DataChannel **点对点直传，不经过服务器**；服务器只做房间管理与
 SDP/ICE 中继。
 
 ```
-控制台 (Qt, sender)                                命令行客户端 (dv, receiver)
+控制台 (Qt, sender)                    数据安全柜 (receiver: dv 或 dvagentd)
       │                                                      │
       │ POST /api/create-room ──► 信令服务 ──► 取件码 A1B2C3   │
       │                                                      │
@@ -24,7 +28,9 @@ SDP/ICE 中继。
 | 位置 | 内容 |
 | --- | --- |
 | `data-safebox-core/dscc/transfer/` | 传输核心 `libdscc_transfer`，控制台与命令行客户端共用 |
-| `datasafebox-cmd-cli/src/cli/commands/transfer/` | `dv transfer recv` |
+| `datasafebox-cmd-cli/src/cli/commands/transfer/` | `dv transfer recv`（命令行取件，在 dv 进程内直连） |
+| `datasafebox-cmd-cli/src/daemon/transfer_manager.*` | 后台传输的所有者，收发共用；Web 端的发送与取件都在这里跑 |
+| `datasafebox-cmd-cli/webui/src/pages/FileTransferPage.tsx` | Web 端的发送 / 凭码接收 / 传输流水 |
 | `DataSafeboxClientQT/src/services/FileTransferBridge.*` | 控制台的发送端桥接 |
 | `DataSafeboxClientQT/qml/Dialogs/transfer/SendToCliDialog.qml` | 取件码与进度界面 |
 | `file-transfer-go` | 信令服务（原样部署，只用其中三个端点） |
@@ -105,7 +111,8 @@ docker compose up -d          # 或者 go build -o bin/signal-server ./cmd && ./
 | 命令行客户端 | CMake 的 `PROD_TRANSFER_SIGNAL_URL` / `TEST_TRANSFER_SIGNAL_URL`，编译期烧录，运行时不可覆盖 |
 | 控制台 | `src/config/AppConfig.h` 的 `ServerProfile::transferSignalUrl`（两套 profile 各一份） |
 
-两端留空表示该环境未部署：命令行客户端的 `dv transfer recv` 会直接报错退出，控制台则隐藏发送入口。
+两端留空表示该环境未部署：命令行客户端的 `dv transfer recv` 与 Web 端的收发都会直接报错，
+控制台则隐藏发送入口。
 
 ### NAT 穿透（唯一的硬性网络前提）
 
@@ -128,10 +135,24 @@ dv transfer recv A1B2C3 -o /data/inbox       # 指定目录
 dv transfer recv A1B2C3 --import INS_xxx     # 取回后直接导入实例
 ```
 
+Web 端：「文件传输」页右上角「凭码接收」，填取件码、选保存目录，可顺带选一个运行中的
+实例，收完自动接力到既有的导入流程（等价于 `--import`）。
+
 同名文件不会被覆盖，自动追加 `(1)`、`(2)` 后缀。传输失败不会留下半截 `.part`。
 
-取件在 `dv` 进程内完成，**不经过 dvagentd** —— 落盘文件因此属于调用用户，而不是以 root
-运行的守护进程。只有 `--import` 那一步才会调 dvagentd。
+**两个入口的唯一区别是由谁落盘：**
+
+| 入口 | 执行者 | 落盘文件属主 |
+| --- | --- | --- |
+| `dv transfer recv` | `dv` 进程内直连，不经过 dvagentd（只有 `--import` 那一步才调它） | 调用用户 |
+| Web 端「凭码接收」 | dvagentd 内的 `TransferManager`，与发送端共用 | root |
+
+Web 端没有第三条路：dvwebd 以 `dvweb` 用户 + `ProtectSystem=strict` 运行，写不了 `/root`；
+而让浏览器自己做 WebRTC 会把文件收到**浏览器所在的机器**上，而不是安全柜主机，收完没法
+导入本机实例。root 属主与 Web 端的加密产物、导入产物一致，不是这条路径新开的口子。
+
+Web 端的取件与发送一样归守护进程所有：关掉页面、刷新、网关重启都不会中断它，回到本页
+会自动接上；中止只能点「取消传输」。
 
 ---
 

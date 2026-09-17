@@ -264,6 +264,12 @@ export interface BlockDevice {
   ineligibleReason: string;
 }
 
+/** 传输方向，取值同 dscc::kTransferDirection*（流水与进度帧共用）。 */
+export const TRANSFER_DIRECTION = {
+  send: 1,
+  receive: 2,
+} as const;
+
 /** 传输阶段，取值同守护进程的 TransferProgress.Stage。 */
 export const JOB_STAGE = {
   creatingRoom: 0,
@@ -283,6 +289,14 @@ export interface JobEvent {
   /** 传输作业专有：6 位取件码。一经产生，之后每一帧都会重复携带。 */
   roomCode?: string;
   fileName?: string;
+  /** 传输作业专有：方向，取值见 TRANSFER_DIRECTION。 */
+  direction?: number;
+  /**
+   * 取件作业专有：实际落盘的绝对路径，收完才有。
+   * 别拿"保存目录 + 文件名"自己拼——同名文件不会被覆盖，而是被追加 " (1)"、
+   * " (2)" 后缀，只有守护进程知道最终落在哪。
+   */
+  filePath?: string;
   ok?: boolean;
   code?: number;
   message?: string;
@@ -479,10 +493,15 @@ export const jobApi = {
 /** 仍在进行中的一次传输。 */
 export interface ActiveTransfer {
   transferId: string;
+  /** 见 TRANSFER_DIRECTION。 */
+  direction: number;
+  /** 发送：待发文件。接收：收完之前为空，收完后是实际落盘路径。 */
   filePath: string;
   fileName: string;
   roomCode: string;
   domainCode: string;
+  /** 仅接收：落盘目录。 */
+  outputDir: string;
   stage: number;
   stageText: string;
   processed: number;
@@ -492,7 +511,7 @@ export interface ActiveTransfer {
 }
 
 /**
- * 后台文件传输（发送端）。
+ * 后台文件传输（收发两端）。
  *
  * 传输归守护进程所有，**不绑定在任何一次请求上**：关掉页面、网关重启都不会中断它
  * （取件码有效期 1 小时，对方随时可能来取）。中止只能显式调 cancel。
@@ -501,6 +520,13 @@ export interface ActiveTransfer {
 export const transferApi = {
   send: (path: string, domainCode?: string) =>
     api.post<{ transferId: string }>("/api/transfer/send", { path, domainCode }),
+  /**
+   * 取件。与命令行的 `dv transfer recv <取件码>` 是同一件事，区别只在由谁落盘：
+   * 这条由守护进程代收（文件属 root），命令行那条在 dv 进程内直连（文件属调用
+   * 用户）。outputDir 省略时由守护进程退回自己的 HOME。
+   */
+  recv: (roomCode: string, outputDir?: string) =>
+    api.post<{ transferId: string }>("/api/transfer/recv", { roomCode, outputDir }),
   cancel: (transferId: string) =>
     api.post(`/api/transfers/${encodeURIComponent(transferId)}/cancel`),
   /** 当前仍在进行中的传输，用于刷新页面后重新接上。 */

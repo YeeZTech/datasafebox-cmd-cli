@@ -29,6 +29,8 @@ class FileTransfer;
 namespace daemon_rt {
 
 // 与 dscc::kTransferStatus*（dscc/core/interface/user_assets.h）取值一致。
+constexpr int kTransferDirectionSend = 1;
+constexpr int kTransferDirectionRecv = 2;
 constexpr int kTransferStatusRunning = 0;
 constexpr int kTransferStatusOk = 1;
 constexpr int kTransferStatusFailed = 2;
@@ -40,6 +42,7 @@ constexpr int kTransferStatusCanceled = 3;
 // 装上的 RecordSink 完成——它知道怎么安全地进 CoreLib。
 struct TransferRecordUpdate {
   QString transfer_id;
+  int direction = kTransferDirectionSend;
   QString file_path;
   QString file_name;
   uint64_t size = 0;
@@ -54,11 +57,15 @@ struct TransferRecordUpdate {
 
 struct TransferSnapshot {
   std::string id;
+  int direction = kTransferDirectionSend;
+  // 发送任务：待发文件。接收任务：收完之前为空，收完后是实际落盘的绝对路径
+  // （同名文件会被追加 " (1)" 后缀，故必须由传输结果回填，不能拼出来）。
   QString file_path;
   QString file_name;
   QString room_code;
   QString domain_code;
-  int stage = 0;  // 同 dvagent.v1.TransferProgress.Stage
+  QString output_dir;  // 仅接收任务：落盘目录
+  int stage = 0;       // 同 dvagent.v1.TransferProgress.Stage
   uint64_t processed = 0;
   uint64_t total = 0;
   bool finished = false;
@@ -85,6 +92,12 @@ class TransferManager {
   // 流水归属不再需要 user_id：记录落在当前用户自己的 domain.db 里。
   std::string Start(const QString& file_path, const QString& domain_code,
                     const QString& signaling_url, bool tls_insecure, QString* error);
+
+  // 启动一次取件。语义与 Start 完全一致（后台跑、可反复挂载观察、只有 Cancel 能
+  // 中止），只是方向相反：room_code 是调用方给的，file_path 由传输结果回填。
+  // 与发送共用 kMaxConcurrent——两者都占着一个信令房间和一条 WebRTC 连接。
+  std::string StartReceive(const QString& room_code, const QString& output_dir,
+                           const QString& signaling_url, bool tls_insecure, QString* error);
 
   // 挂载观察。on_update 每次状态变化时被调用（含挂载瞬间的当前状态）；返回 false
   // 即停止观察——**只是停止观察，不会中止传输**。传输结束后返回。
@@ -114,6 +127,16 @@ class TransferManager {
 
   // 调用方须持有 mutex_。
   void EvictLocked();
+
+  // Start / StartReceive 共用的登记：分配 id、查并发上限、落表。
+  // 返回空 shared_ptr 表示已达上限（*error 已填）。调用方须**不**持有 mutex_。
+  std::shared_ptr<Transfer> Admit(int direction, QString* error);
+
+  // Start / StartReceive 共用的起跑：装回调、拉起工作线程、收尾写流水。
+  // 按 transfer->direction 决定调 SendFile 还是 ReceiveFile——除了这一处分叉，
+  // 两个方向的状态机、观察者唤醒与流水写入完全一致。
+  void Launch(const std::shared_ptr<Transfer>& transfer, const QString& signaling_url,
+              bool tls_insecure);
 
   // 把一条流水交给已装上的 sink；未装时静默丢弃。
   void EmitRecord(const TransferRecordUpdate& update) const;

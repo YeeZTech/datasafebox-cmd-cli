@@ -110,10 +110,14 @@ class DvAgentServiceImpl final : public dvagent::v1::DvAgent::Service {
   grpc::Status StreamInstanceStatus(grpc::ServerContext*, const dvagent::v1::InstanceRef*,
                                     grpc::ServerWriter<dvagent::v1::InstanceStatus>*) override;
 
-  // 后台文件传输（发送端）。传输归 TransferManager 所有，不绑定在任何一次 RPC 上：
-  // WatchTransfer 可反复挂载/断开，断开不会中止传输。接收端是 dv transfer recv。
+  // 后台文件传输。传输归 TransferManager 所有，不绑定在任何一次 RPC 上：
+  // WatchTransfer 可反复挂载/断开，断开不会中止传输。
+  // 发送端两个入口（dv / Web）都在这里；接收端只有 Web 走 StartReceive，
+  // `dv transfer recv` 仍在自己的进程内直连（理由见 proto 的 StartReceive 注释）。
   grpc::Status StartTransfer(grpc::ServerContext*, const dvagent::v1::SendFileRequest*,
                              dvagent::v1::StartTransferReply*) override;
+  grpc::Status StartReceive(grpc::ServerContext*, const dvagent::v1::RecvFileRequest*,
+                            dvagent::v1::StartTransferReply*) override;
   grpc::Status WatchTransfer(grpc::ServerContext*, const dvagent::v1::TransferRef*,
                              grpc::ServerWriter<dvagent::v1::TransferProgress>*) override;
   grpc::Status CancelTransfer(grpc::ServerContext*, const dvagent::v1::TransferRef*,

@@ -769,7 +769,7 @@ bool DsccBridge::StreamInstanceStatus(
   return true;
 }
 
-// ---- 点对点文件传输（发送端）----
+// ---- 点对点文件传输 ----
 OpResult DsccBridge::StartTransfer(const QString& file_path, const QString& domain_code,
                                    QString* transfer_id) {
   dvagent::v1::SendFileRequest req;
@@ -787,7 +787,25 @@ OpResult DsccBridge::StartTransfer(const QString& file_path, const QString& doma
   return FromStatus(reply.status());
 }
 
-OpResult DsccBridge::WatchTransfer(const QString& transfer_id, const TransferFn& on_update) {
+OpResult DsccBridge::StartReceive(const QString& room_code, const QString& output_dir,
+                                  QString* transfer_id) {
+  dvagent::v1::RecvFileRequest req;
+  req.set_room_code(S(room_code));
+  req.set_output_dir(S(output_dir));
+  dvagent::v1::StartTransferReply reply;
+  auto ctx = Impl::Context(kOpTimeoutMs);
+  const auto st = impl_->stub->StartReceive(ctx.get(), req, &reply);
+  if (!st.ok()) {
+    return Unreachable(st);
+  }
+  if (transfer_id != nullptr) {
+    *transfer_id = Q(reply.transfer_id());
+  }
+  return FromStatus(reply.status());
+}
+
+OpResult DsccBridge::WatchTransfer(const QString& transfer_id, const TransferFn& on_update,
+                                   QString* result_path) {
   dvagent::v1::TransferRef req;
   req.set_transfer_id(S(transfer_id));
   // 不设 deadline：等对方输入取件码本就可能花上几分钟（信令服务侧房间有效期 1 小时）。
@@ -798,6 +816,11 @@ OpResult DsccBridge::WatchTransfer(const QString& transfer_id, const TransferFn&
   OpResult result{false, QStringLiteral("传输未完成")};
   bool detached = false;
   while (reader->Read(&frame)) {
+    // 落盘路径在终态那一帧才定稿（同名文件会被追加 " (1)"），但每帧都回填：
+    // 中途重连的订阅者不必等下一次终态。
+    if (result_path != nullptr && !frame.file_path().empty()) {
+      *result_path = Q(frame.file_path());
+    }
     if (frame.finished()) {
       result = FromStatus(frame.status());
       continue;
@@ -807,10 +830,12 @@ OpResult DsccBridge::WatchTransfer(const QString& transfer_id, const TransferFn&
     }
     TransferUpdate update;
     update.stage = static_cast<int>(frame.stage());
+    update.direction = frame.direction();
     update.room_code = Q(frame.room_code());
     update.file_name = Q(frame.file_name());
     update.processed = frame.processed_bytes();
     update.total = frame.total_bytes();
+    update.file_path = Q(frame.file_path());
     if (!on_update(update)) {
       // 只是不看了，传输继续跑——中止要显式调 CancelTransfer。
       detached = true;
@@ -852,10 +877,12 @@ QList<ActiveTransferInfo> DsccBridge::ListActiveTransfers(OpResult* status) cons
   for (const auto& t : reply.transfers()) {
     ActiveTransferInfo info;
     info.transfer_id = Q(t.transfer_id());
+    info.direction = t.direction();
     info.file_path = Q(t.file_path());
     info.file_name = Q(t.file_name());
     info.room_code = Q(t.room_code());
     info.domain_code = Q(t.domain_code());
+    info.output_dir = Q(t.output_dir());
     info.stage = static_cast<int>(t.stage());
     info.processed = t.processed_bytes();
     info.total = t.total_bytes();

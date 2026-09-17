@@ -75,6 +75,13 @@ service DvAgent {
   // 网关重启、浏览器关掉都不影响正在进行的传输（取件码有效期 1 小时，对方可能
   // 正要来取）。中止只能显式调 CancelTransfer。
   rpc StartTransfer(SendFileRequest) returns (StartTransferReply);
+  // 接收端。`dv transfer recv` 仍在自己的进程内直连（落盘文件属调用用户），但
+  // Web 端没有那条路：dvwebd 以 dvweb 用户 + ProtectSystem=strict 运行，写不了
+  // /root；而浏览器自己做 WebRTC 又会把文件收到浏览器所在的机器上，收完没法导入
+  // 本机实例。因此 Web 的取件也交给守护进程，与发送端共用 TransferManager
+  // （同一套 WatchTransfer / CancelTransfer / ListActiveTransfers）。
+  // 代价是落盘文件属 root——与 Web 端的加密产物、导入产物一致，不是新开的口子。
+  rpc StartReceive(RecvFileRequest) returns (StartTransferReply);
   rpc WatchTransfer(TransferRef) returns (stream TransferProgress);
   rpc CancelTransfer(TransferRef) returns (StatusReply);
   rpc ListActiveTransfers(Empty) returns (ActiveTransferListReply);
@@ -454,6 +461,12 @@ message SendFileRequest {
   string domain_code = 2;   // 仅用于日志归属，不参与传输
 }
 
+// ---- 点对点文件传输（接收端，仅 Web 走这条）----
+message RecvFileRequest {
+  string room_code = 1;   // 控制台加密后生成的 6 位取件码
+  string output_dir = 2;  // 落盘目录；空 = 守护进程 HOME
+}
+
 // 刻意不复用 Progress：那条消息被 Encrypt/Import/Export 共用，加上传输专属字段会让
 // 三条无关的流都带着永远为空的 room_code。
 message TransferProgress {
@@ -477,6 +490,12 @@ message TransferProgress {
   // `dv transfer recv` 因此对同一阶段说同样的话。此前网关自己写了一套措辞
   // （"等待对方取件" vs 核心库的"等待对方连接"），同一次传输在两个入口显示不同。
   string stage_text = 8;
+  // 1 发送，2 接收。取值同 dscc::kTransferDirection*。订阅者据此决定显示
+  // "复制接收命令" 还是落盘路径，不必另记一次自己发起的是哪一种。
+  int32 direction = 9;
+  // 接收端实际落盘的绝对路径，finished=true 且成功时填充（同名文件会被追加
+  // " (1)" 后缀，因此不能由客户端拿目录+文件名自己拼）。发送端恒为空。
+  string file_path = 10;
 }
 
 message StartTransferReply {
@@ -496,6 +515,10 @@ message ActiveTransfer {
   int64 started_at = 9;  // epoch 秒
   // 阶段文案，同 TransferProgress.stage_text（取自 CoreLib 的 StageText）。
   string stage_text = 10;
+  // 1 发送，2 接收。同 TransferProgress.direction。
+  int32 direction = 11;
+  // 接收任务的落盘目录；发送任务恒为空。
+  string output_dir = 12;
 }
 message ActiveTransferListReply {
   StatusReply status = 1;

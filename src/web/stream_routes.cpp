@@ -254,7 +254,7 @@ void RegisterStreamRoutes(httplib::Server* server, const cli_support::AppContext
   });
 
   // ---- 点对点文件传输：发送端（对应控制台的"发送到命令行客户端"）----
-  // 接收端仍是 `dv transfer recv <取件码>`；文件内容走 WebRTC 直传，不经服务器。
+  // 文件内容走 WebRTC 直传，不经服务器。
   server->Post("/api/transfer/send", [ctx](const httplib::Request& req, httplib::Response& res) {
     GuardOutcome guard;
     if (!GuardStream(ctx, req, res, &guard)) {
@@ -285,6 +285,45 @@ void RegisterStreamRoutes(httplib::Server* server, const cli_support::AppContext
     SetJson(&res, 202, Dump(created));
   });
 
+  // ---- 点对点文件传输：接收端（凭控制台生成的取件码取件）----
+  //
+  // 与 `dv transfer recv` 的分工：那条命令在 dv 自己的进程内直连，落盘文件属调用
+  // 用户；这条由守护进程代收，文件属 root。Web 端没有第三条路——dvwebd 以 dvweb
+  // 用户 + ProtectSystem=strict 运行写不了 /root，而浏览器自己做 WebRTC 会把文件
+  // 收到浏览器所在的机器上，收完没法导入本机实例。
+  //
+  // 取件同样归守护进程的 TransferManager 所有：关掉页面、网关重启都不中断，
+  // 中止只能显式调 /api/transfers/{id}/cancel。
+  server->Post("/api/transfer/recv", [ctx](const httplib::Request& req, httplib::Response& res) {
+    GuardOutcome guard;
+    if (!GuardStream(ctx, req, res, &guard)) {
+      return;
+    }
+    QJsonObject body;
+    QString error;
+    if (!ParseJsonObject(req.body, &body, &error)) {
+      SetError(&res, 2, error);
+      return;
+    }
+    const QString room_code = body.value(QStringLiteral("roomCode")).toString().trimmed();
+    if (room_code.isEmpty()) {
+      SetError(&res, 2, QStringLiteral("roomCode 不能为空"));
+      return;
+    }
+    // 空目录交给守护进程决定（退回它的 HOME）：目录是否存在、是否可写、是否落在
+    // 禁区，都必须在**守护进程的视角**下判定，网关自己看到的文件树是不全的。
+    const QString output_dir = body.value(QStringLiteral("outputDir")).toString().trimmed();
+    QString transfer_id;
+    const bridge::OpResult result = ctx.bridge.StartReceive(room_code, output_dir, &transfer_id);
+    if (!result.ok) {
+      SetError(&res, result.code == 0 ? 1 : result.code, result.error);
+      return;
+    }
+    QJsonObject created;
+    created.insert(QStringLiteral("transferId"), transfer_id);
+    SetJson(&res, 202, Dump(created));
+  });
+
   // ---- 传输进度订阅：可反复挂载/断开，断开不中止传输 ----
   server->Get(R"(/api/transfers/([^/]+)/events)", [ctx](const httplib::Request& req,
                                                         httplib::Response& res) {
@@ -303,8 +342,10 @@ void RegisterStreamRoutes(httplib::Server* server, const cli_support::AppContext
           // 守护进程侧每 2s 至少发一帧（心跳），等待对端期间也不会静默——十分钟
           // 不发字节正是反向代理和浏览器空闲计时器掐断 SSE 的时长。
           bool disconnected = false;
+          QString result_path;
           const bridge::OpResult result = ctx.bridge.WatchTransfer(
-              transfer_id, [&sink, &disconnected](const bridge::TransferUpdate& update) {
+              transfer_id,
+              [&sink, &disconnected](const bridge::TransferUpdate& update) {
                 // 关停中主动松手：传输由 TransferManager 持有，不绑在这次订阅上，
                 // 断开观察不影响它继续跑。否则这个线程会拖住 Server::stop()。
                 if (StreamGate::IsShuttingDown()) {
@@ -315,6 +356,7 @@ void RegisterStreamRoutes(httplib::Server* server, const cli_support::AppContext
                 body.insert(QStringLiteral("stage"), update.stage);
                 body.insert(QStringLiteral("stageText"),
                             JobStageText(static_cast<JobStage>(update.stage)));
+                body.insert(QStringLiteral("direction"), update.direction);
                 body.insert(QStringLiteral("processed"), static_cast<qint64>(update.processed));
                 body.insert(QStringLiteral("total"), static_cast<qint64>(update.total));
                 body.insert(QStringLiteral("finished"), false);
@@ -324,6 +366,9 @@ void RegisterStreamRoutes(httplib::Server* server, const cli_support::AppContext
                 if (!update.file_name.isEmpty()) {
                   body.insert(QStringLiteral("fileName"), update.file_name);
                 }
+                if (!update.file_path.isEmpty()) {
+                  body.insert(QStringLiteral("filePath"), update.file_path);
+                }
                 const std::string chunk = SseEvent("progress", Dump(body));
                 if (sink.write(chunk.data(), chunk.size())) {
                   return true;
@@ -331,7 +376,8 @@ void RegisterStreamRoutes(httplib::Server* server, const cli_support::AppContext
                 // 浏览器断开：停止观察，**传输继续**。
                 disconnected = true;
                 return false;
-              });
+              },
+              &result_path);
 
           // 只有真正跑到终态才发 done。浏览器已经断开时不必也不该再写：那既写不出去，
           // 语义上也不对——传输并没有结束，只是没人在看了。
@@ -343,6 +389,11 @@ void RegisterStreamRoutes(httplib::Server* server, const cli_support::AppContext
             body.insert(QStringLiteral("ok"), result.ok);
             body.insert(QStringLiteral("code"), result.code);
             body.insert(QStringLiteral("message"), result.error);
+            // 取件任务的落盘路径。同名文件会被追加 " (1)" 后缀，前端拿目录加文件名
+            // 拼不出来——而"收完接着导入实例"正需要这条确切路径。
+            if (!result_path.isEmpty()) {
+              body.insert(QStringLiteral("filePath"), result_path);
+            }
             const std::string chunk = SseEvent("done", Dump(body));
             sink.write(chunk.data(), chunk.size());
           }
