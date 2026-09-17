@@ -6,6 +6,12 @@ After=network-online.target dvagent.service
 Requires=dvagent.service
 Wants=network-online.target
 
+# 连续失败 5 次（5 分钟窗口）后进入 failed 而不是无限重启。端口被占用、配置写错
+# 这类起不来的故障，重启多少次都还是起不来，只会每 RestartSec 秒重复上报一次——
+# 曾经因此攒出 77 条同一故障的 Sentry 事件。
+StartLimitIntervalSec=300
+StartLimitBurst=5
+
 [Service]
 Type=simple
 # 非 root 运行：网关处理来自浏览器的不受信输入，不应具备守护进程那样的

@@ -8,6 +8,7 @@
 
 #include "bridge/session_proto.h"
 #include "dvagent.grpc.pb.h"
+#include "telemetry/sentry_client.h"
 
 namespace bridge {
 namespace {
@@ -133,7 +134,21 @@ OpResult FromStatus(const dvagent::v1::StatusReply& s) {
 
 // Maps an unreachable / failed RPC to an OpResult error so the command layer
 // returns the general error exit code ("daemon unreachable" per the design).
+//
+// 文案对所有失败都一样（用户能做的事也确实只有去看 systemctl），但上报分两种：
+// UNAVAILABLE/DEADLINE_EXCEEDED 是守护进程没起来或超时，用户自己能处理，不告警；
+// INTERNAL/UNKNOWN/DATA_LOSS 说明 RPC 是在守护进程内部炸掉的——那一侧可能已经留下
+// 崩溃事件，客户端这条标记让两边对得上，也覆盖守护进程没来得及上报就死掉的情况。
 OpResult Unreachable(const grpc::Status& st) {
+  switch (st.error_code()) {
+    case grpc::StatusCode::INTERNAL:
+    case grpc::StatusCode::UNKNOWN:
+    case grpc::StatusCode::DATA_LOSS:
+      telemetry::MarkInternalError();
+      break;
+    default:
+      break;
+  }
   return OpResult{false,
                   QStringLiteral("无法连接守护进程 dvagentd（%1）。请确认服务已启动："
                                  "systemctl status dvagent")

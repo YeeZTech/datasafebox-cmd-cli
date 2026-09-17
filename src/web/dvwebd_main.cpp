@@ -168,8 +168,11 @@ int main(int argc, char* argv[]) {
   web::WebServer server(config);
   if (!server.Start(&error)) {
     std::cerr << "dvwebd 启动失败: " << error.toStdString() << std::endl;
-    telemetry::CaptureError(QStringLiteral("dvwebd"),
-                            QStringLiteral("网关启动失败: %1").arg(error));
+    // 同 dvagentd：关键流程点，保留告警。固定 fingerprint 尤其重要——端口被占用时
+    // Restart=on-failure 每 2 秒重启一次，曾经攒出 77 条同一故障的事件。
+    telemetry::CaptureError(QStringLiteral("dvwebd"), QStringLiteral("网关启动失败: %1").arg(error),
+                            QVariantMap(), QVariantMap(),
+                            QStringList{QStringLiteral("dvwebd"), QStringLiteral("start-failure")});
     telemetry::Shutdown();
     return 1;
   }

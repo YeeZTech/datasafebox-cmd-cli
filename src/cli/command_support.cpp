@@ -32,7 +32,9 @@ void RecoverSessionOwner(CommandRuntime* runtime) {
 
 int PrepareRuntime(CommandRuntime* runtime, const RuntimeOptions& options) {
   if (!runtime) {
+    // 调用方传了空指针，这是本程序自己的 bug，不是用户能处理的事——上报。
     output::PrintError("内部错误: runtime 未初始化");
+    telemetry::MarkInternalError();
     return kGeneralErrorCode;
   }
 

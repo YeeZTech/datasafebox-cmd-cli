@@ -367,9 +367,10 @@ set(DAEMON_SOURCES
     src/daemon/event_dispatcher.cpp
     src/telemetry/sentry_client.cpp
     src/telemetry/sentry_context.cpp
-    # CoreLib 日志 -> Sentry 的桥接。只有 dvagentd 链接 libdscc_core（logger.cpp
-    # 属于该库），所以这个文件也只在守护进程里编译。
+    # CoreLib 日志 -> Sentry 的桥接，以及它用的错误码分级表。只有 dvagentd 链接
+    # libdscc_core（logger.cpp 属于该库），所以这两个文件也只在守护进程里编译。
     src/telemetry/dscc_log_sink.cpp
+    src/telemetry/dscc_error_policy.cpp
     ${PROTO_SRCS}
 )
 add_executable(dvagentd src/daemon/dvagentd_main.cpp ${DAEMON_SOURCES})
@@ -410,6 +411,20 @@ target_include_directories(utils_contract PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/src
 )
 add_test(NAME utils_contract COMMAND utils_contract)
+
+# Sentry 上报分级表。只依赖 DSCC 头文件与 Qt5Core，不链接 libdscc_core，所以
+# 可以像其它契约测试一样在无守护进程、无网络的环境下跑。
+# 守着两件容易出错的事：哪些通知码算内部故障，以及通知码不能被同名 params 顶掉。
+add_executable(telemetry_policy_contract
+    test/telemetry_policy_test.cpp
+    src/telemetry/dscc_error_policy.cpp
+)
+target_include_directories(telemetry_policy_contract PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/src
+    ${DSCC_INCLUDE_DIR}
+)
+target_link_libraries(telemetry_policy_contract PRIVATE Qt5::Core)
+add_test(NAME telemetry_policy_contract COMMAND telemetry_policy_contract)
 
 add_executable(cli_contract_smoke
     test/cli_contract_smoke.cpp

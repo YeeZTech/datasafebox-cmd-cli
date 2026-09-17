@@ -60,9 +60,13 @@ int main(int argc, char* argv[]) {
   std::string error;
   if (!daemon.Start(socket_path, &error)) {
     std::cerr << "dvagentd 启动失败: " << error << std::endl;
+    // 关键流程点：守护进程起不来，整个 CLI 都不可用，必须告警。固定 fingerprint
+    // 是因为 systemd 会反复重启，error 文案里又带端口/路径，否则同一次故障会裂变
+    // 成许多条 Issue、发许多封邮件。
     telemetry::CaptureError(
         QStringLiteral("dvagentd"),
-        QStringLiteral("守护进程启动失败: %1").arg(QString::fromStdString(error)));
+        QStringLiteral("守护进程启动失败: %1").arg(QString::fromStdString(error)), QVariantMap(),
+        QVariantMap(), QStringList{QStringLiteral("dvagentd"), QStringLiteral("start-failure")});
     telemetry::Shutdown();
     return 1;
   }

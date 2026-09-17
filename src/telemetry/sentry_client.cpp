@@ -4,6 +4,7 @@
 #include <QMetaType>
 #include <QMutex>
 #include <QMutexLocker>
+#include <QStringList>
 #include <QSysInfo>
 #include <QVariant>
 #include <cstdint>
@@ -33,8 +34,8 @@ QString g_app_name;
 QMutex g_last_error_mutex;
 QString g_last_error;
 
-// 只有 dv 的单线程命令路径会写它（命令分发层），无需加锁。
-bool g_user_input_error = false;
+// 只有 dv 的单线程命令路径会写它（命令层显式标记内部故障），无需加锁。
+bool g_internal_error = false;
 
 // 上报路径自身若再触发上报就会无限递归（CaptureError -> PrintError -> breadcrumb）。
 // 按线程抑制，而不是全局，否则守护进程里一个线程上报就会静默丢掉另一个线程的记录。
@@ -229,7 +230,7 @@ void AddBreadcrumb(const QString& category, const QString& level, const QString&
 }
 
 void CaptureError(const QString& logger, const QString& message, const QVariantMap& tags,
-                  const QVariantMap& extra) {
+                  const QVariantMap& extra, const QStringList& fingerprint) {
   {
     QMutexLocker lock(&g_last_error_mutex);
     g_last_error = message;
@@ -257,6 +258,13 @@ void CaptureError(const QString& logger, const QString& message, const QVariantM
   if (!extra.isEmpty()) {
     sentry_value_set_by_key(event, "extra", ToSentryObject(extra));
   }
+  if (!fingerprint.isEmpty()) {
+    sentry_value_t parts = sentry_value_new_list();
+    for (const QString& part : fingerprint) {
+      sentry_value_append(parts, sentry_value_new_string(part.toUtf8().constData()));
+    }
+    sentry_value_set_by_key(event, "fingerprint", parts);
+  }
 
   sentry_capture_event(event);
   EmitLog(QStringLiteral("error"), QStringLiteral("[%1] %2").arg(logger, message));
@@ -267,9 +275,9 @@ QString LastErrorMessage() {
   return g_last_error;
 }
 
-void MarkUserInputError() { g_user_input_error = true; }
+void MarkInternalError() { g_internal_error = true; }
 
-bool WasUserInputError() { return g_user_input_error; }
+bool WasInternalError() { return g_internal_error; }
 
 void EmitLog(const QString& level, const QString& message) {
   if (!g_initialized) {

@@ -1,4 +1,5 @@
 #include <QCoreApplication>
+#include <QStringList>
 
 #include "cli/app_context.h"
 #include "cli/command_parser.h"
@@ -9,16 +10,16 @@ namespace {
 
 // 哪次失败值得变成 Sentry Issue。
 //
-// 刻意排除两类"这不是故障，是用户的正常处境"：
-//   敲错命令组或子命令。旧实现没排除，于是 project 21 里至今躺着一条
-//   "[ERROR] 未知操作: whoam"。注意不能只看退出码——未知子命令返回 2，而未知
-//   命令组返回的是通用错误码 1，与真实故障同码，所以由分发层显式标记。
-//   kLoginRequiredErrorCode(3) 未登录/登录过期。这是提示用户去登录的常规路径。
-// 其余非零码（1/4/5/7/8）都代表命令确实没能完成，值得看一眼。
-bool ShouldReport(int exit_code) {
-  return exit_code != 0 && exit_code != cli_support::kLoginRequiredErrorCode &&
-         !telemetry::WasUserInputError();
-}
+// 退出码在这里已经不作数了。曾经的做法是"非零码除了 3 和显式标记外都上报"，但
+// CLI 的退出码 1/4/5/7/8 全是用户的正常处境——漏参数、找不到安全域、权限不够、
+// 状态不对——于是 "请提供所属安全域 (-d 或 --domain)"、"未找到用户: alice" 这类
+// 都进了 Issues 列表，每条还各发一封邮件。
+//
+// 现在的判据：凡是走到 output::PrintError 的失败，都已经把原因讲给用户了，命令行
+// 侧自己能处理，不需要再告警；只有命令层显式标记过"这是程序自己的问题"才上报。
+// 进程真崩了不走这条路——sentry-native 的 inproc handler 直接抓 SIGSEGV/SIGABRT
+// 那几个信号，与退出码无关。
+bool ShouldReport(int exit_code) { return exit_code != 0 && telemetry::WasInternalError(); }
 
 }  // namespace
 
@@ -43,7 +44,10 @@ int main(int argc, char* argv[]) {
     telemetry::CaptureError(
         QStringLiteral("dv.cli"),
         message.isEmpty() ? QStringLiteral("命令失败，退出码 %1").arg(result) : message,
-        {{QStringLiteral("exit_code"), result}}, {{QStringLiteral("exit_code"), result}});
+        {{QStringLiteral("exit_code"), result}}, {{QStringLiteral("exit_code"), result}},
+        // 正文取自用户看到的那句报错，里面会插文件路径与编号；固定 fingerprint
+        // 才不会每换一个参数就裂变出一条新 Issue。命令名已另作 command tag。
+        QStringList{QStringLiteral("dv.cli"), QStringLiteral("internal")});
     // 完整 argv 刻意不上报：参数里会出现安全域名、实例编号、文件路径与取件码。
     // 命令本身已由 CommandRegistry::Dispatch 打成 command tag，定位足够了。
   }

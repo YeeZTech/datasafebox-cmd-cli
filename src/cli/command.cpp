@@ -32,7 +32,8 @@ int CommandRegistry::Dispatch(const AppContext& ctx, const std::string& action,
   if (!match) {
     output::PrintError("未知操作: " + action);
     print_group_help();
-    telemetry::MarkUserInputError();
+    // 不上报：敲错子命令是用户的正常处境，已经打了帮助。现在默认就不报，
+    // 无需再显式标记（见 telemetry::MarkInternalError 的注释）。
     return kUnknownActionErrorCode;
   }
   // 这里是唯一同时知道"哪个命令"的位置（组名由各 <group>_commands.cpp 传入，

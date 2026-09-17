@@ -96,9 +96,8 @@ int DispatchCommandGroup(const std::string& command_group, const std::string& ac
 
   output::PrintError("未知命令组: " + command_group);
   print_help();
-  // 敲错命令组返回的是通用错误码 1，与真实故障同码，所以必须显式标记，
-  // 否则 main() 会把它当成一次失败的命令报上去。
-  telemetry::MarkUserInputError();
+  // 不上报：敲错命令组同样是用户的正常处境。main() 现在只认显式的内部故障标记，
+  // 不再按退出码反推，所以这里什么都不用做。
   return kGeneralErrorCode;
 }
 
