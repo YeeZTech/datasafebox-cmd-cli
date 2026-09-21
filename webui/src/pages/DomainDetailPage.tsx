@@ -62,7 +62,7 @@ function DialogHeader({ title, onClose }: { title: string; onClose: () => void }
           alignItems: "center", justifyContent: "center", padding: 0, lineHeight: 1,
           transition: "background-color 120ms, color 120ms",
         }}
-        onMouseEnter={(e) => { e.currentTarget.style.background = "var(--bg-gray)"; e.currentTarget.style.color = "var(--color-primary)"; }}
+        onMouseEnter={(e) => { e.currentTarget.style.background = "#E8F0FE"; e.currentTarget.style.color = "var(--color-primary)"; }}
         onMouseLeave={(e) => { e.currentTarget.style.background = "transparent"; e.currentTarget.style.color = "var(--text-label)"; }}
       >×</button>
     </div>
@@ -1879,7 +1879,7 @@ export default function DomainDetailPage({
                   display: "flex", alignItems: "center", justifyContent: "center", padding: 0, lineHeight: 1,
                   transition: "background-color 120ms, color 120ms",
                 }}
-                onMouseEnter={(e) => { e.currentTarget.style.background = "var(--bg-gray)"; e.currentTarget.style.color = "var(--color-primary)"; }}
+                onMouseEnter={(e) => { e.currentTarget.style.background = "#E8F0FE"; e.currentTarget.style.color = "var(--color-primary)"; }}
                 onMouseLeave={(e) => { e.currentTarget.style.background = "transparent"; e.currentTarget.style.color = "var(--text-label)"; }}
               >×</button>
             </div>
@@ -1894,7 +1894,7 @@ export default function DomainDetailPage({
                   color: "var(--text-label)", border: "1px solid var(--border-field)", cursor: "pointer",
                   fontSize: "14px", transition: "background-color 120ms",
                 }}
-                onMouseEnter={(e) => { e.currentTarget.style.backgroundColor = "#f5f5f5"; }}
+                onMouseEnter={(e) => { e.currentTarget.style.backgroundColor = "#E8F0FE"; }}
                 onMouseLeave={(e) => { e.currentTarget.style.backgroundColor = "#FFFFFF"; }}
               >{t("common.cancel")}</button>
               <button
@@ -1949,7 +1949,7 @@ export default function DomainDetailPage({
                   display: "flex", alignItems: "center", justifyContent: "center", padding: 0, lineHeight: 1,
                   transition: "background-color 120ms, color 120ms",
                 }}
-                onMouseEnter={(e) => { if (!isEncrypting) { e.currentTarget.style.background = "var(--bg-gray)"; e.currentTarget.style.color = "var(--color-primary)"; } }}
+                onMouseEnter={(e) => { if (!isEncrypting) { e.currentTarget.style.background = "#E8F0FE"; e.currentTarget.style.color = "var(--color-primary)"; } }}
                 onMouseLeave={(e) => { e.currentTarget.style.background = "transparent"; e.currentTarget.style.color = "var(--text-label)"; }}
               >×</button>
             </div>
@@ -2204,7 +2204,7 @@ export default function DomainDetailPage({
                   display: "flex", alignItems: "center", justifyContent: "center", padding: 0, lineHeight: 1,
                   transition: "background-color 120ms, color 120ms",
                 }}
-                onMouseEnter={(e) => { e.currentTarget.style.background = "var(--bg-gray)"; e.currentTarget.style.color = "var(--color-primary)"; }}
+                onMouseEnter={(e) => { e.currentTarget.style.background = "#E8F0FE"; e.currentTarget.style.color = "var(--color-primary)"; }}
                 onMouseLeave={(e) => { e.currentTarget.style.background = "transparent"; e.currentTarget.style.color = "var(--text-label)"; }}
               >×</button>
             </div>
@@ -2327,7 +2327,7 @@ export default function DomainDetailPage({
                   display: "flex", alignItems: "center", justifyContent: "center", padding: 0, lineHeight: 1,
                   transition: "background-color 120ms, color 120ms",
                 }}
-                onMouseEnter={(e) => { e.currentTarget.style.background = "var(--bg-gray)"; e.currentTarget.style.color = "var(--color-primary)"; }}
+                onMouseEnter={(e) => { e.currentTarget.style.background = "#E8F0FE"; e.currentTarget.style.color = "var(--color-primary)"; }}
                 onMouseLeave={(e) => { e.currentTarget.style.background = "transparent"; e.currentTarget.style.color = "var(--text-label)"; }}
               >×</button>
             </div>
@@ -2368,7 +2368,7 @@ export default function DomainDetailPage({
                   fontSize: "14px",
                   transition: "background-color 120ms",
                 }}
-                onMouseEnter={(e) => { e.currentTarget.style.backgroundColor = "#f5f5f5"; }}
+                onMouseEnter={(e) => { e.currentTarget.style.backgroundColor = "#E8F0FE"; }}
                 onMouseLeave={(e) => { e.currentTarget.style.backgroundColor = "#FFFFFF"; }}
               >{t("common.cancel")}</button>
               <button
@@ -2434,7 +2434,7 @@ export default function DomainDetailPage({
                   display: "flex", alignItems: "center", justifyContent: "center", padding: 0, lineHeight: 1,
                   transition: "background-color 120ms, color 120ms",
                 }}
-                onMouseEnter={(e) => { e.currentTarget.style.background = "var(--bg-gray)"; e.currentTarget.style.color = "var(--color-primary)"; }}
+                onMouseEnter={(e) => { e.currentTarget.style.background = "#E8F0FE"; e.currentTarget.style.color = "var(--color-primary)"; }}
                 onMouseLeave={(e) => { e.currentTarget.style.background = "transparent"; e.currentTarget.style.color = "var(--text-label)"; }}
               >×</button>
             </div>
@@ -2781,10 +2781,10 @@ export default function DomainDetailPage({
                   whiteSpace: "nowrap",
                   transition: "background-color 120ms",
                 }}
-                onMouseEnter={(e) => { e.currentTarget.style.background = "#e8f0f8"; }}
+                onMouseEnter={(e) => { e.currentTarget.style.background = "#E8F0FE"; }}
                 onMouseLeave={(e) => { e.currentTarget.style.background = "#FFFFFF"; }}
-                onMouseDown={(e) => { e.currentTarget.style.background = "#c8d8ea"; }}
-                onMouseUp={(e) => { e.currentTarget.style.background = "#e8f0f8"; }}
+                onMouseDown={(e) => { e.currentTarget.style.background = "#D0E0FA"; }}
+                onMouseUp={(e) => { e.currentTarget.style.background = "#E8F0FE"; }}
               >{t("guide.next")}</button>
             </div>
           </div>

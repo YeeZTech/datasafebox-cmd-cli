@@ -37,8 +37,8 @@
   /* 按钮 */
   --btn-secondary-bg: #f1f5f9;
   --btn-secondary-default: #ffffff;
-  --btn-secondary-hover: #ebebeb;
-  --btn-secondary-pressed: #cfcfcf;
+  --btn-secondary-hover: #e8f0fe;
+  --btn-secondary-pressed: #d0e0fa;
   /* "accent" 变体：次要按钮挨着蓝色主按钮时用（如弹窗里的"取消"），
      取自 Qt BaseButton.qml 的 buttonSecondaryAccentHover 等。 */
   --btn-secondary-accent-hover: #e8f8ff;

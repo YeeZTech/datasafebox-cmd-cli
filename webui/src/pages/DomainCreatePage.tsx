@@ -303,7 +303,7 @@ export default function DomainCreatePage({ session, onDomainCreated }: { session
                   gap: 6,
                   transition: "background-color 180ms",
                 }}
-                onMouseEnter={(e) => { e.currentTarget.style.backgroundColor = "#e9eef6"; }}
+                onMouseEnter={(e) => { e.currentTarget.style.backgroundColor = "#E8F0FE"; }}
                 onMouseLeave={(e) => { e.currentTarget.style.backgroundColor = "#FFFFFF"; }}
               >
                 <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">

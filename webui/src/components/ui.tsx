@@ -7,12 +7,11 @@ import { truncateMiddle } from "../utils/format";
 import { useStatusText, type Status, type StatusKey } from "../utils/status";
 
 /**
- * 圆形图标按钮的 hover/pressed 底色：对应 Qt BaseDialog 关闭按钮
- * （radius 12，hover 用 backgroundGray，pressed 略深）。用于弹窗 ×
+ * 圆形图标按钮的 hover/pressed 底色。hover 统一使用浅蓝色，pressed 略深。用于弹窗 ×
  * 等图标按钮，行内 style 无法写 :hover，故用 onMouseEnter/Leave/Down/Up
  * 直接改 DOM style（与 Sidebar.tsx 里创建按钮的既有写法一致）。
  */
-export function iconButtonHoverHandlers(hoverBg = "var(--bg-gray)", pressedBg = "var(--border)") {
+export function iconButtonHoverHandlers(hoverBg = "#E8F0FE", pressedBg = "#D0E0FA") {
   return {
     onMouseEnter: ((e) => { e.currentTarget.style.backgroundColor = hoverBg; }) as MouseEventHandler<HTMLElement>,
     onMouseLeave: ((e) => { e.currentTarget.style.backgroundColor = "transparent"; }) as MouseEventHandler<HTMLElement>,
@@ -228,7 +227,7 @@ export function DataTable<T>({ columns, rows, empty }: {
 
 /**
  * 弹窗/提示条的圆形 × 关闭按钮。尺寸与 hover 配色取自 Qt BaseDialog.qml 的关闭按钮
- * （24x24，圆角 12，hover 底色 backgroundGray，hover 文字色变 primary）。
+ * （24x24，圆角 12，hover 底色浅蓝，hover 文字色变 primary）。
  */
 export function ModalCloseButton({ onClick, size = 24, fontSize = "var(--font-h2)" }: {
   onClick: () => void;
@@ -246,7 +245,7 @@ export function ModalCloseButton({ onClick, size = 24, fontSize = "var(--font-h2
         height: size,
         borderRadius: size / 2,
         border: "none",
-        background: hovered ? "var(--bg-gray)" : "transparent",
+        background: hovered ? "#E8F0FE" : "transparent",
         color: hovered ? "var(--color-primary)" : "var(--text-label)",
         cursor: "pointer",
         fontSize,
