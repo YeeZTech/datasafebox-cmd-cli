@@ -332,7 +332,7 @@ export const en: Record<MsgKey, string> = {
   "instance.imported": "File imported into the instance",
   "instance.importFailed": "Import failed: {reason}",
   "instance.importHintBefore": "files are decrypted with the security domain private key and written to",
-  "instance.importHintAfter": ".",
+  "instance.importHintAfter": "; other files are written as-is.",
   "instance.pickFileLabel": "Select File",
   "instance.pickImportFile": "Select file to import",
   "instance.noFileSelected": "No file selected",

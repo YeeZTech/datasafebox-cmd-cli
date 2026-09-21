@@ -309,7 +309,7 @@ export const zh = {
   "instance.imported": "文件已导入实例",
   "instance.importFailed": "导入失败：{reason}",
   "instance.importHintBefore": "文件会用安全域私钥自动解密后写入",
-  "instance.importHintAfter": "。",
+  "instance.importHintAfter": "；其他文件会原样写入。",
   "instance.pickFileLabel": "选择文件",
   "instance.pickImportFile": "选择要导入的文件",
   "instance.noFileSelected": "未选择文件",

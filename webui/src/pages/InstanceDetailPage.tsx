@@ -864,7 +864,7 @@ function RunningPage({ instance, onChanged }: { instance: InstanceInfo; onChange
         </button>
       </div>
 
-      {/* 导入文件（dv instance import）：.sealed 会用安全域私钥解密后写入挂载目录 */}
+      {/* 导入文件（dv instance import）：.sealed 会先解密，其他文件原样写入挂载目录。 */}
       <Modal
         open={showImportModal}
         title={t("instance.importTitle")}
@@ -1149,7 +1149,6 @@ function RunningPage({ instance, onChanged }: { instance: InstanceInfo; onChange
         open={showImportPicker}
         mode="file"
         title={t("instance.pickImportFile")}
-        filter=".sealed"
         confirmLabel={t("common.select")}
         onPick={setImportPath}
         onClose={() => setShowImportPicker(false)}
