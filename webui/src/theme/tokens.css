@@ -45,8 +45,8 @@
   --btn-secondary-accent-pressed: #bedbff;
   --btn-secondary-accent-border-hover: #79aecd;
   --btn-secondary-accent-border-pressed: #add3e6;
-  --btn-disabled: #e6e6e6;
-  --btn-text-disabled: #90a1b9;
+  --btn-disabled: #cad5e2;
+  --btn-text-disabled: #ffffff;
   --btn-danger: #fb2c36;
   --btn-danger-hover: #fd7977;
   --btn-danger-pressed: #a40e20;
@@ -112,6 +112,16 @@ a:hover { color: var(--link-hover); text-decoration: underline; }
    不加这条会导致 input/textarea/button 的文字和周围文案用了不同字体。 */
 input, textarea, button, select {
   font-family: inherit;
+}
+
+/* 不可点击按钮统一采用主操作不可用态：浅蓝灰底配白字。
+   这里使用 !important，是为了同时覆盖页面内联 style 写出的按钮，避免同一
+   disabled 状态在不同页面呈现灰底、白底或描边等多种视觉。 */
+button:disabled {
+  background: var(--btn-disabled) !important;
+  color: var(--btn-text-disabled) !important;
+  border: none !important;
+  cursor: not-allowed !important;
 }
 
 /* 侧边栏导航行 hover：色值取自 Qt 端 Sidebar.qml 的 domainListItemDelegate
