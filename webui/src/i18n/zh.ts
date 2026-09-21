@@ -148,7 +148,7 @@ export const zh = {
   // ---- 服务端文件选择器 ----
   "filePicker.selectFile": "选择文件",
   "filePicker.selectDirectory": "选择目录",
-  "filePicker.pathPlaceholder": "输入绝对路径后回车",
+  "filePicker.pathPlaceholder": "输入目录或文件的绝对路径后回车",
   "filePicker.go": "跳转",
   "filePicker.parent": "上级",
   "filePicker.showHidden": "显示隐藏文件",
@@ -158,7 +158,7 @@ export const zh = {
   "filePicker.willUseDirectory": "将使用目录：",
   "filePicker.selected": "已选择：",
   "filePicker.nothingSelected": "（未选择）",
-  "filePicker.hintFile": "双击目录进入，单击文件选中。此处浏览的是数据安全柜服务所在主机上的文件。",
+  "filePicker.hintFile": "双击目录进入，单击文件选中；也可直接输入完整文件路径。此处浏览的是数据安全柜服务所在主机上的文件。",
   "filePicker.hintDirectory": "双击目录进入。此处浏览的是数据安全柜服务所在主机上的文件。",
 
   // ---- 通用（续）----

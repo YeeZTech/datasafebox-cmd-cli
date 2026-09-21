@@ -154,7 +154,7 @@ export const en: Record<MsgKey, string> = {
   // ---- 服务端文件选择器 ----
   "filePicker.selectFile": "Select File",
   "filePicker.selectDirectory": "Select Folder",
-  "filePicker.pathPlaceholder": "Type an absolute path and press Enter",
+  "filePicker.pathPlaceholder": "Type an absolute folder or file path and press Enter",
   "filePicker.go": "Go",
   "filePicker.parent": "Up",
   "filePicker.showHidden": "Show hidden files",
@@ -166,7 +166,7 @@ export const en: Record<MsgKey, string> = {
   "filePicker.selected": "Selected: ",
   "filePicker.nothingSelected": "(nothing selected)",
   "filePicker.hintFile":
-    "Double-click a folder to enter, single-click a file to select. You are browsing files on the host running the DataSafeBox service.",
+    "Double-click a folder to enter, single-click a file to select, or type a complete file path. You are browsing files on the host running the DataSafeBox service.",
   "filePicker.hintDirectory":
     "Double-click a folder to enter. You are browsing files on the host running the DataSafeBox service.",
 

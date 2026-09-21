@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { DirEntry, DirListing, fsApi } from "../api/client";
 import { errorText } from "../api/useAsyncAction";
 import { useT } from "../i18n";
@@ -39,7 +39,8 @@ export function ServerFilePicker({
   const [error, setError] = useState("");
   const [showHidden, setShowHidden] = useState(false);
   const [selected, setSelected] = useState<DirEntry | null>(null);
-  // 深层目录逐级点太慢，留一个手输路径的入口。
+  const entryListRef = useRef<HTMLDivElement>(null);
+  // 深层目录逐级点太慢，留一个手输路径的入口；文件模式下也支持直接输入完整文件路径。
   const [pathInput, setPathInput] = useState("");
 
   const load = useCallback(
@@ -57,7 +58,37 @@ export function ServerFilePicker({
         setPathInput(result.path);
         setSelected(null);
       } catch (e) {
-        setError(errorText(e));
+        // ListDirectory 的输入只能是目录；文件选择器则允许把完整文件路径贴进
+        // 路径栏。目录请求失败后改为列它的父目录并选中同名文件，因而白名单、
+        // 导入、导出和加密等所有复用本组件的入口都能直接定位文件。
+        const target = path?.trim() ?? "";
+        const separator = target.lastIndexOf("/");
+        const parent = separator <= 0 ? "/" : target.slice(0, separator);
+        const name = target.slice(separator + 1);
+        if (mode !== "file" || !target || !name) {
+          setError(errorText(e));
+          return;
+        }
+        try {
+          const parentListing = await fsApi.list({
+            path: parent,
+            // 用户显式输入隐藏文件的完整路径时，也应允许直接定位它。
+            hidden: showHidden || name.startsWith("."),
+            filter,
+          });
+          const entry = parentListing.entries.find((candidate) =>
+            !candidate.isDir && candidate.name === name,
+          );
+          if (!entry) {
+            setError(errorText(e));
+            return;
+          }
+          setListing(parentListing);
+          setPathInput(entry.path);
+          setSelected(entry);
+        } catch {
+          setError(errorText(e));
+        }
       } finally {
         setLoading(false);
       }
@@ -71,6 +102,17 @@ export function ServerFilePicker({
     // initialPath 只在打开时生效；之后由用户的浏览操作驱动。
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, showHidden]);
+
+  // 手输完整文件路径时，父目录列表可能很长。选中行渲染后将它置于可视区域中央，
+  // 避免用户只能看到“已选择”的文字，却还要手动翻列表确认实际命中的文件。
+  useEffect(() => {
+    const list = entryListRef.current;
+    const selectedRow = list?.querySelector<HTMLElement>('[data-selected="true"]');
+    if (!list || !selectedRow) return;
+    const listRect = list.getBoundingClientRect();
+    const rowRect = selectedRow.getBoundingClientRect();
+    list.scrollTop += rowRect.top - listRect.top - (list.clientHeight - selectedRow.clientHeight) / 2;
+  }, [listing?.path, selected?.path]);
 
   if (!open) return null;
 
@@ -136,7 +178,7 @@ export function ServerFilePicker({
         }}>{t("filePicker.truncated", { limit: 2000 })}</div>
       )}
 
-      <div style={{ height: 360, overflowY: "auto", border: "1px solid var(--border-separator, #e8e8e8)", borderRadius: 4 }}>
+      <div ref={entryListRef} style={{ height: 360, overflowY: "auto", border: "1px solid var(--border-separator, #e8e8e8)", borderRadius: 4 }}>
         {(listing?.entries.length ?? 0) === 0 && !loading ? (
           <div style={{ padding: "40px 0", textAlign: "center", color: "var(--text-caption)", fontSize: "13px" }}>
             {t("filePicker.emptyDirectory")}
@@ -147,6 +189,7 @@ export function ServerFilePicker({
             return (
               <div
                 key={entry.path}
+                data-selected={isSelected ? "true" : undefined}
                 onClick={() => setSelected(entry)}
                 onDoubleClick={() => { if (entry.isDir) void load(entry.path); }}
                 style={{
