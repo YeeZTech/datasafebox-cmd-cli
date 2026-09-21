@@ -3,6 +3,7 @@
 #include <memory>
 #include <optional>
 
+#include "bridge/argv_whitelist_input.h"
 #include "cli/command.h"
 #include "cli/command_support.h"
 #include "cli/commands/instance/actions.h"
@@ -129,8 +130,31 @@ int CreateCommand::Run(const cli_support::AppContext& ctx, const CommandOptions&
   const std::string domain_id = options.GetOption("d", options.GetOption("domain"));
   const std::string name = options.GetOption("n", options.GetOption("name"));
   const std::string disk = options.GetOption("disk");
-  const std::string whitelist = options.GetOption("whitelist", "");
+  std::string whitelist = options.GetOption("whitelist", "");
   const std::string expire_date_option = options.GetOption("expire-date", "");
+
+  // `--` 之后的命令行把随实例下发的白名单收紧到这一条命令行，与
+  // `dv instance add-whitelist` 同一套规则。
+  dscc::ArgvWhitelistSpec argv_spec;
+  if (options.HasTrailingArgs()) {
+    bridge::ArgvWhitelistInput argv_input;
+    argv_input.argv = options.trailing_args;
+    argv_input.allow_extra_args = !options.GetOption("allow-extra-args", "").empty();
+    argv_input.exec_path_override = whitelist;
+    const bridge::ArgvWhitelistParse parse = bridge::BuildArgvWhitelistSpec(argv_input);
+    if (!parse.ok) {
+      output::PrintError(parse.error);
+      return cli_support::kUnknownActionErrorCode;
+    }
+    argv_spec = parse.spec;
+    whitelist = parse.exec_path;
+    for (const int index : parse.relative_path_indexes) {
+      output::PrintWarning("第 " + std::to_string(index) + " 个参数 \"" +
+                           ToStd(argv_spec.argv.at(index)) +
+                           "\" 是个已存在的文件，但写的是相对路径，因此**未**按内容锁定。"
+                           "改成绝对路径并以同样的写法启动程序才能把它一并纳入授权。");
+    }
+  }
 
   if (domain_id.empty()) {
     output::PrintError("请提供所属安全域 (-d 或 --domain)");
@@ -214,8 +238,8 @@ int CreateCommand::Run(const cli_support::AppContext& ctx, const CommandOptions&
   info.creator_user_id = runtime.session.user_id;
 
   QString instance_code;
-  const bridge::OpResult result =
-      runtime.bridge.CreateInstance(info, ToQ(whitelist), expire_date_ms, &instance_code);
+  const bridge::OpResult result = runtime.bridge.CreateInstance(
+      info, ToQ(whitelist), expire_date_ms, argv_spec, &instance_code);
   if (!result.ok) {
     output::PrintError(ToStd(result.error));
     return cli_support::kGeneralErrorCode;
@@ -241,7 +265,9 @@ int CreateCommand::Run(const cli_support::AppContext& ctx, const CommandOptions&
       {"授权期限", utils::FormatExpireDate(expire_date_ms)}};
   output::PrintDetailBox("实例详情", items);
   if (!whitelist.empty()) {
-    output::PrintInfo("已提交应用白名单申请: " + whitelist);
+    output::PrintInfo(
+        "已提交应用白名单申请: " +
+        (argv_spec.IsEmpty() ? whitelist : ToStd(bridge::FormatCommandLine(argv_spec))));
   }
   return 0;
 }
@@ -256,6 +282,9 @@ void CreateCommand::PrintHelp() const {
   std::cout << "  -n, --name <名称>      实例名称 (必填)" << std::endl;
   std::cout << "  --disk <设备路径>      独立磁盘分区块设备路径 (必填)" << std::endl;
   std::cout << "  --whitelist <路径>     应用白名单主程序路径" << std::endl;
+  std::cout << "  -- <程序> [参数...]    把随附白名单收紧到这一条命令行（细粒度授权，" << std::endl;
+  std::cout << "                         与 dv instance add-whitelist 同一套规则）" << std::endl;
+  std::cout << "  --allow-extra-args     允许进程在授权的命令行之后追加参数" << std::endl;
   std::cout << "  --expire-date <日期>   授权截止日期，支持 2026-07-30 与 2026/07/30 两种"
             << std::endl;
   std::cout << "                         写法，当日 23:59:59 (UTC+8) 前有效。不填则默认"

@@ -883,6 +883,13 @@ OpResult DsccBridge::EncryptFile(const QString& src_file, const QString& dst_fil
 
 OpResult DsccBridge::CreateInstance(const dscc::InstanceInfo& info, const QString& whitelist_path,
                                     qint64 expire_date_ms, QString* instance_code_out) {
+  return CreateInstance(info, whitelist_path, expire_date_ms, dscc::ArgvWhitelistSpec(),
+                        instance_code_out);
+}
+
+OpResult DsccBridge::CreateInstance(const dscc::InstanceInfo& info, const QString& whitelist_path,
+                                    qint64 expire_date_ms, const dscc::ArgvWhitelistSpec& argv_spec,
+                                    QString* instance_code_out) {
   if (!assets_) {
     return NotReady();
   }
@@ -906,7 +913,7 @@ OpResult DsccBridge::CreateInstance(const dscc::InstanceInfo& info, const QStrin
                      }
                    });
   const dscc::Handle handle =
-      assets_->CreateInstance(info, whitelist_path.trimmed(), expire_date_ms);
+      assets_->CreateInstance(info, whitelist_path.trimmed(), expire_date_ms, argv_spec);
   waiter.SetOperationId(handle.GetOperationId());
   handle.Submit();
   return waiter.Exec();
@@ -993,6 +1000,13 @@ OpResult DsccBridge::DeleteInstance(const QString& instance_code) {
 
 OpResult DsccBridge::AddWhitelistToInstance(const QString& instance_code, const QString& file_path,
                                             qint64 expire_date_ms) {
+  return AddWhitelistToInstance(instance_code, file_path, expire_date_ms,
+                                dscc::ArgvWhitelistSpec());
+}
+
+OpResult DsccBridge::AddWhitelistToInstance(const QString& instance_code, const QString& file_path,
+                                            qint64 expire_date_ms,
+                                            const dscc::ArgvWhitelistSpec& argv_spec) {
   if (!assets_) {
     return NotReady();
   }
@@ -1012,8 +1026,8 @@ OpResult DsccBridge::AddWhitelistToInstance(const QString& instance_code, const 
                         NotificationText(notification, QStringLiteral("添加应用白名单失败")));
         }
       });
-  const dscc::Handle handle =
-      assets_->AddWhitelistToInstance(instance_code.trimmed(), file_path.trimmed(), expire_date_ms);
+  const dscc::Handle handle = assets_->AddWhitelistToInstance(
+      instance_code.trimmed(), file_path.trimmed(), expire_date_ms, argv_spec);
   waiter.SetOperationId(handle.GetOperationId());
   handle.Submit();
   return waiter.Exec();

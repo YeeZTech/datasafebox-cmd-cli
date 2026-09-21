@@ -350,6 +350,21 @@ export const zh = {
   "whitelist.removeTitle": "移除白名单",
   "whitelist.removeConfirm": "移除后该程序将无法再访问实例中的数据，同时会同步移除内核白名单。确定移除吗？",
   "whitelist.submitted": "白名单申请已提交，等待安全域创建者审核",
+  "whitelist.argsLabel": "运行参数",
+  "whitelist.argsOptional": "（可选，不填则只按程序路径授权）",
+  "whitelist.addArg": "添加参数",
+  "whitelist.argPlaceholder": "如 /opt/infer.py 或 --batch",
+  "whitelist.allowExtraArgs": "允许进程在这些参数之后再追加参数",
+  "whitelist.argsHint":
+    "填了参数，授权就只对这一条命令行有效——只按程序路径授权对解释器来说范围过宽，" +
+    "批了 python3 等于批了它能跑的任何脚本。参数里凡是绝对路径且确实存在的文件，" +
+    "其内容也会一并按哈希锁定，换个脚本就不再命中。相对路径无法锁定：内核侧没有" +
+    "调用方的工作目录去解析它。",
+  "whitelist.cmdline": "授权的命令行",
+  "whitelist.matchMode": "匹配模式",
+  "whitelist.matchModeExact": "全等（命令行必须逐项一致）",
+  "whitelist.matchModePrefix": "前缀（允许追加运行参数）",
+  "whitelist.pickArgFile": "选择参数文件",
 
   // ---- 通用（续 3）----
   "common.view": "查看",

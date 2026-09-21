@@ -83,6 +83,34 @@ inline void Fill(dvagent::v1::InstanceApplyFileInfo* out, const dscc::InstanceAp
   out->set_file_hash(S(in.file_hash));
   out->set_file_size(in.file_size);
   out->set_is_master(in.is_master);
+  // 细粒度条目才带命令行；按路径授权的条目不落这个子消息。
+  if (!in.argv_spec.IsEmpty()) {
+    auto* argv_whitelist = out->mutable_argv_whitelist();
+    for (const QString& argument : in.argv_spec.argv) {
+      argv_whitelist->add_argv(S(argument));
+    }
+    argv_whitelist->set_match_mode(static_cast<uint32_t>(in.argv_spec.match_mode));
+    for (const int index : in.argv_spec.arg_file_indexes) {
+      argv_whitelist->add_arg_file_indexes(static_cast<uint32_t>(index));
+    }
+  }
+}
+
+// 线上表示 -> dscc::ArgvWhitelistSpec。argv 为空即"没有 argv 约束"，也就是
+// 原来的按路径授权，正是 CoreLib 那边空 spec 的含义。
+inline dscc::ArgvWhitelistSpec FromProto(const dvagent::v1::ArgvWhitelist& in) {
+  dscc::ArgvWhitelistSpec spec;
+  for (const auto& argument : in.argv()) {
+    spec.argv.push_back(QString::fromStdString(argument));
+  }
+  if (spec.argv.isEmpty()) {
+    return spec;
+  }
+  spec.match_mode = static_cast<int>(in.match_mode());
+  for (const auto index : in.arg_file_indexes()) {
+    spec.arg_file_indexes.push_back(static_cast<int>(index));
+  }
+  return spec;
 }
 
 inline void Fill(dvagent::v1::InstanceInfo* out, const dscc::InstanceInfo& in,

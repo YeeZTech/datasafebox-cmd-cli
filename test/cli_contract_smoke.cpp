@@ -313,6 +313,43 @@ int main(int argc, char* argv[]) {
     CHECK_OR_FAIL(default_at.time() == QTime(23, 59, 59), "default deadline is a day end");
   }
 
+  {
+    // `--` 终止符：之后的一切都属于被授权程序的命令行，dv 不再解释。没有这一条，
+    // `-- python3 infer.py --batch 8` 里的 --batch 会被当成 dv 的选项吃掉，用户
+    // 申请到的命令行就少了尾巴——而那正是这次要收紧的东西。
+    ArgvBuilder args({"instance", "add-whitelist", "I1", "--expire-date", "2026-07-30", "--",
+                      "/usr/bin/python3", "/opt/infer.py", "--batch", "8"});
+    CommandParser parser(args.argc(), args.argv());
+    const CommandOptions& options = parser.GetOptions();
+    CHECK_OR_FAIL(parser.GetCommandGroup() == "instance", "trailing args keep the command group");
+    CHECK_OR_FAIL(parser.GetAction() == "add-whitelist", "trailing args keep the action");
+    CHECK_OR_FAIL(options.GetPositionalArg(0) == "I1", "trailing args keep positionals");
+    CHECK_OR_FAIL(options.GetOption("expire-date") == "2026-07-30",
+                  "options before -- still parse");
+    CHECK_OR_FAIL(options.HasTrailingArgs(), "-- produces trailing args");
+    const std::vector<std::string> expected = {"/usr/bin/python3", "/opt/infer.py", "--batch", "8"};
+    CHECK_OR_FAIL(options.trailing_args == expected, "everything after -- is taken verbatim");
+    CHECK_OR_FAIL(!options.HasOption("batch"), "--batch after -- is not a dv option");
+  }
+  {
+    // 没有 `--` 时解析必须与改动前逐字节一致：这是全局解析器上唯一的改动点，
+    // 任何既有命令的解析结果都不能因此漂移。
+    ArgvBuilder args({"instance", "add-whitelist", "I1", "-p", "/usr/bin/ls", "--reason", "测试"});
+    CommandParser parser(args.argc(), args.argv());
+    const CommandOptions& options = parser.GetOptions();
+    CHECK_OR_FAIL(!options.HasTrailingArgs(), "no -- means no trailing args");
+    CHECK_OR_FAIL(options.GetOption("p") == "/usr/bin/ls", "short option unaffected");
+    CHECK_OR_FAIL(options.GetOption("reason") == "测试", "long option unaffected");
+  }
+  {
+    // 空的 `--`：合法，只是没给命令行。不能把后面的位置参数吞掉，也不能崩。
+    ArgvBuilder args({"instance", "show", "I1", "--"});
+    CommandParser parser(args.argc(), args.argv());
+    CHECK_OR_FAIL(!parser.GetOptions().HasTrailingArgs(), "a bare -- yields no trailing args");
+    CHECK_OR_FAIL(parser.GetOptions().GetPositionalArg(0) == "I1",
+                  "a bare -- does not disturb positionals");
+  }
+
   std::cout << "cli_contract_smoke passed" << std::endl;
   return 0;
 }

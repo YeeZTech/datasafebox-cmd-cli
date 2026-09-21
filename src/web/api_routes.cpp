@@ -11,6 +11,7 @@
 
 #include <httplib.h>
 
+#include "bridge/argv_whitelist_input.h"
 #include "utils/expire_date.h"
 #include "utils/utils.h"
 #include "web/json_mapper.h"
@@ -403,7 +404,29 @@ void RegisterInstanceRoutes(httplib::Server* server, const cli_support::AppConte
         SetError(&r, 2, QStringLiteral("domainCode / instanceName / diskPartition 均为必填"));
         return;
       }
-      const QString whitelist = body.value(QStringLiteral("whitelistPath")).toString().trimmed();
+      QString whitelist = body.value(QStringLiteral("whitelistPath")).toString().trimmed();
+      // 随实例下发的白名单同样可以被钉在一条命令行上，规则与 add-whitelist 一致。
+      dscc::ArgvWhitelistSpec whitelist_argv_spec;
+      if (body.contains(QStringLiteral("whitelistArgv"))) {
+        bridge::ArgvWhitelistInput argv_input;
+        for (const QJsonValue& value : body.value(QStringLiteral("whitelistArgv")).toArray()) {
+          argv_input.argv.push_back(value.toString().toStdString());
+        }
+        argv_input.allow_extra_args =
+            body.value(QStringLiteral("whitelistMatchMode")).toString() == QStringLiteral("prefix");
+        argv_input.exec_path_override = whitelist.toStdString();
+        for (const QJsonValue& value :
+             body.value(QStringLiteral("whitelistArgFileIndexes")).toArray()) {
+          argv_input.file_indexes.push_back(value.toInt(-1));
+        }
+        const bridge::ArgvWhitelistParse parse = bridge::BuildArgvWhitelistSpec(argv_input);
+        if (!parse.ok) {
+          SetError(&r, 2, QString::fromStdString(parse.error));
+          return;
+        }
+        whitelist_argv_spec = parse.spec;
+        whitelist = QString::fromStdString(parse.exec_path);
+      }
       // 与 CLI 的非交互分支同一条规矩：网关没法弹确认框，就不替调用方默默接受一个
       // 它没看到的默认期限，而是要求显式给出。
       if (!body.contains(QStringLiteral("expireDate")) ||
@@ -431,8 +454,8 @@ void RegisterInstanceRoutes(httplib::Server* server, const cli_support::AppConte
       }
 
       QString instance_code;
-      const bridge::OpResult result =
-          ctx.bridge.CreateInstance(info, whitelist, expire_date_ms, &instance_code);
+      const bridge::OpResult result = ctx.bridge.CreateInstance(
+          info, whitelist, expire_date_ms, whitelist_argv_spec, &instance_code);
       QJsonObject created;
       created.insert(QStringLiteral("instanceCode"), instance_code);
       SetOpResult(&r, result, created);
@@ -476,9 +499,34 @@ void RegisterInstanceRoutes(httplib::Server* server, const cli_support::AppConte
         SetError(&r, 2, error);
         return;
       }
-      const QString path = body.value(QStringLiteral("path")).toString().trimmed();
+      QString path = body.value(QStringLiteral("path")).toString().trimmed();
+      // argv 给出时按命令行授权（细粒度），否则沿用只按可执行文件路径授权的老
+      // 语义。两条入口共用 bridge::BuildArgvWhitelistSpec，与 CLI 判定一致。
+      dscc::ArgvWhitelistSpec argv_spec;
+      if (body.contains(QStringLiteral("argv"))) {
+        bridge::ArgvWhitelistInput argv_input;
+        for (const QJsonValue& value : body.value(QStringLiteral("argv")).toArray()) {
+          argv_input.argv.push_back(value.toString().toStdString());
+        }
+        argv_input.allow_extra_args =
+            body.value(QStringLiteral("matchMode")).toString() == QStringLiteral("prefix");
+        argv_input.exec_path_override = path.toStdString();
+        for (const QJsonValue& value : body.value(QStringLiteral("argFileIndexes")).toArray()) {
+          argv_input.file_indexes.push_back(value.toInt(-1));
+        }
+        for (const QJsonValue& value : body.value(QStringLiteral("noArgFileIndexes")).toArray()) {
+          argv_input.no_file_indexes.push_back(value.toInt(-1));
+        }
+        const bridge::ArgvWhitelistParse parse = bridge::BuildArgvWhitelistSpec(argv_input);
+        if (!parse.ok) {
+          SetError(&r, 2, QString::fromStdString(parse.error));
+          return;
+        }
+        argv_spec = parse.spec;
+        path = QString::fromStdString(parse.exec_path);
+      }
       if (path.isEmpty()) {
-        SetError(&r, 2, QStringLiteral("path 不能为空"));
+        SetError(&r, 2, QStringLiteral("path 不能为空（或用 argv 给出完整命令行）"));
         return;
       }
       qint64 expire_date_ms = 0;
@@ -488,7 +536,8 @@ void RegisterInstanceRoutes(httplib::Server* server, const cli_support::AppConte
       }
       // 白名单最终要落到该实例的内核域上，而内核域是挂载时才建立的；盘不在本机时
       // 提交只会往后端记一条永远进不了内核的申请——这一判定同样由守护进程负责。
-      SetOpResult(&r, ctx.bridge.AddWhitelistToInstance(Q(req.matches[1]), path, expire_date_ms));
+      SetOpResult(&r, ctx.bridge.AddWhitelistToInstance(Q(req.matches[1]), path, expire_date_ms,
+                                                        argv_spec));
     });
   });
 

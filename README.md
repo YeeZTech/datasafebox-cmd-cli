@@ -112,8 +112,8 @@ dv <子命令组> <操作> [参数] [选项]
 | `show` | 查看实例详情 | `--section info\|whitelist\|exports\|all`（默认 all）。非 `info` 视图会把已授权申请自动提交到内核 |
 | `start` | 启动安全域实例 | `--force`（跳过确认）。仅创建者、仅「已授权」实例可启动；解锁 LUKS 盘并挂载到 `/mnt/<实例编号>` |
 | `delete` | 删除安全域实例 | `--force`（跳过确认）。运行中实例会卸载并格式化加密盘，数据不可恢复 |
-| `add-whitelist` | 添加应用白名单 | `-p, --path`（必填，自动解析动态依赖）、`--expire-date <日期>`（不填为永久）、`--reason`（≤500）。实例需运行中，提交后需审核 |
-| `remove-whitelist` | 移除应用白名单 | `-p, --path <路径或名称>`（必填）。同步移除内核白名单，需实例运行中 |
+| `add-whitelist` | 添加应用白名单 | `-p, --path`（自动解析动态依赖）、`--expire-date <日期>`（不填为永久）、`--reason`（≤500）；或用 `-- <程序> [参数...]` 按整条命令行授权，配 `--allow-extra-args` / `--arg-file <下标>` / `--no-arg-file <下标>`。实例需运行中，提交后需审核 |
+| `remove-whitelist` | 移除应用白名单 | `-p, --path <路径或名称>`（必填）。同一程序有多条按命令行授权的白名单时，用 `-- <程序> [参数...]` 指明移除哪条。同步移除内核白名单，需实例运行中 |
 | `import` | 导入文件到实例 | `-f, --file`（必填）。`.sealed` 文件用安全域私钥自动解密后写入挂载目录；实例需运行中 |
 | `resolve` | 解析路径所属实例 | `<路径> [--format json]`。判断路径是否为实例挂载路径；普通路径无需登录，供典枢客户端做导入前校验 |
 | `export` | 提交文件导出申请 | `-f, --files <路径,路径...>`（必填，逗号分隔）、`--reason`（≤500）。文件须位于实例挂载目录内，提交后需创建者审核；**导出申请没有期限，审核通过后永久有效** |
@@ -124,6 +124,12 @@ dv <子命令组> <操作> [参数] [选项]
 > 日期一律按 **UTC+8** 解释与展示，**与本机时区无关**——后端以 GMT+8 存储，若跟随本机时区，
 > 同一条命令在 UTC 主机上会把截止时刻整体推后 8 小时（落到次日早上），同一份运维脚本在不同
 > 机器上会得到不同的授权期限。展示时会带 `(UTC+8)` 后缀，便于核对。
+
+**细粒度应用白名单（`--` 之后的命令行）**：只按可执行文件路径授权，对解释器来说不成其为身份——
+批了 `/usr/bin/python3` 就等于批了它能跑的任何脚本。`--` 之后给出完整命令行即把授权收紧到这一条；
+其中凡是绝对路径且确实存在的参数，内容也会一并按哈希锁定，换个脚本就不再命中。
+命令行本身会作为一条申请文件交给审核人签名背书，本地改写 argv 不会放宽授权、只会让它拒绝下发。
+设计与约束见 [docs/fine-grained-whitelist-design.md](docs/fine-grained-whitelist-design.md)。
 
 - `dv instance add-whitelist`：不填为永久。
 - `dv instance create`：不填则默认**当前时间往后 60 天**，并进入交互界面告知期限、要求确认；
@@ -247,8 +253,11 @@ dv instance create -d DOM_xxx -n "开发实例1" --disk /dev/sdb1 --whitelist /u
     --expire-date 2026-07-30   # 不填 --expire-date 则默认 60 天并要求交互确认
 dv instance list              # 取 INS_xxx 编号；默认仅当前账号创建的实例
 dv instance start INS_xxx     # 仅「已授权」可启动：解锁并挂载加密盘到 /mnt/<实例编号>
-dv instance add-whitelist INS_xxx -p /usr/bin/python3 --reason "数据处理"   # 需审核
 dv instance add-whitelist INS_xxx -p /usr/bin/head --expire-date 2026-07-30   # 限期白名单：该日 23:59:59 失效
+# 细粒度：只授权这一条命令行，/opt/infer.py 的内容也一并按哈希锁定
+dv instance add-whitelist INS_xxx -- /usr/bin/python3 /opt/infer.py --batch 8
+dv instance add-whitelist INS_xxx --allow-extra-args -- /usr/bin/python3 /opt/infer.py  # 允许追加运行参数
+dv instance add-whitelist INS_xxx -- /usr/bin/java -jar /opt/app.jar         # 与解释器无关，java 同理
 dv instance import INS_xxx -f /data/report.xlsx.sealed     # .sealed 自动解密后导入
 dv instance export INS_xxx -f "/mnt/INS_xxx/result.csv" --reason "结果汇报"  # 需审核
 dv instance show INS_xxx --section exports    # 查看导出申请，并自动提交已授权项到内核

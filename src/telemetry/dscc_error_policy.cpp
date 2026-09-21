@@ -102,6 +102,15 @@ bool IsInternalDsccCode(int code) {
     case N::kTrammelPlatformUnsupported:
     case N::kTrammelInvalidDomainId:
     case N::kRemoveWhitelistMissingTrammelDomain:
+    // argv 白名单的 ioctl 载荷在 CoreLib 侧已经过 ValidateArgvWhitelistSpec，
+    // 走到这一层还超限/越界，说明两边的上限对不上或组装逻辑有 bug——不是用户
+    // 能改对的输入问题（那些在 kWhitelistArgv* 里，属正常拒绝，不上报）。
+    case N::kTrammelArgvEmpty:
+    case N::kTrammelArgvTooMany:
+    case N::kTrammelArgvTooLong:
+    case N::kTrammelArgvTooManyFileRefs:
+    case N::kTrammelArgvFileRefOutOfRange:
+    case N::kTrammelArgvInvalidMatchMode:
 
     // ---- 后端返回违反契约 ----
     // 网络抖动、业务失败码（kFailedResultCode）不算；解析不出来、该有的字段没有，

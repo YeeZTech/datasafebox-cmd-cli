@@ -627,8 +627,9 @@ grpc::Status DvAgentServiceImpl::CreateInstance(grpc::ServerContext*,
     }
     dscc::InstanceInfo info = daemon_convert::ToInstanceInfo(req->info());
     QString instance_code;
-    const auto result = bridge_.CreateInstance(info, QString::fromStdString(req->whitelist_path()),
-                                               req->expire_date_ms(), &instance_code);
+    const auto result = bridge_.CreateInstance(
+        info, QString::fromStdString(req->whitelist_path()), req->expire_date_ms(),
+        daemon_convert::FromProto(req->argv_whitelist()), &instance_code);
     SetFromOp(reply->mutable_status(), result);
     if (result.ok) {
       bridge_.SyncData();
@@ -742,9 +743,9 @@ grpc::Status DvAgentServiceImpl::AddWhitelist(grpc::ServerContext*,
     if (existing.has_value() && !EnsureInstanceLocal(*existing, "加白名单", reply)) {
       return grpc::Status::OK;
     }
-    SetFromOp(reply,
-              bridge_.AddWhitelistToInstance(
-                  instance_code, QString::fromStdString(req->file_path()), req->expire_date_ms()));
+    SetFromOp(reply, bridge_.AddWhitelistToInstance(
+                         instance_code, QString::fromStdString(req->file_path()),
+                         req->expire_date_ms(), daemon_convert::FromProto(req->argv_whitelist())));
     return grpc::Status::OK;
   });
 }

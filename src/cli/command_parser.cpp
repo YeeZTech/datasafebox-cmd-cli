@@ -130,6 +130,16 @@ void CommandParser::ParseArgs(int argc, char* argv[]) {
   while (arg_index < args_.size()) {
     const std::string& arg = args_[arg_index];
 
+    // 一切在 "--" 之后的都是别的程序的命令行，原样收下：`dv instance
+    // add-whitelist I1 -- /usr/bin/python3 infer.py --batch 8` 里的 --batch
+    // 属于 python，不是 dv 的选项。
+    if (arg == "--") {
+      for (size_t rest = arg_index + 1; rest < args_.size(); ++rest) {
+        options_.trailing_args.push_back(args_[rest]);
+      }
+      break;
+    }
+
     if (ParseGlobalOption(args_, &arg_index, &options_)) {
       continue;
     } else if (arg.length() >= 2 && arg[0] == '-' && arg[1] == '-') {

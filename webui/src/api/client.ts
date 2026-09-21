@@ -150,6 +150,14 @@ export interface InstanceApplyFileInfo {
   fileHash: string;
   fileSize: number;
   isMaster: number;
+  /** 细粒度条目才有：被授权的完整命令行，argv[0] 起。按路径授权的条目缺省。 */
+  argv?: string[];
+  /** "exact" 逐项全等；"prefix" 允许进程在其后追加运行参数。 */
+  matchMode?: "exact" | "prefix";
+  /** argv 中按文件内容哈希锁定的下标（脚本 / jar / js）。 */
+  argFileIndexes?: number[];
+  /** 已按 POSIX shell 引用渲染好的命令行，直接展示，不要在前端重新拼。 */
+  cmdlineText?: string;
 }
 
 export interface InstanceInfo {
@@ -227,6 +235,13 @@ export interface AuditInfo {
   /** 跨域聚合时注入：dscc 的审核条目本身不带安全域字段。 */
   domainCode?: string;
   domainName?: string;
+  /**
+   * 细粒度白名单申请里有一条"文件"其实是命令行本身：后端只存得下
+   * fileName/fileHash，于是整条命令行就放在 fileName 里，审核人签的是它的哈希。
+   * 网关把它解析出来放在这里——按命令行展示，别当文件名。
+   */
+  cmdlineText?: string;
+  matchMode?: "exact" | "prefix";
 }
 
 /** 服务端（dvagentd 主机）上的一个目录项。 */
@@ -408,8 +423,32 @@ export const instanceApi = {
   }) => api.post<{ ok: boolean; instanceCode: string }>("/api/instances", payload),
   start: (code: string) => api.post(`/api/instances/${encodeURIComponent(code)}/start`),
   remove: (code: string) => api.del(`/api/instances/${encodeURIComponent(code)}`),
-  addWhitelist: (code: string, path: string, expireDate?: string) =>
-    api.post(`/api/instances/${encodeURIComponent(code)}/whitelist`, { path, expireDate }),
+  /**
+   * argv 留空 = 按可执行文件路径授权（旧语义）。给了 argv 就是细粒度授权：
+   * 只有以这条命令行启动的进程才获得豁免，argv 中被 argFileIndexes 点名的参数
+   * 还会按文件内容哈希锁定。只按路径授权对解释器来说范围过宽——批了 python3
+   * 就等于批了它能跑的任何脚本。
+   *
+   * path 在给了 argv 时可省略：网关按 argv[0] 解析真实可执行文件（含 PATH 查找
+   * 与解符号链接），与 `dv instance add-whitelist -- ...` 同一套规则。
+   */
+  addWhitelist: (
+    code: string,
+    path: string,
+    expireDate?: string,
+    argv?: { argv: string[]; matchMode: "exact" | "prefix"; argFileIndexes?: number[] },
+  ) =>
+    api.post(`/api/instances/${encodeURIComponent(code)}/whitelist`, {
+      path,
+      expireDate,
+      ...(argv
+        ? {
+            argv: argv.argv,
+            matchMode: argv.matchMode,
+            argFileIndexes: argv.argFileIndexes ?? [],
+          }
+        : {}),
+    }),
   removeWhitelist: (code: string, fileCode: string) =>
     api.del(`/api/instances/${encodeURIComponent(code)}/whitelist/${encodeURIComponent(fileCode)}`),
   /** 可传单个路径或多个（对齐 dv instance export -f a,b,c）。 */

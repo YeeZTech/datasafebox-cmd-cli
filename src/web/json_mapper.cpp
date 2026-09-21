@@ -1,7 +1,9 @@
 #include "web/json_mapper.h"
 
+#include <QJsonArray>
 #include <QJsonDocument>
 
+#include "bridge/argv_whitelist_input.h"
 #include "utils/expire_date.h"
 #include "utils/utils.h"
 
@@ -61,6 +63,24 @@ QJsonObject ToJson(const dscc::InstanceApplyFileInfo& info) {
   object.insert(QStringLiteral("fileHash"), info.file_hash);
   object.insert(QStringLiteral("fileSize"), static_cast<qint64>(info.file_size));
   object.insert(QStringLiteral("isMaster"), info.is_master);
+  // 细粒度条目：把授权到底批了什么摊开给前端，而不是只给一个可执行文件名。
+  if (!info.argv_spec.IsEmpty()) {
+    QJsonArray argv;
+    for (const QString& argument : info.argv_spec.argv) {
+      argv.push_back(argument);
+    }
+    QJsonArray arg_file_indexes;
+    for (const int index : info.argv_spec.arg_file_indexes) {
+      arg_file_indexes.push_back(index);
+    }
+    object.insert(QStringLiteral("argv"), argv);
+    object.insert(QStringLiteral("matchMode"),
+                  info.argv_spec.match_mode == dscc::ArgvWhitelistSpec::kMatchPrefix
+                      ? QStringLiteral("prefix")
+                      : QStringLiteral("exact"));
+    object.insert(QStringLiteral("argFileIndexes"), arg_file_indexes);
+    object.insert(QStringLiteral("cmdlineText"), bridge::FormatCommandLine(info.argv_spec));
+  }
   return object;
 }
 
@@ -106,6 +126,16 @@ QJsonObject ToJson(const dscc::AuditInfo& info) {
   object.insert(QStringLiteral("status"), static_cast<int>(info.status));
   object.insert(QStringLiteral("statusText"), bridge::AuditStatusText(info.status));
   object.insert(QStringLiteral("instanceCode"), info.instance_code);
+  // 细粒度申请里有一条"文件"其实是命令行本身：后端只存得下 fileName/fileHash，
+  // 于是整条命令行就放在 fileName 里。前端要按命令行展示它，别当文件名。
+  QString cmdline;
+  int match_mode = 0;
+  if (bridge::ParseArgvDisplay(info.file_name, &cmdline, &match_mode)) {
+    object.insert(QStringLiteral("cmdlineText"), cmdline);
+    object.insert(QStringLiteral("matchMode"), match_mode == dscc::ArgvWhitelistSpec::kMatchPrefix
+                                                   ? QStringLiteral("prefix")
+                                                   : QStringLiteral("exact"));
+  }
   // 授权期限：0 = 永久。文案走 utils::FormatExpireDate 而不是 PutTimestamp——期限是
   // 后端以 GMT+8 存储的"当日 23:59:59"，按本机时区渲染会在 UTC 主机上整体推后 8 小时，
   // 显示出与用户输入不同的日期（同 dv audit whitelist-detail 的"有效期至"）。

@@ -31,9 +31,11 @@ TRAMMEL_BUNDLE_SOURCES=(
   syscall.c
   util.c
   fs.c
+  exec.c
   pipe.c
   domain.c
   whitelist.c
+  argv_whitelist.c
   net.c
   shm.c
   trammel_dev.c
@@ -51,6 +53,9 @@ TRAMMEL_FLATTEN_HEADERS=(
   pipe.h
   syscall.h
   trammel_dev.h
+  # argv_whitelist.h 引用 trammel_dev.h，而展平是按本列表顺序拼接的（脚本会
+  # 校验被依赖者必须排在前面），所以它只能排在 trammel_dev.h 之后。
+  argv_whitelist.h
   trammel_genl.h
   util.h
   whitelist.h

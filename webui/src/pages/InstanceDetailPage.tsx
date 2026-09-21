@@ -377,6 +377,8 @@ function RunningPage({ instance, onChanged }: { instance: InstanceInfo; onChange
     {
       applyCode: string; fileCode: string; appName: string; path: string; status: Status; time: string;
       applicant: string; expiry: string;
+      /** 细粒度条目才有：被授权的完整命令行，以及 exact/prefix 匹配模式。 */
+      cmdline?: string; matchMode?: "exact" | "prefix";
     }[]
   >([]);
   const [whitelistError, setWhitelistError] = useState("");
@@ -389,6 +391,12 @@ function RunningPage({ instance, onChanged }: { instance: InstanceInfo; onChange
   const [showWhitelistModal, setShowWhitelistModal] = useState(false);
   const [whitelistPath, setWhitelistPath] = useState("");
   const [whitelistSubmitting, setWhitelistSubmitting] = useState(false);
+  // 细粒度授权：主程序之后的运行参数。只按可执行文件授权对解释器来说范围过宽
+  // ——批了 python3 就等于批了它能跑的任何脚本——给了参数就把授权收紧到这一条
+  // 命令行。空数组 = 沿用按路径授权的老语义。
+  const [whitelistArgs, setWhitelistArgs] = useState<string[]>([]);
+  const [whitelistAllowExtraArgs, setWhitelistAllowExtraArgs] = useState(false);
+  const [showWhitelistArgPicker, setShowWhitelistArgPicker] = useState<number | null>(null);
   const [pendingRemoveCode, setPendingRemoveCode] = useState<string | null>(null);
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
 
@@ -424,7 +432,11 @@ function RunningPage({ instance, onChanged }: { instance: InstanceInfo; onChange
             .map((a) => ({
               applyCode: a.applyCode,
               fileCode: a.fileCode,
-              appName: a.fileName,
+              // 细粒度申请里命令行那一条的 fileName 存的就是整条命令行（后端只有
+              // 这一列放得下它），网关已经解析好放在 cmdlineText 里。
+              appName: a.cmdlineText ?? a.fileName,
+              cmdline: a.cmdlineText,
+              matchMode: a.matchMode,
               path: pathByFileCode.get(a.fileCode) ?? "-",
               status: auditStatus(a.status),
               time: a.createdAtText,
@@ -457,15 +469,29 @@ function RunningPage({ instance, onChanged }: { instance: InstanceInfo; onChange
     setWhitelistSubmitting(true);
     setWhitelistError("");
     try {
+      // 空白参数不提交：argv 里混进一个空串会变成进程实际不会传的那一项，
+      // 授权从此永远命中不了。
+      const args = whitelistArgs.map((a) => a.trim()).filter((a) => a.length > 0);
       // expireDate 留空 = 永久（与 dv instance add-whitelist 一致）。
+      // 给了参数才走细粒度授权：argv[0] 用主程序路径，与 shell 的习惯一致；
+      // 哪个参数按内容锁定由网关判定（绝对路径且确实存在的普通文件），与
+      // `dv instance add-whitelist -- ...` 共用 bridge::BuildArgvWhitelistSpec。
       await instanceApi.addWhitelist(
         instance.instanceCode,
         whitelistPath.trim(),
         whitelistExpire.trim() || undefined,
+        args.length > 0
+          ? {
+              argv: [whitelistPath.trim(), ...args],
+              matchMode: whitelistAllowExtraArgs ? "prefix" : "exact",
+            }
+          : undefined,
       );
       setShowWhitelistModal(false);
       setWhitelistPath("");
       setWhitelistExpire("");
+      setWhitelistArgs([]);
+      setWhitelistAllowExtraArgs(false);
       notify(t("whitelist.submitted"), "success");
       onChanged?.();
       loadWhitelistApplications();
@@ -985,6 +1011,62 @@ function RunningPage({ instance, onChanged }: { instance: InstanceInfo; onChange
           <Button onClick={() => setShowWhitelistPicker(true)}>{t("common.browse")}</Button>
         </div>
 
+        {/* 运行参数：给了就把授权收紧到这一条命令行（细粒度），不给就是按路径授权。 */}
+        <div style={{ fontSize: "14px", color: "var(--text-label)", margin: "20px 0 8px" }}>
+          {t("whitelist.argsLabel")}
+          <span style={{ fontSize: "13px", color: "#8c8c8c", marginLeft: 4 }}>
+            {t("whitelist.argsOptional")}
+          </span>
+        </div>
+        <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+          {whitelistArgs.map((arg, index) => (
+            <div key={index} style={{ display: "flex", gap: 8, alignItems: "center" }}>
+              <span style={{ fontSize: "12px", color: "var(--text-caption)", width: 34 }}>
+                {`[${index + 1}]`}
+              </span>
+              <input
+                value={arg}
+                onChange={(e) => {
+                  const next = [...whitelistArgs];
+                  next[index] = e.target.value;
+                  setWhitelistArgs(next);
+                }}
+                placeholder={t("whitelist.argPlaceholder")}
+                style={{
+                  flex: 1, height: 36, padding: "0 12px", borderRadius: 6,
+                  border: "1px solid #d9d9d9", fontSize: "14px", color: "var(--text-label)",
+                  outline: "none", boxSizing: "border-box",
+                }}
+              />
+              <Button onClick={() => setShowWhitelistArgPicker(index)}>{t("common.browse")}</Button>
+              <Button onClick={() => setWhitelistArgs(whitelistArgs.filter((_, i) => i !== index))}>
+                {t("common.remove")}
+              </Button>
+            </div>
+          ))}
+          <div>
+            <Button onClick={() => setWhitelistArgs([...whitelistArgs, ""])}>
+              {t("whitelist.addArg")}
+            </Button>
+          </div>
+        </div>
+
+        {whitelistArgs.length > 0 && (
+          <>
+            <label style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 12, fontSize: "14px", color: "var(--text-label)" }}>
+              <input
+                type="checkbox"
+                checked={whitelistAllowExtraArgs}
+                onChange={(e) => setWhitelistAllowExtraArgs(e.target.checked)}
+              />
+              {t("whitelist.allowExtraArgs")}
+            </label>
+            <div style={{ marginTop: 8, fontSize: "12px", color: "var(--text-caption)", lineHeight: 1.6 }}>
+              {t("whitelist.argsHint")}
+            </div>
+          </>
+        )}
+
         <div style={{ fontSize: "14px", color: "var(--text-label)", margin: "20px 0 12px" }}>
           {t("instance.expireAtPlain")}<span style={{ fontSize: "13px", color: "#8c8c8c", marginLeft: 4 }}>{t("whitelist.expireOptional")}</span>
         </div>
@@ -1027,8 +1109,21 @@ function RunningPage({ instance, onChanged }: { instance: InstanceInfo; onChange
           }}>
             <InfoField label={t("audit.applyCode")} value={selectedWhitelistDetail.applyCode} />
             <InfoField label={t("audit.applicant")} value={selectedWhitelistDetail.applicant} />
-            <InfoField label={t("whitelist.appName")} value={selectedWhitelistDetail.appName} />
+            <InfoField
+              label={selectedWhitelistDetail.cmdline ? t("whitelist.cmdline") : t("whitelist.appName")}
+              value={selectedWhitelistDetail.appName}
+            />
             <InfoField label={t("audit.fileCode")} value={selectedWhitelistDetail.fileCode} />
+            {selectedWhitelistDetail.matchMode && (
+              <InfoField
+                label={t("whitelist.matchMode")}
+                value={
+                  selectedWhitelistDetail.matchMode === "prefix"
+                    ? t("whitelist.matchModePrefix")
+                    : t("whitelist.matchModeExact")
+                }
+              />
+            )}
             <div style={{ display: "flex", flexDirection: "column", gap: 4, alignItems: "flex-start" }}>
               <span style={{ fontSize: "14px", color: "var(--text-caption)" }}>{t("common.status")}</span>
               <StatusBadge status={selectedWhitelistDetail.status} />
@@ -1075,6 +1170,22 @@ function RunningPage({ instance, onChanged }: { instance: InstanceInfo; onChange
         confirmLabel={t("common.add")}
         onPick={setWhitelistPath}
         onClose={() => setShowWhitelistPicker(false)}
+      />
+      {/* 参数里的脚本/jar 等文件。走服务端浏览是有意的：只有绝对路径才能被按
+          内容锁定，内核侧没有调用方的工作目录去解析相对路径。 */}
+      <ServerFilePicker
+        open={showWhitelistArgPicker !== null}
+        mode="file"
+        title={t("whitelist.pickArgFile")}
+        initialPath="/"
+        confirmLabel={t("common.add")}
+        onPick={(picked) => {
+          if (showWhitelistArgPicker === null) return;
+          const next = [...whitelistArgs];
+          next[showWhitelistArgPicker] = picked;
+          setWhitelistArgs(next);
+        }}
+        onClose={() => setShowWhitelistArgPicker(null)}
       />
 
       <ConfirmDialog

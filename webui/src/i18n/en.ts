@@ -377,6 +377,23 @@ export const en: Record<MsgKey, string> = {
   "whitelist.removeConfirm":
     "Once removed, the program can no longer access data in the instance, and the kernel whitelist entry is removed as well. Remove it?",
   "whitelist.submitted": "Whitelist request submitted, awaiting review by the security domain creator",
+  "whitelist.argsLabel": "Arguments",
+  "whitelist.argsOptional": "(optional; without them the grant covers the program path alone)",
+  "whitelist.addArg": "Add argument",
+  "whitelist.argPlaceholder": "e.g. /opt/infer.py or --batch",
+  "whitelist.allowExtraArgs": "Let the process append further arguments",
+  "whitelist.argsHint":
+    "With arguments, the grant covers only this one command line. Authorizing an " +
+    "interpreter by its path alone is far too broad - approving python3 approves every " +
+    "script it can be pointed at. Any argument that is an absolute path to an existing " +
+    "file also has its content pinned by hash, so swapping the script revokes the grant. " +
+    "A relative path cannot be pinned: the kernel has no caller working directory to " +
+    "resolve it against.",
+  "whitelist.cmdline": "Authorized command line",
+  "whitelist.matchMode": "Match mode",
+  "whitelist.matchModeExact": "Exact (the command line must match in full)",
+  "whitelist.matchModePrefix": "Prefix (further arguments allowed)",
+  "whitelist.pickArgFile": "Pick argument file",
 
   // ---- 通用（续 3）----
   "common.view": "View",

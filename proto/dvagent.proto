@@ -221,6 +221,9 @@ message InstanceApplyFileInfo {
   string file_hash = 4;
   uint64 file_size = 5;
   int32 is_master = 6;
+  // Set on a command-line-pinned entry, so `dv instance show` and the web UI
+  // can display what was actually authorized rather than just the executable.
+  ArgvWhitelist argv_whitelist = 7;
 }
 
 message InstanceInfo {
@@ -338,7 +341,25 @@ message CreateInstanceRequest {
   // instance and to the whitelist that ships with it - the backend stamps the
   // one value onto both.
   int64 expire_date_ms = 4;
+  // Pins the command line of the whitelist that ships with the instance;
+  // empty keeps the path-only behaviour. whitelist_path stays the executable.
+  ArgvWhitelist argv_whitelist = 5;
 }
+// Fine-grained ("argv") process whitelist. Authorizing an interpreter by its
+// path alone authorizes every script it can be pointed at; these fields pin
+// the command line instead. Absent argv = the path-only whitelist, unchanged.
+message ArgvWhitelist {
+  // argv as the process will pass it, argv[0] included.
+  repeated string argv = 1;
+  // 0 = exact (argv must match in full), 1 = prefix (the process may append).
+  // Mirrors TRAMMEL_ARGV_MATCH_* in trammel_dev.h.
+  uint32 match_mode = 2;
+  // Indexes into argv naming a file whose content is pinned by hash - the
+  // script, the jar, the js. Must be absolute paths: the kernel has no caller
+  // working directory to resolve a relative one against.
+  repeated uint32 arg_file_indexes = 3;
+}
+
 message WhitelistRequest {
   string instance_code = 1;
   string file_path = 2;
@@ -346,6 +367,8 @@ message WhitelistRequest {
   // Requested absolute deadline, epoch ms; 0 = permanent. Recorded by the
   // backend and read back from it at submit time; the client stores nothing.
   int64 expire_date_ms = 4;
+  // Empty for a path-only whitelist. file_path stays the executable.
+  ArgvWhitelist argv_whitelist = 5;
 }
 message WhitelistRef {
   string instance_code = 1;

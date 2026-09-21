@@ -2,6 +2,7 @@
 #include <iostream>
 #include <memory>
 
+#include "bridge/argv_whitelist_input.h"
 #include "cli/command.h"
 #include "cli/command_support.h"
 #include "cli/commands/instance/actions.h"
@@ -87,15 +88,23 @@ int ShowCommand::Run(const cli_support::AppContext& ctx, const CommandOptions& o
     output::PrintSectionHeader("应用白名单申请");
     bool any = false;
     TablePrinter table;
-    table.SetHeaders({"#", "申请编号", "应用名称", "状态", "有效期至", "申请时间"});
+    table.SetHeaders({"#", "申请编号", "应用/命令行", "状态", "有效期至", "申请时间"});
     int index = 1;
     for (const dscc::AuditInfo& audit : audits) {
       if (audit.instance_code != instance->instance_code) {
         continue;
       }
       any = true;
-      table.AddRow({std::to_string(index++), ToStd(audit.apply_code),
-                    audit.file_name.isEmpty() ? "-" : ToStd(audit.file_name),
+      // 细粒度条目的 file_name 存的是整条命令行（后端只有这一列放得下它），
+      // 按命令行展示才说得清到底批了什么。
+      QString cmdline;
+      int match_mode = 0;
+      const std::string subject =
+          bridge::ParseArgvDisplay(audit.file_name, &cmdline, &match_mode)
+              ? ToStd(cmdline + QStringLiteral(" [") + bridge::MatchModeText(match_mode) +
+                      QStringLiteral("]"))
+              : (audit.file_name.isEmpty() ? "-" : ToStd(audit.file_name));
+      table.AddRow({std::to_string(index++), ToStd(audit.apply_code), subject,
                     ToStd(bridge::AuditStatusText(audit.status)), FormatExpireAt(audit.expire_at),
                     ToStd(bridge::FormatTimestamp(audit.created_at))});
     }

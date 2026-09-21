@@ -9,6 +9,9 @@
 struct CommandOptions {
   std::map<std::string, std::string> options;
   std::vector<std::string> positional_args;
+  // "--" 之后的原样参数：那是要被授权的程序的命令行，不是 dv 的选项。
+  // 见 command_parser.cpp 的解析循环与 `dv instance add-whitelist`。
+  std::vector<std::string> trailing_args;
   std::string format;  // output format: table, json
   std::string env;     // 本次调用的环境覆盖（--env）：test / prod，空表示未指定
   bool force;
@@ -27,6 +30,8 @@ struct CommandOptions {
   std::string GetPositionalArg(size_t index, const std::string& default_value = "") const {
     return (index < positional_args.size()) ? positional_args[index] : default_value;
   }
+
+  bool HasTrailingArgs() const { return !trailing_args.empty(); }
 };
 
 class CommandParser {

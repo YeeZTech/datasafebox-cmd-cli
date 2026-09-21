@@ -59,6 +59,26 @@ struct DomainInfo {
   QString creator_name;
 };
 
+// dscc::ArgvWhitelistSpec 的镜像（细粒度应用白名单）。只按可执行文件授权对
+// 解释器来说不成其为身份：批了 /usr/bin/python3 就等于批了它能跑的任何脚本，
+// java -jar / node / bash / perl 同理。这里把授权收紧到一条命令行，并点名
+// 哪几个参数是文件、其内容要一并按哈希锁定。与解释器无关：由下发方点名。
+// 对应内核 struct trammel_ioctl_add_proc_argv_whitelist。
+struct ArgvWhitelistSpec {
+  enum MatchMode {
+    kMatchExact = 0,   // argv 逐项全等
+    kMatchPrefix = 1,  // 前缀一致即可，进程可以再追加参数
+  };
+
+  // 与进程实际传的一致，含 argv[0]。为空表示不带 argv 约束，即旧的按路径授权。
+  QStringList argv;
+  int match_mode = kMatchExact;
+  // argv 中"这一项是文件"的下标。必须是绝对路径：内核侧没有调用方的工作目录。
+  QList<int> arg_file_indexes;
+
+  bool IsEmpty() const { return argv.isEmpty(); }
+};
+
 struct InstanceApplyFileInfo {
   QString file_name;
   QString file_path;
@@ -66,6 +86,9 @@ struct InstanceApplyFileInfo {
   QString file_hash;
   uint64_t file_size = 0;
   int is_master = -1;
+  // 细粒度条目才有；按路径授权的条目为空。argv 本身不出本机（file_path 也不），
+  // 后端存的、审核人签的是命令行那一行的哈希。
+  ArgvWhitelistSpec argv_spec;
 };
 
 struct InstanceInfo {
@@ -347,12 +370,19 @@ class DsccBridge {
 
   OpResult CreateInstance(const dscc::InstanceInfo& info, const QString& whitelist_path,
                           qint64 expire_date_ms, QString* instance_code_out = nullptr);
+  // 同上，但随实例下发的白名单被钉在一条命令行上（见 ArgvWhitelistSpec）。
+  OpResult CreateInstance(const dscc::InstanceInfo& info, const QString& whitelist_path,
+                          qint64 expire_date_ms, const dscc::ArgvWhitelistSpec& argv_spec,
+                          QString* instance_code_out);
   OpResult StartInstance(const QString& instance_code);
   OpResult DeleteInstance(const QString& instance_code);
   // expire_date_ms：申请的授权截止时刻（epoch 毫秒），0 = 永久。后端记录，提交内核
   // 时再从后端取回；本地不保存任何用于判定的时限状态。
   OpResult AddWhitelistToInstance(const QString& instance_code, const QString& file_path,
                                   qint64 expire_date_ms);
+  // 细粒度形式：file_path 仍是可执行文件，argv_spec 把授权钉在它可以被怎样启动上。
+  OpResult AddWhitelistToInstance(const QString& instance_code, const QString& file_path,
+                                  qint64 expire_date_ms, const dscc::ArgvWhitelistSpec& argv_spec);
   OpResult RemoveWhitelistFromInstance(const QString& instance_code, const QString& file_code);
   // 导出申请没有时限：后端对 applyType=2 不存任何截止时刻，审核通过即永久有效。
   OpResult ExportFileFromInstance(const QString& instance_code, const QString& file_path);

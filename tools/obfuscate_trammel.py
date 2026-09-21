@@ -261,9 +261,34 @@ CONST_ALIAS_ALLOWLIST = {
     "_PAGE_RW",
 }
 
+# Kernel container/iteration macros that take a struct-member *name* as a bare
+# argument. That argument is indistinguishable from an ordinary identifier, so
+# unless it is listed here the member declaration gets renamed while this use of
+# it does not, and the flattened module fails to compile. Each entry is
+# (owner_arg_idx, member_arg_idx): the owner arg names the iterator whose
+# pointed-to struct owns the member, and the member arg is rewritten to match
+# that struct's renamed field. Positions follow the kernel macro signatures.
 FIELD_MACRO_SIGNATURES = {
+    # list_for_each_entry(pos, head, member)
     "list_for_each_entry": (0, 2),
+    # list_for_each_entry_safe(pos, n, head, member)
     "list_for_each_entry_safe": (0, 3),
+    # hash_for_each_possible(name, obj, member, key)
+    "hash_for_each_possible": (1, 2),
+    # hash_for_each_safe(name, bkt, tmp, obj, member)
+    "hash_for_each_safe": (3, 4),
+}
+
+# Same problem, but the owner is named by an explicit *type* argument rather than
+# an iterator expression, e.g. container_of(ptr, type, member). Each entry is
+# (type_arg_idx, member_arg_idx); the type arg is parsed directly (it is the
+# struct that owns the member) instead of having its type inferred. Without this
+# the bare member argument is renamed as whatever identifier happens to be in
+# scope with that name - which, when a local shares the member's name (as in
+# container_of(head, struct X, head)), is the local's rename, not the field's.
+TYPE_OWNER_FIELD_MACRO_SIGNATURES = {
+    # container_of(ptr, type, member)
+    "container_of": (1, 2),
 }
 
 
@@ -2073,12 +2098,46 @@ def needs_space(prev_text: str, curr_text: str) -> bool:
     return False
 
 
+def collect_field_macro_member_positions(state: FileState) -> Set[int]:
+    """Code-index positions of the bare struct-member-name argument of a field
+    macro (list_for_each_entry, container_of, ...).
+
+    Those arguments are field references, not variables, and are resolved later
+    by rewrite_final_state against the owning struct. The per-file rename pass
+    must leave them untouched so the original field name survives for that
+    lookup - otherwise, when the member name happens to collide with a local
+    (e.g. a callback whose parameter shares the member's name in
+    container_of(param, struct T, param)), the pass rewrites the field argument
+    as the local and the flattened module no longer compiles."""
+    positions: Set[int] = set()
+    tokens = state.code_tokens
+    idx = 0
+    while idx + 1 < len(tokens):
+        token = tokens[idx]
+        spec = FIELD_MACRO_SIGNATURES.get(token.text)
+        if spec is None:
+            spec = TYPE_OWNER_FIELD_MACRO_SIGNATURES.get(token.text)
+        if token.kind != "ident" or spec is None or tokens[idx + 1].text != "(":
+            idx += 1
+            continue
+        close_idx = find_matching(tokens, idx + 1, "(", ")")
+        args = split_top_level(tokens[idx + 2 : close_idx], ",")
+        member_arg_idx = spec[1]
+        if len(args) > member_arg_idx:
+            member_tokens = args[member_arg_idx]
+            if len(member_tokens) == 1 and member_tokens[0].kind == "ident":
+                positions.add(member_tokens[0].code_index)
+        idx = close_idx + 1
+    return positions
+
+
 def rewrite_file(
     state: FileState,
     global_mapping: Dict[str, str],
     local_mapping: Dict[Tuple[str, str, str], str],
 ) -> str:
     function_ranges = sorted(state.functions, key=lambda item: item.body_start)
+    field_macro_member_positions = collect_field_macro_member_positions(state)
     current_function: Optional[FunctionInfo] = None
     next_idx = 0
     out_parts: List[str] = []
@@ -2126,7 +2185,11 @@ def rewrite_file(
                 current_function = None
 
         text = token.text
-        if token.kind == "ident":
+        if token.kind == "ident" and token.code_index in field_macro_member_positions:
+            # A field-macro member argument: keep the original field name so
+            # rewrite_final_state can resolve it against the owning struct.
+            pass
+        elif token.kind == "ident":
             is_member_context = prev_token_text in {".", "->"}
             is_tag_context = prev_token_text in {"struct", "union", "enum"}
             if not is_member_context and current_function is not None and not is_tag_context:
@@ -2364,6 +2427,7 @@ def collect_macro_field_argument_positions(
     state: FileState,
     function_returns: Dict[str, TypeRef],
     field_types: Dict[str, Dict[str, TypeRef]],
+    known_types: Set[str],
 ) -> Dict[int, str]:
     positions: Dict[int, str] = {}
     cache: Dict[Tuple[str, int], TypeRef] = {}
@@ -2372,12 +2436,17 @@ def collect_macro_field_argument_positions(
     while idx + 1 < len(tokens):
         token = tokens[idx]
         spec = FIELD_MACRO_SIGNATURES.get(token.text)
-        if token.kind != "ident" or spec is None or tokens[idx + 1].text != "(":
+        type_spec = TYPE_OWNER_FIELD_MACRO_SIGNATURES.get(token.text)
+        if (
+            token.kind != "ident"
+            or (spec is None and type_spec is None)
+            or tokens[idx + 1].text != "("
+        ):
             idx += 1
             continue
         close_idx = find_matching(tokens, idx + 1, "(", ")")
         args = split_top_level(tokens[idx + 2 : close_idx], ",")
-        owner_arg_idx, member_arg_idx = spec
+        owner_arg_idx, member_arg_idx = spec if spec is not None else type_spec
         if len(args) <= max(owner_arg_idx, member_arg_idx):
             idx = close_idx + 1
             continue
@@ -2385,6 +2454,17 @@ def collect_macro_field_argument_positions(
         member_tokens = args[member_arg_idx]
         owner_tokens = args[owner_arg_idx]
         if len(member_tokens) != 1 or member_tokens[0].kind != "ident" or not owner_tokens:
+            idx = close_idx + 1
+            continue
+
+        # container_of and friends name the owner as a type token sequence
+        # ("struct X"); parse it directly rather than inferring an expression's
+        # type.
+        if type_spec is not None:
+            owner_type = parse_type_prefix(owner_tokens, known_types)
+            owner = owner_from_iterator_type(owner_type)
+            if owner is not None:
+                positions[member_tokens[0].code_index] = owner
             idx = close_idx + 1
             continue
 
@@ -2505,6 +2585,7 @@ def rewrite_final_state(
         state,
         function_returns,
         field_types,
+        known_types,
     )
     designated_field_positions = collect_designated_initializer_positions(
         state,

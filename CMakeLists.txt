@@ -209,6 +209,11 @@ set(DV_SHARED_SOURCES
     # 会拒绝的名字，`POST /api/domains` 也必须拒绝。权威规则在 CoreLib 的
     # ops::ValidateDomainName 并由 OpTask 强制执行，这里只是瘦客户端的前置副本。
     src/utils/utils.cpp
+    # 细粒度应用白名单的命令行解析与校验。同样放进共享层：`dv instance
+    # add-whitelist -- ...` 与 `POST /api/instances/:code/whitelist` 必须对
+    # "哪个参数算文件""什么样的命令行算合法"给出同一个答案。权威规则在 CoreLib
+    # 的 dscc::ValidateArgvWhitelistSpec 并由 dvagentd 强制执行，这里是前置副本。
+    src/bridge/argv_whitelist_input.cpp
     # Sentry 上报门面与启动上下文采集。放进共享层是因为 dv / dvwebd / dvagentd
     # 三个进程都要上报，且必须给出同一套 tag/context 形状——否则同一次故障在
     # Sentry 上会分裂成互相对不上的三种事件。
@@ -425,6 +430,20 @@ target_include_directories(telemetry_policy_contract PRIVATE
 )
 target_link_libraries(telemetry_policy_contract PRIVATE Qt5::Core)
 add_test(NAME telemetry_policy_contract COMMAND telemetry_policy_contract)
+
+# 细粒度白名单的输入契约。守的是"这条命令行会变成什么样的授权"：哪个参数被按
+# 内容锁定、相对路径会不会被悄悄放过、渲染给审核人的那行会不会丢掉引号。
+# 只依赖 bridge 层的自由函数与 Qt5Core，不需要守护进程或会话。
+add_executable(argv_whitelist_contract
+    test/argv_whitelist_contract.cpp
+    src/bridge/argv_whitelist_input.cpp
+    src/utils/utils.cpp
+)
+target_include_directories(argv_whitelist_contract PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/src
+)
+target_link_libraries(argv_whitelist_contract PRIVATE Qt5::Core)
+add_test(NAME argv_whitelist_contract COMMAND argv_whitelist_contract)
 
 add_executable(cli_contract_smoke
     test/cli_contract_smoke.cpp

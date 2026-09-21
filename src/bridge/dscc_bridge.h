@@ -84,6 +84,11 @@ class DsccBridge {
   // 用 whitelist_path 跑 ldd 生成应用白名单申请文件。成功时回填 instance_code。
   OpResult CreateInstance(const dscc::InstanceInfo& info, const QString& whitelist_path,
                           qint64 expire_date_ms, QString* instance_code_out = nullptr);
+  // 同上，但随实例下发的白名单被钉在一条命令行上。argv_spec 为空即等价于上面
+  // 那个重载（见 dscc/core/interface/user_assets.h 的 ArgvWhitelistSpec）。
+  OpResult CreateInstance(const dscc::InstanceInfo& info, const QString& whitelist_path,
+                          qint64 expire_date_ms, const dscc::ArgvWhitelistSpec& argv_spec,
+                          QString* instance_code_out);
   OpResult StartInstance(const QString& instance_code);
   // 恢复"运行中"实例的实机状态（重挂载 LUKS + 重注册内核域），机器重启后
   // 自愈用。幂等：挂载完好时不动任何东西。成功时 *domain_id_out 为当前生效
@@ -94,6 +99,10 @@ class DsccBridge {
   // 时再从后端取回；本地不保存任何用于判定的时限状态。
   OpResult AddWhitelistToInstance(const QString& instance_code, const QString& file_path,
                                   qint64 expire_date_ms);
+  // 细粒度形式：file_path 仍是可执行文件，argv_spec 把授权钉在它可以被怎样启动
+  // 上。argv_spec 为空即等价于上面那个重载。
+  OpResult AddWhitelistToInstance(const QString& instance_code, const QString& file_path,
+                                  qint64 expire_date_ms, const dscc::ArgvWhitelistSpec& argv_spec);
   OpResult RemoveWhitelistFromInstance(const QString& instance_code, const QString& file_code);
   // 导出申请没有时限：后端对 applyType=2 不存任何截止时刻，审核通过即永久有效。
   OpResult ExportFileFromInstance(const QString& instance_code, const QString& file_path);

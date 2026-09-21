@@ -90,6 +90,15 @@ dscc::InstanceInfo FromProto(const dvagent::v1::InstanceInfo& p) {
     fi.file_hash = Q(f.file_hash());
     fi.file_size = f.file_size();
     fi.is_master = f.is_master();
+    for (const auto& argument : f.argv_whitelist().argv()) {
+      fi.argv_spec.argv.push_back(Q(argument));
+    }
+    if (!fi.argv_spec.argv.isEmpty()) {
+      fi.argv_spec.match_mode = static_cast<int>(f.argv_whitelist().match_mode());
+      for (const auto index : f.argv_whitelist().arg_file_indexes()) {
+        fi.argv_spec.arg_file_indexes.push_back(static_cast<int>(index));
+      }
+    }
     o.instance_apply_files.append(fi);
   }
   return o;
@@ -574,8 +583,36 @@ OpResult DsccBridge::DeleteMessage(const QString& message_code) {
       [](auto* s, auto* c, const auto& r, auto* rep) { return s->DeleteMessage(c, r, rep); });
 }
 
+namespace {
+
+// dscc::ArgvWhitelistSpec -> 线上表示。空 spec 一个字段都不落，守护进程那边
+// 读到空 argv 就是原来的按路径授权。
+template <typename RequestT>
+void FillArgvWhitelist(const dscc::ArgvWhitelistSpec& spec, RequestT* req) {
+  if (spec.IsEmpty()) {
+    return;
+  }
+  dvagent::v1::ArgvWhitelist* out = req->mutable_argv_whitelist();
+  for (const QString& argument : spec.argv) {
+    out->add_argv(S(argument));
+  }
+  out->set_match_mode(static_cast<uint32_t>(spec.match_mode));
+  for (const int index : spec.arg_file_indexes) {
+    out->add_arg_file_indexes(static_cast<uint32_t>(index));
+  }
+}
+
+}  // namespace
+
 OpResult DsccBridge::CreateInstance(const dscc::InstanceInfo& info, const QString& whitelist_path,
                                     qint64 expire_date_ms, QString* instance_code_out) {
+  return CreateInstance(info, whitelist_path, expire_date_ms, dscc::ArgvWhitelistSpec(),
+                        instance_code_out);
+}
+
+OpResult DsccBridge::CreateInstance(const dscc::InstanceInfo& info, const QString& whitelist_path,
+                                    qint64 expire_date_ms, const dscc::ArgvWhitelistSpec& argv_spec,
+                                    QString* instance_code_out) {
   dvagent::v1::CreateInstanceRequest req;
   auto* pi = req.mutable_info();
   pi->set_instance_name(S(info.instance_name));
@@ -583,6 +620,7 @@ OpResult DsccBridge::CreateInstance(const dscc::InstanceInfo& info, const QStrin
   pi->set_disk_partition(S(info.disk_partition));
   req.set_whitelist_path(S(whitelist_path));
   req.set_expire_date_ms(expire_date_ms);
+  FillArgvWhitelist(argv_spec, &req);
   dvagent::v1::InstanceReply reply;
   auto ctx = Impl::Context(kOpTimeoutMs);
   const auto st = impl_->stub->CreateInstance(ctx.get(), req, &reply);
@@ -617,10 +655,18 @@ OpResult DsccBridge::DeleteInstance(const QString& instance_code) {
 
 OpResult DsccBridge::AddWhitelistToInstance(const QString& instance_code, const QString& file_path,
                                             qint64 expire_date_ms) {
+  return AddWhitelistToInstance(instance_code, file_path, expire_date_ms,
+                                dscc::ArgvWhitelistSpec());
+}
+
+OpResult DsccBridge::AddWhitelistToInstance(const QString& instance_code, const QString& file_path,
+                                            qint64 expire_date_ms,
+                                            const dscc::ArgvWhitelistSpec& argv_spec) {
   dvagent::v1::WhitelistRequest req;
   req.set_instance_code(S(instance_code));
   req.set_file_path(S(file_path));
   req.set_expire_date_ms(expire_date_ms);
+  FillArgvWhitelist(argv_spec, &req);
   return RunStatus<dvagent::v1::DvAgent::Stub, dvagent::v1::WhitelistRequest,
                    dvagent::v1::StatusReply>(
       impl_->stub.get(), req,
