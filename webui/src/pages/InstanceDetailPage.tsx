@@ -718,8 +718,10 @@ function RunningPage({ instance, onChanged }: { instance: InstanceInfo; onChange
               rows={whitelistApplications}
               columns={[
                 { key: "applyCode", title: t("audit.applyCode"), value: (item) => item.applyCode || "-" },
-                { key: "appName", title: t("whitelist.appName"), width: "220px", value: (item) => item.appName || "-" },
-                { key: "path", title: t("common.path"), width: "320px", value: (item) => item.path || "-" },
+                // 应用名称是完整命令行（含参数），路径只是其中的可执行文件，前者才是
+                // 需要看全的那一列——上限给宽的那个，不要反过来。
+                { key: "appName", title: t("whitelist.appName"), width: "320px", value: (item) => item.appName || "-" },
+                { key: "path", title: t("common.path"), width: "240px", value: (item) => item.path || "-" },
                 { key: "status", title: t("common.status"), render: (item) => <StatusBadge status={item.status} /> },
                 { key: "time", title: t("instance.appliedAt"), value: (item) => item.time || "-" },
                 {

@@ -461,12 +461,17 @@ export function EllipsisText({ value, beforeChars, afterChars, style }: {
   );
 }
 
+/** 未声明 width 的列的宽度上限。列宽永远贴合内容，这只是内容特别长时的截断点：
+ * 没有这道上限，一条超长的命令行或路径会把本该均分进各道列间隙的空间全抢走，
+ * 表头看上去就又是"有的挤成一团、有的隔着半屏"。 */
+const DEFAULT_COLUMN_MAX = "240px";
+
 export interface GridTableColumn<T> {
   key: string;
   title: string;
-  /** 该列内容的最大宽度（如 "320px"），超出后交给省略号处理；不传则不设上限，
-   * 贴合本列最宽的那格内容。注意这是单元格上的 max-width，不是 grid 轨道尺寸——
-   * 轨道本身恒为 max-content，见下方函数注释。 */
+  /** 该列的宽度上限（如 "320px"），内容超出后交给省略号处理；不传则用
+   * DEFAULT_COLUMN_MAX。注意这是上限不是列宽：内容短的时候列只占内容那么宽，
+   * 富余空间一律进列间隙，见下方函数注释。 */
   width?: string;
   align?: "left" | "center" | "right";
   /** 纯文本列：按列宽自适应省略（装得下就整条显示），悬停可见全文。 */
@@ -476,11 +481,25 @@ export interface GridTableColumn<T> {
 }
 
 /**
- * 用 CSS Grid 铺的表格：表头和所有数据行是同一个 grid 容器里的子项，所以列边界
- * 天然对齐。列宽必须受父容器约束，不能用 max-content；否则一条很长的命令行或
- * 路径会把整个页面撑宽。未指定宽度的列均分剩余空间，指定 width 的列以该值为
- * 上限；文字通过 EllipsisText 截断并保留 title。窄屏下由外层滚动容器承接最小宽度，
- * 滚动范围只在表格内部，绝不溢出页面。
+ * 用 CSS Grid 铺的表格：表头和所有数据行是同一个 grid 容器里的子项，浏览器按
+ * "每一列里最宽的那格内容" 统一计算列宽，表头与数据行的列边界因此天然对齐。
+ *
+ * 轨道尺寸函数一律用 fit-content(上限)，这是同时满足"列间距均衡"和"绝不撑宽页面"
+ * 的唯一写法，两个失败过的写法都别再试：
+ *   * 纯 max-content（只在单元格上加 max-width 限宽）：某些列的轨道不受上限约束，
+ *     一条长路径就能把整个表撑到比容器还宽，页面横向溢出。
+ *   * minmax(0, 320px) 这类带定长 max 的轨道：CSS Grid 的 Maximize Tracks 步骤会在
+ *     对齐（justify-content）生效前，把任何带定长 max 的轨道抢先撑到那个上限，哪怕
+ *     该列内容很短——于是"路径"列固定占满 320px，文字只占前半截，后半截是死白，
+ *     抢走的空间也不再进入各列间隙，剩下的列反而挤在一起。
+ * fit-content(N) 的增长上限是 min(内容宽, N)：内容短就只占内容那么宽，内容长就在 N
+ * 处截断（EllipsisText 出省略号并保留 title），任何情况下都不会超过 N。轨道吃饱之后
+ * 剩下的富余空间由 justify-content: space-between 均分进每一道列间隙，而不是分给某
+ * 一列内部，各列间距因此天然一致；gap 参数只是这道间隙的下限。
+ *
+ * 容器装不下时也不会溢出：单元格的 min-width: 0 让轨道基准尺寸为 0，Maximize Tracks
+ * 把可用空间"均分"给各轨道、到各自上限即冻结，短列先吃饱、长列分摊余下的，超出部分
+ * 走省略号。窄屏下由外层滚动容器承接 minWidth，滚动范围只在表格内部。
  */
 export function GridTable<T>({ columns, rows, rowKey, gap = 24, style }: {
   columns: GridTableColumn<T>[];
@@ -528,11 +547,11 @@ export function GridTable<T>({ columns, rows, rowKey, gap = 24, style }: {
     <div style={{ maxWidth: "100%", overflowX: "auto" }}>
       <div style={{
         display: "grid",
-        // 普通列保留至少 96px，避免状态、操作等短列在窄屏被压成不可点击的零宽；
-        // 宽列最多占其声明的宽度，剩余空间由普通列均分。
         gridTemplateColumns: columns
-          .map((column) => column.width ? `minmax(0, ${column.width})` : "minmax(96px, 1fr)")
+          .map((column) => `fit-content(${column.width ?? DEFAULT_COLUMN_MAX})`)
           .join(" "),
+        // 富余空间均分进各道列间隙（而不是塞进某一列内部），见上方函数注释。
+        justifyContent: "space-between",
         width: "100%",
         minWidth: "720px",
         columnGap: gap,
