@@ -1,6 +1,7 @@
 #include <algorithm>
 #include <iostream>
 #include <memory>
+#include <vector>
 
 #include "bridge/argv_whitelist_input.h"
 #include "cli/command.h"
@@ -86,32 +87,57 @@ int ShowCommand::Run(const cli_support::AppContext& ctx, const CommandOptions& o
       return a.created_at > b.created_at;
     });
     output::PrintSectionHeader("应用白名单申请");
-    bool any = false;
-    TablePrinter table;
-    table.SetHeaders({"#", "申请编号", "应用/命令行", "状态", "有效期至", "申请时间"});
-    int index = 1;
+    // 一条申请展开成多行（主程序、命令行本身、被锁定的参数文件、ldd 依赖），
+    // 这里一条申请只占一行：主程序行给状态与时限，命令行那一行给展示主体。
+    struct WhitelistRow {
+      QString apply_code;
+      dscc::AuditInfo head;  // 主程序行，没有就退回该申请的第一行
+      std::string subject;
+      bool subject_from_cmdline = false;
+    };
+    std::vector<WhitelistRow> rows;
     for (const dscc::AuditInfo& audit : audits) {
       if (audit.instance_code != instance->instance_code) {
         continue;
       }
-      any = true;
+      auto it = std::find_if(rows.begin(), rows.end(), [&audit](const WhitelistRow& row) {
+        return row.apply_code == audit.apply_code;
+      });
+      if (it == rows.end()) {
+        rows.push_back(WhitelistRow{audit.apply_code, audit,
+                                    audit.file_name.isEmpty() ? "-" : ToStd(audit.file_name),
+                                    false});
+        it = std::prev(rows.end());
+      } else if (audit.is_master) {
+        // 主程序行才是整单的状态与时限来源；它不一定第一个到。
+        it->head = audit;
+        if (!it->subject_from_cmdline) {
+          it->subject = audit.file_name.isEmpty() ? "-" : ToStd(audit.file_name);
+        }
+      }
       // 细粒度条目的 file_name 存的是整条命令行（后端只有这一列放得下它），
       // 按命令行展示才说得清到底批了什么。
       QString cmdline;
       int match_mode = 0;
-      const std::string subject =
-          bridge::ParseArgvDisplay(audit.file_name, &cmdline, &match_mode)
-              ? ToStd(cmdline + QStringLiteral(" [") + bridge::MatchModeText(match_mode) +
-                      QStringLiteral("]"))
-              : (audit.file_name.isEmpty() ? "-" : ToStd(audit.file_name));
-      table.AddRow({std::to_string(index++), ToStd(audit.apply_code), subject,
-                    ToStd(bridge::AuditStatusText(audit.status)), FormatExpireAt(audit.expire_at),
-                    ToStd(bridge::FormatTimestamp(audit.created_at))});
+      if (bridge::ParseArgvDisplay(audit.file_name, &cmdline, &match_mode)) {
+        it->subject = ToStd(cmdline + QStringLiteral(" [") + bridge::MatchModeText(match_mode) +
+                            QStringLiteral("]"));
+        it->subject_from_cmdline = true;
+      }
     }
-    if (any) {
-      table.Print();
-    } else {
+    if (rows.empty()) {
       output::PrintInfo("暂无应用白名单申请。");
+    } else {
+      TablePrinter table;
+      table.SetHeaders({"#", "申请编号", "应用/命令行", "状态", "有效期至", "申请时间"});
+      int index = 1;
+      for (const WhitelistRow& row : rows) {
+        table.AddRow({std::to_string(index++), ToStd(row.apply_code), row.subject,
+                      ToStd(bridge::AuditStatusText(row.head.status)),
+                      FormatExpireAt(row.head.expire_at),
+                      ToStd(bridge::FormatTimestamp(row.head.created_at))});
+      }
+      table.Print();
     }
   }
 

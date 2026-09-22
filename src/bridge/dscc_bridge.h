@@ -101,8 +101,11 @@ class DsccBridge {
                                   qint64 expire_date_ms);
   // 细粒度形式：file_path 仍是可执行文件，argv_spec 把授权钉在它可以被怎样启动
   // 上。argv_spec 为空即等价于上面那个重载。
+  // apply_reason 是申请人自己写的理由，审核人连同命令行一起看到；空则沿用后端
+  // 原本收到的通用文案。
   OpResult AddWhitelistToInstance(const QString& instance_code, const QString& file_path,
-                                  qint64 expire_date_ms, const dscc::ArgvWhitelistSpec& argv_spec);
+                                  qint64 expire_date_ms, const dscc::ArgvWhitelistSpec& argv_spec,
+                                  const QString& apply_reason = QString());
   OpResult RemoveWhitelistFromInstance(const QString& instance_code, const QString& file_code);
   // 导出申请没有时限：后端对 applyType=2 不存任何截止时刻，审核通过即永久有效。
   OpResult ExportFileFromInstance(const QString& instance_code, const QString& file_path);

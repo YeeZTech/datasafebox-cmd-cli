@@ -55,6 +55,11 @@ int RemoveWhitelistCommand::Run(const cli_support::AppContext& ctx, const Comman
   if (!EnsureInstanceRunning(*instance, "移除应用白名单")) {
     return cli_support::kInvalidStateErrorCode;
   }
+  // 和添加同一道关：移除要同步删掉内核条目，而内核域只在盘挂在本机时才存在。
+  // 盘不在本机就放行，等于告诉用户已经移除，而本地内核条目原封不动。
+  if (!EnsureInstanceLocallyAvailable(*instance, "移除应用白名单")) {
+    return cli_support::kInvalidStateErrorCode;
+  }
 
   // 把应用路径/名称解析为后端 fileCode（取自本地 acl 申请文件）。
   // 兼容三种输入：规范化真实路径（命中新条目，如 /usr/bin/python3.8）、原始符号链接路径

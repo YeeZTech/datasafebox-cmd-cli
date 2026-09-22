@@ -272,6 +272,9 @@ message AuditInfo {
   uint64 created_at = 8;
   string instance_code = 9;
   uint64 expire_at = 10;  // epoch ms on the server clock, 0 = permanent
+  // 一条白名单申请会展开成多行：主程序、命令行本身、被内容锁定的参数文件、
+  // ldd 依赖。想「一条申请一行」的调用方按这个标志挑主程序行。
+  bool is_master = 11;
 }
 
 message MessageInfo {
@@ -369,6 +372,9 @@ message WhitelistRequest {
   int64 expire_date_ms = 4;
   // Empty for a path-only whitelist. file_path stays the executable.
   ArgvWhitelist argv_whitelist = 5;
+  // 申请人自己写的理由，审核人会连同命令行一起看到。空则沿用后端原本收到的
+  // 那句通用文案。
+  string apply_reason = 6;
 }
 message WhitelistRef {
   string instance_code = 1;

@@ -126,6 +126,10 @@ QJsonObject ToJson(const dscc::AuditInfo& info) {
   object.insert(QStringLiteral("status"), static_cast<int>(info.status));
   object.insert(QStringLiteral("statusText"), bridge::AuditStatusText(info.status));
   object.insert(QStringLiteral("instanceCode"), info.instance_code);
+  // 一条白名单申请展开成多条：主程序、命令行本身、被内容锁定的参数文件、ldd
+  // 依赖。前端要「一条申请一行」，就得认得出哪条是主程序——状态、时限、可移除
+  // 的 fileCode 都以它为准。
+  object.insert(QStringLiteral("isMaster"), info.is_master);
   // 细粒度申请里有一条"文件"其实是命令行本身：后端只存得下 fileName/fileHash，
   // 于是整条命令行就放在 fileName 里。前端要按命令行展示它，别当文件名。
   QString cmdline;

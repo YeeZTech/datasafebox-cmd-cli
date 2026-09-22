@@ -2,6 +2,7 @@
 #include <iostream>
 #include <memory>
 
+#include "bridge/argv_whitelist_input.h"
 #include "cli/command.h"
 #include "cli/command_support.h"
 #include "cli/commands/audit/actions.h"
@@ -114,6 +115,10 @@ int ListCommand::Run(const cli_support::AppContext& ctx, const CommandOptions& o
     struct PendingWhitelist {
       dscc::AuditInfo audit;
       QString domain_code;
+      // 细粒度申请里有一行存的是整条命令行；审核人靠它区分同一个程序的多条
+      // 授权，只显示程序名等于让人盲签。
+      std::string subject;
+      bool subject_from_cmdline = false;
     };
     std::vector<PendingWhitelist> pending;
     for (const dscc::DomainInfo& domain : domains) {
@@ -127,12 +132,27 @@ int ListCommand::Run(const cli_support::AppContext& ctx, const CommandOptions& o
           continue;
         }
         // 一条申请可能对应多条文件记录，按申请编号去重。
-        const bool seen =
-            std::any_of(pending.begin(), pending.end(), [&audit](const PendingWhitelist& item) {
+        auto it =
+            std::find_if(pending.begin(), pending.end(), [&audit](const PendingWhitelist& item) {
               return item.audit.apply_code == audit.apply_code;
             });
-        if (!seen) {
-          pending.push_back(PendingWhitelist{audit, domain.domain_code});
+        if (it == pending.end()) {
+          pending.push_back(
+              PendingWhitelist{audit, domain.domain_code,
+                               audit.file_name.isEmpty() ? "-" : ToStd(audit.file_name), false});
+          it = std::prev(pending.end());
+        } else if (audit.is_master) {
+          it->audit = audit;
+          if (!it->subject_from_cmdline) {
+            it->subject = audit.file_name.isEmpty() ? "-" : ToStd(audit.file_name);
+          }
+        }
+        QString cmdline;
+        int match_mode = 0;
+        if (bridge::ParseArgvDisplay(audit.file_name, &cmdline, &match_mode)) {
+          it->subject = ToStd(cmdline + QStringLiteral(" [") + bridge::MatchModeText(match_mode) +
+                              QStringLiteral("]"));
+          it->subject_from_cmdline = true;
         }
       }
     }
@@ -147,12 +167,11 @@ int ListCommand::Run(const cli_support::AppContext& ctx, const CommandOptions& o
       output::PrintInfo("暂无待审核的应用白名单申请。");
     } else {
       TablePrinter table;
-      table.SetHeaders({"#", "申请编号", "申请方", "应用名称", "申请时间", "安全域实例名称"});
+      table.SetHeaders({"#", "申请编号", "申请方", "应用/命令行", "申请时间", "安全域实例名称"});
       int index = 1;
       for (const PendingWhitelist& item : pending) {
         table.AddRow({std::to_string(index++), ToStd(item.audit.apply_code),
-                      ResolveDisplayName(runtime, item.audit.applicant_user_id),
-                      item.audit.file_name.isEmpty() ? "-" : ToStd(item.audit.file_name),
+                      ResolveDisplayName(runtime, item.audit.applicant_user_id), item.subject,
                       ToStd(bridge::FormatTimestamp(item.audit.created_at)),
                       ResolveInstanceName(runtime, item.domain_code, item.audit.instance_code)});
       }

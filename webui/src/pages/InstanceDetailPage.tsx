@@ -4,7 +4,7 @@ import { Upload, ExternalLink, Download, Trash2 } from "lucide-react";
 
 import {
   ApiError, auditApi, instanceApi, isInstanceLocallyAvailable, jobApi,
-  type InstanceInfo, type SessionInfo,
+  type AuditInfo, type InstanceInfo, type SessionInfo,
 } from "../api/client";
 import { userNameOr, warmUserNames } from "../api/userNames";
 import { useInstanceStatus, useKernelEvents } from "../api/instanceStatus";
@@ -419,6 +419,11 @@ function RunningPage({ instance, onChanged }: { instance: InstanceInfo; onChange
    * 应用白名单表格：申请编号/状态/申请时间只有审核记录（auditApi.list("whitelist")）
    * 才有，路径只有已批准列表 applyFiles 才有——两边字段互补，各取所长后按 fileCode
    * 拼在一起。待审核/已拒绝的申请在 applyFiles 里没有对应项，路径显示"-"。
+   *
+   * 一条申请会展开成多条 AuditInfo（主程序 + 命令行本身 + 被内容锁定的参数文件 +
+   * ldd 依赖），这张表要的是「一条申请一行」，所以先按 applyCode 分组：状态、时限、
+   * 可移除的 fileCode 取主程序那条，展示主体优先用命令行那条。不分组的话 libc
+   * 这类依赖会各占一行，还各带一个「移除」按钮。
    */
   function loadWhitelistApplications() {
     auditApi.list("whitelist", instance.domainCode)
@@ -426,25 +431,35 @@ function RunningPage({ instance, onChanged }: { instance: InstanceInfo; onChange
         const pathByFileCode = new Map(
           (instance.applyFiles ?? []).map((f) => [f.fileCode, f.filePath]),
         );
+        const groups = new Map<string, AuditInfo[]>();
+        r.audits
+          .filter((a) => a.instanceCode === instance.instanceCode)
+          .forEach((a) => {
+            const list = groups.get(a.applyCode);
+            if (list) list.push(a);
+            else groups.set(a.applyCode, [a]);
+          });
         setWhitelistApplications(
-          r.audits
-            .filter((a) => a.instanceCode === instance.instanceCode)
-            .map((a) => ({
-              applyCode: a.applyCode,
-              fileCode: a.fileCode,
-              // 细粒度申请里命令行那一条的 fileName 存的就是整条命令行（后端只有
-              // 这一列放得下它），网关已经解析好放在 cmdlineText 里。
-              appName: a.cmdlineText ?? a.fileName,
-              cmdline: a.cmdlineText,
-              matchMode: a.matchMode,
-              path: pathByFileCode.get(a.fileCode) ?? "-",
-              status: auditStatus(a.status),
-              time: a.createdAtText,
-              applicant: a.applicantUserId,
+          Array.from(groups.values()).map((group) => {
+            const head = group.find((a) => a.isMaster) ?? group[0];
+            // 细粒度申请里命令行那一条的 fileName 存的就是整条命令行（后端只有
+            // 这一列放得下它），网关已经解析好放在 cmdlineText 里。
+            const argv = group.find((a) => a.cmdlineText);
+            return {
+              applyCode: head.applyCode,
+              fileCode: head.fileCode,
+              appName: argv?.cmdlineText ?? head.fileName,
+              cmdline: argv?.cmdlineText,
+              matchMode: argv?.matchMode,
+              path: pathByFileCode.get(head.fileCode) ?? "-",
+              status: auditStatus(head.status),
+              time: head.createdAtText,
+              applicant: head.applicantUserId,
               // expireAtText 里只有"永久"是中文，日期部分是 yyyy-MM-dd HH:mm:ss (UTC+8)，
               // 语言无关；所以按 expireAt 判永久，其余照用网关渲染好的那串。
-              expiry: a.expireAt ? (a.expireAtText || "-") : t("common.permanent"),
-            }))
+              expiry: head.expireAt ? (head.expireAtText || "-") : t("common.permanent"),
+            };
+          })
         );
         setWhitelistError("");
       })

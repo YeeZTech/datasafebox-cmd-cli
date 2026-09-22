@@ -45,6 +45,46 @@ int WhitelistDetailCommand::Run(const cli_support::AppContext& ctx, const Comman
   }
   const AuditMatch& first = matches.front();
 
+  // 命令行那一行是整单的主体：审核人签的就是它的哈希。先找出来，表格和 JSON
+  // 都要用。
+  QString apply_cmdline;
+  int apply_match_mode = 0;
+  bool has_cmdline = false;
+  for (const AuditMatch& match : matches) {
+    if (bridge::ParseArgvDisplay(match.audit.file_name, &apply_cmdline, &apply_match_mode)) {
+      has_cmdline = true;
+      break;
+    }
+  }
+
+  if (options.format == "json") {
+    TablePrinter json_table;
+    json_table.SetHeaders({"申请编号", "所属安全域", "申请方", "安全域实例编号", "状态", "状态码",
+                           "有效期至", "申请时间", "命令行", "匹配模式", "文件编号", "文件名称",
+                           "文件哈希", "文件大小", "是否主程序"});
+    for (const AuditMatch& match : matches) {
+      QString row_cmdline;
+      int row_match_mode = 0;
+      const bool row_is_cmdline =
+          bridge::ParseArgvDisplay(match.audit.file_name, &row_cmdline, &row_match_mode);
+      json_table.AddRow({ToStd(first.audit.apply_code), ToStd(first.domain.domain_name),
+                         ResolveDisplayName(runtime, first.audit.applicant_user_id),
+                         ToStd(first.audit.instance_code),
+                         ToStd(bridge::AuditStatusText(first.audit.status)),
+                         std::to_string(first.audit.status),
+                         instance_commands::FormatExpireAt(first.audit.expire_at),
+                         ToStd(bridge::FormatTimestamp(first.audit.created_at)),
+                         has_cmdline ? ToStd(apply_cmdline) : "",
+                         has_cmdline ? ToStd(bridge::MatchModeText(apply_match_mode)) : "",
+                         ToStd(match.audit.file_code),
+                         row_is_cmdline ? ToStd(row_cmdline) : ToStd(match.audit.file_name),
+                         ToStd(match.audit.file_hash), std::to_string(match.audit.file_size),
+                         match.audit.is_master ? "true" : "false"});
+    }
+    json_table.PrintJson();
+    return 0;
+  }
+
   std::vector<std::pair<std::string, std::string>> items = {
       {"申请编号", ToStd(first.audit.apply_code)},
       {"所属安全域", ToStd(first.domain.domain_name)},
@@ -75,6 +115,9 @@ int WhitelistDetailCommand::Run(const cli_support::AppContext& ctx, const Comman
         "该进程只有以这条命令行启动时才获得豁免；被按内容锁定的参数文件改动后同样失效。");
     break;
   }
+  if (!has_cmdline) {
+    output::PrintInfo("这是一条按可执行文件授权的白名单：该程序以任何命令行启动都获得豁免。");
+  }
 
   output::PrintSectionHeader("申请文件");
   TablePrinter table;
@@ -98,10 +141,14 @@ int WhitelistDetailCommand::Run(const cli_support::AppContext& ctx, const Comman
 void WhitelistDetailCommand::PrintHelp() const {
   std::cout << "查看应用白名单申请详情 (dv audit whitelist-detail)" << std::endl;
   std::cout << std::endl;
-  std::cout << "用法: dv audit whitelist-detail <申请编号>" << std::endl;
+  std::cout << "用法: dv audit whitelist-detail <申请编号> [--format <格式>]" << std::endl;
+  std::cout << std::endl;
+  std::cout << "选项:" << std::endl;
+  std::cout << "  --format <格式>  输出格式: table (默认), json" << std::endl;
   std::cout << std::endl;
   std::cout << "示例:" << std::endl;
   std::cout << "  dv audit whitelist-detail APPLY_xxx" << std::endl;
+  std::cout << "  dv audit whitelist-detail APPLY_xxx --format json" << std::endl;
 }
 
 }  // namespace

@@ -745,7 +745,8 @@ grpc::Status DvAgentServiceImpl::AddWhitelist(grpc::ServerContext*,
     }
     SetFromOp(reply, bridge_.AddWhitelistToInstance(
                          instance_code, QString::fromStdString(req->file_path()),
-                         req->expire_date_ms(), daemon_convert::FromProto(req->argv_whitelist())));
+                         req->expire_date_ms(), daemon_convert::FromProto(req->argv_whitelist()),
+                         QString::fromStdString(req->apply_reason())));
     return grpc::Status::OK;
   });
 }
@@ -758,9 +759,16 @@ grpc::Status DvAgentServiceImpl::RemoveWhitelist(grpc::ServerContext*,
     if (!EnsureSession(reply)) {
       return grpc::Status::OK;
     }
-    SetFromOp(reply,
-              bridge_.RemoveWhitelistFromInstance(QString::fromStdString(req->instance_code()),
-                                                  QString::fromStdString(req->file_code())));
+    // 和 AddWhitelist 同一道关：移除要同步删掉内核条目，而内核里的安全域只在
+    // 本机挂载着时才存在。放行一个远端卷的移除，等于把本地内核条目留在原地却
+    // 告诉用户已经删掉了。
+    const QString instance_code = QString::fromStdString(req->instance_code());
+    const auto existing = bridge_.DetailInstance(instance_code);
+    if (existing.has_value() && !EnsureInstanceLocal(*existing, "移除白名单", reply)) {
+      return grpc::Status::OK;
+    }
+    SetFromOp(reply, bridge_.RemoveWhitelistFromInstance(instance_code,
+                                                         QString::fromStdString(req->file_code())));
     return grpc::Status::OK;
   });
 }

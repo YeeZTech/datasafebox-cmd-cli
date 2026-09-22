@@ -506,12 +506,16 @@ export default function DomainDetailPage({
           else groups.set(a.applyCode, [a]);
         });
         setWhitelistRows(Array.from(groups.values()).map(group => {
-          const first = group[0];
+          // 主程序那条给状态、时限与 fileCode；命令行那条（fileName 里存的就是整条
+          // 命令行，网关解析后放在 cmdlineText）才说得清到底批了什么——同一个
+          // 可执行文件可以有多条按命令行授权，只显示程序名等于让人盲签。
+          const first = group.find(a => a.isMaster) ?? group[0];
+          const argv = group.find(a => a.cmdlineText);
           return {
             applicant: resolveDisplayName(first.applicantUserId),
             instance: resolveInstanceName(first.instanceCode),
             instanceCode: first.instanceCode,
-            app: first.fileName || "-",
+            app: argv?.cmdlineText || first.fileName || "-",
             files: group.length,
             created: first.createdAtText,
             status: auditStatus(first.status),
@@ -521,7 +525,10 @@ export default function DomainDetailPage({
             // 但 expireAt <= 0 时后端给的是中文"永久"（utils::FormatExpireDate），
             // 那一句必须走词典——日期部分是语言中立的，只有它不是。
             expiry: first.expireAt ? (first.expireAtText || "-") : t("common.permanent"),
-            dependencyFiles: group.map(g => ({ name: g.fileName, hash: g.fileHash || "-" })),
+            dependencyFiles: group.map(g => ({
+              name: g.cmdlineText ? `${t("whitelist.cmdline")}: ${g.cmdlineText}` : g.fileName,
+              hash: g.fileHash || "-",
+            })),
             fileCode: first.fileCode,
           };
         }));

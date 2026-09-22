@@ -116,6 +116,7 @@ dscc::AuditInfo FromProto(const dvagent::v1::AuditInfo& p) {
   o.created_at = p.created_at();
   o.instance_code = Q(p.instance_code());
   o.expire_at = p.expire_at();
+  o.is_master = p.is_master();
   return o;
 }
 
@@ -661,11 +662,13 @@ OpResult DsccBridge::AddWhitelistToInstance(const QString& instance_code, const 
 
 OpResult DsccBridge::AddWhitelistToInstance(const QString& instance_code, const QString& file_path,
                                             qint64 expire_date_ms,
-                                            const dscc::ArgvWhitelistSpec& argv_spec) {
+                                            const dscc::ArgvWhitelistSpec& argv_spec,
+                                            const QString& apply_reason) {
   dvagent::v1::WhitelistRequest req;
   req.set_instance_code(S(instance_code));
   req.set_file_path(S(file_path));
   req.set_expire_date_ms(expire_date_ms);
+  req.set_apply_reason(S(apply_reason.trimmed()));
   FillArgvWhitelist(argv_spec, &req);
   return RunStatus<dvagent::v1::DvAgent::Stub, dvagent::v1::WhitelistRequest,
                    dvagent::v1::StatusReply>(

@@ -226,6 +226,12 @@ export interface AuditInfo {
   statusText: string;
   instanceCode: string;
   createdAtText: string;
+  /**
+   * 主程序行标志。一条白名单申请会展开成多条：主程序、命令行本身、被内容锁定的
+   * 参数文件、ldd 依赖。要「一条申请一行」就按 applyCode 分组，再取 isMaster 那条
+   * 的状态/时限/fileCode——命令行那条只用来展示批的是什么。
+   */
+  isMaster?: boolean;
   /** "whitelist" | "export" | "instance"，跨域聚合时用于区分条目来源。 */
   kind?: string;
   /** 授权截止时刻（epoch 毫秒），0 = 永久。 */

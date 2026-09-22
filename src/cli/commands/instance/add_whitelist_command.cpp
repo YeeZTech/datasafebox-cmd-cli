@@ -181,7 +181,7 @@ int AddWhitelistCommand::Run(const cli_support::AppContext& ctx, const CommandOp
   }
 
   const bridge::OpResult result = runtime.bridge.AddWhitelistToInstance(
-      instance->instance_code, ToQ(canonical_app_path), expire_date_ms, argv_spec);
+      instance->instance_code, ToQ(canonical_app_path), expire_date_ms, argv_spec, ToQ(reason));
   if (!result.ok) {
     output::PrintError(ToStd(result.error));
     return cli_support::kGeneralErrorCode;

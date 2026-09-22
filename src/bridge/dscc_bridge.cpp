@@ -1006,7 +1006,8 @@ OpResult DsccBridge::AddWhitelistToInstance(const QString& instance_code, const 
 
 OpResult DsccBridge::AddWhitelistToInstance(const QString& instance_code, const QString& file_path,
                                             qint64 expire_date_ms,
-                                            const dscc::ArgvWhitelistSpec& argv_spec) {
+                                            const dscc::ArgvWhitelistSpec& argv_spec,
+                                            const QString& apply_reason) {
   if (!assets_) {
     return NotReady();
   }
@@ -1026,8 +1027,9 @@ OpResult DsccBridge::AddWhitelistToInstance(const QString& instance_code, const 
                         NotificationText(notification, QStringLiteral("添加应用白名单失败")));
         }
       });
-  const dscc::Handle handle = assets_->AddWhitelistToInstance(
-      instance_code.trimmed(), file_path.trimmed(), expire_date_ms, argv_spec);
+  const dscc::Handle handle =
+      assets_->AddWhitelistToInstance(instance_code.trimmed(), file_path.trimmed(), expire_date_ms,
+                                      argv_spec, apply_reason.trimmed());
   waiter.SetOperationId(handle.GetOperationId());
   handle.Submit();
   return waiter.Exec();
