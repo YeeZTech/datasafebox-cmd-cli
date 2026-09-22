@@ -1124,10 +1124,13 @@ function RunningPage({ instance, onChanged }: { instance: InstanceInfo; onChange
           }}>
             <InfoField label={t("audit.applyCode")} value={selectedWhitelistDetail.applyCode} />
             <InfoField label={t("audit.applicant")} value={selectedWhitelistDetail.applicant} />
-            <InfoField
-              label={selectedWhitelistDetail.cmdline ? t("whitelist.cmdline") : t("whitelist.appName")}
-              value={selectedWhitelistDetail.appName}
-            />
+            {selectedWhitelistDetail.cmdline ? (
+              <div style={{ gridColumn: "1 / -1", fontSize: "16px", color: "var(--text-label)", fontWeight: 500, wordBreak: "break-all" }}>
+                {selectedWhitelistDetail.appName}
+              </div>
+            ) : (
+              <InfoField label={t("whitelist.appName")} value={selectedWhitelistDetail.appName} />
+            )}
             <InfoField label={t("audit.fileCode")} value={selectedWhitelistDetail.fileCode} />
             {selectedWhitelistDetail.matchMode && (
               <InfoField

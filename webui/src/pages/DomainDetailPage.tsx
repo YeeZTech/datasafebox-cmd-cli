@@ -526,7 +526,8 @@ export default function DomainDetailPage({
             // 那一句必须走词典——日期部分是语言中立的，只有它不是。
             expiry: first.expireAt ? (first.expireAtText || "-") : t("common.permanent"),
             dependencyFiles: group.map(g => ({
-              name: g.cmdlineText ? `${t("whitelist.cmdline")}: ${g.cmdlineText}` : g.fileName,
+              // 命令行本身直接展示，避免在有限表格空间里重复无信息量的前缀。
+              name: g.cmdlineText || g.fileName,
               hash: g.fileHash || "-",
             })),
             fileCode: first.fileCode,

@@ -389,7 +389,6 @@ export const en: Record<MsgKey, string> = {
     "file also has its content pinned by hash, so swapping the script revokes the grant. " +
     "A relative path cannot be pinned: the kernel has no caller working directory to " +
     "resolve it against.",
-  "whitelist.cmdline": "Authorized command line",
   "whitelist.matchMode": "Match mode",
   "whitelist.matchModeExact": "Exact (the command line must match in full)",
   "whitelist.matchModePrefix": "Prefix (further arguments allowed)",

@@ -360,7 +360,6 @@ export const zh = {
     "批了 python3 等于批了它能跑的任何脚本。参数里凡是绝对路径且确实存在的文件，" +
     "其内容也会一并按哈希锁定，换个脚本就不再命中。相对路径无法锁定：内核侧没有" +
     "调用方的工作目录去解析它。",
-  "whitelist.cmdline": "授权的命令行",
   "whitelist.matchMode": "匹配模式",
   "whitelist.matchModeExact": "全等（命令行必须逐项一致）",
   "whitelist.matchModePrefix": "前缀（允许追加运行参数）",
