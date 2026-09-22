@@ -108,9 +108,9 @@ int WhitelistDetailCommand::Run(const cli_support::AppContext& ctx, const Comman
     }
     // 命令文本本身就是最清楚的标题；不要再在标题和字段名中重复“命令行”。
     output::PrintDetailBox(
-        ToStd(cmdline), {{"匹配模式", ToStd(bridge::MatchModeText(match_mode))},
-                         {"哈希", match.audit.file_hash.isEmpty() ? "-"
-                                                                   : ToStd(match.audit.file_hash)}});
+        ToStd(cmdline),
+        {{"匹配模式", ToStd(bridge::MatchModeText(match_mode))},
+         {"哈希", match.audit.file_hash.isEmpty() ? "-" : ToStd(match.audit.file_hash)}});
     output::PrintInfo(
         "该进程只有以这条命令行启动时才获得豁免；被按内容锁定的参数文件改动后同样失效。");
     break;
@@ -128,9 +128,9 @@ int WhitelistDetailCommand::Run(const cli_support::AppContext& ctx, const Comman
     const bool is_cmdline = bridge::ParseArgvDisplay(match.audit.file_name, &cmdline, nullptr);
     table.AddRow({std::to_string(index++),
                   match.audit.file_code.isEmpty() ? "-" : ToStd(match.audit.file_code),
-                  is_cmdline ? ToStd(cmdline)
-                             : (match.audit.file_name.isEmpty() ? "-"
-                                                                : ToStd(match.audit.file_name)),
+                  is_cmdline
+                      ? ToStd(cmdline)
+                      : (match.audit.file_name.isEmpty() ? "-" : ToStd(match.audit.file_name)),
                   match.audit.file_hash.isEmpty() ? "-" : ToStd(match.audit.file_hash)});
   }
   table.Print();

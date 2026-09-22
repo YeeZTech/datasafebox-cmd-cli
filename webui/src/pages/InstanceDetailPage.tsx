@@ -401,6 +401,11 @@ function RunningPage({ instance, onChanged }: { instance: InstanceInfo; onChange
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
 
   const mountPath = `/mnt/${instance.instanceCode}`;
+  // applyFiles 是父页面异步刷新的。把其内容纳入依赖，避免新申请最初只显示
+  // 主程序名/路径“-”，而父数据到达后列表仍沿用旧快照。
+  const whitelistApplyFilesKey = (instance.applyFiles ?? [])
+    .map((file) => `${file.fileCode}:${file.filePath}:${file.cmdlineText ?? ""}`)
+    .join("|");
 
   // 数据卷在不在这台机器上。同一账号在多台机器登录时，别的机器上创建的实例也会
   // 同步到本机，但这里既没有那块盘也挂不上——导入/导出/白名单/删除全都做不了，
@@ -465,7 +470,7 @@ function RunningPage({ instance, onChanged }: { instance: InstanceInfo; onChange
       })
       .catch((e: ApiError) => setWhitelistError(e.message));
   }
-  useEffect(loadWhitelistApplications, [instance.instanceCode, instance.domainCode]);
+  useEffect(loadWhitelistApplications, [instance.instanceCode, instance.domainCode, whitelistApplyFilesKey]);
 
   async function handleRemoveWhitelist(code: string) {
     setPendingRemoveCode(null);

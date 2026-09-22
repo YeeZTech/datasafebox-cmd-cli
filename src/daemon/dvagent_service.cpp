@@ -743,10 +743,17 @@ grpc::Status DvAgentServiceImpl::AddWhitelist(grpc::ServerContext*,
     if (existing.has_value() && !EnsureInstanceLocal(*existing, "加白名单", reply)) {
       return grpc::Status::OK;
     }
-    SetFromOp(reply, bridge_.AddWhitelistToInstance(
-                         instance_code, QString::fromStdString(req->file_path()),
-                         req->expire_date_ms(), daemon_convert::FromProto(req->argv_whitelist()),
-                         QString::fromStdString(req->apply_reason())));
+    const auto result = bridge_.AddWhitelistToInstance(
+        instance_code, QString::fromStdString(req->file_path()), req->expire_date_ms(),
+        daemon_convert::FromProto(req->argv_whitelist()),
+        QString::fromStdString(req->apply_reason()));
+    SetFromOp(reply, result);
+    // 申请创建接口只说明服务端已受理；命令行、依赖和 filePath 要等下一轮
+    // CoreLib 同步才会完整落入本地缓存。成功响应必须等到这里，WebUI 收到它后
+    // 刷新便能直接读取完整记录，而不需要按时间猜测后端何时同步完。
+    if (result.ok) {
+      bridge_.SyncData();
+    }
     return grpc::Status::OK;
   });
 }
@@ -801,9 +808,13 @@ grpc::Status DvAgentServiceImpl::AuditRequest(grpc::ServerContext*,
     if (!EnsureSession(reply)) {
       return grpc::Status::OK;
     }
-    SetFromOp(reply, bridge_.AuditRequest(QString::fromStdString(req->audit_code()),
-                                          QString::fromStdString(req->file_code()), req->approved(),
-                                          QString::fromStdString(req->reason())));
+    const auto result = bridge_.AuditRequest(
+        QString::fromStdString(req->audit_code()), QString::fromStdString(req->file_code()),
+        req->approved(), QString::fromStdString(req->reason()));
+    SetFromOp(reply, result);
+    if (result.ok) {
+      bridge_.SyncData();
+    }
     return grpc::Status::OK;
   });
 }
