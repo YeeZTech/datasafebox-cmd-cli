@@ -476,20 +476,11 @@ export interface GridTableColumn<T> {
 }
 
 /**
- * 用 CSS Grid 铺的表格：表头和所有数据行是同一个 grid 容器里的子项，浏览器按
- * "每一列里最宽的那格内容" 统一计算列宽，表头与数据行的列边界因此天然对齐；
- * 列间距用 justify-content: space-between 撑开，多出来的空间均分进每一道列
- * 间隙，而不是分给某一列内部；gap 参数只是这道间隙的下限（内容本身已经撑满
- * 时不会挤到一起）。
- *
- * 轨道尺寸函数固定用 max-content，不能按列传 minmax(0, Npx) 之类的显式上限——
- * CSS Grid 的 Maximize Tracks 步骤会在对齐（justify-content）生效前，把任何
- * 带定长 max 的轨道抢先撑到那个上限，哪怕该列实际内容很短，抢走的空间不再进入
- * 各列间隙，导致有上限的列被强行拉宽、其余列反而挤在一起（表头间距肉眼可见不
- * 均，行少或为空时最明显）。要限制某列过长内容（如文件路径）的宽度，改在该列
- * 单元格自身设 max-width——它会正确地把该单元格对 max-content 轨道尺寸的贡献
- * 钳制在上限内，短内容仍贴合自身宽度，长内容按 max-width 截断走省略号，不会
- * 抢占本该分给各列间隙的空间。
+ * 用 CSS Grid 铺的表格：表头和所有数据行是同一个 grid 容器里的子项，所以列边界
+ * 天然对齐。列宽必须受父容器约束，不能用 max-content；否则一条很长的命令行或
+ * 路径会把整个页面撑宽。未指定宽度的列均分剩余空间，指定 width 的列以该值为
+ * 上限；文字通过 EllipsisText 截断并保留 title。窄屏下由外层滚动容器承接最小宽度，
+ * 滚动范围只在表格内部，绝不溢出页面。
  */
 export function GridTable<T>({ columns, rows, rowKey, gap = 24, style }: {
   columns: GridTableColumn<T>[];
@@ -534,15 +525,22 @@ export function GridTable<T>({ columns, rows, rowKey, gap = 24, style }: {
     padding: "11px 0",
   });
   return (
-    <div style={{
-      display: "grid",
-      gridTemplateColumns: columns.map(() => "max-content").join(" "),
-      justifyContent: "space-between",
-      columnGap: gap,
-      rowGap: 0,
-      padding: `0 ${padX}px`,
-      ...style,
-    }}>
+    <div style={{ maxWidth: "100%", overflowX: "auto" }}>
+      <div style={{
+        display: "grid",
+        // 普通列保留至少 96px，避免状态、操作等短列在窄屏被压成不可点击的零宽；
+        // 宽列最多占其声明的宽度，剩余空间由普通列均分。
+        gridTemplateColumns: columns
+          .map((column) => column.width ? `minmax(0, ${column.width})` : "minmax(96px, 1fr)")
+          .join(" "),
+        width: "100%",
+        minWidth: "720px",
+        columnGap: gap,
+        rowGap: 0,
+        padding: `0 ${padX}px`,
+        boxSizing: "border-box",
+        ...style,
+      }}>
       {/* 显式行号：表头占第 1 行，表头分隔线第 2 行，第 i 条数据占第 3 + 2i 行、
           它下面的分隔线占第 4 + 2i 行。 */}
       <div style={{ ...fullWidthStyle, gridRow: 1, background: "#f8fafc" }} />
@@ -580,6 +578,7 @@ export function GridTable<T>({ columns, rows, rowKey, gap = 24, style }: {
           </Fragment>
         );
       })}
+      </div>
     </div>
   );
 }
