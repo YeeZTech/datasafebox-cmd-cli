@@ -711,10 +711,11 @@ export default function DomainDetailPage({
   const tickRef = useRef<() => void>(() => undefined);
   tickRef.current = () => {
     const checkedCode = code;
+    // 不再顺带 onDomainChanged：侧边栏由外壳自己的 15s 轮询刷新（App.tsx），
+    // 这里再触发一次只会让每轮请求翻倍，还会每 15s 多打一次远端的欠费接口。
     domainApi.detail(checkedCode).then((d) => {
       setDomain(d);
       setDetailLoaded(true);
-      onDomainChanged?.();
     }).catch((e) => {
       // 其余失败仍按上面说的静默重试；只有"本地已查不到"是确定的结论。
       if (isDomainGone(e)) markDomainGone(checkedCode);

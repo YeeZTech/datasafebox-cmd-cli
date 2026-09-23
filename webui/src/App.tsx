@@ -37,7 +37,8 @@ export default function App() {
       .finally(() => setReady(true));
   }, []);
 
-  const refreshShell = useCallback(() => {
+  // 侧边栏要的三份列表。都只读守护进程的本地库，便宜，可以轮询。
+  const refreshLists = useCallback(() => {
     if (!session) return;
     // 传 true 取全量（含归档）：侧边栏自己按 isArchived 拆成「安全域」/「归档」两组，
     // 若只取默认的未归档列表，归档分组会永远是空的。
@@ -46,13 +47,28 @@ export default function App() {
     messageApi.list()
       .then((r) => setUnread(r.messages.filter((m) => m.unread).length))
       .catch(() => undefined);
-    // 欠费状态跟着 shell 一起刷。桌面端只在登录那一刻拉一次（main.qml:207），
-    // 结果是用户充值后提示条还挂着、要重启客户端才消失；这里搭 refreshShell 的车，
-    // 任何一次域/实例变更后都会重新判定，不额外起轮询。
-    arrearsApi.overview().then(setArrears).catch(() => undefined);
   }, [session]);
 
+  const refreshShell = useCallback(() => {
+    if (!session) return;
+    refreshLists();
+    // 欠费状态跟着 shell 一起刷。桌面端只在登录那一刻拉一次（main.qml:207），
+    // 结果是用户充值后提示条还挂着、要重启客户端才消失；这里搭 refreshShell 的车，
+    // 任何一次域/实例变更后都会重新判定。它要打远端后端，所以不跟下面的轮询。
+    arrearsApi.overview().then(setArrears).catch(() => undefined);
+  }, [session, refreshLists]);
+
   useEffect(refreshShell, [refreshShell]);
+
+  // 对齐 Qt 端：DsccBridge 每轮后台同步完成（DataSyncFinished）都会 loadDomainList，
+  // 侧边栏随之更新。Web 端收不到这个信号，此前外壳只在登录后和本页操作成功后才
+  // 刷新——别人审核通过了实例、服务端删掉了安全域，侧边栏的状态点和列表都要手动
+  // 刷新页面才变。用与域详情页同样的 15s 轮询代替（守护进程自己每 10s 同步一次）。
+  useEffect(() => {
+    if (!session) return;
+    const timer = setInterval(refreshLists, 15000);
+    return () => clearInterval(timer);
+  }, [session, refreshLists]);
 
   async function logout() {
     await authApi.logout().catch(() => undefined);

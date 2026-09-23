@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { Upload, ExternalLink, Download, Trash2 } from "lucide-react";
 
@@ -1795,15 +1795,28 @@ export default function InstanceDetailPage({ instances, session, onUpdateInstanc
 
   // 详情始终以服务端为准：实例状态会因审核、启动、内核事件而变，外壳里那份列表
   // 缓存只用来在首帧避免空白，随后立刻用真实详情覆盖。
+  //
+  // 外壳每 15s 轮询一次列表（App.tsx），下面的 effect 随之重拉详情——审核通过后
+  // 页面就是这样从"待审核"自己切到"已授权"的。既然会周期性地跑，网络抖动这类
+  // 失败就不能整页换成错误态：已有这个实例的内容时先留着，下一轮自然恢复。只有
+  // code=5（本地已查不到，实例被删了）或首帧就失败，才是确定的结论。
+  const instanceRef = useRef<InstanceInfo | null>(null);
+  instanceRef.current = instance;
   const reload = useCallback(() => {
-    setLoadError("");
     instanceApi.detail(instanceCode)
-      .then(setInstance)
+      .then((d) => {
+        setLoadError("");
+        setInstance(d);
+      })
       .catch((e: ApiError) => {
+        if (e.code !== 5 && instanceRef.current?.instanceCode === instanceCode) return;
         setInstance(null);
         setLoadError(e.message || t("instance.notFound"));
       });
   }, [instanceCode]);
+
+  // 换了实例才清错误：若在每轮重拉前都清，已被删除的实例会每 15s 闪一下加载态。
+  useEffect(() => { setLoadError(""); }, [instanceCode]);
 
   useEffect(() => {
     const localInstance = instances.find(i => i.instanceCode === instanceCode);
