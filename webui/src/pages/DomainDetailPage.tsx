@@ -637,8 +637,13 @@ export default function DomainDetailPage({
         setDomain(d);
         setDetailLoaded(true);
       })
-      // 有占位就先用着，下一轮轮询会再拉一次详情；没有占位才整页报错。
-      .catch((e: ApiError) => { if (!cancelled && !placeholder) setError(e.message); });
+      .catch((e: ApiError) => {
+        if (cancelled) return;
+        // 本地已查不到：外壳列表里那份占位正是过期数据，不能留着。
+        if (isDomainGone(e)) markDomainGone(code);
+        // 其余失败有占位就先用着，下一轮轮询会再拉一次详情；没有占位才整页报错。
+        else if (!placeholder) setError(e.message);
+      });
     return () => { cancelled = true; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [code]);
@@ -664,9 +669,33 @@ export default function DomainDetailPage({
       setDomain(await domainApi.detail(code));
       setDetailLoaded(true);
     } catch (e) {
-      setActionError(errorText(e));
+      if (isDomainGone(e)) markDomainGone(code);
+      else setActionError(errorText(e));
     }
     onDomainChanged?.();
+  };
+
+  // 本地库里已经没有这个域了：服务端删除了它（或当前账号已不在其可见用户里）
+  // 之后，守护进程的周期同步会把本地记录连同可见用户一并删掉。页面若还停在旧
+  // 数据上，之后任何操作都会被 CoreLib 以 "Domain record not found." 驳回——
+  // 在"添加可见用户"里看起来就像典枢号填错了，其实和填的是谁无关。
+  // 所以一旦确认它没了，就整页换成提示，并让外壳重拉列表，把侧边栏那一项也摘掉。
+  // 详情接口只在"本地查不到"时回 code=5（api_routes.cpp），网络抖动不会误判。
+  function isDomainGone(e: unknown): boolean {
+    return e instanceof ApiError && e.code === 5;
+  }
+  // 请求在途时用户可能已切到别的域，过期的结论不能落到新页面上。
+  const codeRef = useRef(code);
+  codeRef.current = code;
+  const markDomainGone = (checkedCode: string) => {
+    if (checkedCode !== codeRef.current) return;
+    setError(t("domain.gone"));
+    onDomainChanged?.();
+  };
+  // 操作失败后复核一次：失败原因可能正是这个域已经不在了，不必等下一轮轮询。
+  const recheckDomainExists = () => {
+    const checkedCode = code;
+    domainApi.detail(checkedCode).catch((e) => { if (isDomainGone(e)) markDomainGone(checkedCode); });
   };
 
   // 自动刷新：对齐 Qt 端 DsccBridge 的 15s 后台同步定时器
@@ -681,11 +710,15 @@ export default function DomainDetailPage({
   // 顺手清掉并重建定时器，实际间隔被不断推后或挤在一起，根本不是稳定的 15s。
   const tickRef = useRef<() => void>(() => undefined);
   tickRef.current = () => {
-    domainApi.detail(code).then((d) => {
+    const checkedCode = code;
+    domainApi.detail(checkedCode).then((d) => {
       setDomain(d);
       setDetailLoaded(true);
       onDomainChanged?.();
-    }).catch(() => undefined);
+    }).catch((e) => {
+      // 其余失败仍按上面说的静默重试；只有"本地已查不到"是确定的结论。
+      if (isDomainGone(e)) markDomainGone(checkedCode);
+    });
     loadInstancesTable({ silent: true });
     loadWhitelistTable({ silent: true });
     loadExportsTable({ silent: true });
@@ -708,6 +741,7 @@ export default function DomainDetailPage({
       return true;
     } catch (e) {
       setActionError(errorText(e));
+      recheckDomainExists();
       return false;
     } finally {
       setActionPending(false);
@@ -724,7 +758,13 @@ export default function DomainDetailPage({
     // 存在时后端会直接抛"未找到用户: xxx"，AddVisibleUserModal 会原样展示并
     // 保持弹窗打开——同创建安全域页"添加可见用户"弹窗走的同一个组件。
     if (!domain) return;
-    await domainApi.addUser(domain.domainCode, account);
+    try {
+      await domainApi.addUser(domain.domainCode, account);
+    } catch (e) {
+      // 报错照常交给弹窗展示；若原因是域已不在，复核会把整页换成提示。
+      recheckDomainExists();
+      throw e;
+    }
     await reloadDomain();
   };
 

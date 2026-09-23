@@ -414,6 +414,7 @@ export const en: Record<MsgKey, string> = {
 
   // ---- 安全域详情 ----
   "domain.code": "Code",
+  "domain.gone": "This security domain no longer exists: it may have been deleted, or you are no longer one of its visible users.",
   "domain.creator": "Creator",
   "domain.creatorDianshuId": "Creator Dianshu ID",
   "domain.dianshuId": "Dianshu ID",

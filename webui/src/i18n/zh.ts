@@ -385,6 +385,7 @@ export const zh = {
 
   // ---- 安全域详情 ----
   "domain.code": "编号",
+  "domain.gone": "该安全域已不存在：可能已被删除，或你已不在它的可见用户中。",
   "domain.creator": "创建者",
   "domain.creatorDianshuId": "创建方典枢号",
   "domain.dianshuId": "典枢号",
