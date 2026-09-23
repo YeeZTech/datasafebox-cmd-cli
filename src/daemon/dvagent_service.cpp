@@ -24,6 +24,7 @@
 #include "daemon/proto_convert.h"
 #include "daemon/transfer_manager.h"
 #include "dscc/core/crypto/sealed_path.h"
+#include "dscc/core/kernel/trammel_client.h"
 #include "dscc/core/storage/instance_paths.h"
 #include "dscc/transfer/transfer_types.h"
 
@@ -103,6 +104,22 @@ bool DvAgentServiceImpl::EnsureInstanceLocal(const dscc::InstanceInfo& info,
   }
   reply->set_code(1);
   reply->set_message(LocalityRejectMessage(locality, action_text));
+  return false;
+}
+
+// 创建/启动实例、导入导出、申请白名单、审批放行，都要 trammel 模块在场才有保护可言；
+// 模块缺失时这些操作照样能把卷解锁挂上，只是没有任何东西在拦。门禁放在会话校验和后端
+// 请求之前：模块缺失时报的就是模块缺失，而不是半路上某一步的附带错误。dv 与 dvwebd
+// 走同一批 RPC，挡在这里两边一起生效；CoreLib 的 OpTask 入口还有同一道检查兜底。
+// 删除实例、移除白名单、驳回审批不经过这里——收回权限在任何状态下都必须能做。
+bool DvAgentServiceImpl::EnsureKernelReady(StatusReply* reply) {
+  dscc::Notification error;
+  if (dscc::kernel::GetTrammelClient().CheckReady(error)) {
+    return true;
+  }
+  reply->set_code(1);
+  reply->set_message("内核安全模块未就绪，已拒绝本次操作：" +
+                     error.DefaultText().trimmed().toStdString());
   return false;
 }
 
@@ -622,7 +639,7 @@ grpc::Status DvAgentServiceImpl::CreateInstance(grpc::ServerContext*,
                                                 dvagent::v1::InstanceReply* reply) {
   std::lock_guard<std::mutex> lock(op_mutex_);
   return executor_.Run([&]() -> grpc::Status {
-    if (!EnsureSession(reply->mutable_status())) {
+    if (!EnsureKernelReady(reply->mutable_status()) || !EnsureSession(reply->mutable_status())) {
       return grpc::Status::OK;
     }
     dscc::InstanceInfo info = daemon_convert::ToInstanceInfo(req->info());
@@ -649,7 +666,7 @@ grpc::Status DvAgentServiceImpl::StartInstance(grpc::ServerContext*,
                                                dvagent::v1::InstanceReply* reply) {
   std::lock_guard<std::mutex> lock(op_mutex_);
   return executor_.Run([&]() -> grpc::Status {
-    if (!EnsureSession(reply->mutable_status())) {
+    if (!EnsureKernelReady(reply->mutable_status()) || !EnsureSession(reply->mutable_status())) {
       return grpc::Status::OK;
     }
     const QString instance_code = QString::fromStdString(req->instance_code());
@@ -735,7 +752,7 @@ grpc::Status DvAgentServiceImpl::AddWhitelist(grpc::ServerContext*,
                                               dvagent::v1::StatusReply* reply) {
   std::lock_guard<std::mutex> lock(op_mutex_);
   return executor_.Run([&]() -> grpc::Status {
-    if (!EnsureSession(reply)) {
+    if (!EnsureKernelReady(reply) || !EnsureSession(reply)) {
       return grpc::Status::OK;
     }
     const QString instance_code = QString::fromStdString(req->instance_code());
@@ -805,7 +822,8 @@ grpc::Status DvAgentServiceImpl::AuditRequest(grpc::ServerContext*,
                                               dvagent::v1::StatusReply* reply) {
   std::lock_guard<std::mutex> lock(op_mutex_);
   return executor_.Run([&]() -> grpc::Status {
-    if (!EnsureSession(reply)) {
+    // 放行把访问权交出去，驳回只会收回，所以只拦放行。
+    if ((req->approved() && !EnsureKernelReady(reply)) || !EnsureSession(reply)) {
       return grpc::Status::OK;
     }
     const auto result = bridge_.AuditRequest(
@@ -824,7 +842,7 @@ grpc::Status DvAgentServiceImpl::AuditInstanceRequest(grpc::ServerContext*,
                                                       dvagent::v1::StatusReply* reply) {
   std::lock_guard<std::mutex> lock(op_mutex_);
   return executor_.Run([&]() -> grpc::Status {
-    if (!EnsureSession(reply)) {
+    if ((req->approved() && !EnsureKernelReady(reply)) || !EnsureSession(reply)) {
       return grpc::Status::OK;
     }
     SetFromOp(reply, bridge_.AuditInstanceRequest(QString::fromStdString(req->instance_code()),
@@ -1001,7 +1019,7 @@ grpc::Status DvAgentServiceImpl::ImportFile(grpc::ServerContext*,
   std::lock_guard<std::mutex> lock(op_mutex_);
   return executor_.Run([&]() -> grpc::Status {
     dvagent::v1::StatusReply gate;
-    if (!EnsureSession(&gate)) {
+    if (!EnsureKernelReady(&gate) || !EnsureSession(&gate)) {
       dvagent::v1::Progress p;
       p.set_finished(true);
       *p.mutable_status() = gate;
@@ -1032,7 +1050,7 @@ grpc::Status DvAgentServiceImpl::ExportFile(grpc::ServerContext*,
   std::lock_guard<std::mutex> lock(op_mutex_);
   return executor_.Run([&]() -> grpc::Status {
     dvagent::v1::StatusReply gate;
-    if (!EnsureSession(&gate)) {
+    if (!EnsureKernelReady(&gate) || !EnsureSession(&gate)) {
       dvagent::v1::Progress p;
       p.set_finished(true);
       *p.mutable_status() = gate;

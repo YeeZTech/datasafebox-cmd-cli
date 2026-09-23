@@ -16,6 +16,7 @@
 
 #include "bridge/app_paths.h"
 #include "config/cli_config.h"
+#include "dscc/core/kernel/trammel_client.h"
 
 namespace daemon_rt {
 namespace {
@@ -166,6 +167,14 @@ bool DvAgentDaemon::Start(const std::string& socket_path, std::string* error) {
   std::string kernel_error;
   if (!kernel_.Open(&kernel_error)) {
     std::cerr << "dvagentd: 内核事件通道未连接: " << kernel_error << std::endl;
+  }
+  // 守护进程照常起来（登录、查询、删除仍要能用），但安全域操作会在 RPC 门禁处被逐个
+  // 拒绝。启动时先在 journal 里讲清楚，免得只能从某条失败的命令倒推原因。
+  dscc::Notification kernel_readiness;
+  if (!dscc::kernel::GetTrammelClient().CheckReady(kernel_readiness)) {
+    std::cerr
+        << "dvagentd: 内核安全模块未就绪，创建/启动实例、导入导出、白名单与审批放行都将被拒绝: "
+        << kernel_readiness.DefaultText().trimmed().toStdString() << std::endl;
   }
 
   // Bind the UDS. umask(0077) closes the window between socket creation and

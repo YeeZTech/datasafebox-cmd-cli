@@ -50,6 +50,8 @@ static void ClassificationTests() {
   Check("kOpenBaoHttpErrorWithReason", N::kOpenBaoHttpErrorWithReason, false);
   Check("kDomainDbKeyOpenBaoTimeout", N::kDomainDbKeyOpenBaoTimeout, false);
   Check("kCreateInstanceInvalidApplyFile", N::kCreateInstanceInvalidApplyFile, false);
+  Check("kTrammelModuleOutdated", N::kTrammelModuleOutdated, false);
+  Check("kTrammelDomainLimitReached", N::kTrammelDomainLimitReached, false);
 
   printf("--- 应保留为 Issue（真故障）---\n");
   Check("kOpenDbError", N::kOpenDbError, true);
@@ -58,6 +60,8 @@ static void ClassificationTests() {
   Check("kDomainDbKeyMissingForEncryptedDb", N::kDomainDbKeyMissingForEncryptedDb, true);
   Check("kTrammelOpenDeviceFailed", N::kTrammelOpenDeviceFailed, true);
   Check("kTrammelIoctlFailed", N::kTrammelIoctlFailed, true);
+  Check("kTrammelModuleNotLoaded", N::kTrammelModuleNotLoaded, true);
+  Check("kTrammelCallerNotAuthorized", N::kTrammelCallerNotAuthorized, true);
   Check("kCryptoDecryptException", N::kCryptoDecryptException, true);
   Check("kCryptoEncryptYcryptoFailed", N::kCryptoEncryptYcryptoFailed, true);
   Check("kMissingResultCode", N::kMissingResultCode, true);

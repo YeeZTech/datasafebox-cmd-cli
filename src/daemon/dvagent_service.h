@@ -173,6 +173,10 @@ class DvAgentServiceImpl final : public dvagent::v1::DvAgent::Service {
   bool EnsureInstanceLocal(const dscc::InstanceInfo& info, const std::string& action_text,
                            dvagent::v1::StatusReply* reply);
 
+  // 安全域操作的内核门禁：trammel 模块未加载、版本过旧或不认可本进程时填好 `reply`
+  // 并返回 false。先于 EnsureSession 调用，理由见定义处。
+  bool EnsureKernelReady(dvagent::v1::StatusReply* reply);
+
   // 下发安全域/实例前的补充上下文（can_manage / creator_name / 挂载状态）。
   // 必须在 bridge 线程上调用：creator_name 的解析要读 CoreLib 的本地可见用户表。
   daemon_convert::FillContext MakeFillContext() const;

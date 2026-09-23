@@ -788,28 +788,73 @@ ensure_dkms_added() {
   fi
 }
 
+# Kernels that are installed but not running - typically an upgrade whose
+# reboot is still pending. DKMS autoinstall only covers kernels installed after
+# the module was registered, so a kernel that landed before this package would
+# boot without trammel and leave safe domains unprotected (seen in the field:
+# kernel upgraded, package installed, reboot). Best-effort: this boot runs the
+# current kernel, so a failure here only warns.
+install_other_kernels() {
+  for kernel_dir in /lib/modules/*; do
+    kernel_release="\$(basename "\${kernel_dir}")"
+    if [ "\${kernel_release}" = "\${CURRENT_KERNEL_RELEASE}" ]; then
+      continue
+    fi
+    # Removed kernels can leave their directory behind, without a kernel/ tree.
+    if [ ! -d "\${kernel_dir}/kernel" ]; then
+      continue
+    fi
+    if [ ! -d "\${kernel_dir}/build" ]; then
+      warn "no headers for installed kernel \${kernel_release}: \${MODULE_NAME} is not built for it, and booting it leaves /dev/\${MODULE_NAME} missing. Install its headers and rerun: \$0 install"
+      continue
+    fi
+    if ! dkms install -m "\${MODULE_NAME}" -v "\${MODULE_VERSION}" -k "\${kernel_release}" --force; then
+      warn "failed to build \${MODULE_NAME} for installed kernel \${kernel_release}; booting it leaves /dev/\${MODULE_NAME} missing."
+    fi
+  done
+}
+
+# update-notifier, motd and most fleet tooling watch these.
+mark_reboot_required() {
+  touch /run/reboot-required 2>/dev/null || true
+  printf '%s\n' "\${PKG_NAME}" >> /run/reboot-required.pkgs 2>/dev/null || true
+}
+
+# Returns non-zero whenever the running kernel ends up without a usable
+# trammel: the package scripts turn that into a failed install instead of a
+# "successful" one that leaves the machine unprotected (and, with the readiness
+# gate in dvagentd, unusable) until someone notices.
 install_current_kernel() {
   if ! command -v dkms >/dev/null 2>&1; then
     warn "dkms is not available on this system."
     show_retry_hint
-    return 0
+    return 1
   fi
 
   if [ ! -d "\${DKMS_SOURCE_DIR}" ]; then
     warn "DKMS source tree is missing: \${DKMS_SOURCE_DIR}"
-    return 0
+    return 1
   fi
 
   if ! ensure_dkms_added; then
     warn "failed to register \${MODULE_NAME} with DKMS."
     show_retry_hint
-    return 0
+    return 1
   fi
+
+  # "Load trammel at boot" is written up front, whatever happens below. The
+  # previous package's postrm may just have deleted it during this upgrade,
+  # and it used to be rewritten only after a successful build - so one failed
+  # build left a machine that would not even try to load the module once a
+  # later DKMS autoinstall (new headers, new kernel) had built it.
+  write_autoload_conf
+
+  install_other_kernels
 
   if ! dkms install -m "\${MODULE_NAME}" -v "\${MODULE_VERSION}" -k "\${CURRENT_KERNEL_RELEASE}" --force; then
     warn "failed to build or install \${MODULE_NAME} for kernel \${CURRENT_KERNEL_RELEASE}."
     show_retry_hint
-    return 0
+    return 1
   fi
 
   # Drop any stale statically-installed module so the DKMS build wins on reboot.
@@ -820,10 +865,10 @@ install_current_kernel() {
     # never force-unload it, so the freshly built module is staged on disk and
     # becomes active only after the next reboot. A resident module can never be
     # replaced in place, so we always ask for a reboot when one is loaded.
-    write_autoload_conf
     info "\${MODULE_NAME} \${MODULE_VERSION} built for \${CURRENT_KERNEL_RELEASE}, but a previous \${MODULE_NAME} module is still loaded."
     info "REBOOT REQUIRED: the running module cannot be replaced in place; reboot to activate the new \${MODULE_NAME}."
-    info "Until then 'dv' talks to the old module; its privileged kernel operations may be rejected (DVAgent hash mismatch)."
+    info "Until then dv may refuse safe-domain operations (instances, import/export, whitelists, approvals): the loaded module is bound to the previous dvagentd."
+    mark_reboot_required
     return 0
   fi
 
@@ -832,17 +877,55 @@ install_current_kernel() {
     warn "failed to load \${MODULE_NAME} after DKMS installation."
     warn "Secure Boot is not handled automatically by this package."
     show_retry_hint
-    return 0
+    return 1
   fi
 
   if ! wait_for_device; then
     warn "/dev/\${MODULE_NAME} was not created after loading the module."
     show_retry_hint
-    return 0
+    return 1
   fi
 
-  write_autoload_conf
   info "\${MODULE_NAME} is installed for \${CURRENT_KERNEL_RELEASE} and /dev/\${MODULE_NAME} is ready."
+}
+
+# dvagent.service runs this before dvagentd starts. Normally trammel was loaded
+# at boot from the autoload entry and there is nothing to do. When it was not -
+# the running kernel was installed before this package, its headers arrived
+# later, the autoload entry was lost - build it for this kernel if needed and
+# load it now, instead of leaving the machine without trammel until someone
+# reinstalls the package.
+ensure_loaded() {
+  if module_is_loaded; then
+    return 0
+  fi
+  if ! modprobe -n "\${MODULE_NAME}" >/dev/null 2>&1; then
+    if ! command -v dkms >/dev/null 2>&1 || [ ! -d "\${DKMS_SOURCE_DIR}" ]; then
+      warn "\${MODULE_NAME} is not installed for \${CURRENT_KERNEL_RELEASE} and cannot be built here."
+      show_retry_hint
+      return 1
+    fi
+    if ! ensure_dkms_added; then
+      warn "failed to register \${MODULE_NAME} with DKMS."
+      return 1
+    fi
+    info "\${MODULE_NAME} is not built for the running kernel \${CURRENT_KERNEL_RELEASE}; building it now."
+    if ! dkms install -m "\${MODULE_NAME}" -v "\${MODULE_VERSION}" -k "\${CURRENT_KERNEL_RELEASE}" --force; then
+      warn "failed to build \${MODULE_NAME} for kernel \${CURRENT_KERNEL_RELEASE}."
+      show_retry_hint
+      return 1
+    fi
+  fi
+  if ! modprobe "\${MODULE_NAME}"; then
+    warn "failed to load \${MODULE_NAME} for kernel \${CURRENT_KERNEL_RELEASE}."
+    return 1
+  fi
+  if ! wait_for_device; then
+    warn "/dev/\${MODULE_NAME} was not created after loading the module."
+    return 1
+  fi
+  write_autoload_conf
+  info "\${MODULE_NAME} loaded for \${CURRENT_KERNEL_RELEASE}."
 }
 
 remove_all() {
@@ -858,7 +941,6 @@ remove_all() {
     # Route A: the resident module is self-pinned and cannot be force-unloaded.
     # Disk state is cleaned so it will not reload after the next reboot.
     info "\${MODULE_NAME} is still loaded and self-protected; it will not be reloaded after the next reboot."
-    info "To unload it immediately, authorize removal with 'dv __sys release' and then 'rmmod \${MODULE_NAME}'."
   fi
 }
 
@@ -866,11 +948,14 @@ case "\${1:-}" in
   install)
     install_current_kernel
     ;;
+  ensure)
+    ensure_loaded
+    ;;
   remove)
     remove_all
     ;;
   *)
-    echo "Usage: \$(basename "\$0") <install|remove>" >&2
+    echo "Usage: \$(basename "\$0") <install|ensure|remove>" >&2
     exit 2
     ;;
 esac
