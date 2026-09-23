@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <cmath>
 #include <functional>
+#include <optional>
 
 #include <httplib.h>
 
@@ -606,6 +607,69 @@ void RegisterInstanceRoutes(httplib::Server* server, const cli_support::AppConte
 
 // ---- 审核 ----
 
+// 审批前的权限与状态校验，口径同 dv audit instance/whitelist/export 与桌面端的
+// !isDomainReadOnly：只有安全域创建者能审（can_manage 由守护进程统一算好下发），
+// 停用的安全域不能审。两条审批路由此前都不做这道校验，使用方只要知道编号，
+// 就能从浏览器批掉别人安全域里的申请。不通过时写好错误响应并返回 false。
+bool EnsureCanAudit(httplib::Response* res, const dscc::DomainInfo& domain,
+                    const QString& action_text) {
+  if (!domain.can_manage) {
+    SetError(res, 4, QStringLiteral("仅安全域创建者可") + action_text);
+    return false;
+  }
+  if (bridge::IsDomainInactive(domain)) {
+    SetError(res, 7,
+             QStringLiteral("安全域 \"%1\" 处于%2状态，无法%3")
+                 .arg(domain.domain_name, bridge::DomainStatusText(domain), action_text));
+    return false;
+  }
+  return true;
+}
+
+struct AuditTarget {
+  dscc::AuditInfo audit;
+  dscc::DomainInfo domain;
+  uint32_t apply_type = 0;
+};
+
+// 按申请编号（给了文件编号就再按文件编号）定位审核记录及其所属安全域。
+// POST /api/audits/{applyCode} 不带类型也不带域，只能逐域、逐类型找。这里故意
+// 在全部安全域里找而不是只找本人创建的：找到了却无权审，要回 403 而不是 404。
+std::optional<AuditTarget> FindAuditTarget(const cli_support::AppContext& ctx,
+                                           const QString& apply_code, const QString& file_code,
+                                           bridge::OpResult* status) {
+  for (const dscc::DomainInfo& domain : ctx.bridge.ListDomains(status)) {
+    if (bridge::IsDomainCreateFailed(domain)) {
+      continue;
+    }
+    for (const uint32_t apply_type : {bridge::kApplyTypeWhitelist, bridge::kApplyTypeExport}) {
+      for (const dscc::AuditInfo& audit :
+           ctx.bridge.ListAudits(domain.domain_code, apply_type, status)) {
+        if (audit.apply_code == apply_code &&
+            (file_code.isEmpty() || audit.file_code == file_code)) {
+          return AuditTarget{audit, domain, apply_type};
+        }
+      }
+      if (!status->ok) {
+        return std::nullopt;
+      }
+    }
+  }
+  return std::nullopt;
+}
+
+// 实例所属的安全域。走列表而不是 DetailDomain：详情会在守护进程里同步查一次
+// SSO，这里只需要 can_manage 与状态，本地缓存就有。
+std::optional<dscc::DomainInfo> FindDomain(const cli_support::AppContext& ctx,
+                                           const QString& domain_code, bridge::OpResult* status) {
+  for (const dscc::DomainInfo& domain : ctx.bridge.ListDomains(status)) {
+    if (domain.domain_code == domain_code) {
+      return domain;
+    }
+  }
+  return std::nullopt;
+}
+
 void RegisterAuditRoutes(httplib::Server* server, const cli_support::AppContext& ctx) {
   server->Get("/api/audits", [ctx](const httplib::Request& req, httplib::Response& res) {
     Guarded(ctx, req, res, [&ctx, &req](const GuardOutcome& guard, httplib::Response& r) {
@@ -734,8 +798,31 @@ void RegisterAuditRoutes(httplib::Server* server, const cli_support::AppContext&
             SetError(&r, 2, QStringLiteral("必须显式提供 approved"));
             return;
           }
-          SetOpResult(&r, ctx.bridge.AuditRequest(Q(req.matches[1]),
-                                                  body.value(QStringLiteral("fileCode")).toString(),
+          const QString apply_code = Q(req.matches[1]);
+          const QString file_code = body.value(QStringLiteral("fileCode")).toString();
+          bridge::OpResult status;
+          const auto target = FindAuditTarget(ctx, apply_code, file_code, &status);
+          if (!status.ok) {
+            SetError(&r, status.code == 0 ? 1 : status.code, status.error);
+            return;
+          }
+          if (!target.has_value()) {
+            SetError(&r, 5, QStringLiteral("未找到审核申请: ") + apply_code);
+            return;
+          }
+          const QString kind = target->apply_type == bridge::kApplyTypeExport
+                                   ? QStringLiteral("文件导出申请")
+                                   : QStringLiteral("应用白名单申请");
+          if (!EnsureCanAudit(&r, target->domain, QStringLiteral("审核") + kind)) {
+            return;
+          }
+          if (target->audit.status != bridge::kAuditStatusPending) {
+            SetError(&r, 7,
+                     QStringLiteral("%1 \"%2\" 状态为 \"%3\"，无法审核")
+                         .arg(kind, apply_code, bridge::AuditStatusText(target->audit.status)));
+            return;
+          }
+          SetOpResult(&r, ctx.bridge.AuditRequest(apply_code, file_code,
                                                   body.value(QStringLiteral("approved")).toBool(),
                                                   body.value(QStringLiteral("reason")).toString()));
         });
@@ -754,14 +841,37 @@ void RegisterAuditRoutes(httplib::Server* server, const cli_support::AppContext&
         SetError(&r, 2, QStringLiteral("必须显式提供 approved"));
         return;
       }
-      // 创建失败的实例不可审核，同 `dv audit instance` 的状态校验。网关此前不做
-      // 任何状态判断，浏览器点一下就会把 TMP_I 编号发去后端。
       const QString instance_code = Q(req.matches[1]);
       const auto instance = ctx.bridge.DetailInstance(instance_code);
-      if (instance.has_value() && bridge::IsInstanceCreateFailed(*instance)) {
+      if (!instance.has_value()) {
+        SetError(&r, 5, QStringLiteral("未找到实例: ") + instance_code);
+        return;
+      }
+      bridge::OpResult status;
+      const auto domain = FindDomain(ctx, instance->domain_code, &status);
+      if (!status.ok) {
+        SetError(&r, status.code == 0 ? 1 : status.code, status.error);
+        return;
+      }
+      if (!domain.has_value()) {
+        SetError(&r, 5, QStringLiteral("未找到实例所属安全域: ") + instance->domain_code);
+        return;
+      }
+      if (!EnsureCanAudit(&r, *domain, QStringLiteral("审核实例化申请"))) {
+        return;
+      }
+      // 创建失败的实例不可审核，同 `dv audit instance` 的状态校验。网关此前不做
+      // 任何状态判断，浏览器点一下就会把 TMP_I 编号发去后端。
+      if (bridge::IsInstanceCreateFailed(*instance)) {
         SetError(
             &r, 7,
             QStringLiteral("实例 \"%1\" 处于创建失败状态，无法审核").arg(instance->instance_name));
+        return;
+      }
+      if (instance->instance_status != bridge::kInstanceStatusPending) {
+        SetError(&r, 7,
+                 QStringLiteral("实例 \"%1\" 状态为 \"%2\"，无法审核")
+                     .arg(instance->instance_name, bridge::InstanceStatusText(*instance)));
         return;
       }
       SetOpResult(&r, ctx.bridge.AuditInstanceRequest(

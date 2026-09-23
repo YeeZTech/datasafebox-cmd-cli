@@ -651,6 +651,10 @@ export default function DomainDetailPage({
   // 不再在前端比 creatorUserId===userId——CLI/网关/浏览器/控制台此前各写一遍，
   // 口径会漂移（一个入口显示按钮、另一个不显示，点了又被后端 403 拒绝）。
   const isCreator = !!domain && domain.canManage === true;
+  // 实例化/白名单/导出三类申请的同意、拒绝只属于创建者，且安全域未停用——即桌面端
+  // SecurityDomainDetail.qml 的 !isDomainReadOnly，同 dv audit 只在本人创建的安全域里
+  // 找申请。使用方点"查看"只能看。此前三个弹窗只按"待审核"判断，使用方也能看到按钮。
+  const canAudit = isCreator && !isDeactivated;
 
   // 变更成功后重新拉一次详情，而不是就地改本地对象：后端会连带更新
   // updatedAt、状态等字段，本地拼出来的必然与真实记录有出入。
@@ -1550,8 +1554,8 @@ export default function DomainDetailPage({
               </div>
             </div>
 
-            {/* 弹窗底部：仅待审核状态显示操作按钮 */}
-            {selectedInstance.status.key === "pending" && (
+            {/* 弹窗底部：仅创建者对待审核的申请显示操作按钮 */}
+            {canAudit && selectedInstance.status.key === "pending" && (
               <DialogAuditActions
                 onReject={async () => {
                   try {
@@ -1715,8 +1719,8 @@ export default function DomainDetailPage({
               </div>
             </div>
 
-            {/* 弹窗底部：仅待审核状态显示操作按钮 */}
-            {selectedWhitelist.status.key === "pending" && (
+            {/* 弹窗底部：仅创建者对待审核的申请显示操作按钮 */}
+            {canAudit && selectedWhitelist.status.key === "pending" && (
               <DialogAuditActions
                 onReject={async () => {
                   if (!selectedWhitelist.applyCode) {
@@ -1856,8 +1860,8 @@ export default function DomainDetailPage({
               >{selectedExport.fileName}</span>
             </div>
 
-            {/* 弹窗底部：仅待审核状态显示操作按钮 */}
-            {selectedExport.status.key === "pending" && (
+            {/* 弹窗底部：仅创建者对待审核的申请显示操作按钮 */}
+            {canAudit && selectedExport.status.key === "pending" && (
               <DialogAuditActions
                 onReject={async () => {
                   if (!selectedExport.applyCode || !selectedExport.fileCode) {
