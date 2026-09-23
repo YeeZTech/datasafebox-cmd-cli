@@ -391,6 +391,9 @@ function RunningPage({ instance, onChanged }: { instance: InstanceInfo; onChange
   const [showWhitelistModal, setShowWhitelistModal] = useState(false);
   const [whitelistPath, setWhitelistPath] = useState("");
   const [whitelistSubmitting, setWhitelistSubmitting] = useState(false);
+  // 提交失败的原因只在弹窗里展示。不能复用 whitelistError：那条渲染在页面上的
+  // "应用白名单"卡片里，弹窗开着时正好被遮罩盖住，看起来像提示放错了地方。
+  const [whitelistSubmitError, setWhitelistSubmitError] = useState("");
   // 细粒度授权：主程序之后的运行参数。只按可执行文件授权对解释器来说范围过宽
   // ——批了 python3 就等于批了它能跑的任何脚本——给了参数就把授权收紧到这一条
   // 命令行。空数组 = 沿用按路径授权的老语义。
@@ -487,7 +490,7 @@ function RunningPage({ instance, onChanged }: { instance: InstanceInfo; onChange
   async function handleAddWhitelist() {
     if (!whitelistPath.trim()) return;
     setWhitelistSubmitting(true);
-    setWhitelistError("");
+    setWhitelistSubmitError("");
     try {
       // 空白参数不提交：argv 里混进一个空串会变成进程实际不会传的那一项，
       // 授权从此永远命中不了。
@@ -516,11 +519,16 @@ function RunningPage({ instance, onChanged }: { instance: InstanceInfo; onChange
       onChanged?.();
       loadWhitelistApplications();
     } catch (e) {
-      setWhitelistError(errorText(e));
+      setWhitelistSubmitError(errorText(e));
     } finally {
       setWhitelistSubmitting(false);
     }
   }
+
+  // 用户改了任何一项，上一次提交的报错就不再对应当前内容，先收起来。
+  useEffect(() => {
+    setWhitelistSubmitError("");
+  }, [whitelistPath, whitelistArgs, whitelistAllowExtraArgs, whitelistExpire]);
 
   function loadExportApplications() {
     auditApi.list("export", instance.domainCode)
@@ -687,7 +695,12 @@ function RunningPage({ instance, onChanged }: { instance: InstanceInfo; onChange
               {t("whitelist.section")}
             </h3>
             <button
-              onClick={() => { setWhitelistPath(""); setWhitelistExpire(""); setShowWhitelistModal(true); }}
+              onClick={() => {
+                setWhitelistPath("");
+                setWhitelistExpire("");
+                setWhitelistSubmitError("");
+                setShowWhitelistModal(true);
+              }}
               disabled={!locallyAvailable}
               title={locallyAvailable ? undefined : unavailableReason}
               style={{
@@ -1106,6 +1119,21 @@ function RunningPage({ instance, onChanged }: { instance: InstanceInfo; onChange
         <div style={{ marginTop: 12, fontSize: "12px", color: "var(--text-caption)", lineHeight: 1.6 }}>
           {t("whitelist.addHint")}
         </div>
+
+        {/* 报错可能针对路径、参数或期限（网关原样透传），所以不挂在某一个字段下，
+            而是放在提交按钮正上方——同 AddVisibleUserModal 的样式。 */}
+        {whitelistSubmitError && (
+          <div style={{ display: "flex", alignItems: "flex-start", gap: 4, marginTop: 12 }}>
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--text-error)" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ flexShrink: 0, marginTop: 2 }}>
+              <circle cx="12" cy="12" r="10" />
+              <line x1="12" y1="8" x2="12" y2="12" />
+              <line x1="12" y1="16" x2="12.01" y2="16" />
+            </svg>
+            <span style={{ fontSize: "14px", color: "var(--text-error)", lineHeight: 1.5, wordBreak: "break-all" }}>
+              {whitelistSubmitError}
+            </span>
+          </div>
+        )}
       </Modal>
 
       <Modal

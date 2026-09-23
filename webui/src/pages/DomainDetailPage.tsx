@@ -119,6 +119,8 @@ export default function DomainDetailPage({
   const { code = "" } = useParams();
   const navigate = useNavigate();
   const [domain, setDomain] = useState<DomainInfo | null>(null);
+  // domain 目前是不是来自详情接口（否则只是外壳列表里的占位，见下方加载 effect）。
+  const [detailLoaded, setDetailLoaded] = useState(false);
   const [error, setError] = useState("");
   const [showTooltip, setShowTooltip] = useState(false);
   const [showUserModal, setShowUserModal] = useState(false);
@@ -431,12 +433,21 @@ export default function DomainDetailPage({
     if (!userId) return userId;
     const name = userNameOr(userId, nameSource);
     if (name !== userId) return name;
-    // 创建者兜底：本地库的 domain 表只存 auth_user_id，读回来的 creatorUserName /
-    // creatorDisplayName 通常是空的，但"刚在本页创建完"那一次是有值的，能用就用。
+    // 创建者兜底：本地库的 domain 表只存 auth_user_id。详情接口（CoreLib
+    // DetailDomainInfo）会去 SSO 查一次，把典枢号填进 creatorUserName；列表接口
+    // 不查，填的就是 auth_user_id 本身——所以这个值只有来自详情时才有意义。
     if (domain && userId === domain.creatorUserId) {
       return domain.creatorUserName || domain.creatorDisplayName || userId;
     }
     return userId;
+  }
+
+  // 占位阶段解析不出名字就先显示"-"（Qt 端这时是空的），不要先闪一下
+  // auth_user_id、等详情回来再换成典枢号。
+  function creatorText(): string {
+    if (!domain) return "-";
+    const name = resolveDisplayName(domain.creatorUserId);
+    return !detailLoaded && name === domain.creatorUserId ? "-" : name;
   }
 
   // 用 instances prop 把实例编号解析成实例名称，找不到就原样展示编号。
@@ -605,16 +616,32 @@ export default function DomainDetailPage({
     );
   }
 
+  // 页面数据一律以详情为准，同 Qt 端 loadDomainSummary 只走 DetailDomainInfo。
+  // 外壳列表里那份只在首帧占位：详情要在守护进程里同步查一次 SSO，要等一两秒。
+  //
+  // 曾经这里依赖 [code, domains]、且列表里有就不再拉详情。而 15s 轮询每轮先
+  // setDomain(详情)、再 onDomainChanged -> refreshShell -> 新的 domains，本 effect
+  // 随即又拿列表项把详情顶掉。两边的 creatorUserName 口径不同（见
+  // resolveDisplayName），"创建方典枢号"就在典枢号和 auth_user_id 之间来回跳。
+  // 所以只随 code 重跑；之后的刷新交给 reloadDomain 和轮询，它们拉的都是详情。
   useEffect(() => {
     setError("");
     setShowEncryptSuccessModal(false);
-    const localDomain = domains.find((d) => d.domainCode === code);
-    if (localDomain) {
-      setDomain(localDomain);
-      return;
-    }
-    domainApi.detail(code).then(setDomain).catch((e: ApiError) => setError(e.message));
-  }, [code, domains]);
+    setDetailLoaded(false);
+    const placeholder = domains.find((d) => d.domainCode === code) ?? null;
+    setDomain(placeholder);
+    let cancelled = false;
+    domainApi.detail(code)
+      .then((d) => {
+        if (cancelled) return;
+        setDomain(d);
+        setDetailLoaded(true);
+      })
+      // 有占位就先用着，下一轮轮询会再拉一次详情；没有占位才整页报错。
+      .catch((e: ApiError) => { if (!cancelled && !placeholder) setError(e.message); });
+    return () => { cancelled = true; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [code]);
 
   // 停用态 = 已关闭 **或** 创建失败，与桌面端 DomainUtils.isDomainInactiveStatus
   // 和网关的 IsDomainInactive 同口径。创建失败的安全域同样不能再编辑描述、加可见
@@ -631,6 +658,7 @@ export default function DomainDetailPage({
     if (!code) return;
     try {
       setDomain(await domainApi.detail(code));
+      setDetailLoaded(true);
     } catch (e) {
       setActionError(errorText(e));
     }
@@ -649,7 +677,11 @@ export default function DomainDetailPage({
   // 顺手清掉并重建定时器，实际间隔被不断推后或挤在一起，根本不是稳定的 15s。
   const tickRef = useRef<() => void>(() => undefined);
   tickRef.current = () => {
-    domainApi.detail(code).then((d) => { setDomain(d); onDomainChanged?.(); }).catch(() => undefined);
+    domainApi.detail(code).then((d) => {
+      setDomain(d);
+      setDetailLoaded(true);
+      onDomainChanged?.();
+    }).catch(() => undefined);
     loadInstancesTable({ silent: true });
     loadWhitelistTable({ silent: true });
     loadExportsTable({ silent: true });
@@ -879,7 +911,7 @@ export default function DomainDetailPage({
             <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
               <span style={{ fontSize: "14px", color: "var(--text-caption)" }}>{t("domain.creatorDianshuId")}</span>
               <span style={{ fontSize: "16px", color: "var(--text-label)", fontWeight: 500 }}>
-                {resolveDisplayName(domain.creatorUserId)}
+                {creatorText()}
               </span>
             </div>
             <div style={{ display: "flex", flexDirection: "column", gap: 4, alignItems: "flex-start" }}>
