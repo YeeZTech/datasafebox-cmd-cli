@@ -18,8 +18,16 @@ import {
 } from "../utils/status";
 import { ServerFilePicker } from "../components/FilePicker";
 import {
-  Button, Card, ConfirmDialog, DIALOG_STATUS_COLORS, EmptyState, GridTable, Modal, ProgressBar, Toast,
+  Button, Card, ConfirmDialog, DIALOG_STATUS_COLORS, EmptyState, GridTable, Modal, Pagination, ProgressBar, Toast,
 } from "../components/ui";
+
+// 与安全域详情页的子表格一致。
+const PAGE_SIZE = 5;
+
+/** 行数变少（如移除了末页最后一条）时把页码收回到最后一页，不停在空页上。 */
+function clampPage(page: number, rowCount: number): number {
+  return Math.min(page, Math.max(1, Math.ceil(rowCount / PAGE_SIZE)));
+}
 
 /** 详情页里成对出现的「标签 + 值」块。 */
 function InfoField({ label, value }: { label: string; value: string }) {
@@ -403,6 +411,16 @@ function RunningPage({ instance, onChanged }: { instance: InstanceInfo; onChange
   const [pendingRemoveCode, setPendingRemoveCode] = useState<string | null>(null);
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
 
+  const [whitelistPage, setWhitelistPage] = useState(1);
+  const [exportPage, setExportPage] = useState(1);
+  // 路由没有按实例编号加 key，在侧边栏切换实例时本组件不会重新挂载。
+  useEffect(() => {
+    setWhitelistPage(1);
+    setExportPage(1);
+  }, [instance.instanceCode]);
+  const whitelistPageShown = clampPage(whitelistPage, whitelistApplications.length);
+  const exportPageShown = clampPage(exportPage, exportApplications.length);
+
   const mountPath = `/mnt/${instance.instanceCode}`;
   // applyFiles 是父页面异步刷新的。把其内容纳入依赖，避免新申请最初只显示
   // 主程序名/路径“-”，而父数据到达后列表仍沿用旧快照。
@@ -516,6 +534,7 @@ function RunningPage({ instance, onChanged }: { instance: InstanceInfo; onChange
       setWhitelistArgs([]);
       setWhitelistAllowExtraArgs(false);
       notify(t("whitelist.submitted"), "success");
+      setWhitelistPage(1);
       onChanged?.();
       loadWhitelistApplications();
     } catch (e) {
@@ -584,6 +603,7 @@ function RunningPage({ instance, onChanged }: { instance: InstanceInfo; onChange
       setShowExportFileModal(false);
       setExportPath("");
       notify(t("instance.exportSubmitted"), "success");
+      setExportPage(1);
       loadExportApplications();
     } catch (e) {
       notify(errorText(e));
@@ -728,7 +748,7 @@ function RunningPage({ instance, onChanged }: { instance: InstanceInfo; onChange
           ) : (
             <GridTable
               rowKey={(item) => `${item.applyCode}-${item.fileCode}`}
-              rows={whitelistApplications}
+              rows={whitelistApplications.slice((whitelistPageShown - 1) * PAGE_SIZE, whitelistPageShown * PAGE_SIZE)}
               columns={[
                 { key: "applyCode", title: t("audit.applyCode"), value: (item) => item.applyCode || "-" },
                 // 应用名称是完整命令行（含参数），路径只是其中的可执行文件，前者才是
@@ -752,6 +772,11 @@ function RunningPage({ instance, onChanged }: { instance: InstanceInfo; onChange
               ]}
             />
           )}
+          <Pagination
+            page={whitelistPageShown}
+            pageCount={Math.ceil(whitelistApplications.length / PAGE_SIZE)}
+            onChange={setWhitelistPage}
+          />
           {whitelistError && (
             <div style={{ marginTop: 8, fontSize: "var(--font-body)", color: "#EF4444" }}>{whitelistError}</div>
           )}
@@ -795,7 +820,7 @@ function RunningPage({ instance, onChanged }: { instance: InstanceInfo; onChange
           ) : (
             <GridTable
               rowKey={(item) => `${item.id}-${item.fileCode}`}
-              rows={exportApplications}
+              rows={exportApplications.slice((exportPageShown - 1) * PAGE_SIZE, exportPageShown * PAGE_SIZE)}
               columns={[
                 { key: "id", title: t("audit.applyCode"), value: (item) => item.id || "-" },
                 { key: "fileCode", title: t("audit.fileCode"), value: (item) => item.fileCode || "-" },
@@ -806,6 +831,11 @@ function RunningPage({ instance, onChanged }: { instance: InstanceInfo; onChange
               ]}
             />
           )}
+          <Pagination
+            page={exportPageShown}
+            pageCount={Math.ceil(exportApplications.length / PAGE_SIZE)}
+            onChange={setExportPage}
+          />
           {exportError && (
             <div style={{ marginTop: 8, fontSize: "var(--font-body)", color: "#EF4444" }}>{exportError}</div>
           )}
