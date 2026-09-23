@@ -1,9 +1,17 @@
 #include <QCoreApplication>
+#include <cerrno>
+#include <chrono>
 #include <csignal>
 #include <cstdlib>
+#include <cstring>
 #include <iostream>
+#include <optional>
 #include <string>
 #include <thread>
+
+#include <sys/socket.h>
+#include <sys/un.h>
+#include <unistd.h>
 
 #include "bridge/app_paths.h"
 #include "cli/sdk_facade.h"
@@ -13,6 +21,86 @@
 #include "web/web_session.h"
 
 namespace {
+
+// 启动时最多等守护进程多久。dvagentd 要先恢复本机运行中的实例（逐个解锁、挂载
+// 加密盘，每个 3~5s）才绑定套接字，实例多、开机时网络慢都会拉长这段时间；等不到
+// 才退出，交给 systemd 重启。
+constexpr int kDaemonWaitSeconds = 300;
+
+// 对守护进程套接字做一次裸 connect()，成功返回 0，否则返回 errno。
+int ConnectErrno(const std::string& path) {
+  sockaddr_un addr{};
+  addr.sun_family = AF_UNIX;
+  if (path.size() >= sizeof(addr.sun_path)) {
+    return ENAMETOOLONG;
+  }
+  std::memcpy(addr.sun_path, path.c_str(), path.size() + 1);
+  const int fd = ::socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+  if (fd < 0) {
+    return errno;
+  }
+  const int rc = ::connect(fd, reinterpret_cast<const sockaddr*>(&addr), sizeof(addr));
+  const int err = rc == 0 ? 0 : errno;
+  ::close(fd);
+  return err;
+}
+
+// 等守护进程就绪并取回它的身份（含所在环境）。
+//
+// 开机与装包时 dvagent、dvweb 是同时被拉起的：dvagent 是 Type=simple，dvweb 的
+// After= 只保证它先被 fork，不保证已在监听。此前这里只探测一次、连不上就退出，
+// 靠 systemd 每 2s 重启，5 次（约 10s）后触发 StartLimitBurst 永久放弃——有运行中
+// 实例的机器每次开机、每次装包网关都起不来。
+//
+// 等待期间只做裸 connect()，不发 RPC：gRPC 通道连接失败后会进入指数退避（可达分钟
+// 级），在它上面轮询的话，守护进程起来了也要等退避到期才重连。连得上再用一个新
+// 建的 DsccBridge 发 WhoAmI。
+//
+// EACCES 也照常等：/run/dvagent 由 systemd 以 root:root 0750 建出，要等 dvagentd
+// 启动后把它授予 dvweb 组，网关才进得去；套接字刚绑定的一瞬间也还是 0600。
+std::optional<bridge::DaemonIdentity> WaitForDaemon(int timeout_seconds, QString* error) {
+  const std::string socket_path = bridge::DaemonSocketPath();
+  // 路径超长是配置错误（DV_AGENT_SOCKET 设错了），等多久都不会好，不必空等。
+  if (socket_path.size() >= sizeof(sockaddr_un::sun_path)) {
+    *error = QString::fromStdString(socket_path + ": " + std::strerror(ENAMETOOLONG));
+    return std::nullopt;
+  }
+  const auto started = std::chrono::steady_clock::now();
+  const auto deadline = started + std::chrono::seconds(timeout_seconds);
+  bool announced = false;
+  while (true) {
+    const int err = ConnectErrno(socket_path);
+    if (err == 0) {
+      bridge::DsccBridge probe;
+      const auto identity = probe.WhoAmI(error);
+      if (identity.has_value()) {
+        if (announced) {
+          const auto waited = std::chrono::duration_cast<std::chrono::seconds>(
+              std::chrono::steady_clock::now() - started);
+          std::cout << "dvwebd 守护进程已就绪（等待 " << waited.count() << " 秒）" << std::endl;
+        }
+        return identity;
+      }
+    } else {
+      *error = QString::fromStdString(socket_path + ": " + std::strerror(err));
+      if (err == EACCES) {
+        *error += QStringLiteral(
+            "（若持续如此：dvagentd 启动时 dvweb 组可能尚不存在，"
+            "请 systemctl restart dvagent）");
+      }
+    }
+    if (std::chrono::steady_clock::now() >= deadline) {
+      *error += QStringLiteral("；已等待 %1 秒").arg(timeout_seconds);
+      return std::nullopt;
+    }
+    if (!announced) {
+      std::cout << "dvwebd 等待守护进程 dvagentd 就绪（最长 " << timeout_seconds << " 秒）..."
+                << std::endl;
+      announced = true;
+    }
+    std::this_thread::sleep_for(std::chrono::seconds(1));
+  }
+}
 
 void PrintHelp() {
   std::cout << "dvwebd —— 数据安全柜可视化命令行客户端的本机网关\n\n"
@@ -125,11 +213,10 @@ int main(int argc, char* argv[]) {
   } else {
     // dvwebd 有独立数据根，因而有独立的 config.ini；若各自解析环境，就可能出现
     // 网关按 prod 拼登录端点、而守护进程实际跑在 test 的分叉。这里以守护进程为准。
-    bridge::DsccBridge probe;
     QString probe_error;
-    const auto identity = probe.WhoAmI(&probe_error);
+    const auto identity = WaitForDaemon(kDaemonWaitSeconds, &probe_error);
     if (!identity.has_value()) {
-      // 守护进程不可达时不猜环境：此时网关也做不了任何业务，直接失败更好排查。
+      // 等满仍不可达就不猜环境：此时网关也做不了任何业务，直接失败更好排查。
       std::cerr << "dvwebd 启动失败: 无法连接守护进程(" << probe_error.toStdString()
                 << ")。请确认 dvagent 服务已启动，或用 --env 显式指定环境以跳过探测。" << std::endl;
       return 1;

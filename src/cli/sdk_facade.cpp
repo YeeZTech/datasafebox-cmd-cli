@@ -24,6 +24,12 @@ std::string ResolveSocketPath(const QString& explicit_path) {
   return "/run/dvagent/dvagent.sock";
 }
 
+}  // namespace
+
+std::string DaemonSocketPath() { return ResolveSocketPath(QString()); }
+
+namespace {
+
 QString Q(const std::string& s) { return QString::fromStdString(s); }
 
 std::string S(const QString& s) { return s.toStdString(); }

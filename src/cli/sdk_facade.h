@@ -298,6 +298,10 @@ struct DaemonIdentity {
   bool expired = false;
 };
 
+// 守护进程套接字路径：DV_AGENT_SOCKET 优先，否则 /run/dvagent/dvagent.sock。
+// 与 DsccBridge 默认构造时连的是同一个地址。
+std::string DaemonSocketPath();
+
 // gRPC client for dvagentd. Mirrors the former in-process DsccBridge API so the
 // command layer is unchanged. Lifecycle methods are benign (the daemon owns the
 // session and periodic sync); login is pushed to the daemon via Login().
