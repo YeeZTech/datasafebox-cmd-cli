@@ -99,6 +99,11 @@ bool IsInternalDsccCode(int code) {
     // 设备节点打不开 / ioctl 失败 = 模块没装或版本不匹配，属部署缺陷。
     case N::kTrammelOpenDeviceFailed:
     case N::kTrammelIoctlFailed:
+    // 就绪门禁：模块根本没加载，或已加载的模块不认这个 dvagentd（多为升级后未重启，
+    // 也可能是二进制被替换）——这台机器上的安全域此刻没有保护，要看得见。
+    // kTrammelModuleOutdated 不在此列：旧模块 + 同一个 dvagentd，重启即消失。
+    case N::kTrammelModuleNotLoaded:
+    case N::kTrammelCallerNotAuthorized:
     case N::kTrammelPlatformUnsupported:
     case N::kTrammelInvalidDomainId:
     case N::kRemoveWhitelistMissingTrammelDomain:

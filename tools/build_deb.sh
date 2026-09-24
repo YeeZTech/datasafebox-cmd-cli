@@ -8,7 +8,7 @@ source "${ROOT_DIR}/tools/lib/pkg_stage.sh"
 ARCH="${ARCH:-$(dpkg --print-architecture)}"
 SYSTEMD_UNIT_DIR="/lib/systemd/system"
 MANAGE_HEADERS_HINT='sudo apt install linux-headers-$(uname -r)'
-MANAGE_RETRY_HINT="sudo dpkg-reconfigure ${PKG_NAME}"
+MANAGE_RETRY_HINT="sudo ${HELPER_DIR}/manage.sh install"
 
 DEB_FINAL=""
 DISPLAY_DEB_FINAL=""
@@ -132,10 +132,15 @@ HELPER='${HELPER_DIR}/manage.sh'
 
 case "\${1:-}" in
   configure|reconfigure)
+    # A kernel module that cannot be built or loaded fails the install - after
+    # the rest of the setup below, so dvagentd still comes up and says why it
+    # refuses safe-domain operations.
+    helper_status=0
     if [ -x "\${HELPER}" ]; then
-      "\${HELPER}" install || true
+      "\${HELPER}" install || helper_status=\$?
     else
-      echo "WARNING: missing DKMS helper script: \${HELPER}" >&2
+      echo "ERROR: missing DKMS helper script: \${HELPER}" >&2
+      helper_status=1
     fi
     # Enable and (re)start the resident DVAgent daemon. It is the kernel-allowed
     # DVAgent and must be running for the dv client and instance monitoring.
@@ -169,6 +174,13 @@ case "\${1:-}" in
         systemctl enable dvweb.service || true
         systemctl restart dvweb.service || true
       fi
+    fi
+
+    if [ "\${helper_status}" -ne 0 ]; then
+      echo "ERROR: the trammel kernel module could not be built or loaded for the running kernel." >&2
+      echo "ERROR: safe-domain operations (instances, whitelists, import/export) are refused until it is." >&2
+      echo "ERROR: fix the cause reported above (usually missing kernel headers), then run: sudo dpkg --configure -a" >&2
+      exit 1
     fi
     ;;
 esac
@@ -284,7 +296,6 @@ warn() {
 }
 
 cleanup_legacy_static_module() {
-  rm -f "\${AUTOLOAD_CONF}" "\${LEGACY_AUTOLOAD_CONF}"
   if [ -f "\${CURRENT_EXTRA_MODULE_PATH}" ]; then
     rm -f "\${CURRENT_EXTRA_MODULE_PATH}"
     if ! depmod "\${CURRENT_KERNEL_RELEASE}"; then
@@ -299,6 +310,17 @@ case "\${1:-}" in
     if command -v dkms >/dev/null 2>&1; then
       dkms remove -m "\${MODULE_NAME}" -v "\${MODULE_VERSION}" --all >/dev/null 2>&1 || true
     fi
+    ;;
+esac
+
+# The autoload entry ("load trammel at boot") belongs to the installed package,
+# not to one version of it. dpkg runs this old postrm in the middle of an
+# upgrade, after the new files are unpacked and before the new postinst; the
+# entry deleted here used to be rewritten only if the new build succeeded, so
+# a failed build left a machine that booted without trammel.
+case "\${1:-}" in
+  remove|purge|abort-install|disappear)
+    rm -f "\${AUTOLOAD_CONF}" "\${LEGACY_AUTOLOAD_CONF}"
     ;;
 esac
 EOF

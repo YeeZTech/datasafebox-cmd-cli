@@ -174,15 +174,8 @@ EOF
 ${DKMS_SOURCE_DIR}
 
 %post
-HELPER='${HELPER_DIR}/manage.sh'
-
 case "\$1" in
   1|2)
-    if [ -x "\${HELPER}" ]; then
-      "\${HELPER}" install || true
-    else
-      echo "WARNING: missing DKMS helper script: \${HELPER}" >&2
-    fi
     # WebUI 网关以非 root 运行，需要 dvweb 用户/组：dvagentd 启动时若发现该组存在，
     # 会把套接字授予 root:dvweb 0660，网关才连得上。**必须先于 dvagentd 重启创建**，
     # 否则守护进程建 socket 时组尚不存在，会退回 0600，网关一直连接被拒。
@@ -216,6 +209,38 @@ case "\$1" in
     fi
     ;;
 esac
+
+# 内核模块与服务放到整个事务的最后一步：rpm 先跑新包的 post、后跑旧包的
+# preun/postun，旧包脚本里的 dkms remove 会删掉同一版本号（只升 release）
+# 刚编好的模块，post 里装了也白装。posttrans 在旧包脚本之后执行。
+# 模块编不出来或加载不了就报错退出，而不是装成功却没有模块。
+%posttrans
+HELPER='${HELPER_DIR}/manage.sh'
+helper_status=0
+if [ -x "\${HELPER}" ]; then
+  "\${HELPER}" install || helper_status=\$?
+else
+  echo "ERROR: missing DKMS helper script: \${HELPER}" >&2
+  helper_status=1
+fi
+
+if command -v systemctl >/dev/null 2>&1; then
+  systemctl daemon-reload || true
+  systemctl enable dvagent.service || true
+  systemctl restart dvagent.service || true
+  # 网关依赖 dvagent，放在其后启动。
+  if [ -x '${APP_DIR}/bin/dvwebd' ]; then
+    systemctl enable dvweb.service || true
+    systemctl restart dvweb.service || true
+  fi
+fi
+
+if [ "\${helper_status}" -ne 0 ]; then
+  echo "ERROR: the trammel kernel module could not be built or loaded for the running kernel." >&2
+  echo "ERROR: safe-domain operations (instances, whitelists, import/export) are refused until it is." >&2
+  echo "ERROR: fix the cause reported above (usually missing kernel headers), then run: sudo \${HELPER} install" >&2
+  exit 1
+fi
 
 %preun
 MODULE_NAME='${MODULE_NAME}'
@@ -296,7 +321,6 @@ case "\$1" in
   1)
     stop_dvagent_service "\$1"
     remove_legacy_static_module
-    dkms_remove_this_version
     warn_resident_module
     ;;
 esac
@@ -323,8 +347,13 @@ remove_legacy_static_module() {
 }
 
 remove_legacy_static_module
+# 升级时（\$1=1），新包若带的是同一个模块版本（只升 release），这份 DKMS 源码
+# 目录此刻仍归新包所有、依然存在：这时 dkms remove 删的是新包刚编好的模块，
+# 必须跳过。版本不同时旧目录已随旧包文件删除，照常注销旧版本。
 if command -v dkms >/dev/null 2>&1; then
-  dkms remove -m "\${MODULE_NAME}" -v "\${MODULE_VERSION}" --all >/dev/null 2>&1 || true
+  if [ "\$1" = "0" ] || [ ! -d "/usr/src/\${MODULE_NAME}-\${MODULE_VERSION}" ]; then
+    dkms remove -m "\${MODULE_NAME}" -v "\${MODULE_VERSION}" --all >/dev/null 2>&1 || true
+  fi
 fi
 
 # 同 preun 脚本：只有 \$1=0（彻底卸载）才清 autoload conf，\$1=1（升级）留给新包的
