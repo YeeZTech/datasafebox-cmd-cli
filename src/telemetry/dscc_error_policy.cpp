@@ -104,6 +104,8 @@ bool IsInternalDsccCode(int code) {
     // kTrammelModuleOutdated 不在此列：旧模块 + 同一个 dvagentd，重启即消失。
     case N::kTrammelModuleNotLoaded:
     case N::kTrammelCallerNotAuthorized:
+    // 模块连是不是 DVAgent都没能判断出来（例如读不到可执行文件）——内核侧故障。
+    case N::kTrammelCallerCheckFailed:
     case N::kTrammelPlatformUnsupported:
     case N::kTrammelInvalidDomainId:
     case N::kRemoveWhitelistMissingTrammelDomain:
