@@ -109,14 +109,14 @@ dv <子命令组> <操作> [参数] [选项]
 | --- | --- | --- |
 | `create` | 创建安全域实例 | `-d, --domain <DOM_xxx>`（必填）、`-n, --name`（必填）、`--disk <块设备>`（必填，需未挂载/未占用）、`--whitelist <主程序路径>`、`--expire-date <日期>`（不填默认 60 天并交互确认）、`--force`（跳过确认）。典枢安全域实例由后端自动授权并自动启动，命令会同步等待至运行中 |
 | `list` | 查看实例列表 | `-d, --domain`、`--status pending\|authorized\|rejected\|running`、`--format table\|json`。默认仅展示当前账号创建的实例 |
-| `show` | 查看实例详情 | `--section info\|whitelist\|exports\|all`（默认 all）。非 `info` 视图会把已授权申请自动提交到内核 |
+| `show` | 查看实例详情 | `--section info\|whitelist\|exports\|all`（默认 all）。非 `info` 视图会把已授权的白名单提交到内核、把已授权的导出文件复制出实例；导出表的「导出位置」列即复制出的文件 |
 | `start` | 启动安全域实例 | `--force`（跳过确认）。仅创建者、仅「已授权」实例可启动；解锁 LUKS 盘并挂载到 `/mnt/<实例编号>` |
 | `delete` | 删除安全域实例 | `--force`（跳过确认）。运行中实例会卸载并格式化加密盘，数据不可恢复 |
 | `add-whitelist` | 添加应用白名单 | `-p, --path`（自动解析动态依赖）、`--expire-date <日期>`（不填为永久）、`--reason`（≤500）；或用 `-- <程序> [参数...]` 按整条命令行授权，配 `--allow-extra-args` / `--arg-file <下标>` / `--no-arg-file <下标>`。实例需运行中，提交后需审核 |
 | `remove-whitelist` | 移除应用白名单 | `-p, --path <路径或名称>`（必填）。同一程序有多条按命令行授权的白名单时，用 `-- <程序> [参数...]` 指明移除哪条。同步移除内核白名单，需实例运行中 |
 | `import` | 导入文件到实例 | `-f, --file`（必填）。`.sealed` 文件用安全域私钥自动解密后写入挂载目录；实例需运行中 |
 | `resolve` | 解析路径所属实例 | `<路径> [--format json]`。判断路径是否为实例挂载路径；普通路径无需登录，供典枢客户端做导入前校验 |
-| `export` | 提交文件导出申请 | `-f, --files <路径,路径...>`（必填，逗号分隔）、`--reason`（≤500）。文件须位于实例挂载目录内，提交后需创建者审核；**导出申请没有期限，审核通过后永久有效** |
+| `export` | 提交文件导出申请 | `-f, --files <路径,路径...>`（必填，逗号分隔）、`--reason`（≤500）。文件须位于实例挂载目录内，提交后需创建者审核；**导出申请没有期限，审核通过后永久有效**。审核通过后由 `dvagentd` 把文件复制到本机导出目录（见 [本地数据](#5-本地数据)），位置见 `show --section exports` 的「导出位置」；实例里的原文件仍受保护，不能直接 `cp`/`mv` 出来 |
 | `monitor` | 实时监控实例运行态 | 无。订阅运行态流，实时打印状态与最近一次内核事件（Ctrl-C 退出） |
 **授权期限（`--expire-date`）**：填一个绝对日期，支持 `2026-07-30` 与 `2026/07/30` 两种写法，
 表示该日 **23:59:59（UTC+8）** 前有效；格式不正确或早于今天会直接报错。
@@ -160,7 +160,7 @@ dv <子命令组> <操作> [参数] [选项]
 
 | 操作 | 说明 | 主要参数 |
 | --- | --- | --- |
-| `list` | 查看消息列表 | `--filter all\|unread`、`--page`（默认 1）、`--size`（默认 10）、`--format`。当前页已授权的白名单/导出消息会自动提交到内核 |
+| `list` | 查看消息列表 | `--filter all\|unread`、`--page`（默认 1）、`--size`（默认 10）、`--format`。当前页已授权的白名单会自动提交到内核，已授权的导出文件会被复制出实例 |
 | `show` | 查看消息详情 | `<消息编号 MSG_xxx>`。查看后若原为未读会自动标记为已读 |
 | `read` | 标记消息为已读 | `<消息编号 MSG_xxx>` |
 | `read-all` | 标记所有消息为已读 | 无 |
@@ -260,7 +260,7 @@ dv instance add-whitelist INS_xxx --allow-extra-args -- /usr/bin/python3 /opt/in
 dv instance add-whitelist INS_xxx -- /usr/bin/java -jar /opt/app.jar         # 与解释器无关，java 同理
 dv instance import INS_xxx -f /data/report.xlsx.sealed     # .sealed 自动解密后导入
 dv instance export INS_xxx -f "/mnt/INS_xxx/result.csv" --reason "结果汇报"  # 需审核
-dv instance show INS_xxx --section exports    # 查看导出申请，并自动提交已授权项到内核
+dv instance show INS_xxx --section exports    # 查看导出申请；已授权的文件被复制出来后，「导出位置」给出其路径
 dv instance monitor INS_xxx   # 实时运行态与最近一次内核事件（Ctrl-C 退出）
 dv instance delete INS_xxx    # 运行中实例会卸载并格式化加密盘，数据不可恢复
 
@@ -274,7 +274,7 @@ dv audit whitelist APPLY_xxx --action reject --reason "不符合规范"
 dv audit export APPLY_xxx --file-code FILE_xxx --action approve   # 单文件粒度
 
 # ── 消息中心：申请人视角 ─────────────────────────────
-dv message list --filter unread   # 已授权的白名单/导出消息会自动提交到内核
+dv message list --filter unread   # 已授权的白名单提交到内核，已授权的导出文件复制出实例
 dv message read-all
 
 # ── 实时内核拦截事件（运维排查，可选） ──────────────
@@ -317,6 +317,12 @@ dv config use test            # 之后命令默认走 test 环境
 文件传输各一张表，按登录用户隔离。它与 `domain.db` 是两回事——后者是服务端同步态，
 由 DSCC-SDK 管理 schema 与加密凭据；流水纯属本机记录，不上行、不参与同步，删掉只会
 丢失历史列表，不影响任何业务数据。Web 端的「加密记录」「传输记录」读的就是它。
+
+`<env>/users/<sha256(uid)>/exports/<实例编号>/` 存放**已审核通过的导出文件**。实例卷上的
+文件受 trammel 保护：任何普通进程读过它就不能再往实例外写，`cp`/`mv` 也不例外。因此导出
+审核通过后，由 `dvagentd`（内核认可的 DVAgent）把文件复制到这里，并只在复制出的内容与
+审核时的 SHA-256 一致时才发布；文件在申请后被改动或删除则不导出，原因显示在「导出位置」。
+目录与文件仅 root 可读，同名文件依次加 ` (1)`、` (2)` 等后缀，不会覆盖已导出的文件。
 
 环境选择优先级：`--env` > `DV_ENV` > `dv config use` 持久化默认 > 内置默认（prod）。
 

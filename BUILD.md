@@ -36,7 +36,9 @@
 - libnl-genl-3.0（`dvagentd` 的 `KernelChannel` 订阅 trammel netlink「events」组）
 - 已编译的 DSCC-SDK（`data-safebox-core` 检出目录，先在其中完成构建；仅 `dvagentd` 链接它）
 - 仅打包（`tools/build_deb.sh` / `tools/build_rpm.sh`）时另需：`dkms` 与目标内核头文件，
-  用于在安装机上构建 trammel 内核模块
+  用于在安装机上构建 trammel 内核模块。trammel 支持 4.19–6.11（x86_64 / ARM64，6.12 起
+  编译即拒绝），DKMS 范围取自 `trammel_lkm/dkms.conf.in`。trammel 新增 `.c` 文件时须同步
+  `tools/lib/pkg_stage.sh` 的 `TRAMMEL_BUNDLE_SOURCES`，否则混淆步骤会报错中止打包
 
 Ubuntu / Debian：
 

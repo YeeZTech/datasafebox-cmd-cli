@@ -86,6 +86,8 @@ int ExportFileCommand::Run(const cli_support::AppContext& ctx, const CommandOpti
 
   output::PrintSuccess("已提交 " + std::to_string(submitted) + " 个文件的导出申请，等待审核。");
   output::PrintInfo("导出申请审核通过后永久有效。");
+  output::PrintInfo("审核通过后，dvagentd 会把文件复制到本机导出目录；用 dv instance show " +
+                    ToStd(instance->instance_code) + " --section exports 查看「导出位置」。");
   return 0;
 }
 
@@ -102,6 +104,11 @@ void ExportFileCommand::PrintHelp() const {
   std::cout << std::endl;
   std::cout << "说明: 文件必须位于实例挂载目录内；需实例处于运行中。" << std::endl;
   std::cout << "      导出申请没有时限，审核通过后永久有效。" << std::endl;
+  std::cout << "      实例里的文件受内核保护，不能直接 cp/mv 出来：审核通过后由 dvagentd"
+            << std::endl;
+  std::cout << "      复制到本机导出目录，位置见 dv instance show <实例编号> --section exports"
+            << std::endl;
+  std::cout << "      的「导出位置」列。" << std::endl;
 }
 
 }  // namespace

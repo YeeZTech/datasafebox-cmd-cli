@@ -322,7 +322,10 @@ export const zh = {
   "instance.exportSubmitted": "导出申请已提交，等待安全域创建者审核",
   "instance.pickExportFile": "选择要导出的文件",
   "instance.exportHintBefore": "文件须位于实例挂载目录",
-  "instance.exportHintAfter": "内。提交后需安全域创建者审核；导出申请没有期限，审核通过后永久有效。",
+  "instance.exportHintAfter": "内。提交后需安全域创建者审核；导出申请没有期限，审核通过后永久有效。实例里的文件不能直接拷出，审核通过后由 dvagentd 复制到本机导出目录，位置见列表的「导出位置」。",
+  "instance.exportResult": "导出位置",
+  "instance.exportPending": "待复制",
+  "instance.exportNotDone": "未导出：{reason}",
 
   "instance.liveStatus": "实时运行态",
   "instance.stopped": "已停止",

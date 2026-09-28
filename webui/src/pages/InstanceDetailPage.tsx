@@ -372,7 +372,10 @@ function RunningPage({ instance, onChanged }: { instance: InstanceInfo; onChange
 
   // ---- 导出申请（dv instance export）----
   const [exportApplications, setExportApplications] = useState<
-    { id: string; fileCode: string; fileName: string; size: string; status: Status; time: string }[]
+    {
+      id: string; fileCode: string; fileName: string; size: string; status: Status; time: string;
+      result: string;
+    }[]
   >([]);
   const [exportError, setExportError] = useState("");
   const [showExportFileModal, setShowExportFileModal] = useState(false);
@@ -549,6 +552,14 @@ function RunningPage({ instance, onChanged }: { instance: InstanceInfo; onChange
     setWhitelistSubmitError("");
   }, [whitelistPath, whitelistArgs, whitelistAllowExtraArgs, whitelistExpire]);
 
+  // 审核通过的导出由 dvagentd 复制出实例：有副本给路径，复制不了给原因，已授权但
+  // 还没复制显示「待复制」（同 dv instance show --section exports 的「导出位置」）。
+  function exportResultText(a: AuditInfo): string {
+    if (a.exportPath) return a.exportPath;
+    if (a.exportError) return t("instance.exportNotDone", { reason: a.exportError });
+    return a.status === 1 ? t("instance.exportPending") : "-";
+  }
+
   function loadExportApplications() {
     auditApi.list("export", instance.domainCode)
       .then((r) => {
@@ -562,6 +573,7 @@ function RunningPage({ instance, onChanged }: { instance: InstanceInfo; onChange
               size: formatBytes(a.fileSize),
               status: auditStatus(a.status),
               time: a.createdAtText,
+              result: exportResultText(a),
             }))
         );
         setExportError("");
@@ -828,6 +840,7 @@ function RunningPage({ instance, onChanged }: { instance: InstanceInfo; onChange
                 { key: "size", title: t("audit.fileSize"), value: (item) => item.size || "-" },
                 { key: "status", title: t("common.status"), render: (item) => <StatusBadge status={item.status} /> },
                 { key: "time", title: t("instance.appliedAt"), value: (item) => item.time || "-" },
+                { key: "result", title: t("instance.exportResult"), width: "320px", value: (item) => item.result },
               ]}
             />
           )}

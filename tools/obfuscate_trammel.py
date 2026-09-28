@@ -199,7 +199,8 @@ PP_DIRECTIVE_RE = re.compile(r"^\s*#\s*([A-Za-z_][A-Za-z0-9_]*)\b(.*)$")
 DEFINE_NAME_RE = re.compile(r"^\s*#\s*define\s+([A-Za-z_][A-Za-z0-9_]*)\b(.*)$")
 IDENT_ONLY_RE = re.compile(r"^\s*([A-Za-z_][A-Za-z0-9_]*)\s*$")
 SIMPLE_NUMERIC_RE = re.compile(r"^\s*[0-9]+\s*$")
-EXTERNAL_MACRO_NAMES = {"FT_DVAGENT_HASH_OVERRIDE"}
+# Set from outside the sources (the DKMS Makefile), so never renamed.
+EXTERNAL_MACRO_NAMES = {"FT_DVAGENT_HASH_OVERRIDE", "FT_GENL_NO_MCAST_PERM"}
 
 API_ALIAS_ALLOWLIST = {
     "atomic_add",
@@ -273,6 +274,8 @@ FIELD_MACRO_SIGNATURES = {
     "list_for_each_entry": (0, 2),
     # list_for_each_entry_safe(pos, n, head, member)
     "list_for_each_entry_safe": (0, 3),
+    # hash_for_each(name, bkt, obj, member)
+    "hash_for_each": (2, 3),
     # hash_for_each_possible(name, obj, member, key)
     "hash_for_each_possible": (1, 2),
     # hash_for_each_safe(name, bkt, tmp, obj, member)
@@ -289,6 +292,8 @@ FIELD_MACRO_SIGNATURES = {
 TYPE_OWNER_FIELD_MACRO_SIGNATURES = {
     # container_of(ptr, type, member)
     "container_of": (1, 2),
+    # list_first_entry(ptr, type, member)
+    "list_first_entry": (1, 2),
 }
 
 
@@ -340,6 +345,10 @@ class FunctionInfo:
     param_types: Dict[str, TypeRef] = field(default_factory=dict)
     local_types: Dict[str, TypeRef] = field(default_factory=dict)
     scoped_local_types: List[ScopedTypeInfo] = field(default_factory=list)
+    # Params and locals a macro defined inside the body refers to. The macro
+    # text is not tokenized, so a renamed local would no longer match it; these
+    # keep their names within this function.
+    pinned: Set[str] = field(default_factory=set)
 
 
 @dataclass
@@ -421,8 +430,120 @@ def owner_from_type(type_ref: TypeRef, operator: str) -> Optional[str]:
     return make_owner_key(type_ref.base_kind, type_ref.base_name)
 
 
+STRING_OR_CHAR_RE = re.compile(r'"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'')
+
+
+def pp_directive_name(line: str) -> Optional[str]:
+    match = PP_DIRECTIVE_RE.match(line)
+    return match.group(1) if match else None
+
+
+def net_brace_count(lines: Sequence[str]) -> int:
+    count = 0
+    for line in lines:
+        code = STRING_OR_CHAR_RE.sub("", line.split("//", 1)[0])
+        count += code.count("{") - code.count("}")
+    return count
+
+
+def hoist_conditional_open_braces(text: str) -> str:
+    """Move a block-opening brace that every #if/#else branch repeats out of the
+    conditional, e.g.
+
+        #if NEW_API                       #if NEW_API
+            for_each_vma(vmi, vma) {          for_each_vma(vmi, vma)
+        #else                      ==>    #else
+            for (...; ...; ...) {             for (...; ...; ...)
+        #endif                            #endif
+                                              {
+
+    The analysis below matches braces over the tokens of every branch at once,
+    so two opening braces closed by one would unbalance the whole file. Exactly
+    one branch is compiled, so hoisting the brace keeps the code equivalent.
+
+    Only branches inside a function body (their last line is indented) are
+    rewritten. Alternative function signatures at file scope, each opening its
+    body, are left to find_conditional_alt_function."""
+    lines = text.splitlines(keepends=True)
+    out: List[str] = []
+    idx = 0
+    while idx < len(lines):
+        if pp_directive_name(lines[idx]) not in {"if", "ifdef", "ifndef"}:
+            out.append(lines[idx])
+            idx += 1
+            continue
+
+        # Split the conditional into its branches; give up on nesting.
+        directives = [idx]
+        depth = 1
+        nested = False
+        end = idx + 1
+        while end < len(lines):
+            name = pp_directive_name(lines[end])
+            if name in {"if", "ifdef", "ifndef"}:
+                depth += 1
+                nested = True
+            elif name == "endif":
+                depth -= 1
+                if depth == 0:
+                    directives.append(end)
+                    break
+            elif name in {"elif", "else"} and depth == 1:
+                directives.append(end)
+            end += 1
+        else:
+            out.append(lines[idx])
+            idx += 1
+            continue
+
+        has_else = any(
+            pp_directive_name(lines[d]) == "else" for d in directives[1:-1]
+        )
+        branches = [
+            (directives[i] + 1, directives[i + 1]) for i in range(len(directives) - 1)
+        ]
+        last_lines: List[int] = []
+        hoistable = has_else and not nested and len(branches) >= 2
+        for start, stop in branches:
+            if not hoistable:
+                break
+            body = lines[start:stop]
+            code_lines = [i for i in range(start, stop) if lines[i].strip()]
+            if not code_lines:
+                hoistable = False
+                break
+            last = code_lines[-1]
+            stripped = lines[last].rstrip()
+            if (
+                net_brace_count(body) != 1
+                or not stripped.endswith("{")
+                or not lines[last][:1].isspace()
+            ):
+                hoistable = False
+                break
+            last_lines.append(last)
+
+        if not hoistable:
+            out.append(lines[idx])
+            idx += 1
+            continue
+
+        indent = re.match(r"\s*", lines[last_lines[0]]).group(0)
+        for line_idx in range(idx, end + 1):
+            line = lines[line_idx]
+            if line_idx in last_lines:
+                line = line.rstrip()[:-1].rstrip()
+                if not line.strip():
+                    continue
+                line += "\n"
+            out.append(line)
+        out.append(f"{indent}{{\n")
+        idx = end + 1
+    return "".join(out)
+
+
 def tokenize_source(path: Path) -> FileState:
-    text = path.read_text(encoding="utf-8")
+    text = hoist_conditional_open_braces(path.read_text(encoding="utf-8"))
     items: List[Union[Token, PPBlock]] = []
     code_tokens: List[Token] = []
     protected_names: Set[str] = set(EXTERNAL_MACRO_NAMES)
@@ -922,10 +1043,30 @@ def collect_local_names(tokens: Sequence[Token], known_types: Set[str]) -> Set[s
     return set(collect_local_type_map(tokens, known_types))
 
 
+def has_top_level_assign(statement: Sequence[Token]) -> bool:
+    """True when the statement so far holds an "=" outside parentheses and
+    brackets: a brace that follows opens an initializer ("struct x v = { 0 };",
+    "p = (struct x){ ... };"), not a block, and must not end the statement."""
+    paren = bracket = 0
+    for token in statement:
+        text = token.text
+        if text == "(":
+            paren += 1
+        elif text == ")":
+            paren -= 1
+        elif text == "[":
+            bracket += 1
+        elif text == "]":
+            bracket -= 1
+        elif text == "=" and paren == 0 and bracket == 0:
+            return True
+    return False
+
+
 def collect_local_type_map(tokens: Sequence[Token], known_types: Set[str]) -> Dict[str, TypeRef]:
     types: Dict[str, TypeRef] = {}
     statement: List[Token] = []
-    paren = bracket = 0
+    paren = bracket = initializer = 0
     for token in tokens:
         text = token.text
         if text == "(":
@@ -938,6 +1079,14 @@ def collect_local_type_map(tokens: Sequence[Token], known_types: Set[str]) -> Di
             bracket -= 1
 
         if text in {"{", "}"} and paren == 0 and bracket == 0:
+            if text == "{" and (initializer > 0 or has_top_level_assign(statement)):
+                initializer += 1
+                statement.append(token)
+                continue
+            if text == "}" and initializer > 0:
+                initializer -= 1
+                statement.append(token)
+                continue
             statement = []
             continue
 
@@ -975,7 +1124,13 @@ def collect_scoped_local_types(
             bracket -= 1
 
         if text == "{" and paren == 0 and bracket == 0:
-            scope_stack.append(find_matching(tokens, idx, "{", "}"))
+            close_idx = find_matching(tokens, idx, "{", "}")
+            if has_top_level_assign(statement):
+                # An initializer: part of the declaration, not a new scope.
+                statement.extend(tokens[idx : close_idx + 1])
+                idx = close_idx + 1
+                continue
+            scope_stack.append(close_idx)
             statement = []
             idx += 1
             continue
@@ -1003,6 +1158,53 @@ def collect_scoped_local_types(
             statement = []
         idx += 1
     return scoped
+
+
+DEFINE_DIRECTIVE_RE = re.compile(r"^\s*#\s*define\b")
+IDENTIFIER_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+TOKEN_PASTE_PREFIX_RE = re.compile(r"([A-Za-z_][A-Za-z0-9_]*)\s*##")
+TOKEN_PASTE_SUFFIX_RE = re.compile(r"##\s*([A-Za-z_][A-Za-z0-9_]*)")
+
+
+def pin_macro_referenced_names(state: FileState) -> None:
+    """Pin the params and locals that a #define inside a function body names,
+    e.g. the "i" and "heads" of
+
+        int prepare(struct security_hook_heads *heads)
+        {
+            int i = 0;
+        #define PREPARE_HOOK(name) do { hooks[i].head = &heads->name; i++; } while (0);
+            HOOK_LIST(PREPARE_HOOK)
+
+    The macro body is kept as text, so renaming them in the code alone would
+    leave the expansion referring to names that no longer exist."""
+    last_code_index = -1
+    for item in state.items:
+        if isinstance(item, Token):
+            last_code_index = item.code_index
+            continue
+        if not DEFINE_DIRECTIVE_RE.match(item.text):
+            continue
+        for function in state.functions:
+            if function.body_start <= last_code_index < function.body_end:
+                names = set(IDENTIFIER_RE.findall(item.text))
+                function.pinned.update(names & (function.params | function.locals))
+                break
+
+
+def collect_token_paste_affixes(states: Sequence[FileState]) -> Tuple[Set[str], Set[str]]:
+    """Fixed halves of identifiers that macros build by token pasting, e.g. the
+    "hook_" of "hook_##name". The pasted name only exists after expansion, so a
+    renamed "hook_file_open" would no longer be what "hook_##name" produces."""
+    prefixes: Set[str] = set()
+    suffixes: Set[str] = set()
+    for state in states:
+        for item in state.items:
+            if not isinstance(item, PPBlock) or not DEFINE_DIRECTIVE_RE.match(item.text):
+                continue
+            prefixes.update(TOKEN_PASTE_PREFIX_RE.findall(item.text))
+            suffixes.update(TOKEN_PASTE_SUFFIX_RE.findall(item.text))
+    return prefixes, suffixes
 
 
 def analyze_file(state: FileState, known_types: Set[str]) -> None:
@@ -1139,6 +1341,8 @@ def analyze_file(state: FileState, known_types: Set[str]) -> None:
                     state.global_types.update(extract_declared_type_map(segment, known_types))
             seg_start = idx + 1
         idx += 1
+
+    pin_macro_referenced_names(state)
 
 
 def collect_struct_field_map(
@@ -1967,12 +2171,59 @@ def postprocess_flattened_output(
     return macro_mapping, top_includes, field_mapping, api_aliases, const_aliases
 
 
+BASIC_TYPE_WORDS = {
+    "_Bool",
+    "char",
+    "const",
+    "double",
+    "float",
+    "int",
+    "long",
+    "short",
+    "signed",
+    "unsigned",
+    "void",
+    "volatile",
+}
+TYPE_ALIAS_MACRO_RE = re.compile(
+    r"^\s*#\s*define\s+([A-Za-z_][A-Za-z0-9_]*)\s+([A-Za-z_][A-Za-z0-9_\s]*?)\s*$"
+)
+
+
+def collect_macro_type_aliases(states: Sequence[FileState]) -> Set[str]:
+    """Object-like macros that expand to a plain type, e.g.
+    "#define SCAN_ACTOR_TYPE bool" chosen per kernel version. Used as a return
+    type, such a name must count as a type, or the function it declares is not
+    recognised as one and its body escapes the field and local renaming that
+    the rest of the file gets."""
+    aliases: Set[str] = set()
+    for state in states:
+        for item in state.items:
+            if not isinstance(item, PPBlock):
+                continue
+            match = TYPE_ALIAS_MACRO_RE.match(item.text.rstrip("\n"))
+            if match is None:
+                continue
+            words = match.group(2).split()
+            if words and all(
+                word in BASIC_TYPE_WORDS or word in SYSTEM_TYPE_NAMES for word in words
+            ):
+                aliases.add(match.group(1))
+    return aliases
+
+
+def initial_known_types(states: Sequence[FileState]) -> Set[str]:
+    known_types = set(SYSTEM_TYPE_NAMES)
+    known_types.update(collect_macro_type_aliases(states))
+    return known_types
+
+
 def build_symbol_sets(states: Sequence[FileState]) -> Tuple[Set[str], Set[str], Set[str], Set[str], Set[str]]:
     protected: Set[str] = set()
     for state in states:
         protected.update(state.protected_names)
 
-    known_types = set(SYSTEM_TYPE_NAMES)
+    known_types = initial_known_types(states)
     while True:
         before = set(known_types)
         for state in states:
@@ -1991,6 +2242,16 @@ def build_symbol_sets(states: Sequence[FileState]) -> Tuple[Set[str], Set[str], 
         typedefs.update(state.typedefs)
         functions.update(state.function_names)
         globals_.update(state.global_vars)
+
+    # Functions a macro names by token pasting keep their spelling. For the
+    # LSM hook list ("hook_##name") that gives nothing away: the list itself
+    # expands to the security_hook_heads member names, which stay readable.
+    prefixes, suffixes = collect_token_paste_affixes(states)
+    for name in functions:
+        if any(name.startswith(prefix) and name != prefix for prefix in prefixes) or any(
+            name.endswith(suffix) and name != suffix for suffix in suffixes
+        ):
+            protected.add(name)
     return tags, typedefs, functions, globals_, protected
 
 
@@ -2035,7 +2296,7 @@ def make_local_mappings(states: Sequence[FileState], protected: Set[str]) -> Dic
         for function in state.functions:
             scoped_names = sorted(function.params | function.locals)
             for name in scoped_names:
-                if name in protected or name in KEYWORDS:
+                if name in protected or name in KEYWORDS or name in function.pinned:
                     continue
                 key = (state.relpath, function.name, name)
                 if key not in mapping:
@@ -2194,7 +2455,9 @@ def rewrite_file(
             is_tag_context = prev_token_text in {"struct", "union", "enum"}
             if not is_member_context and current_function is not None and not is_tag_context:
                 local_key = (state.relpath, current_function.name, text)
-                if local_key in local_mapping:
+                if text in current_function.pinned:
+                    pass
+                elif local_key in local_mapping:
                     text = local_mapping[local_key]
                 elif text in global_mapping:
                     text = global_mapping[text]
@@ -2570,7 +2833,7 @@ def rewrite_final_state(
     api_aliases: Dict[str, str],
     const_aliases: Dict[str, str],
 ) -> str:
-    known_types = set(SYSTEM_TYPE_NAMES)
+    known_types = initial_known_types([state])
     while True:
         before = set(known_types)
         analyze_file(state, known_types)
@@ -2793,7 +3056,7 @@ def process(
             tags, typedefs, functions, globals_, protected = build_symbol_sets(temp_states)
             global_mapping = make_global_mapping(tags, typedefs, functions, globals_, protected)
             local_mapping = make_local_mappings(temp_states, protected)
-            known_types = set(SYSTEM_TYPE_NAMES)
+            known_types = initial_known_types(temp_states)
             known_types.update(tags)
             known_types.update(typedefs)
             struct_fields = collect_all_struct_fields(temp_states, known_types)
@@ -2834,7 +3097,7 @@ def process(
     tags, typedefs, functions, globals_, protected = build_symbol_sets(states)
     global_mapping = make_global_mapping(tags, typedefs, functions, globals_, protected)
     local_mapping = make_local_mappings(states, protected)
-    known_types = set(SYSTEM_TYPE_NAMES)
+    known_types = initial_known_types(states)
     known_types.update(tags)
     known_types.update(typedefs)
     struct_fields = collect_all_struct_fields(states, known_types)

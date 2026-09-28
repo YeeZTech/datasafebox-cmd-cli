@@ -38,6 +38,7 @@ TRAMMEL_BUNDLE_SOURCES=(
   argv_whitelist.c
   net.c
   shm.c
+  proc.c
   trammel_dev.c
   trammel_genl.c
 )
@@ -627,6 +628,19 @@ ifneq ($(strip $(DVAGENT_HASH_OVERRIDE)),)
     EXTRA_CFLAGS += -DFT_DVAGENT_HASH_OVERRIDE='"$(DVAGENT_HASH_OVERRIDE)"'
 endif
 
+# Same probe as trammel_lkm/Makefile: a genetlink without the multicast
+# permission fix (neither GENL_MCAST_CAP_SYS_ADMIN nor cap_sys_admin) cannot
+# restrict the events group; with the flag the module stops at its #error
+# ("unsupported kernel" once obfuscated) instead of a missing-member error.
+ifneq ($(KERNELRELEASE),)
+ft_genetlink_h := $(wildcard $(srctree)/include/net/genetlink.h)
+ifneq ($(ft_genetlink_h),)
+ifeq ($(shell grep -Eqs 'GENL_MCAST_CAP_SYS_ADMIN|cap_sys_admin' $(ft_genetlink_h) && echo y),)
+ccflags-y += -DFT_GENL_NO_MCAST_PERM
+endif
+endif
+endif
+
 obj-m = trammel.o
 
 .PHONY: all module test test-clean load unload clean
@@ -747,6 +761,20 @@ module_is_loaded() {
 write_autoload_conf() {
   mkdir -p /etc/modules-load.d
   printf '%s\n' "\${MODULE_NAME}" > "\${AUTOLOAD_CONF}"
+}
+
+# trammel fixes a process's DVAgent identity when the process execs, so a
+# dvagentd that was already running when the module came up is never accepted
+# until it execs again. Only an active service is restarted: inside
+# dvagent.service's own ExecStartPre the unit is still activating and dvagentd
+# has not started, and the package scripts (re)start it themselves afterwards.
+restart_running_dvagent() {
+  if command -v systemctl >/dev/null 2>&1 && systemctl is-active --quiet dvagent.service; then
+    info "restarting dvagent.service so that dvagentd runs under the freshly loaded \${MODULE_NAME}."
+    if ! systemctl restart dvagent.service; then
+      warn "failed to restart dvagent.service; restart it before using safe domains."
+    fi
+  fi
 }
 
 wait_for_device() {
@@ -887,6 +915,7 @@ install_current_kernel() {
   fi
 
   info "\${MODULE_NAME} is installed for \${CURRENT_KERNEL_RELEASE} and /dev/\${MODULE_NAME} is ready."
+  restart_running_dvagent
 }
 
 # dvagent.service runs this before dvagentd starts. Normally trammel was loaded
@@ -926,6 +955,7 @@ ensure_loaded() {
   fi
   write_autoload_conf
   info "\${MODULE_NAME} loaded for \${CURRENT_KERNEL_RELEASE}."
+  restart_running_dvagent
 }
 
 remove_all() {

@@ -147,6 +147,9 @@ QJsonObject ToJson(const dscc::AuditInfo& info) {
   object.insert(QStringLiteral("expireAtText"),
                 QString::fromStdString(utils::FormatExpireDate(info.expire_at)));
   PutTimestamp(&object, QStringLiteral("createdAt"), info.created_at);
+  // 导出申请审核通过后由 dvagentd 复制出实例：成功给出副本位置，否则给出原因。
+  object.insert(QStringLiteral("exportPath"), info.export_path);
+  object.insert(QStringLiteral("exportError"), info.export_error);
   return object;
 }
 

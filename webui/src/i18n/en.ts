@@ -346,7 +346,10 @@ export const en: Record<MsgKey, string> = {
   "instance.pickExportFile": "Select file to export",
   "instance.exportHintBefore": "The file must be located inside the instance mount directory",
   "instance.exportHintAfter":
-    ". After submission it requires review by the security domain creator; export applications have no deadline and remain valid once approved.",
+    ". After submission it requires review by the security domain creator; export applications have no deadline and remain valid once approved. Files in the instance cannot be copied out directly: once approved, dvagentd copies the file to this machine's export directory, shown under \"Exported To\" in the list.",
+  "instance.exportResult": "Exported To",
+  "instance.exportPending": "Awaiting copy",
+  "instance.exportNotDone": "Not exported: {reason}",
 
   "instance.liveStatus": "Live Status",
   "instance.stopped": "Stopped",

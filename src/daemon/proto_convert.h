@@ -158,6 +158,8 @@ inline void Fill(dvagent::v1::AuditInfo* out, const dscc::AuditInfo& in) {
   out->set_instance_code(S(in.instance_code));
   out->set_expire_at(in.expire_at);
   out->set_is_master(in.is_master);
+  out->set_export_path(S(in.export_path));
+  out->set_export_error(S(in.export_error));
 }
 
 inline void Fill(dvagent::v1::MessageInfo* out, const dscc::MessageInfo& in) {
