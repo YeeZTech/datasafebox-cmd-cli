@@ -71,15 +71,14 @@ int ExportDetailCommand::Run(const cli_support::AppContext& ctx, const CommandOp
 
   output::PrintSectionHeader("申请文件");
   TablePrinter table;
-  table.SetHeaders({"#", "文件编号", "文件名称", "文件大小", "状态", "导出位置"});
+  table.SetHeaders({"#", "文件编号", "文件名称", "文件大小", "状态"});
   int index = 1;
   for (const AuditMatch& match : matches) {
     table.AddRow({std::to_string(index++),
                   match.audit.file_code.isEmpty() ? "-" : ToStd(match.audit.file_code),
                   match.audit.file_name.isEmpty() ? "-" : ToStd(match.audit.file_name),
                   output::FormatFileSize(static_cast<long long>(match.audit.file_size)),
-                  ToStd(bridge::AuditStatusText(match.audit.status)),
-                  ToStd(bridge::ExportResultText(match.audit))});
+                  ToStd(bridge::AuditStatusText(match.audit.status))});
   }
   table.Print();
 

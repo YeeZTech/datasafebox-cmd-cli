@@ -248,12 +248,6 @@ export interface AuditInfo {
    */
   cmdlineText?: string;
   matchMode?: "exact" | "prefix";
-  /**
-   * 仅导出申请。实例里的文件受内核保护，不能直接拷出；审核通过后由 dvagentd
-   * 复制到本机导出目录，这里是副本路径。复制不了时 exportError 给出原因。
-   */
-  exportPath?: string;
-  exportError?: string;
 }
 
 /** 服务端（dvagentd 主机）上的一个目录项。 */

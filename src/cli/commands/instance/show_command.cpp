@@ -150,9 +150,8 @@ int ShowCommand::Run(const cli_support::AppContext& ctx, const CommandOptions& o
     output::PrintSectionHeader("文件导出申请");
     bool any = false;
     TablePrinter table;
-    // 导出申请没有时限，不再有"有效期至"可展示。审核通过后 dvagentd 把文件复制
-    // 出实例，"导出位置"就是那份副本（实例里的原文件仍受保护，不能直接 cp 出来）。
-    table.SetHeaders({"#", "申请编号", "文件名称", "文件大小", "状态", "申请时间", "导出位置"});
+    // 导出申请没有时限，不再有"有效期至"可展示。
+    table.SetHeaders({"#", "申请编号", "文件名称", "文件大小", "状态", "申请时间"});
     int index = 1;
     for (const dscc::AuditInfo& audit : audits) {
       if (audit.instance_code != instance->instance_code) {
@@ -163,8 +162,7 @@ int ShowCommand::Run(const cli_support::AppContext& ctx, const CommandOptions& o
                     audit.file_name.isEmpty() ? "-" : ToStd(audit.file_name),
                     output::FormatFileSize(static_cast<long long>(audit.file_size)),
                     ToStd(bridge::AuditStatusText(audit.status)),
-                    ToStd(bridge::FormatTimestamp(audit.created_at)),
-                    ToStd(bridge::ExportResultText(audit))});
+                    ToStd(bridge::FormatTimestamp(audit.created_at))});
     }
     if (any) {
       table.Print();

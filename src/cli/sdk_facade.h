@@ -135,9 +135,6 @@ struct AuditInfo {
   // 一条白名单申请会展开成多行：主程序、命令行本身、被内容锁定的参数文件、
   // ldd 依赖。想「一条申请一行」的调用方按这个标志挑主程序行。
   bool is_master = false;
-  // 仅导出申请：审核通过后 dvagentd 复制出的文件位置，或复制不了的原因。
-  QString export_path;
-  QString export_error;
 };
 
 struct MessageInfo {
@@ -527,9 +524,6 @@ std::optional<dscc::InstanceInfo> FindCreateFailedConflict(
     const QList<dscc::InstanceInfo>& instances, const QString& instance_name,
     const QString& disk_partition);
 QString AuditStatusText(uint32_t status);
-// 导出申请的落地情况：审核通过后由 dvagentd 把文件复制出实例，这里给出副本位置；
-// 复制不了时给出原因；已授权但还没复制时为「待复制」，其余为 "-"。
-QString ExportResultText(const dscc::AuditInfo& audit);
 QString PayerText(int pay_type);
 
 }  // namespace bridge

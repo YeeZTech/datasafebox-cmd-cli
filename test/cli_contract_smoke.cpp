@@ -14,7 +14,6 @@
 #include "bridge/app_paths.h"
 #include "cli/command_parser.h"
 #include "cli/commands/instance/common.h"
-#include "cli/sdk_facade.h"
 #include "config/cli_config.h"
 #include "utils/expire_date.h"
 
@@ -295,23 +294,6 @@ int main(int argc, char* argv[]) {
     expire_ms = 12345;
     CHECK_OR_FAIL(!ParseExpireDateToMs("bad", &expire_ms, &error) && expire_ms == 0,
                   "a rejected date leaves no stale deadline behind");
-  }
-  {
-    // 导出申请的「导出位置」：审核通过后由 dvagentd 复制出实例。副本路径优先，
-    // 其次是复制不了的原因；已授权但还没复制显示「待复制」，其余显示 "-"。
-    dscc::AuditInfo pending;
-    CHECK_OR_FAIL(bridge::ExportResultText(pending) == QStringLiteral("-"),
-                  "an export under review has no location yet");
-    dscc::AuditInfo audit;
-    audit.status = bridge::kAuditStatusApproved;
-    CHECK_OR_FAIL(bridge::ExportResultText(audit) == QStringLiteral("待复制"),
-                  "an approved export waits for its copy");
-    audit.export_error = QStringLiteral("文件已改动");
-    CHECK_OR_FAIL(bridge::ExportResultText(audit) == QStringLiteral("未导出：文件已改动"),
-                  "a refused export says why");
-    audit.export_path = QStringLiteral("/root/.local/share/dv/prod/users/u/exports/I1/a.csv");
-    CHECK_OR_FAIL(bridge::ExportResultText(audit) == audit.export_path,
-                  "a copied export shows where the copy went");
   }
   {
     // 到期时刻展示：0 = 永久，其余按本地时间格式化。

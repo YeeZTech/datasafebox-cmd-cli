@@ -123,8 +123,6 @@ dscc::AuditInfo FromProto(const dvagent::v1::AuditInfo& p) {
   o.instance_code = Q(p.instance_code());
   o.expire_at = p.expire_at();
   o.is_master = p.is_master();
-  o.export_path = Q(p.export_path());
-  o.export_error = Q(p.export_error());
   return o;
 }
 
@@ -1239,19 +1237,6 @@ QString AuditStatusText(uint32_t status) {
     default:
       return QStringLiteral("未知状态(%1)").arg(status);
   }
-}
-
-QString ExportResultText(const dscc::AuditInfo& audit) {
-  if (!audit.export_path.isEmpty()) {
-    return audit.export_path;
-  }
-  if (!audit.export_error.isEmpty()) {
-    return QStringLiteral("未导出：") + audit.export_error;
-  }
-  if (audit.status == kAuditStatusApproved) {
-    return QStringLiteral("待复制");
-  }
-  return QStringLiteral("-");
 }
 
 QString PayerText(int pay_type) {
