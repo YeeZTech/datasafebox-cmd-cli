@@ -49,7 +49,7 @@ class ReceiveCommand : public cli_support::Command {
 int ReceiveCommand::Run(const cli_support::AppContext& ctx, const CommandOptions& options) {
   const std::string room_code = NormalizeRoomCode(options.GetPositionalArg(0));
   if (room_code.empty()) {
-    output::PrintError("请提供取件码（数据安全柜控制台加密文件后生成的 6 位码）");
+    output::PrintError("请提供取件码（数据安全柜加密文件后生成的 6 位码）");
     return cli_support::kUnknownActionErrorCode;
   }
 
@@ -184,7 +184,7 @@ void ReceiveCommand::PrintHelp() const {
   std::cout << "  -o, --output <目录>   保存目录 (默认: 当前目录)" << std::endl;
   std::cout << "      --import <实例>   接收完成后立即导入该实例" << std::endl;
   std::cout << std::endl;
-  std::cout << "说明: 取件码由数据安全柜控制台在「加密文件到此安全域」完成后生成，1 小时内有效，"
+  std::cout << "说明: 取件码由数据安全柜在「加密文件到此安全域」完成后生成，1 小时内有效，"
             << std::endl;
   std::cout << "      只能被取用一次。文件内容经 WebRTC 点对点直传，不经过服务器；同名文件不会"
             << std::endl;

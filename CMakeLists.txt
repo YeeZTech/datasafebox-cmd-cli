@@ -456,7 +456,7 @@ add_test(NAME cli_contract_smoke COMMAND cli_contract_smoke)
 
 # 传输发送端。--selftest 常驻 ctest（校验与 file-transfer-go 前端互通的协议
 # 常量与 CRC-32）；不带参数时作为发送端，用于 CLI <-> CLI 的端到端联调。
-# 刻意不 install：生产环境的发送端是数据安全柜控制台。
+# 刻意不 install：生产环境的发送端是数据安全柜。
 add_executable(transfer_e2e test/transfer_e2e.cpp)
 target_include_directories(transfer_e2e PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/src

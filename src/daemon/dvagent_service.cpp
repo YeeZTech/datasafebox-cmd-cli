@@ -1246,7 +1246,7 @@ grpc::Status DvAgentServiceImpl::StartReceive(grpc::ServerContext*,
   const std::string room_code = NormalizeRoomCode(req->room_code());
   if (room_code.empty()) {
     reply->mutable_status()->set_code(2);
-    reply->mutable_status()->set_message("请提供取件码（数据安全柜控制台加密文件后生成的 6 位码）");
+    reply->mutable_status()->set_message("请提供取件码（数据安全柜加密文件后生成的 6 位码）");
     return grpc::Status::OK;
   }
 

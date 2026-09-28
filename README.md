@@ -48,7 +48,7 @@ root 常驻，LUKS 解锁/挂载、trammel ioctl 等特权操作都在其内执�
 
 ### 0.1 什么该写在这里，什么该写进核心库
 
-CoreLib 由本项目、数据安全柜控制台（`DataSafeboxClientQT`）、Web 前端三方共用。**新增功能前
+CoreLib 由本项目、数据安全柜（`DataSafeboxClientQT`）、Web 前端三方共用。**新增功能前
 先按 CoreLib 仓库的 `docs/ownership.md` 判定归属**：产品行为（校验规则、加密产物命名、日期
 语义、磁盘可用性、状态语义）和一切持久状态归核心库；进程形态（gRPC/HTTP 路由、socket、
 systemd、cookie）与呈现（表格、JSON、终端交互）归这里。
@@ -172,7 +172,7 @@ dv <子命令组> <操作> [参数] [选项]
 | --- | --- | --- |
 | `recv` | 凭取件码接收加密文件 | `<6 位取件码>`、`-o, --output <目录>`（默认当前目录）、`--import <INS_xxx>`（取回后直接导入实例） |
 
-发送端是数据安全柜控制台或 Web 端（安全域详情 →「发送加密文件」），它生成一个 6 位取件码；
+发送端是数据安全柜或 Web 端（安全域详情 →「发送加密文件」），它生成一个 6 位取件码；
 取件码 **1 小时内有效且仅可使用一次**。文件内容走 WebRTC DataChannel **点对点直传，不经过
 服务器**，服务器只做房间管理与 SDP/ICE 中继（详见 [`docs/file-transfer.md`](docs/file-transfer.md)）。
 

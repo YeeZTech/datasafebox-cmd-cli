@@ -6,7 +6,7 @@
 #include "command_parser.h"
 
 // 加密文件点对点传输命令组 (dv transfer)：凭控制台生成的 6 位取件码，经 WebRTC
-// DataChannel 从数据安全柜控制台直接取回 .sealed 文件，替代 U 盘 / scp 搬运。
+// DataChannel 从数据安全柜直接取回 .sealed 文件，替代 U 盘 / scp 搬运。
 namespace transfer_commands {
 
 int Execute(const std::string& action, const CommandOptions& options);

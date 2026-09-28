@@ -14,7 +14,7 @@ import type { MsgKey } from "./zh";
 export const en: Record<MsgKey, string> = {
   // ---- 应用级 ----
   "app.title": "DataSafeBox",
-  "app.consoleTitle": "DataSafeBox Console",
+  "app.consoleTitle": "DataSafeBox",
 
   // ---- 通用 ----
   "common.ok": "OK",

@@ -51,8 +51,7 @@ void PrintHelp() {
   Registry().PrintActionList();
   std::cout << std::endl;
   std::cout << "说明:" << std::endl;
-  std::cout << "  数据安全柜控制台把文件加密到安全域后会生成 6 位取件码；在本机凭码取回，"
-            << std::endl;
+  std::cout << "  数据安全柜把文件加密到安全域后会生成 6 位取件码；在本机凭码取回，" << std::endl;
   std::cout << "  文件经 WebRTC 点对点直传，内容不经过服务器。取件码 1 小时内有效，只能用一次。"
             << std::endl;
   std::cout << std::endl;

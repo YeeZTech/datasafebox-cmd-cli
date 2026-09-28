@@ -13,7 +13,7 @@
 export const zh = {
   // ---- 应用级 ----
   "app.title": "数据安全柜",
-  "app.consoleTitle": "数据安全柜控制台",
+  "app.consoleTitle": "数据安全柜",
 
   // ---- 通用 ----
   "common.ok": "确定",
@@ -229,7 +229,7 @@ export const zh = {
   "transfer.saveDir": "保存目录",
   "transfer.saveDirDefault": "默认：数据安全柜服务的主目录",
   "transfer.saveDirTitle": "选择保存目录",
-  "transfer.receiveHint": "取件码由数据安全柜控制台在「加密文件到此安全域」完成后生成，1 小时内有效、只能被取用一次。文件会落到本机（数据安全柜服务所在主机）的保存目录下；同名文件不会被覆盖，会自动追加 (1)、(2) 等后缀。",
+  "transfer.receiveHint": "取件码由数据安全柜在「加密文件到此安全域」完成后生成，1 小时内有效、只能被取用一次。文件会落到本机（数据安全柜服务所在主机）的保存目录下；同名文件不会被覆盖，会自动追加 (1)、(2) 等后缀。",
   "transfer.importAfter": "接收后导入实例（可选）",
   "transfer.importAfterNone": "不导入，仅保存到本机",
   "transfer.awaitingFileInfo": "等待对方发送文件信息…",

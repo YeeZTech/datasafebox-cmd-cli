@@ -497,7 +497,7 @@ export default function Sidebar({
               zIndex: 100,
             }}
           >
-            {/* 菜单项，顺序/文案/跳转目标与数据安全柜控制台（QT）左下角用户菜单对齐。
+            {/* 菜单项，顺序/文案/跳转目标与数据安全柜（QT）左下角用户菜单对齐。
                 「设置」在桌面端管的是本地解密文件缓存路径（web 端没有对应功能），
                 这里管的是界面语言——同 SettingsPage.qml 的第一段。 */}
             <MenuItem icon="user" label={t("nav.userInfo")}

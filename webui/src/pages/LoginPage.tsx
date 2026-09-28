@@ -1,4 +1,4 @@
-// 登录页。与数据安全柜控制台（QT）一致：打开页面即自动跳转到三方登录，
+// 登录页。与数据安全柜（QT）一致：打开页面即自动跳转到三方登录，
 // 登录完账号中心按 state 把授权码送回网关的 /api/auth/callback，网关换好
 // session、种上 cookie 后整页跳回首页——全程不需要用户手动填写授权码。
 import { useEffect, useState } from "react";

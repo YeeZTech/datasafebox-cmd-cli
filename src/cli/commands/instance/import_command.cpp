@@ -98,7 +98,7 @@ void ImportFileCommand::PrintHelp() const {
   std::cout << "说明: .sealed 文件会用安全域私钥自动解密后写入实例挂载目录；"
                "其余文件直接复制。需实例处于运行中。"
             << std::endl;
-  std::cout << "      若文件还在数据安全柜控制台那台机器上，无需手工拷贝，"
+  std::cout << "      若文件还在数据安全柜那台机器上，无需手工拷贝，"
                "可用 dv transfer recv <取件码> --import <实例编号> 一步取回并导入。"
             << std::endl;
 }
