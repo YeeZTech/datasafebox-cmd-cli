@@ -200,7 +200,11 @@ DEFINE_NAME_RE = re.compile(r"^\s*#\s*define\s+([A-Za-z_][A-Za-z0-9_]*)\b(.*)$")
 IDENT_ONLY_RE = re.compile(r"^\s*([A-Za-z_][A-Za-z0-9_]*)\s*$")
 SIMPLE_NUMERIC_RE = re.compile(r"^\s*[0-9]+\s*$")
 # Set from outside the sources (the DKMS Makefile), so never renamed.
-EXTERNAL_MACRO_NAMES = {"FT_DVAGENT_HASH_OVERRIDE", "FT_GENL_NO_MCAST_PERM"}
+EXTERNAL_MACRO_NAMES = {
+    "FT_DVAGENT_HASH_OVERRIDE",
+    "FT_DVAGENT_PATH_OVERRIDE",
+    "FT_GENL_NO_MCAST_PERM",
+}
 
 API_ALIAS_ALLOWLIST = {
     "atomic_add",

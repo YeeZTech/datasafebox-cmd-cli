@@ -627,6 +627,9 @@ KDIR ?= /lib/modules/$(shell uname -r)/build
 ifneq ($(strip $(DVAGENT_HASH_OVERRIDE)),)
     EXTRA_CFLAGS += -DFT_DVAGENT_HASH_OVERRIDE='"$(DVAGENT_HASH_OVERRIDE)"'
 endif
+ifneq ($(strip $(DVAGENT_PATH_OVERRIDE)),)
+    EXTRA_CFLAGS += -DFT_DVAGENT_PATH_OVERRIDE='"$(DVAGENT_PATH_OVERRIDE)"'
+endif
 
 # Same probe as trammel_lkm/Makefile: a genetlink without the multicast
 # permission fix (neither GENL_MCAST_CAP_SYS_ADMIN nor cap_sys_admin) cannot
