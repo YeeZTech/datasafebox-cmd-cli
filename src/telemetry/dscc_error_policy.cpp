@@ -106,6 +106,12 @@ bool IsInternalDsccCode(int code) {
     case N::kTrammelCallerNotAuthorized:
     // 模块连是不是 DVAgent都没能判断出来（例如读不到可执行文件）——内核侧故障。
     case N::kTrammelCallerCheckFailed:
+    // 设备已被某个安全域覆盖，却对不上本次开机记下的域 id：内核与本地记录不一致。
+    case N::kTrammelDomainAlreadyRegistered:
+    // dvagentd 不在第一条 argv 白名单固定的可信挂载视图里（例如 unit 加了
+    // PrivateTmp/ProtectSystem 之类的沙箱）——部署缺陷，重启前 argv 白名单全部失效。
+    // kTrammelModuleInitializing 不在此列：模块尚未发布钩子，稍后重试即可。
+    case N::kTrammelMountViewMismatch:
     case N::kTrammelPlatformUnsupported:
     case N::kTrammelInvalidDomainId:
     case N::kRemoveWhitelistMissingTrammelDomain:

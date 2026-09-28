@@ -63,6 +63,9 @@ static void ClassificationTests() {
   Check("kTrammelModuleNotLoaded", N::kTrammelModuleNotLoaded, true);
   Check("kTrammelCallerNotAuthorized", N::kTrammelCallerNotAuthorized, true);
   Check("kTrammelCallerCheckFailed", N::kTrammelCallerCheckFailed, true);
+  Check("kTrammelDomainAlreadyRegistered", N::kTrammelDomainAlreadyRegistered, true);
+  Check("kTrammelMountViewMismatch", N::kTrammelMountViewMismatch, true);
+  Check("kTrammelModuleInitializing", N::kTrammelModuleInitializing, false);
   Check("kCryptoDecryptException", N::kCryptoDecryptException, true);
   Check("kCryptoEncryptYcryptoFailed", N::kCryptoEncryptYcryptoFailed, true);
   Check("kMissingResultCode", N::kMissingResultCode, true);

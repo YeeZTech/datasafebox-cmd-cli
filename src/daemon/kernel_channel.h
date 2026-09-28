@@ -25,10 +25,11 @@ struct TrammelEvent {
   std::string file_path;
 };
 
-// Event face of the kernel channel. The control face (ioctl: AddDomain /
+// Event face of the kernel channel. The control face (ioctl: domains /
 // whitelist ...) stays in the SDK's TrammelClient, driven by UserAssets
 // instance ops; this class only joins the netlink multicast group and forwards
-// decoded events, plus a maintenance Unpin() passthrough.
+// decoded events. (There is no unload path: the module stays resident until
+// reboot and refuses UNPIN with EOPNOTSUPP.)
 class KernelChannel {
  public:
   using EventCallback = std::function<void(const TrammelEvent&)>;
@@ -49,10 +50,6 @@ class KernelChannel {
   bool Open(std::string* error);
   void Close();
   bool IsOpen() const { return running_.load(); }
-
-  // Authorize rmmod by releasing the kernel self-pin (delegates to the SDK
-  // TrammelClient control plane). Returns false with *error on failure.
-  bool Unpin(std::string* error);
 
   // Internal: invoked by the libnl callback.
   void Dispatch(const TrammelEvent& ev) const;

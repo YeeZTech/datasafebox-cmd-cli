@@ -9,8 +9,6 @@
 #include <netlink/socket.h>
 #include <poll.h>
 
-#include "dscc/common/notification.h"
-#include "dscc/core/kernel/trammel_client.h"
 #include "trammel_lkm/trammel_genl.h"
 
 namespace daemon_rt {
@@ -115,15 +113,6 @@ void KernelChannel::Close() {
     nl_socket_free(sk_);
     sk_ = nullptr;
   }
-}
-
-bool KernelChannel::Unpin(std::string* error) {
-  dscc::Notification notif;
-  const bool ok = dscc::kernel::GetTrammelClient().Unpin(notif);
-  if (!ok && error) {
-    *error = notif.DefaultText().toStdString();
-  }
-  return ok;
 }
 
 }  // namespace daemon_rt
