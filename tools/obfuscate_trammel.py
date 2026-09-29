@@ -146,11 +146,13 @@ SYSTEM_TYPE_NAMES = {
 
 ATTRIBUTE_IDENTIFIERS = {
     "__always_inline",
+    "__cold",
     "__exit",
     "__force",
     "__init",
     "__iomem",
     "__maybe_unused",
+    "noinline",
     "__packed",
     "__printf",
     "__rcu",
