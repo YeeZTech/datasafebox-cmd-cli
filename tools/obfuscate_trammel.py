@@ -206,6 +206,22 @@ EXTERNAL_MACRO_NAMES = {
     "FT_DVAGENT_HASH_OVERRIDE",
     "FT_DVAGENT_PATH_OVERRIDE",
     "FT_GENL_NO_MCAST_PERM",
+    "FT_LSM_HAS_FILE_IOCTL",
+    "FT_LSM_HAS_FILE_IOCTL_COMPAT",
+    "FT_MKFS_EXT4_HASH_OVERRIDE",
+    "FT_MKFS_EXT4_PATH_OVERRIDE",
+    "FT_BLKID_HASH_OVERRIDE",
+    "FT_BLKID_PATH_OVERRIDE",
+}
+
+# These names can have local extern declarations for vendor-header gaps.
+# They still link to kernel exports: never rename them as module-private code.
+KERNEL_API_NAMES = {
+    "dm_get_md",
+    "dm_put",
+    "deny_write_access",
+    "allow_write_access",
+    "fput",
 }
 
 API_ALIAS_ALLOWLIST = {
@@ -552,7 +568,7 @@ def tokenize_source(path: Path) -> FileState:
     text = hoist_conditional_open_braces(path.read_text(encoding="utf-8"))
     items: List[Union[Token, PPBlock]] = []
     code_tokens: List[Token] = []
-    protected_names: Set[str] = set(EXTERNAL_MACRO_NAMES)
+    protected_names: Set[str] = set(EXTERNAL_MACRO_NAMES) | KERNEL_API_NAMES | ATTRIBUTE_IDENTIFIERS
     i = 0
     line_start = True
 

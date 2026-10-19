@@ -41,6 +41,7 @@ TRAMMEL_BUNDLE_SOURCES=(
   proc.c
   trammel_dev.c
   trammel_genl.c
+  raw_guard.c
 )
 TRAMMEL_FLATTEN_HEADERS=(
   config.h
@@ -60,6 +61,7 @@ TRAMMEL_FLATTEN_HEADERS=(
   trammel_genl.h
   util.h
   whitelist.h
+  raw_guard.h
 )
 
 if [[ -z "${VERSION}" ]]; then
@@ -624,18 +626,37 @@ write_bundled_trammel_makefile() {
   cat > "${makefile_path}" <<'EOF'
 KDIR ?= /lib/modules/$(shell uname -r)/build
 
+# Keep C string quoting local to kbuild, not the recursive make command.
+ifneq ($(KERNELRELEASE),)
 ifneq ($(strip $(DVAGENT_HASH_OVERRIDE)),)
-    EXTRA_CFLAGS += -DFT_DVAGENT_HASH_OVERRIDE='"$(DVAGENT_HASH_OVERRIDE)"'
+    ccflags-y += -DFT_DVAGENT_HASH_OVERRIDE='"$(DVAGENT_HASH_OVERRIDE)"'
 endif
 ifneq ($(strip $(DVAGENT_PATH_OVERRIDE)),)
-    EXTRA_CFLAGS += -DFT_DVAGENT_PATH_OVERRIDE='"$(DVAGENT_PATH_OVERRIDE)"'
+    ccflags-y += -DFT_DVAGENT_PATH_OVERRIDE='"$(DVAGENT_PATH_OVERRIDE)"'
+endif
+
+ifneq ($(strip $(MKFS_EXT4_HASH_OVERRIDE)),)
+    ccflags-y += -DFT_MKFS_EXT4_HASH_OVERRIDE='"$(MKFS_EXT4_HASH_OVERRIDE)"'
+endif
+ifneq ($(strip $(MKFS_EXT4_PATH_OVERRIDE)),)
+    ccflags-y += -DFT_MKFS_EXT4_PATH_OVERRIDE='"$(MKFS_EXT4_PATH_OVERRIDE)"'
+endif
+ifneq ($(strip $(BLKID_HASH_OVERRIDE)),)
+    ccflags-y += -DFT_BLKID_HASH_OVERRIDE='"$(BLKID_HASH_OVERRIDE)"'
+endif
+ifneq ($(strip $(BLKID_PATH_OVERRIDE)),)
+    ccflags-y += -DFT_BLKID_PATH_OVERRIDE='"$(BLKID_PATH_OVERRIDE)"'
 endif
 
 # Same probe as trammel_lkm/Makefile: a genetlink without the multicast
 # permission fix (neither GENL_MCAST_CAP_SYS_ADMIN nor cap_sys_admin) cannot
 # restrict the events group; with the flag the module stops at its #error
 # ("unsupported kernel" once obfuscated) instead of a missing-member error.
-ifneq ($(KERNELRELEASE),)
+# Probe both actual hook-head and callback-union members, not kernel versions.
+# Keep this snippet identical to the production module Makefile.
+ft_ioctl_probe = $(call try-run,printf '%s\n' '\#include <linux/lsm_hooks.h>' 'int ft_probe(void); int ft_probe(void) { return sizeof(((struct security_hook_heads *)0)->$(1)) + sizeof(((union security_list_options *)0)->$(1)); }' | $(CC) $(KBUILD_CPPFLAGS) $(KBUILD_CFLAGS) $(LINUXINCLUDE) -Werror -x c -c -o "$$TMP" -,1,0)
+ccflags-y += -DFT_LSM_HAS_FILE_IOCTL=$(call ft_ioctl_probe,file_ioctl)
+ccflags-y += -DFT_LSM_HAS_FILE_IOCTL_COMPAT=$(call ft_ioctl_probe,file_ioctl_compat)
 ft_genetlink_h := $(wildcard $(srctree)/include/net/genetlink.h)
 ifneq ($(ft_genetlink_h),)
 ifeq ($(shell grep -Eqs 'GENL_MCAST_CAP_SYS_ADMIN|cap_sys_admin' $(ft_genetlink_h) && echo y),)
