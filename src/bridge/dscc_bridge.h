@@ -80,8 +80,9 @@ class DsccBridge {
   OpResult DeleteMessage(const QString& message_code);
 
   // ---- 实例操作（阻塞等待信号）----
-  // info.disk_partition 传入 --disk 块设备路径；SDK 内部解析为 volume/磁盘并按需
-  // 用 whitelist_path 跑 ldd 生成应用白名单申请文件。成功时回填 instance_code。
+  // storage_mode selects disk_partition (--disk, encrypted device) or directory_path
+  // (--path, local access control only, no encryption). Core validates the pairing.
+  // Never put a directory in disk_partition. Authorization is identical for both modes.
   OpResult CreateInstance(const dscc::InstanceInfo& info, const QString& whitelist_path,
                           qint64 expire_date_ms, QString* instance_code_out = nullptr);
   // 同上，但随实例下发的白名单被钉在一条命令行上。argv_spec 为空即等价于上面

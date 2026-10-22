@@ -15,6 +15,7 @@
 #include "bridge/argv_whitelist_input.h"
 #include "utils/expire_date.h"
 #include "utils/utils.h"
+#include "web/instance_create_policy.h"
 #include "web/json_mapper.h"
 #include "web/runtime_guard.h"
 #include "web/web_session.h"
@@ -389,13 +390,19 @@ void RegisterInstanceRoutes(httplib::Server* server, const cli_support::AppConte
   });
 
   server->Post("/api/instances", [ctx](const httplib::Request& req, httplib::Response& res) {
-    Guarded(ctx, req, res, [&ctx, &req](const GuardOutcome&, httplib::Response& r) {
-      QJsonObject body;
-      QString error;
-      if (!ParseJsonObject(req.body, &body, &error)) {
-        SetError(&r, 2, error);
-        return;
-      }
+    QJsonObject body;
+    QString error;
+    if (!ParseJsonObject(req.body, &body, &error)) {
+      SetError(&res, 2, error);
+      return;
+    }
+    // Enforce device-only creation before any bridge/session preparation.
+    if (!IsDeviceOnlyInstanceCreate(body)) {
+      SetError(&res, 2,
+               QStringLiteral("Web 仅支持加密磁盘实例；目录模式请使用 dv instance create --path"));
+      return;
+    }
+    Guarded(ctx, req, res, [&ctx, &req, &body, &error](const GuardOutcome&, httplib::Response& r) {
       dscc::InstanceInfo info;
       info.domain_code = body.value(QStringLiteral("domainCode")).toString().trimmed();
       info.instance_name = body.value(QStringLiteral("instanceName")).toString().trimmed();

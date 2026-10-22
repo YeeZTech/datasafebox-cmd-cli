@@ -122,6 +122,10 @@ inline void Fill(dvagent::v1::InstanceInfo* out, const dscc::InstanceInfo& in,
   out->set_volumn_id(S(in.volumn_id));
   out->set_volumn_size(in.volumn_size);
   out->set_disk_partition(S(in.disk_partition));
+  out->set_storage_mode(static_cast<dvagent::v1::InstanceStorageMode>(in.storage_mode));
+  out->set_directory_path(S(in.directory_path));
+  out->set_access_active(in.access_active);
+  out->set_directory_available(in.directory_available);
   out->set_creator_user_id(S(in.creator_user_id));
   out->set_instance_status(in.instance_status);
   out->set_sync_status(in.sync_status);
@@ -136,9 +140,9 @@ inline void Fill(dvagent::v1::InstanceInfo* out, const dscc::InstanceInfo& in,
   // 挂载点按 CoreLib 的命名约定算，是否真挂着查挂载表——两者都不再由客户端拼。
   // 挂载表要整表扫一遍，而 locality 的第一判据也是"挂没挂上"：查一次，两处共用。
   // 这里是列表页每个实例都会走的路径，多扫一遍就是成倍的开销。
-  const std::string code = S(in.instance_code);
-  const std::string mount_point = dscc::storage::MountPointForInstance(code);
-  const bool mounted = dscc::storage::ResolveInstancePath(mount_point).mounted;
+  const std::string mount_point = dscc::storage::RootPathForInstance(in);
+  const bool mounted = in.storage_mode == dscc::InstanceStorageMode::kEncryptedDevice &&
+                       dscc::storage::ResolveInstancePath(mount_point).mounted;
   out->set_mount_point(mount_point);
   out->set_mounted(mounted);
   // 数据卷在不在本机。和 mounted 一样是"这台机器此刻的状态"，同样算在一处下发，
@@ -171,12 +175,27 @@ inline void Fill(dvagent::v1::MessageInfo* out, const dscc::MessageInfo& in) {
 }
 
 // Build a dscc::InstanceInfo for CreateInstance from the proto request.
+inline bool IsValidInstanceCreateStorage(const dvagent::v1::InstanceInfo& in) {
+  if (!dvagent::v1::InstanceStorageMode_IsValid(in.storage_mode())) return false;
+  if (in.storage_mode() == dvagent::v1::INSTANCE_STORAGE_MODE_DIRECTORY) {
+    return !in.directory_path().empty() && in.directory_path()[0] == '/' &&
+           in.directory_path() != "/" && in.directory_path().find(char(0)) == std::string::npos &&
+           in.disk_partition().empty() && in.volumn_id().empty();
+  }
+  return !QString::fromStdString(in.disk_partition()).trimmed().isEmpty() &&
+         in.directory_path().empty();
+}
+
 inline dscc::InstanceInfo ToInstanceInfo(const dvagent::v1::InstanceInfo& in) {
   dscc::InstanceInfo out;
   out.instance_code = QString::fromStdString(in.instance_code());
   out.domain_code = QString::fromStdString(in.domain_code());
   out.instance_name = QString::fromStdString(in.instance_name());
   out.disk_partition = QString::fromStdString(in.disk_partition());
+  // The RPC boundary validates the enum; never coerce it to device mode.
+  out.storage_mode = static_cast<dscc::InstanceStorageMode>(in.storage_mode());
+  out.directory_path = QString::fromStdString(in.directory_path());
+  // access_active / directory_available are core-derived, not request inputs.
   out.volumn_id = QString::fromStdString(in.volumn_id());
   out.volumn_size = in.volumn_size();
   return out;

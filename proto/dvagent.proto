@@ -226,6 +226,12 @@ message InstanceApplyFileInfo {
   ArgvWhitelist argv_whitelist = 7;
 }
 
+// Old clients default to encrypted devices.
+enum InstanceStorageMode {
+  INSTANCE_STORAGE_MODE_ENCRYPTED_DEVICE = 0;
+  INSTANCE_STORAGE_MODE_DIRECTORY = 1;
+}
+
 message InstanceInfo {
   string instance_code = 1;
   string domain_code = 2;
@@ -243,12 +249,12 @@ message InstanceInfo {
   // Absolute authorization deadline, epoch ms on the server clock; 0 =
   // permanent. Display only - see dscc/core/daemon/whitelist_ttl.h.
   uint64 expire_at = 14;
-  // 实例的磁盘布局，由守护进程按 CoreLib 的命名约定
-  // （dscc::storage::MountPointForInstance）填充。客户端**不要**再用
-  // "/mnt/" + 编号 去拼——约定变了拼的一方不会报错，只会静默失配。
+  // Logical instance root from CoreLib RootPathForInstance: device mount point
+  // or the configured directory. Clients must not synthesize "/mnt/" + code.
   string mount_point = 15;
   // 挂载表里确实存在 mount_point <- /dev/mapper/dv-<编号>。
-  // instance_status 是"运行中"但此处为 false，即机器重启后挂载尚未恢复。
+  // Directory mode always stays false; use access_active/directory_available.
+  // For device mode, running + false means the owned mount is not restored.
   bool mounted = 16;
   // 当前登录用户能否管理它（启动/删除/加白名单/导出）。同 DomainInfo.can_manage。
   bool can_manage = 17;
@@ -257,8 +263,13 @@ message InstanceInfo {
   // 实例的数据卷此刻在不在这台机器上（InstanceLocality 取值）。与 mounted 正交：
   // mounted 说"挂上了没有"，locality 说"能不能挂"。同一账号在多台机器登录时，
   // 从别处同步来的实例在本机既没有磁盘路径也没有卷，必须据此跳过自动挂载并
-  // 挡掉 启动/加白名单/删除——尤其是删除，它要格式化磁盘分区。
+  // 挡掉 启动/加白名单/设备删除。目录绑定可以在原挂载缺失时仅释放，不清理外部根。
   int32 locality = 19;
+  InstanceStorageMode storage_mode = 20;
+  string directory_path = 21;
+  // Core-derived outputs, never accepted as creation authority.
+  bool access_active = 22;
+  bool directory_available = 23;
 }
 
 message AuditInfo {

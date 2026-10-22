@@ -196,6 +196,9 @@ class DvAgentServiceImpl final : public dvagent::v1::DvAgent::Service {
   // calling to force a new pass). Must run on the bridge thread.
   void ReconcileRunningInstances();
 
+  // Current-user local roots, including unavailable bindings. Bridge thread only.
+  std::vector<dscc::storage::InstanceRootBinding> InstanceRootBindings();
+
   BridgeExecutor& executor_;
   bridge::DsccBridge& bridge_;
   bridge::BackendClient& backend_;

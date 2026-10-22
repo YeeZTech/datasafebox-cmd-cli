@@ -93,6 +93,15 @@ QJsonObject ToJson(const dscc::InstanceInfo& info) {
   object.insert(QStringLiteral("volumnId"), info.volumn_id);
   object.insert(QStringLiteral("volumnSize"), static_cast<qint64>(info.volumn_size));
   object.insert(QStringLiteral("diskPartition"), info.disk_partition);
+  object.insert(QStringLiteral("storageMode"),
+                info.storage_mode == dscc::InstanceStorageMode::kDirectory
+                    ? QStringLiteral("directory")
+                    : info.storage_mode == dscc::InstanceStorageMode::kEncryptedDevice
+                          ? QStringLiteral("encrypted_device")
+                          : QStringLiteral("unknown"));
+  object.insert(QStringLiteral("directoryPath"), info.directory_path);
+  object.insert(QStringLiteral("accessActive"), info.access_active);
+  object.insert(QStringLiteral("directoryAvailable"), info.directory_available);
   object.insert(QStringLiteral("creatorUserId"), info.creator_user_id);
   // 由守护进程统一算好：canManage 是"当前用户能否管理"，creatorName 是创建者
   // 的可展示名。前端不要再自己比 creatorUserId、也不要再写一套名字回落顺序。

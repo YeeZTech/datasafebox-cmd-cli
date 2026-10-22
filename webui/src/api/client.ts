@@ -166,14 +166,18 @@ export interface InstanceInfo {
   instanceName: string;
   volumnSize: number;
   diskPartition: string;
+  storageMode?: "encrypted_device" | "directory" | "unknown";
+  directoryPath?: string;
+  accessActive?: boolean;
+  directoryAvailable?: boolean;
   creatorUserId: string;
   /** 同 DomainInfo.canManage。 */
   canManage: boolean;
   /** 同 DomainInfo.creatorName。 */
   creatorName: string;
-  /** 挂载点，由守护进程按 CoreLib 的命名约定算出；前端不要拼 "/mnt/"+编号。 */
+  /** Logical root from CoreLib: device mount point or configured directory. */
   mountPoint?: string;
-  /** 挂载表里确实挂着；instanceStatus 为运行中但此处 false = 重启后未恢复。 */
+  /** Owned mapper mount only; directories stay false and use accessActive. */
   mounted?: boolean;
   /**
    * 数据卷在不在这台机器上：0 可用 / 1 磁盘未连接 / 2 不在本机。
@@ -211,6 +215,11 @@ export const InstanceLocality = {
  * 不可用时不要放行启动/加白名单/删除——网关同样会挡，这里只是不让用户白点一次。
  */
 export function isInstanceLocallyAvailable(instance: InstanceInfo): boolean {
+  if (instance.storageMode === "unknown") return false;
+  if (instance.storageMode === "directory") {
+    return !!instance.directoryPath && instance.directoryAvailable === true &&
+      instance.locality === InstanceLocality.Available;
+  }
   return (instance.locality ?? InstanceLocality.Available) === InstanceLocality.Available;
 }
 

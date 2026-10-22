@@ -48,6 +48,12 @@ void EmitJson(const ResolveOutput& out) {
     obj["instance_status"] = static_cast<int>(out.instance->instance_status);
     obj["domain_code"] = out.instance->domain_code;
     obj["disk_partition"] = out.instance->disk_partition;
+    obj["storage_mode"] = out.instance->storage_mode == dscc::InstanceStorageMode::kDirectory
+                              ? "directory"
+                              : "encrypted_device";
+    obj["directory_path"] = out.instance->directory_path;
+    obj["access_active"] = out.instance->access_active;
+    obj["directory_available"] = out.instance->directory_available;
   }
   if (out.domain.has_value()) {
     obj["domain_name"] = out.domain->domain_name;
@@ -81,7 +87,11 @@ void Emit(const ResolveOutput& out, bool json, const std::string& human_message)
        {"安全域类型",
         out.domain->domain_type == bridge::kDomainTypeDianshu ? "典枢安全域" : "用户安全域"},
        {"挂载点", out.mount_point},
-       {"磁盘分区", ToStd(out.instance->disk_partition)}});
+       {out.instance->storage_mode == dscc::InstanceStorageMode::kDirectory ? "目录（无加密）"
+                                                                            : "磁盘分区",
+        ToStd(out.instance->storage_mode == dscc::InstanceStorageMode::kDirectory
+                  ? out.instance->directory_path
+                  : out.instance->disk_partition)}});
 }
 
 class ResolveCommand : public cli_support::Command {
@@ -104,32 +114,22 @@ int ResolveCommand::Run(const cli_support::AppContext& ctx, const CommandOptions
   out.requested_path = path;
   out.canonical_path = utils::CanonicalizePath(path);
 
-  // 快速排除：普通路径是最常见情形（典枢客户端每次普通下载都会调一次），必须
-  // 零开销——不登录、不连守护进程。只做字符串形状判定，见 kInstanceMountRoot。
-  out.candidate_code = InstanceCodeFromPathShape(out.canonical_path);
-  if (out.candidate_code.empty()) {
-    out.reason = "not_instance_path";
-    Emit(out, json, "路径不是安全域实例挂载路径: " + out.canonical_path);
-    return cli_support::kNotFoundErrorCode;
-  }
-
+  // Directory roots have no naming convention. Ask the current-user registry
+  // for every path, and never substitute a pathname guess on RPC failure.
   cli_support::CommandRuntime runtime(ctx);
   int runtime_rc = cli_support::PrepareRuntime(&runtime);
-  if (runtime_rc != 0) {
-    return runtime_rc;
+  if (runtime_rc != 0) return runtime_rc;
+  const auto resolution = runtime.bridge.ResolvePath(ToQ(out.canonical_path));
+  if (!resolution.has_value()) {
+    output::PrintError("无法从守护进程获取实例路径归属");
+    return cli_support::kGeneralErrorCode;
   }
-
-  // 形状匹配之后，真正的判定（挂载点、是否真挂着）交给守护进程——它走 CoreLib
-  // 的 dscc::storage::ResolveInstancePath，以 dm 映射源为准，比路径前缀可靠。
-  const auto resolution = runtime.bridge.ResolvePath(ToQ(path));
-  if (resolution.has_value()) {
-    out.canonical_path = ToStd(resolution->canonical_path);
-    out.candidate_code = ToStd(resolution->instance_code);
-    if (out.candidate_code.empty()) {
-      out.reason = "not_instance_path";
-      Emit(out, json, "路径不是安全域实例挂载路径: " + out.canonical_path);
-      return cli_support::kNotFoundErrorCode;
-    }
+  out.canonical_path = ToStd(resolution->canonical_path);
+  out.candidate_code = ToStd(resolution->instance_code);
+  if (out.candidate_code.empty()) {
+    out.reason = "not_instance_path";
+    Emit(out, json, "路径不属于当前账号的本机实例根: " + out.canonical_path);
+    return cli_support::kNotFoundErrorCode;
   }
 
   const QString candidate = ToQ(out.candidate_code);
@@ -179,7 +179,10 @@ int ResolveCommand::Run(const cli_support::AppContext& ctx, const CommandOptions
   // 数据卷不在本机（多机登录同一账号，记录是从别的机器同步来的）：路径同样不可
   // 用，但让调用方去 start 是白跑一趟——原因要和"重启后挂载丢失"分开。
   // 已挂载的一律放行：路径此刻就是可用的，locality 怎么判都不该推翻实测结果。
-  if (!out.mounted && !bridge::IsInstanceLocallyAvailable(*instance)) {
+  const bool directory = instance->storage_mode == dscc::InstanceStorageMode::kDirectory;
+  const bool active =
+      directory ? instance->directory_available && instance->access_active : out.mounted;
+  if (!active && !bridge::IsInstanceLocallyAvailable(*instance)) {
     out.reason = "instance_not_on_this_machine";
     Emit(out, json,
          "实例 " + ToStd(instance->instance_code) + " 状态为运行中，但" +
@@ -187,11 +190,13 @@ int ResolveCommand::Run(const cli_support::AppContext& ctx, const CommandOptions
     return cli_support::kInvalidStateErrorCode;
   }
   // 状态"运行中"但挂载丢失（机器重启后）：路径此刻不可用，不能当 ok 返回。
-  if (!out.mounted) {
-    out.reason = "instance_not_mounted";
+  if (!active) {
+    out.reason = directory ? "instance_access_inactive" : "instance_not_mounted";
     Emit(out, json,
          "实例 " + ToStd(instance->instance_code) +
-             " 状态为运行中，但挂载未恢复（可能因机器重启），请执行: dv instance start " +
+             (directory
+                  ? " 状态为运行中，但本机访问控制未恢复，请执行: dv instance start "
+                  : " 状态为运行中，但挂载未恢复（可能因机器重启），请执行: dv instance start ") +
              ToStd(instance->instance_code));
     return cli_support::kInvalidStateErrorCode;
   }
@@ -207,12 +212,12 @@ void ResolveCommand::PrintHelp() const {
   std::cout << std::endl;
   std::cout << "用法: dv instance resolve <路径> [--format json]" << std::endl;
   std::cout << std::endl;
-  std::cout << "说明: 判断给定路径是否为安全域实例的分区挂载路径，输出实例与所属" << std::endl;
+  std::cout << "说明: 判断给定路径是否位于安全域实例的配置根内，输出实例与所属" << std::endl;
   std::cout << "安全域信息（含安全域类型），供典枢客户端等外部程序做导入前校验。" << std::endl;
   std::cout << "JSON 输出为 stdout 最后一行的单行 JSON。" << std::endl;
   std::cout << std::endl;
   std::cout << "退出码:" << std::endl;
-  std::cout << "  0  运行中的典枢安全域实例挂载路径 (reason=ok)" << std::endl;
+  std::cout << "  0  运行中且本机保护已启用的典枢实例路径 (reason=ok)" << std::endl;
   std::cout << "  5  非实例挂载路径 (reason=not_instance_path)，或形似挂载点但本地无记录"
             << std::endl;
   std::cout << "     (reason=unknown_instance_mount)" << std::endl;
@@ -221,7 +226,9 @@ void ResolveCommand::PrintHelp() const {
   std::cout << "     (reason=instance_not_mounted，可执行 dv instance start 恢复)，" << std::endl;
   std::cout << "     或数据盘不在本机 (reason=instance_not_on_this_machine)" << std::endl;
   std::cout << "  8  实例属于用户安全域而非典枢安全域 (reason=not_dianshu_domain)" << std::endl;
-  std::cout << "  3  未登录（仅当路径形似实例挂载点时才需要登录）" << std::endl;
+  std::cout << "  3  未登录（目录根依赖当前账号的本机绑定，所有路径均需登录解析）" << std::endl;
+  std::cout << "  7  目录访问控制未恢复 (reason=instance_access_inactive，mounted 始终为 false)"
+            << std::endl;
   std::cout << std::endl;
   std::cout << "示例:" << std::endl;
   std::cout << "  dv instance resolve /mnt/INS_xxx --format json" << std::endl;

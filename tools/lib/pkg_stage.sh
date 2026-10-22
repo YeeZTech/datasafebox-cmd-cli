@@ -42,12 +42,14 @@ TRAMMEL_BUNDLE_SOURCES=(
   trammel_dev.c
   trammel_genl.c
   raw_guard.c
+  directory.c
 )
 TRAMMEL_FLATTEN_HEADERS=(
   config.h
   kernel_compat.h
   common.h
   domain.h
+  directory.h
   err_code.h
   hook.h
   hook_util.h
@@ -657,6 +659,12 @@ endif
 ft_ioctl_probe = $(call try-run,printf '%s\n' '\#include <linux/lsm_hooks.h>' 'int ft_probe(void); int ft_probe(void) { return sizeof(((struct security_hook_heads *)0)->$(1)) + sizeof(((union security_list_options *)0)->$(1)); }' | $(CC) $(KBUILD_CPPFLAGS) $(KBUILD_CFLAGS) $(LINUXINCLUDE) -Werror -x c -c -o "$$TMP" -,1,0)
 ccflags-y += -DFT_LSM_HAS_FILE_IOCTL=$(call ft_ioctl_probe,file_ioctl)
 ccflags-y += -DFT_LSM_HAS_FILE_IOCTL_COMPAT=$(call ft_ioctl_probe,file_ioctl_compat)
+# All topology hooks are required for the optional directory capability.
+ft_directory_hooks := $(foreach h,sb_mount sb_umount sb_pivotroot move_mount,$(call ft_ioctl_probe,$(h)))
+ifeq ($(filter 0,$(ft_directory_hooks)),)
+ccflags-y += -DFT_LSM_HAS_DIRECTORY_TOPOLOGY=1
+endif
+
 ft_genetlink_h := $(wildcard $(srctree)/include/net/genetlink.h)
 ifneq ($(ft_genetlink_h),)
 ifeq ($(shell grep -Eqs 'GENL_MCAST_CAP_SYS_ADMIN|cap_sys_admin' $(ft_genetlink_h) && echo y),)

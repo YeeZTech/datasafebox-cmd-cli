@@ -164,7 +164,11 @@ export function payerKey(payType: number): MsgKey {
  * 镜像 bridge::InstanceLocalityReasonText（sdk_facade.cpp:1072-1082）。
  * 数据盘可用时没有原因可说，返回 null。
  */
-export function localityReasonKey(locality: number | undefined): MsgKey | null {
+export function localityReasonKey(locality: number | undefined, storageMode?: string): MsgKey | null {
+  if (storageMode === "directory") {
+    if (locality === InstanceLocality.NotOnThisMachine) return "locality.directoryNotLocal";
+    if (locality === InstanceLocality.DeviceMissing) return "locality.directoryMissing";
+  }
   switch (locality ?? InstanceLocality.Available) {
     case InstanceLocality.NotOnThisMachine:
       return "locality.notOnThisMachine";

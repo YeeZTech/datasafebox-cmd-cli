@@ -44,9 +44,9 @@ int Execute(const std::string& action, const CommandOptions& options) {
     return 0;
   }
 
-  // resolve 对普通路径（最常见情形）不需要会话，登录检查延后到命令内部，
-  // 仅在路径形似实例挂载点、确需查询本地数据时才要求登录。
-  if (action != "resolve") {
+  // create validates source options before login/RPC. resolve also performs its
+  // own session check; configured directory roots cannot be guessed from /mnt.
+  if (action != "resolve" && action != "create") {
     int login_rc = cli_support::RequireLoggedIn();
     if (login_rc != 0) {
       return login_rc;
@@ -65,7 +65,8 @@ void PrintHelp() {
   std::cout << "create 选项:" << std::endl;
   std::cout << "  -d, --domain <安全域编号>  所属安全域 (必填)" << std::endl;
   std::cout << "  -n, --name <名称>      实例名称 (必填)" << std::endl;
-  std::cout << "  --disk <设备路径>      独立磁盘分区块设备路径 (必填)" << std::endl;
+  std::cout << "  --disk <设备路径>      独立分区，LUKS 加密（与 --path 二选一）" << std::endl;
+  std::cout << "  --path <现有绝对目录>  仅本机访问控制，不加密（与 --disk 二选一）" << std::endl;
   std::cout << "  --whitelist <路径>     应用白名单主程序路径" << std::endl;
   std::cout << "  --expire-date <日期>   授权截止日期 (2026-07-30 或 2026/07/30，按 UTC+8)，"
             << std::endl;

@@ -57,6 +57,14 @@ inline int ProbeInstanceLocality(const std::string& disk_partition, const std::s
 // （ResolveInstancePath -> GetMountInfoForResolvedPath），而下发实例前 Fill() 为了
 // 填 mounted 字段必然已经查过一次——让它把答案带进来，别在这里再扫一遍。
 inline int ProbeInstanceLocality(const dscc::InstanceInfo& info, bool mounted) {
+  if (info.storage_mode == dscc::InstanceStorageMode::kDirectory) {
+    // Core only exposes this local path after validating its persisted binding.
+    // Do not infer ownership from path existence or an external mount.
+    if (info.directory_path.isEmpty()) return kLocalityNotOnThisMachine;
+    return info.directory_available ? kLocalityAvailable : kLocalityDeviceMissing;
+  }
+  if (info.storage_mode != dscc::InstanceStorageMode::kEncryptedDevice)
+    return kLocalityDeviceMissing;
   // 已经挂着，就是这台机器上最硬的证据——盘必然在本机，无论路径还写着什么、
   // 卷 id 是不是空的。放在最前面，免得路径漂移之类的探测失败把一个正在用的实例
   // 判成"不可用"，反过来锁死启动/加白名单/删除。
@@ -66,8 +74,25 @@ inline int ProbeInstanceLocality(const dscc::InstanceInfo& info, bool mounted) {
   return ProbeInstanceLocality(info.disk_partition.toStdString(), info.volumn_id.toStdString());
 }
 
+// Releasing a known directory binding does not require its backing mount.
+inline bool CanReleaseUnavailableDirectory(const dscc::InstanceInfo& info) {
+  return info.storage_mode == dscc::InstanceStorageMode::kDirectory &&
+         !info.directory_path.isEmpty() && info.disk_partition.isEmpty() &&
+         info.volumn_id.isEmpty();
+}
+
+// No missing/unknown discriminator can authorize owned-mount cleanup.
+inline std::string OwnedMountPointForCleanup(const dscc::InstanceInfo& info) {
+  if (info.storage_mode != dscc::InstanceStorageMode::kEncryptedDevice ||
+      !info.directory_path.isEmpty() || info.instance_code.isEmpty())
+    return {};
+  return dscc::storage::MountPointForInstance(info.instance_code.toStdString());
+}
+
 // 调用方手上没有现成的挂载状态时用这个（自己查一次挂载表）。
 inline int ProbeInstanceLocality(const dscc::InstanceInfo& info) {
+  if (info.storage_mode != dscc::InstanceStorageMode::kEncryptedDevice)
+    return ProbeInstanceLocality(info, false);
   const std::string code = info.instance_code.toStdString();
   return ProbeInstanceLocality(
       info, dscc::storage::ResolveInstancePath(dscc::storage::MountPointForInstance(code)).mounted);

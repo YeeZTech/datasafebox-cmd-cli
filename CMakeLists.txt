@@ -454,6 +454,42 @@ target_include_directories(cli_contract_smoke PRIVATE ${DSCC_INCLUDE_DIR})
 target_link_libraries(cli_contract_smoke PRIVATE ${DSCC_TRANSFER_LIBRARY})
 add_test(NAME cli_contract_smoke COMMAND cli_contract_smoke)
 
+# Directory-mode thin-client/HTTP contract. No DSCC libraries or real daemon.
+add_executable(directory_mode_client_contract
+    test/directory_mode_client_contract.cpp
+    ${DV_SHARED_SOURCES}
+    src/cli/command_support.cpp
+    src/cli/commands/instance/common.cpp
+    src/cli/commands/instance/create_command.cpp
+    src/cli/commands/instance/start_command.cpp
+    src/cli/commands/instance/resolve_command.cpp
+    src/cli/commands/instance/show_command.cpp
+    src/cli/commands/instance/list_command.cpp
+    src/cli/commands/instance/delete_command.cpp
+    src/utils/table_printer.cpp
+    src/web/api_routes.cpp
+    src/web/json_mapper.cpp
+    src/web/job_registry.cpp
+    src/web/runtime_guard.cpp
+    src/web/web_session.cpp
+)
+dv_configure_target(directory_mode_client_contract)
+target_include_directories(directory_mode_client_contract PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/third_party)
+target_link_libraries(directory_mode_client_contract PRIVATE PkgConfig::OPENSSL)
+add_test(NAME directory_mode_client_contract COMMAND directory_mode_client_contract)
+
+# Core-model/DTO namespaces deliberately live in separate test translation units.
+add_executable(directory_mode_daemon_contract
+    test/directory_mode_daemon_contract.cpp
+    ${PROTO_GEN_DIR}/dvagent.pb.cc
+)
+add_dependencies(directory_mode_daemon_contract dvagent_proto)
+target_include_directories(directory_mode_daemon_contract PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/src ${DSCC_INCLUDE_DIR} ${PROTO_GEN_DIR})
+target_link_libraries(directory_mode_daemon_contract PRIVATE
+    ${DSCC_CORE_LIBRARY} ${DSCC_COMMON_LIBRARY} Qt5::Core PkgConfig::PROTOBUF)
+add_test(NAME directory_mode_daemon_contract COMMAND directory_mode_daemon_contract)
+
 # 传输发送端。--selftest 常驻 ctest（校验与 file-transfer-go 前端互通的协议
 # 常量与 CRC-32）；不带参数时作为发送端，用于 CLI <-> CLI 的端到端联调。
 # 刻意不 install：生产环境的发送端是数据安全柜。

@@ -11,6 +11,7 @@
 #include <QList>
 #include <QString>
 #include <QStringList>
+#include <cstdint>
 #include <functional>
 #include <memory>
 #include <optional>
@@ -91,6 +92,11 @@ struct InstanceApplyFileInfo {
   ArgvWhitelistSpec argv_spec;
 };
 
+enum class InstanceStorageMode : uint32_t {
+  kEncryptedDevice = 0,
+  kDirectory = 1,
+};
+
 struct InstanceInfo {
   QString instance_code;
   QString domain_code;
@@ -108,7 +114,7 @@ struct InstanceInfo {
   // 实例授权截止时刻（服务端时钟，epoch 毫秒），0 = 永久。仅用于展示。
   uint64_t expire_at = 0;
   // 以下三项由守护进程算好下发，瘦客户端不再自行推导（见 proto 注释）：
-  // 挂载点按 CoreLib 的命名约定得出；mounted 是查挂载表的结果；
+  // 根路径由 CoreLib 给出；mounted 仅指自有 mapper 挂载，目录模式始终 false；
   // can_manage 是"当前用户是不是创建者"的统一口径。
   QString mount_point;
   bool mounted = false;
@@ -118,6 +124,10 @@ struct InstanceInfo {
   // 数据卷在不在这台机器上（kInstanceLocality* 取值）。与 mounted 正交：
   // mounted 说"挂上了没有"，locality 说"能不能挂"。
   int locality = bridge::kInstanceLocalityAvailable;
+  InstanceStorageMode storage_mode = InstanceStorageMode::kEncryptedDevice;
+  QString directory_path;
+  bool access_active = false;
+  bool directory_available = false;
 };
 
 struct AuditInfo {

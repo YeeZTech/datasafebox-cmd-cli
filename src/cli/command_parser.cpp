@@ -151,7 +151,8 @@ void CommandParser::ParseArgs(int argc, char* argv[]) {
       } else if (arg_index + 1 < args_.size() && !IsOptionToken(args_[arg_index + 1])) {
         options_.options[key] = args_[++arg_index];
       } else {
-        options_.options[key] = "true";
+        // Preserve selector presence without inventing a value.
+        options_.options[key] = (key == "disk" || key == "path") ? "" : "true";
       }
     } else if (arg.length() >= 2 && arg[0] == '-') {
       // Short option

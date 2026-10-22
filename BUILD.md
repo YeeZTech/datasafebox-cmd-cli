@@ -116,6 +116,28 @@ debug-files upload` 上传符号——没有这一步，Sentry 上的 native 栈
 
 ## 4. 构建步骤
 
+目录模式变更扩展了 SDK 的公开 C++ 模型与接口，必须使用**同一次构建**的 DSCC 头文件及
+全部三个库（`libdscc_core`、`libdscc_common`、`libdscc_transfer`），不能把新头文件与
+旧版已安装动态库混用。使用全新构建目录，避免 `find_library` 缓存选中旧 SDK。
+在用机器上验证时，不执行 install、ldconfig、服务重启或模块重载；手动暂存 SDK 后配置：
+
+```bash
+cmake -S . -B build_directory_mode \
+  -DDSCC_DIR=/path/to/matching-staged-sdk \
+  -DWCDB_INCLUDE_DIR=/path/to/third-party/include/WCDB \
+  -DWCDB_LIBRARY=/path/to/third-party/lib/libWCDB.so
+export LD_LIBRARY_PATH=
+cmake --build build_directory_mode -j8
+(cd build_directory_mode && ctest --output-on-failure)
+ldd bin/dvagentd bin/dv bin/dvwebd
+```
+
+确认 `ldd` 中所有 DSCC 库来自该 SDK（第三方 WCDB/FFLib/YCrypto 可来自依赖目录）。
+`directory_mode_client_contract` 通过 mock gRPC/HTTP 与临时目录验证选择器、协议和 Web
+拒绝策略；`directory_mode_daemon_contract` 验证 core 模型转换、本机性、根解析与
+清理路径保护。不要使用会重载内核模块、格式化磁盘或修改真实挂载的集成脚本替代它们。
+这些测试不代表真实 NFS/CIFS 或已加载模块的执行验证，后者需另设可丢弃的安全环境。
+
 先构建 DSCC-SDK：
 
 ```bash

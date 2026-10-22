@@ -24,6 +24,8 @@ OVERRIDES = {
     "BLKID_PATH_OVERRIDE": "/usr/sbin/blkid",
 }
 PROBES = ("FT_LSM_HAS_FILE_IOCTL", "FT_LSM_HAS_FILE_IOCTL_COMPAT")
+DIRECTORY_PROBE = "FT_LSM_HAS_DIRECTORY_TOPOLOGY"
+TOPOLOGY_HOOKS = ("sb_mount", "sb_umount", "sb_pivotroot", "move_mount")
 KERNEL_APIS = ("dm_get_md", "dm_put", "deny_write_access", "allow_write_access", "fput")
 
 
@@ -51,7 +53,8 @@ class PackagingContract(unittest.TestCase):
         # Fake kbuild's probe evaluator: inspect the generated command, never compile.
         query = self.work / "query.mk"
         query.write_text(
-            "try-run = $(info PROBE=$(1))$(if $(findstring file_ioctl_compat,$(1)),$(TEST_COMPAT),$(TEST_NATIVE))\n"
+            "try-run = $(info PROBE=$(1))$(if $(and $(TEST_MISSING_HOOK),$(findstring ->$(TEST_MISSING_HOOK),$(1))),0,$(if $(findstring file_ioctl_compat,$(1)),$(TEST_COMPAT),$(TEST_NATIVE)))\n"
+            "include " + str(self.work / "Makefile") + '\n'
             "$(info FLAGS=$(EXTRA_CFLAGS))\n$(info HOOK_FLAGS=$(ccflags-y))\n"
             ".PHONY: print-contract\nprint-contract:; @:\n", encoding="utf-8",
         )
@@ -59,8 +62,7 @@ class PackagingContract(unittest.TestCase):
         for name in ("MAKEFLAGS", "MFLAGS", "KERNELRELEASE", "EXTRA_CFLAGS", "ccflags-y", *OVERRIDES):
             env.pop(name, None)
         return subprocess.run(
-            ["make", "-rR", "--no-print-directory", "-f", str(self.work / "Makefile"),
-             "-f", str(query), "print-contract",
+            ["make", "-rR", "--no-print-directory", "-f", str(query), "print-contract",
              *[f"{key}={value}" for key, value in variables.items()]],
             check=True, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env,
         ).stdout
@@ -158,25 +160,46 @@ class PackagingContract(unittest.TestCase):
         output = self.make_contract(KERNELRELEASE="test", srctree=self.work / "headers", TEST_NATIVE=1, TEST_COMPAT=0)
         self.assertIn("-DFT_GENL_NO_MCAST_PERM", output)
 
-    def test_production_and_bundled_ioctl_probes_are_identical(self):
+    def test_directory_topology_requires_every_hook(self):
+        self.write_makefile()
+        outside_kbuild = self.make_contract(TEST_NATIVE=1, TEST_COMPAT=1)
+        self.assertNotIn("-D" + DIRECTORY_PROBE, outside_kbuild)
+        for missing in ("", *TOPOLOGY_HOOKS):
+            with self.subTest(missing=missing):
+                output = self.make_contract(
+                    KERNELRELEASE="fixture", TEST_NATIVE=1, TEST_COMPAT=1,
+                    TEST_MISSING_HOOK=missing,
+                )
+                for hook in TOPOLOGY_HOOKS:
+                    self.assertIn("->" + hook + ")", output)
+                if missing:
+                    self.assertNotIn("-D" + DIRECTORY_PROBE, output)
+                else:
+                    self.assertIn("-D" + DIRECTORY_PROBE + "=1", output)
+
+    def test_production_and_bundled_probes_are_identical(self):
         production = ROOT / "trammel_lkm/Makefile"
         if not production.is_file():
             self.skipTest("kernel source checkout unavailable; fixture generator tests remain independent")
-        prefixes = ("ft_ioctl_probe =", "ccflags-y += -DFT_LSM_HAS_FILE_IOCTL")
+        prefixes = ("ft_ioctl_probe =", "ccflags-y += -DFT_LSM_HAS_FILE_IOCTL",
+                    "ft_directory_hooks :=", "ccflags-y += -D" + DIRECTORY_PROBE)
         def snippet(text):
             return [line for line in text.splitlines() if line.startswith(prefixes)]
         actual = production.read_text(encoding="utf-8")
         expected = self.write_makefile()
-        self.assertEqual(len(snippet(actual)), 3)
+        self.assertEqual(len(snippet(actual)), 5)
         self.assertEqual(snippet(actual), snippet(expected))
         self.assertNotIn("FT_HAS_FILE_IOCTL_COMPAT", actual)
 
-    def test_raw_guard_bundle_and_external_names(self):
+    def test_directory_and_raw_guard_bundle_and_external_names(self):
         lists = run_stage(
             'printf "%s\n" "${TRAMMEL_BUNDLE_SOURCES[@]}" --headers-- "${TRAMMEL_FLATTEN_HEADERS[@]}"'
         )
         source_list, header_list = lists.split("--headers--\n")
         sources, headers = source_list.splitlines(), header_list.splitlines()
+        self.assertEqual(sources.count("directory.c"), 1)
+        self.assertEqual(headers.count("directory.h"), 1)
+        self.assertLess(headers.index("common.h"), headers.index("directory.h"))
         self.assertEqual(sources.count("raw_guard.c"), 1)
         self.assertEqual(headers.count("raw_guard.h"), 1)
         self.assertLess(headers.index("trammel_dev.h"), headers.index("raw_guard.h"))
@@ -190,9 +213,15 @@ class PackagingContract(unittest.TestCase):
             (source / name).write_text(f"#ifndef {guard}\n#define {guard}\n\n#endif\n", encoding="utf-8")
         config = "".join(
             f'#ifndef FT_{name}\n#define FT_{name} ""\n#endif\n' for name in OVERRIDES
-        ) + "".join(f"#ifndef {name}\n#define {name} 0\n#endif\n" for name in PROBES)
+        ) + "".join(f"#ifndef {name}\n#define {name} 0\n#endif\n" for name in (*PROBES, DIRECTORY_PROBE))
         (source / "config.h").write_text(
             "#ifndef FIXTURE_CONFIG_H\n#define FIXTURE_CONFIG_H\n" + config + "#endif\n", encoding="utf-8",
+        )
+        (source / "directory.h").write_text(
+            '#ifndef FIXTURE_DIRECTORY_H\n#define FIXTURE_DIRECTORY_H\n#include "common.h"\nint directory_fixture(void);\n#endif\n', encoding="utf-8",
+        )
+        (source / "directory.c").write_text(
+            '#include "directory.h"\nint directory_fixture(void) {\n#if FT_LSM_HAS_DIRECTORY_TOPOLOGY\nreturn 1;\n#else\nreturn 0;\n#endif\n}\n', encoding="utf-8",
         )
         (source / "raw_guard.h").write_text(
             '#ifndef FIXTURE_RAW_GUARD_H\n#define FIXTURE_RAW_GUARD_H\n#include "trammel_dev.h"\n'
@@ -233,10 +262,13 @@ class PackagingContract(unittest.TestCase):
         self.assertEqual((stage / "dkms.conf").read_text(), 'PACKAGE_VERSION="9.8.7"\n')
         bundled = (stage / "trammel.c").read_text(encoding="utf-8")
         payload = json.loads(mapping.read_text(encoding="utf-8"))
+        self.assertIn("directory.c", payload["bundle_sources"])
+        self.assertIn("directory.h", payload["flattened_headers"])
+        self.assertIn("directory_fixture", payload["global"])
         self.assertIn("raw_guard.c", payload["bundle_sources"])
         self.assertIn("raw_guard.h", payload["flattened_headers"])
         self.assertIn("raw_guard_fixture", payload["global"])
-        for name in (*["FT_" + key for key in OVERRIDES], *PROBES, "FT_GENL_NO_MCAST_PERM"):
+        for name in (*["FT_" + key for key in OVERRIDES], *PROBES, DIRECTORY_PROBE, "FT_GENL_NO_MCAST_PERM"):
             self.assertNotIn(name, payload["macro_mapping"])
             self.assertNotIn(name, payload["global"])
             self.assertRegex(bundled, rf"\b{re.escape(name)}\b")
@@ -252,6 +284,91 @@ class PackagingContract(unittest.TestCase):
         self.assertIn("noinline", bundled)
         self.assertIn("__cold", bundled)
         self.assertNotRegex(bundled, r'(?m)^\s*#include\s+"')
+
+    def test_directory_obfuscation_compiles_with_and_without_topology(self):
+        compiler = shutil.which("cc")
+        if not compiler:
+            self.skipTest("host C compiler unavailable")
+        source = self.work / "source"
+        source.mkdir()
+        includes = self.work / "include"
+        includes.mkdir()
+        (includes / "fixture_kernel.h").write_text('''#include <stddef.h>
+#define ARRAY_SIZE(a) (sizeof(a) / sizeof((a)[0]))
+struct kprobe { int addr; };
+struct kretprobe { struct kprobe kp; };
+''', encoding="utf-8")
+        (includes / "fixture_mount.h").write_text('''#define MS_BIND 3
+''', encoding="utf-8")
+        (source / "config.h").write_text('''#ifndef FIXTURE_CONFIG_H
+#define FIXTURE_CONFIG_H
+#ifndef FT_LSM_HAS_DIRECTORY_TOPOLOGY
+#define FT_LSM_HAS_DIRECTORY_TOPOLOGY 0
+#endif
+#endif
+''', encoding="utf-8")
+        (source / "directory.h").write_text('''#ifndef FIXTURE_DIRECTORY_H
+#define FIXTURE_DIRECTORY_H
+#include "config.h"
+#include <fixture_kernel.h>
+struct directory_request { unsigned path_len; unsigned flags; char path[4]; };
+int directory_fixture(void);
+int setup_fixture(void);
+#endif
+''', encoding="utf-8")
+        (source / "setup.c").write_text('''#include "directory.h"
+static struct kprobe kp = { .addr = 1 };
+int setup_fixture(void) { return kp.addr; }
+''', encoding="utf-8")
+        (source / "directory.c").write_text('''#include "directory.h"
+_Static_assert(offsetof(struct directory_request, path_len) == 0, "layout");
+_Static_assert(offsetof(struct directory_request, flags) == 4, "layout");
+_Static_assert(offsetof(struct directory_request, path) == 8, "layout");
+#if FT_LSM_HAS_DIRECTORY_TOPOLOGY
+#include <fixture_mount.h>
+static const char *const directory_completion_symbols[][2] = { { "a" }, { "b" } };
+static struct kretprobe directory_completion_probes[ARRAY_SIZE(directory_completion_symbols)];
+#endif
+int directory_fixture(void) {
+#if FT_LSM_HAS_DIRECTORY_TOPOLOGY
+    struct kretprobe *probe = &directory_completion_probes[0];
+    probe->kp.addr = MS_BIND;
+    return probe->kp.addr + ARRAY_SIZE(directory_completion_symbols);
+#else
+    return 0;
+#endif
+}
+''', encoding="utf-8")
+        mapping = self.work / "mapping.json"
+        subprocess.run(
+            ["python3", "-I", str(ROOT / "tools/obfuscate_trammel.py"),
+             "--src-dir", str(source), "--map-path", str(mapping)],
+            check=True, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        )
+        payload = json.loads(mapping.read_text(encoding="utf-8"))
+        self.assertNotIn("ARRAY_SIZE", payload["global"])
+        self.assertNotIn(DIRECTORY_PROBE, payload["macro_mapping"])
+        self.assertIn("kp", payload["global"])
+        for enabled in (None, 0, 1):
+            with self.subTest(topology=enabled):
+                entry = self.work / "main.c"
+                entry.write_text(
+                    "int " + payload["global"]["setup_fixture"] + "(void);"
+                    "int " + payload["global"]["directory_fixture"] + "(void);"
+                    "int main(void) { return " + payload["global"]["setup_fixture"] + "() != 1 || "
+                    + payload["global"]["directory_fixture"] + "() != " + str(5 if enabled else 0) + "; }",
+                    encoding="utf-8",
+                )
+                binary = self.work / "check"
+                result = subprocess.run(
+                    [compiler, "-std=c11", "-Wall", "-Werror", "-Wundef", "-I", str(includes),
+                     *([] if enabled is None else ["-D" + DIRECTORY_PROBE + "=" + str(enabled)]),
+                     str(source / "trammel.c"),
+                     str(entry), "-o", str(binary)],
+                    text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                )
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                subprocess.run([str(binary)], check=True)
 
 
 if __name__ == "__main__":

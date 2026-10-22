@@ -208,6 +208,7 @@ EXTERNAL_MACRO_NAMES = {
     "FT_GENL_NO_MCAST_PERM",
     "FT_LSM_HAS_FILE_IOCTL",
     "FT_LSM_HAS_FILE_IOCTL_COMPAT",
+    "FT_LSM_HAS_DIRECTORY_TOPOLOGY",
     "FT_MKFS_EXT4_HASH_OVERRIDE",
     "FT_MKFS_EXT4_PATH_OVERRIDE",
     "FT_BLKID_HASH_OVERRIDE",
@@ -316,6 +317,8 @@ TYPE_OWNER_FIELD_MACRO_SIGNATURES = {
     "container_of": (1, 2),
     # list_first_entry(ptr, type, member)
     "list_first_entry": (1, 2),
+    # offsetof(type, member) in ABI layout assertions
+    "offsetof": (0, 1),
 }
 
 
@@ -941,11 +944,11 @@ def extract_declared_type_map(
 
 
 def find_direct_function_declarator(tokens: Sequence[Token]) -> Optional[Tuple[str, int, int]]:
-    paren = 0
+    paren = bracket = 0
     for idx, token in enumerate(tokens):
         text = token.text
         if text == "(":
-            if paren == 0:
+            if paren == 0 and bracket == 0:
                 prev = tokens[idx - 1] if idx - 1 >= 0 else None
                 if prev is not None and prev.kind == "ident" and prev.text not in KEYWORDS:
                     close = find_matching(tokens, idx, "(", ")")
@@ -953,6 +956,10 @@ def find_direct_function_declarator(tokens: Sequence[Token]) -> Optional[Tuple[s
             paren += 1
         elif text == ")":
             paren -= 1
+        elif text == "[":
+            bracket += 1
+        elif text == "]":
+            bracket -= 1
     return None
 
 
@@ -1826,6 +1833,9 @@ def substitute_condition_expression(
         return expr.strip()
 
     name = ident_match.group(1)
+    if name in EXTERNAL_MACRO_NAMES:
+        # Hoisted includes precede local defaults; an unset probe means false.
+        return f"defined({name}) && {name}"
     if name in boolean_conditions:
         return boolean_conditions[name]
     if name in simple_values:
@@ -2151,7 +2161,13 @@ def transform_flattened_output(
     combined = include_text
     if include_text and body_text:
         combined += "\n"
-    combined += rewrite_identifiers_in_text(body_text, pp_mapping)
+    # Code globals were already resolved per file; applying them again would
+    # also rename unrelated kernel members (e.g. kretprobe.kp vs setup.c's kp).
+    # Preprocessor bodies still need both global and macro substitutions.
+    combined += "".join(
+        rewrite_identifiers_in_text(chunk, pp_mapping if kind == "pp" else macro_mapping)
+        for kind, chunk in split_text_units(body_text)
+    )
     combined = compact_final_output(combined)
     ensure_no_local_includes(combined, "final flattened output")
     return combined, macro_mapping, top_includes

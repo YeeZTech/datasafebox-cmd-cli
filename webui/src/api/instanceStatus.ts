@@ -5,7 +5,7 @@ import { limitStreamRetries } from "./sse";
 // 实例运行态订阅，对应 `dv instance monitor`。
 //
 // 后端是 GET /api/instances/{code}/status-stream（SSE，event: status），由守护进程
-// 的 InstanceMonitor 驱动——它反映的是**内核里的实际状态**（LUKS 是否解锁、是否已挂载），
+// 的 InstanceMonitor 驱动——它反映的是**内核里的实际状态**（设备挂载或目录访问控制是否已启用），
 // 而不是数据库里那条记录的字段，因此可以拿来判断"启动到底成没成"。
 
 export interface InstanceStatus {

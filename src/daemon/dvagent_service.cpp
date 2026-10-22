@@ -71,11 +71,9 @@ std::string NormalizeRoomCode(const std::string& raw) {
 // 删除实例成功后，SDK 已卸载加密分区，但挂载点目录仍残留。
 // 尽力清理：rmdir 仅删除空目录，若仍挂载或非空则原样保留，绝不误删数据。
 // 挂载点一律问 CoreLib 要，不在这里拼字符串。
-void RemoveMountPointDir(const std::string& instance_code) {
-  if (instance_code.empty()) {
-    return;
-  }
-  QDir().rmdir(QString::fromStdString(dscc::storage::MountPointForInstance(instance_code)));
+void RemoveMountPointDir(const dscc::InstanceInfo& instance) {
+  const std::string owned_mount = daemon_convert::OwnedMountPointForCleanup(instance);
+  if (!owned_mount.empty()) QDir().rmdir(QString::fromStdString(owned_mount));
 }
 
 // 数据卷不在本机时，为什么不能做这件事。措辞按两种成因分开：一种是这台机器
@@ -103,7 +101,14 @@ bool DvAgentServiceImpl::EnsureInstanceLocal(const dscc::InstanceInfo& info,
     return true;
   }
   reply->set_code(1);
-  reply->set_message(LocalityRejectMessage(locality, action_text));
+  if (info.storage_mode == dscc::InstanceStorageMode::kDirectory) {
+    reply->set_message(locality == daemon_convert::kLocalityNotOnThisMachine
+                           ? "该目录实例在本机没有本地绑定，无法" + action_text
+                           : "配置目录或原挂载当前不可用，无法" + action_text +
+                                 "；请恢复原目录/挂载");
+  } else {
+    reply->set_message(LocalityRejectMessage(locality, action_text));
+  }
   return false;
 }
 
@@ -229,8 +234,8 @@ void DvAgentServiceImpl::ReconcileRunningInstances() {
       if (locality != daemon_convert::kLocalityAvailable) {
         std::cerr << "dvagentd: 跳过实例 " << inst.instance_code.toStdString() << "："
                   << (locality == daemon_convert::kLocalityNotOnThisMachine
-                          ? "数据盘不在本机（在其他设备上运行）"
-                          : "数据盘当前未连接")
+                          ? "本机无存储绑定（在其他设备上运行）"
+                          : "本地存储或原挂载当前不可用")
                   << std::endl;
         continue;
       }
@@ -238,12 +243,12 @@ void DvAgentServiceImpl::ReconcileRunningInstances() {
       const auto result = bridge_.RecoverInstance(inst.instance_code, &domain_id);
       if (!result.ok) {
         std::cerr << "dvagentd: 恢复实例 " << inst.instance_code.toStdString()
-                  << " 挂载失败: " << result.error.toStdString() << std::endl;
+                  << " 本机访问状态恢复失败: " << result.error.toStdString() << std::endl;
         continue;
       }
       if (domain_id > 0) {
         monitor_.Register(inst.instance_code.toStdString(), domain_id,
-                          dscc::storage::MountPointForInstance(inst.instance_code.toStdString()));
+                          dscc::storage::RootPathForInstance(inst));
       }
     }
   }
@@ -639,6 +644,11 @@ grpc::Status DvAgentServiceImpl::CreateInstance(grpc::ServerContext*,
                                                 dvagent::v1::InstanceReply* reply) {
   std::lock_guard<std::mutex> lock(op_mutex_);
   return executor_.Run([&]() -> grpc::Status {
+    if (!daemon_convert::IsValidInstanceCreateStorage(req->info())) {
+      reply->mutable_status()->set_code(2);
+      reply->mutable_status()->set_message("无效的实例存储模式或磁盘/目录字段组合");
+      return grpc::Status::OK;
+    }
     if (!EnsureKernelReady(reply->mutable_status()) || !EnsureSession(reply->mutable_status())) {
       return grpc::Status::OK;
     }
@@ -687,7 +697,7 @@ grpc::Status DvAgentServiceImpl::StartInstance(grpc::ServerContext*,
       if (result.ok) {
         if (domain_id > 0) {
           monitor_.Register(instance_code.toStdString(), domain_id,
-                            dscc::storage::MountPointForInstance(instance_code.toStdString()));
+                            dscc::storage::RootPathForInstance(*existing));
         }
         const auto inst = bridge_.DetailInstance(instance_code);
         if (inst.has_value()) {
@@ -707,9 +717,8 @@ grpc::Status DvAgentServiceImpl::StartInstance(grpc::ServerContext*,
         // Register the running instance so kernel events (which carry the
         // kernel domain_id) can be attributed to it by InstanceMonitor.
         if (inst->domain_id > 0) {
-          monitor_.Register(
-              inst->instance_code.toStdString(), inst->domain_id,
-              dscc::storage::MountPointForInstance(inst->instance_code.toStdString()));
+          monitor_.Register(inst->instance_code.toStdString(), inst->domain_id,
+                            dscc::storage::RootPathForInstance(*inst));
         }
       }
     }
@@ -734,6 +743,7 @@ grpc::Status DvAgentServiceImpl::DeleteInstance(grpc::ServerContext*,
     const auto existing = bridge_.DetailInstance(instance_code);
     if (existing.has_value() && existing->instance_status == bridge::kInstanceStatusRunning &&
         !bridge::IsInstanceCreateFailed(*existing) &&
+        !daemon_convert::CanReleaseUnavailableDirectory(*existing) &&
         !EnsureInstanceLocal(*existing, "删除", reply)) {
       return grpc::Status::OK;
     }
@@ -741,7 +751,7 @@ grpc::Status DvAgentServiceImpl::DeleteInstance(grpc::ServerContext*,
     SetFromOp(reply, result);
     if (result.ok) {
       monitor_.Unregister(req->instance_code());
-      RemoveMountPointDir(req->instance_code());
+      if (existing.has_value()) RemoveMountPointDir(*existing);
     }
     return grpc::Status::OK;
   });
@@ -1033,6 +1043,33 @@ grpc::Status DvAgentServiceImpl::ImportFile(grpc::ServerContext*,
       p.set_finished(false);
       writer->Write(p);
     };
+    const auto instance = bridge_.DetailInstance(QString::fromStdString(req->instance_code()));
+    if (!instance.has_value() || !EnsureInstanceLocal(*instance, "导入", &gate)) {
+      if (!instance.has_value()) {
+        gate.set_code(5);
+        gate.set_message("未找到实例");
+      }
+    } else {
+      // Only gate the bound root here. Core chooses a unique destination before
+      // checking containment; a colliding basename may be an external symlink
+      // that Core safely leaves untouched by selecting a numbered filename.
+      const auto root = dscc::storage::ResolveInstancePath(
+          dscc::storage::RootPathForInstance(*instance), InstanceRootBindings());
+      if (root.instance_code != req->instance_code() ||
+          !(root.mounted ||
+            (root.storage_mode == dscc::InstanceStorageMode::kDirectory && root.access_active))) {
+        gate.set_code(7);
+        gate.set_message("导入目标实例未启用访问控制");
+      }
+    }
+    if (gate.code() != 0) {
+      dvagent::v1::Progress p;
+      p.set_finished(true);
+      *p.mutable_status() = gate;
+      writer->Write(p);
+      return grpc::Status::OK;
+    }
+    // Core revalidates the final unique destination immediately before writing.
     const auto result =
         bridge_.ImportFileToInstance(QString::fromStdString(req->instance_code()),
                                      QString::fromStdString(req->file_path()), progress);
@@ -1057,9 +1094,22 @@ grpc::Status DvAgentServiceImpl::ExportFile(grpc::ServerContext*,
       writer->Write(p);
       return grpc::Status::OK;
     }
-    // The bridge export op has no progress callback; emit a single final frame.
-    const auto result = bridge_.ExportFileFromInstance(QString::fromStdString(req->instance_code()),
-                                                       QString::fromStdString(req->file_path()));
+    const auto source =
+        dscc::storage::ResolveInstancePath(req->file_path(), InstanceRootBindings());
+    if (source.instance_code != req->instance_code() ||
+        !(source.mounted ||
+          (source.storage_mode == dscc::InstanceStorageMode::kDirectory && source.access_active))) {
+      dvagent::v1::Progress p;
+      p.set_finished(true);
+      p.mutable_status()->set_code(7);
+      p.mutable_status()->set_message("导出源不在已启用访问控制的实例根内（拒绝目录外软链接）");
+      writer->Write(p);
+      return grpc::Status::OK;
+    }
+    // Pass the canonical attributed source, not the caller's symlink spelling.
+    const auto result =
+        bridge_.ExportFileFromInstance(QString::fromStdString(req->instance_code()),
+                                       QString::fromStdString(source.canonical_path));
     dvagent::v1::Progress fin;
     fin.set_finished(true);
     SetFromOp(fin.mutable_status(), result);
@@ -1519,23 +1569,36 @@ grpc::Status DvAgentServiceImpl::RecordTransfer(grpc::ServerContext*,
 
 // ---- 服务端文件浏览（不碰 CoreLib，直接在 gRPC 线程上跑）----
 
-// 路径归属判定。与文件浏览同类：纯文件系统查询，不碰 CoreLib 的会话状态，
-// 因此不进 executor_/op_mutex_——否则一次路径解析会排在可能长达数分钟的加密
-// 作业后面。判定本身走 dscc::storage（那是挂载命名约定的主人）。
+std::vector<dscc::storage::InstanceRootBinding> DvAgentServiceImpl::InstanceRootBindings() {
+  std::vector<dscc::storage::InstanceRootBinding> roots;
+  for (const auto& domain : bridge_.ListDomains()) {
+    for (const auto& instance : bridge_.ListInstances(domain.domain_code)) {
+      if (daemon_convert::ProbeInstanceLocality(instance) !=
+          daemon_convert::kLocalityNotOnThisMachine) {
+        roots.push_back(dscc::storage::RootBindingForInstance(instance));
+      }
+    }
+  }
+  return roots;
+}
+
+// Directory roots cannot be inferred from /mnt. Snapshot current-user roots
+// on the serialized bridge executor, never on a gRPC dispatch thread.
 grpc::Status DvAgentServiceImpl::ResolvePath(grpc::ServerContext*,
                                              const dvagent::v1::ResolvePathRequest* req,
                                              dvagent::v1::ResolvePathReply* reply) {
-  if (!HasLiveSession(reply->mutable_status())) {
+  std::lock_guard<std::mutex> lock(op_mutex_);
+  return executor_.Run([&]() -> grpc::Status {
+    if (!EnsureSession(reply->mutable_status())) return grpc::Status::OK;
+    const auto info = dscc::storage::ResolveInstancePath(req->path(), InstanceRootBindings());
+    reply->set_canonical_path(info.canonical_path);
+    reply->set_instance_code(info.instance_code);
+    reply->set_mount_point(info.mount_point);
+    reply->set_mounted(info.mounted);
+    reply->set_is_mount_root(info.is_mount_root);
+    SetOk(reply->mutable_status());
     return grpc::Status::OK;
-  }
-  const auto info = dscc::storage::ResolveInstancePath(req->path());
-  reply->set_canonical_path(info.canonical_path);
-  reply->set_instance_code(info.instance_code);
-  reply->set_mount_point(info.mount_point);
-  reply->set_mounted(info.mounted);
-  reply->set_is_mount_root(info.is_mount_root);
-  SetOk(reply->mutable_status());
-  return grpc::Status::OK;
+  });
 }
 
 grpc::Status DvAgentServiceImpl::ListDirectory(grpc::ServerContext*,
@@ -1577,41 +1640,45 @@ grpc::Status DvAgentServiceImpl::ListDirectory(grpc::ServerContext*,
 
 grpc::Status DvAgentServiceImpl::ListBlockDevices(grpc::ServerContext*, const dvagent::v1::Empty*,
                                                   dvagent::v1::BlockDeviceListReply* reply) {
-  if (!HasLiveSession(reply->mutable_status())) {
-    return grpc::Status::OK;
-  }
-  // 分区一旦被安全域实例记录占用就不能再选，即便它还没启动过——加密盘要到 start
-  // 才初始化，fs_browser 按 lsblk/sysfs 判定的"未挂载、无子设备"在这种情况下看着
-  // 就是一块空盘。已拒绝、已结束、已过期的实例不再占用磁盘（从未使用或已清理），
-  // 不算占用；其余状态（含创建失败的本地占位记录）都保留占用，跟 dv instance create
-  // 里 EnsureNoCreateFailedConflict 的口径一致，避免选择器放行一块创建时又会被挡住的盘。
-  std::map<std::string, std::string> occupied_by;
-  for (const dscc::DomainInfo& domain : bridge_.ListDomains()) {
-    for (const dscc::InstanceInfo& instance : bridge_.ListInstances(domain.domain_code)) {
-      const std::string disk = instance.disk_partition.trimmed().toStdString();
-      if (disk.empty() || instance.instance_status == bridge::kInstanceStatusRejected ||
-          instance.instance_status == bridge::kInstanceStatusEnded ||
-          instance.instance_status == bridge::kInstanceStatusExpired) {
-        continue;
-      }
-      occupied_by.emplace(disk, instance.instance_code.toStdString());
+  std::lock_guard<std::mutex> lock(op_mutex_);
+  return executor_.Run([&]() -> grpc::Status {
+    if (!EnsureSession(reply->mutable_status())) {
+      return grpc::Status::OK;
     }
-  }
-  for (const fs_browser::BlockDevice& device : fs_browser::ListBlockDevices(occupied_by)) {
-    dvagent::v1::BlockDevice* out = reply->add_devices();
-    out->set_path(device.path);
-    out->set_name(device.name);
-    out->set_size_bytes(device.size_bytes);
-    out->set_fs_type(device.fs_type);
-    out->set_label(device.label);
-    out->set_model(device.model);
-    out->set_mount_point(device.mount_point);
-    out->set_removable(device.removable);
-    out->set_eligible(device.eligible);
-    out->set_ineligible_reason(device.ineligible_reason);
-  }
-  reply->mutable_status()->set_code(0);
-  return grpc::Status::OK;
+    // 分区一旦被安全域实例记录占用就不能再选，即便它还没启动过——加密盘要到 start
+    // 才初始化，fs_browser 按 lsblk/sysfs 判定的"未挂载、无子设备"在这种情况下看着
+    // 就是一块空盘。已拒绝、已结束、已过期的实例不再占用磁盘（从未使用或已清理），
+    // 不算占用；其余状态（含创建失败的本地占位记录）都保留占用，跟 dv instance create
+    // 里 EnsureNoCreateFailedConflict 的口径一致，避免选择器放行一块创建时又会被挡住的盘。
+    std::map<std::string, std::string> occupied_by;
+    for (const dscc::DomainInfo& domain : bridge_.ListDomains()) {
+      for (const dscc::InstanceInfo& instance : bridge_.ListInstances(domain.domain_code)) {
+        if (instance.storage_mode != dscc::InstanceStorageMode::kEncryptedDevice) continue;
+        const std::string disk = instance.disk_partition.trimmed().toStdString();
+        if (disk.empty() || instance.instance_status == bridge::kInstanceStatusRejected ||
+            instance.instance_status == bridge::kInstanceStatusEnded ||
+            instance.instance_status == bridge::kInstanceStatusExpired) {
+          continue;
+        }
+        occupied_by.emplace(disk, instance.instance_code.toStdString());
+      }
+    }
+    for (const fs_browser::BlockDevice& device : fs_browser::ListBlockDevices(occupied_by)) {
+      dvagent::v1::BlockDevice* out = reply->add_devices();
+      out->set_path(device.path);
+      out->set_name(device.name);
+      out->set_size_bytes(device.size_bytes);
+      out->set_fs_type(device.fs_type);
+      out->set_label(device.label);
+      out->set_model(device.model);
+      out->set_mount_point(device.mount_point);
+      out->set_removable(device.removable);
+      out->set_eligible(device.eligible);
+      out->set_ineligible_reason(device.ineligible_reason);
+    }
+    reply->mutable_status()->set_code(0);
+    return grpc::Status::OK;
+  });
 }
 
 }  // namespace daemon_rt

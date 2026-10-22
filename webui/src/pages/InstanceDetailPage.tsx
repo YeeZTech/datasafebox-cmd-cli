@@ -321,9 +321,9 @@ function PendingPage({ instance, onDeleted }: { instance: InstanceInfo; onDelete
               <PendingStatusBadge status={instanceStatus(instance)} />
             </div>
             <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-              <span style={{ fontSize: "14px", color: "var(--text-caption)" }}>{t("instance.diskPartition")}</span>
+              <span style={{ fontSize: "14px", color: "var(--text-caption)" }}>{t(instance.storageMode === "directory" ? "instance.directoryRoot" : "instance.diskPartition")}</span>
               <span style={{ fontSize: "16px", color: "var(--color-primary)", cursor: "pointer", textDecoration: "underline" }}>
-                {instance.diskPartition}
+                {instance.storageMode === "directory" ? instance.directoryPath : instance.diskPartition}
               </span>
             </div>
 
@@ -421,7 +421,7 @@ function RunningPage({ instance, onChanged }: { instance: InstanceInfo; onChange
   const whitelistPageShown = clampPage(whitelistPage, whitelistApplications.length);
   const exportPageShown = clampPage(exportPage, exportApplications.length);
 
-  const mountPath = `/mnt/${instance.instanceCode}`;
+  const mountPath = instance.mountPoint ?? "";
   // applyFiles 是父页面异步刷新的。把其内容纳入依赖，避免新申请最初只显示
   // 主程序名/路径“-”，而父数据到达后列表仍沿用旧快照。
   const whitelistApplyFilesKey = (instance.applyFiles ?? [])
@@ -434,7 +434,8 @@ function RunningPage({ instance, onChanged }: { instance: InstanceInfo; onChange
   // 另一台机器上的加密数据变成孤儿。与 statusText 正交，所以判在页面内部而不是
   // 再加一个状态分支。
   const locallyAvailable = isInstanceLocallyAvailable(instance);
-  const localityKey = localityReasonKey(instance.locality);
+  const canDelete = locallyAvailable || (instance.storageMode === "directory" && !!instance.directoryPath);
+  const localityKey = localityReasonKey(instance.locality, instance.storageMode);
   const unavailableReason = localityKey ? t(localityKey) : t("locality.notOnThisMachine");
 
   // 实时运行态与内核拦截事件，对应 dv instance monitor / dv events --domain。
@@ -684,7 +685,7 @@ function RunningPage({ instance, onChanged }: { instance: InstanceInfo; onChange
               <span style={{ fontSize: "14px", color: "var(--text-caption)" }}>{t("common.status")}</span>
               <RunningStatusBadge status={instanceStatus(instance)} />
             </div>
-            <InfoField label={t("instance.diskPartition")} value={instance.diskPartition} />
+            <InfoField label={t(instance.storageMode === "directory" ? "instance.directoryRoot" : "instance.diskPartition")} value={instance.storageMode === "directory" ? instance.directoryPath ?? "" : instance.diskPartition} />
 
             {/* 3行1列：挂载路径，3行2列：创建时间 */}
             <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
@@ -902,16 +903,16 @@ function RunningPage({ instance, onChanged }: { instance: InstanceInfo; onChange
           onClick={() => setShowDeleteConfirm(true)}
           // 删除运行中的实例必须卸载并格式化那块加密盘。盘不在本机时执行只会先把
           // 后端记录删掉，另一台机器上的加密数据就此没人管得到。
-          disabled={!locallyAvailable}
-          title={locallyAvailable ? undefined : unavailableReason}
+          disabled={!canDelete}
+          title={canDelete ? undefined : unavailableReason}
           style={{
             height: 36,
             padding: "0 24px",
             borderRadius: "var(--radius-button)",
             background: "transparent",
-            color: locallyAvailable ? "#EF4444" : "var(--text-caption)",
-            border: `1px solid ${locallyAvailable ? "#EF4444" : "var(--border)"}`,
-            cursor: locallyAvailable ? "pointer" : "not-allowed",
+            color: canDelete ? "#EF4444" : "var(--text-caption)",
+            border: `1px solid ${canDelete ? "#EF4444" : "var(--border)"}`,
+            cursor: canDelete ? "pointer" : "not-allowed",
             fontSize: "var(--font-body)",
             fontWeight: 500,
             display: "flex",
@@ -919,10 +920,10 @@ function RunningPage({ instance, onChanged }: { instance: InstanceInfo; onChange
             gap: 6,
             transition: "background-color 120ms",
           }}
-          onMouseEnter={(e) => { if (locallyAvailable) e.currentTarget.style.backgroundColor = "#fff1f0"; }}
-          onMouseLeave={(e) => { if (locallyAvailable) e.currentTarget.style.backgroundColor = "transparent"; }}
-          onMouseDown={(e) => { if (locallyAvailable) e.currentTarget.style.backgroundColor = "#ffd8d5"; }}
-          onMouseUp={(e) => { if (locallyAvailable) e.currentTarget.style.backgroundColor = "#fff1f0"; }}
+          onMouseEnter={(e) => { if (canDelete) e.currentTarget.style.backgroundColor = "#fff1f0"; }}
+          onMouseLeave={(e) => { if (canDelete) e.currentTarget.style.backgroundColor = "transparent"; }}
+          onMouseDown={(e) => { if (canDelete) e.currentTarget.style.backgroundColor = "#ffd8d5"; }}
+          onMouseUp={(e) => { if (canDelete) e.currentTarget.style.backgroundColor = "#fff1f0"; }}
         >
           <Trash2 size={16} />
           {t("instance.delete")}
@@ -1284,7 +1285,9 @@ function RunningPage({ instance, onChanged }: { instance: InstanceInfo; onChange
         title={t("instance.delete")}
         message={
           <>
-            {t("instance.deleteRunningBefore")}<b>{t("instance.deleteRunningDisk", { disk: instance.diskPartition })}</b>{t("instance.deleteRunningAfter")}
+            {instance.storageMode === "directory" ? t("instance.directoryDelete") : <>
+              {t("instance.deleteRunningBefore")}<b>{t("instance.deleteRunningDisk", { disk: instance.diskPartition })}</b>{t("instance.deleteRunningAfter")}
+            </>}
             <br />
             {t("instance.deleteRunningConfirm2")}
           </>
@@ -1331,7 +1334,7 @@ function EndedPage({ instance, onDeleted }: { instance: InstanceInfo; onDeleted?
               <span style={{ fontSize: "14px", color: "var(--text-caption)" }}>{t("common.status")}</span>
               <EndedStatusBadge status={instanceStatus(instance)} />
             </div>
-            <InfoField label={t("instance.diskPartition")} value={instance.diskPartition} />
+            <InfoField label={t(instance.storageMode === "directory" ? "instance.directoryRoot" : "instance.diskPartition")} value={instance.storageMode === "directory" ? instance.directoryPath ?? "" : instance.diskPartition} />
 
             {/* 3行1列：挂载路径，3行2列：创建时间 */}
             <InfoField label={t("instance.mountPath")} value="-" />
@@ -1391,7 +1394,7 @@ function RejectedPage({ instance, creatorName }: { instance: InstanceInfo; creat
             <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
               <span style={{ fontSize: "14px", color: "var(--text-caption)" }}>{t("common.path")}</span>
               <span style={{ fontSize: "16px", color: "var(--color-primary)", cursor: "pointer", display: "flex", alignItems: "center", gap: 4 }}>
-                {instance.diskPartition}
+                {instance.storageMode === "directory" ? instance.directoryPath : instance.diskPartition}
                 <ExternalLink size={14} />
               </span>
             </div>
@@ -1492,7 +1495,7 @@ function CreateFailedPage({ instance, onDeleted }: {
               <span style={{ fontSize: "14px", color: "var(--text-caption)" }}>{t("common.status")}</span>
               <RejectedStatusBadge status={instanceStatus(instance)} />
             </div>
-            <InfoField label={t("instance.diskPartition")} value={instance.diskPartition} />
+            <InfoField label={t(instance.storageMode === "directory" ? "instance.directoryRoot" : "instance.diskPartition")} value={instance.storageMode === "directory" ? instance.directoryPath ?? "" : instance.diskPartition} />
 
             {/* 3行1列：创建时间，3行2列：授权期限 */}
             <InfoField label={t("instance.createdAt")} value={instance.createdAtText} />
@@ -1538,7 +1541,7 @@ function CreateFailedPage({ instance, onDeleted }: {
         title={t("instance.delete")}
         message={
           <>
-            {t("instance.deleteCreateFailedHint", { disk: instance.diskPartition })}
+            {instance.storageMode === "directory" ? t("instance.directoryDelete") : t("instance.deleteCreateFailedHint", { disk: instance.diskPartition })}
             <br />
             {t("instance.deleteConfirmShort")}
           </>
@@ -1579,7 +1582,7 @@ function AuthorizedPage({ instance, onChanged }: { instance: InstanceInfo; onCha
   const status = useInstanceStatus(watching ? instance.instanceCode : null);
   // 数据卷不在本机（多机登录同一账号，记录是从别的机器同步来的）就没法启动。
   const locallyAvailable = isInstanceLocallyAvailable(instance);
-  const localityKey = localityReasonKey(instance.locality);
+  const localityKey = localityReasonKey(instance.locality, instance.storageMode);
   const unavailableReason = localityKey ? t(localityKey) : t("locality.notOnThisMachine");
   const startDisabled = starting || !locallyAvailable;
 
@@ -1680,7 +1683,7 @@ function AuthorizedPage({ instance, onChanged }: { instance: InstanceInfo; onCha
               <span style={{ fontSize: "14px", color: "var(--text-caption)" }}>{t("common.status")}</span>
               <AuthorizedStatusBadge status={instanceStatus(instance)} />
             </div>
-            <InfoField label={t("instance.diskPartition")} value={instance.diskPartition} />
+            <InfoField label={t(instance.storageMode === "directory" ? "instance.directoryRoot" : "instance.diskPartition")} value={instance.storageMode === "directory" ? instance.directoryPath ?? "" : instance.diskPartition} />
 
             {/* 3行1列：申请时间，3行2列：授权期限 */}
             <InfoField label={t("instance.appliedAt")} value={instance.createdAtText} />
@@ -1708,9 +1711,9 @@ function AuthorizedPage({ instance, onChanged }: { instance: InstanceInfo; onCha
               <span style={{ fontSize: "14px", color: "var(--text-label)" }}>
                 {status?.running ? t("instance.isRunning") : t("instance.waitingRunning")}
               </span>
-              {status?.mountPoint && (
+              {status?.mountPoint && (instance.storageMode !== "directory" || status.running) && (
                 <span style={{ fontSize: "13px", color: "var(--text-caption)", fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace" }}>
-                  {t("instance.mountedAt", { path: status.mountPoint })}
+                  {t(instance.storageMode === "directory" ? "instance.directoryActiveAt" : "instance.mountedAt", { path: status.mountPoint })}
                 </span>
               )}
             </div>
@@ -1780,8 +1783,10 @@ function AuthorizedPage({ instance, onChanged }: { instance: InstanceInfo; onCha
         title={t("instance.startTitle")}
         message={
           <>
-            {t("instance.startConfirmBefore")} <b>{instance.diskPartition}</b>{" "}
-            {t("instance.startConfirmMiddle")} <b>/mnt/{instance.instanceCode}</b>{t("instance.startConfirmAfter")}
+            {instance.storageMode === "directory" ? t("instance.directoryStart") : <>
+              {t("instance.startConfirmBefore")} <b>{instance.diskPartition}</b>{" "}
+              {t("instance.startConfirmMiddle")} <b>{instance.mountPoint}</b>{t("instance.startConfirmAfter")}
+            </>}
             <br />
             {t("instance.startConfirm2")}
           </>
@@ -1796,7 +1801,7 @@ function AuthorizedPage({ instance, onChanged }: { instance: InstanceInfo; onCha
         title={t("instance.delete")}
         message={
           <>
-            {t("instance.deleteApprovedHint", { disk: instance.diskPartition })}
+            {instance.storageMode === "directory" ? t("instance.directoryDelete") : t("instance.deleteApprovedHint", { disk: instance.diskPartition })}
             <br />
             {t("instance.deleteConfirmShort")}
           </>
@@ -1881,7 +1886,8 @@ export default function InstanceDetailPage({ instances, session, onUpdateInstanc
   // 界面下一条也匹配不上，整页会集体落到 default。instanceStatus() 已经把
   // "创建失败优先于状态码"的判定算进去了（见 utils/status.ts）。
   const status = instanceStatus(instance);
-  switch (status.key) {
+  if (instance.storageMode === "unknown") return <EmptyState text={t("status.unknown", { code: -1 })} />;
+  const content = (() => { switch (status.key) {
     case "pending":
       return <PendingPage instance={instance} onDeleted={onUpdateInstance} />;
     case "running":
@@ -1909,5 +1915,13 @@ export default function InstanceDetailPage({ instances, session, onUpdateInstanc
       // 兜底不再走 PendingPage：把未知状态显示成"待审核"正是创建失败被误标的那个
       // 老问题。宁可明确说不认识，也不要糊一个看起来正常的状态。
       return <EmptyState text={t("instance.unknownStatus", { code: status.code })} />;
-  }
+  } })();
+  return <>
+    {instance.storageMode === "directory" && <Card>
+      <h3>{t("instance.directoryRoot")}: {instance.directoryPath || "-"}</h3>
+      <p>{t("instance.directoryWarning")}</p>
+      <p>{t(instance.directoryAvailable && instance.accessActive ? "instance.directoryActive" : "instance.directoryInactive")}</p>
+    </Card>}
+    {content}
+  </>;
 }

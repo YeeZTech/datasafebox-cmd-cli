@@ -88,6 +88,10 @@ dscc::InstanceInfo FromProto(const dvagent::v1::InstanceInfo& p) {
   o.can_manage = p.can_manage();
   o.creator_name = Q(p.creator_name());
   o.locality = p.locality();
+  o.storage_mode = static_cast<dscc::InstanceStorageMode>(p.storage_mode());
+  o.directory_path = Q(p.directory_path());
+  o.access_active = p.access_active();
+  o.directory_available = p.directory_available();
   for (const auto& f : p.instance_apply_files()) {
     dscc::InstanceApplyFileInfo fi;
     fi.file_name = Q(f.file_name());
@@ -330,6 +334,10 @@ QList<dscc::InstanceInfo> DsccBridge::ListInstances(const QString& domain_code,
   }
   if (st.ok()) {
     for (const auto& i : reply.instances()) {
+      if (!dvagent::v1::InstanceStorageMode_IsValid(i.storage_mode())) {
+        if (status) *status = {false, QStringLiteral("未知实例存储模式"), 2};
+        return {};
+      }
       out.append(FromProto(i));
     }
   }
@@ -343,6 +351,9 @@ std::optional<dscc::InstanceInfo> DsccBridge::DetailInstance(const QString& inst
   auto ctx = Impl::Context(kSyncTimeoutMs);
   const auto st = impl_->stub->GetInstance(ctx.get(), req, &reply);
   if (!st.ok() || reply.status().code() != 0) {
+    return std::nullopt;
+  }
+  if (!dvagent::v1::InstanceStorageMode_IsValid(reply.instance().storage_mode())) {
     return std::nullopt;
   }
   return FromProto(reply.instance());
@@ -620,11 +631,28 @@ OpResult DsccBridge::CreateInstance(const dscc::InstanceInfo& info, const QStrin
 OpResult DsccBridge::CreateInstance(const dscc::InstanceInfo& info, const QString& whitelist_path,
                                     qint64 expire_date_ms, const dscc::ArgvWhitelistSpec& argv_spec,
                                     QString* instance_code_out) {
+  if (info.storage_mode != dscc::InstanceStorageMode::kEncryptedDevice &&
+      info.storage_mode != dscc::InstanceStorageMode::kDirectory) {
+    return {false, QStringLiteral("未知实例存储模式"), 2};
+  }
+  const bool directory = info.storage_mode == dscc::InstanceStorageMode::kDirectory;
+  if ((directory &&
+       (info.directory_path.isEmpty() || !info.directory_path.startsWith(QLatin1Char('/')) ||
+        info.directory_path == QStringLiteral("/") || info.directory_path.contains(QChar(0)) ||
+        !info.disk_partition.isEmpty() || !info.volumn_id.isEmpty())) ||
+      (!directory && (info.disk_partition.trimmed().isEmpty() || !info.directory_path.isEmpty()))) {
+    return {false, QStringLiteral("必须且只能选择磁盘或目录存储"), 2};
+  }
   dvagent::v1::CreateInstanceRequest req;
   auto* pi = req.mutable_info();
   pi->set_instance_name(S(info.instance_name));
   pi->set_domain_code(S(info.domain_code));
   pi->set_disk_partition(S(info.disk_partition));
+  pi->set_storage_mode(static_cast<dvagent::v1::InstanceStorageMode>(info.storage_mode));
+  pi->set_directory_path(S(info.directory_path));
+  pi->set_volumn_id(S(info.volumn_id));
+  pi->set_volumn_size(info.volumn_size);
+  // Runtime ownership fields are deliberately not copied into creation requests.
   req.set_whitelist_path(S(whitelist_path));
   req.set_expire_date_ms(expire_date_ms);
   FillArgvWhitelist(argv_spec, &req);
@@ -1162,10 +1190,23 @@ bool IsInstanceCreateFailed(const dscc::InstanceInfo& info) {
 }
 
 bool IsInstanceLocallyAvailable(const dscc::InstanceInfo& info) {
-  return info.locality == kInstanceLocalityAvailable;
+  if (info.storage_mode == dscc::InstanceStorageMode::kDirectory) {
+    return info.locality == kInstanceLocalityAvailable && info.directory_available &&
+           !info.directory_path.isEmpty() && info.disk_partition.isEmpty() &&
+           info.volumn_id.isEmpty();
+  }
+  return info.storage_mode == dscc::InstanceStorageMode::kEncryptedDevice &&
+         info.locality == kInstanceLocalityAvailable;
 }
 
 QString InstanceLocalityReasonText(const dscc::InstanceInfo& info) {
+  if (info.storage_mode == dscc::InstanceStorageMode::kDirectory) {
+    if (info.locality == kInstanceLocalityNotOnThisMachine)
+      return QStringLiteral("该目录实例在本机没有本地绑定，请到创建它的机器上操作");
+    if (info.locality == kInstanceLocalityDeviceMissing)
+      return QStringLiteral("配置目录或其原有挂载当前不可用，请恢复原目录/挂载后重试");
+    return QString();
+  }
   switch (info.locality) {
     case kInstanceLocalityNotOnThisMachine:
       // 从别的机器同步过来的记录：本机压根没有这块盘的绑定信息。

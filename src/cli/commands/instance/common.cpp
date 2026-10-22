@@ -25,7 +25,9 @@ std::string InstanceStatusDisplayText(const dscc::InstanceInfo& info) {
   // mounted 与 locality 都由守护进程算好随 InstanceInfo 下发。两者正交：mounted 说
   // "挂上了没有"，locality 说"能不能挂"。同样是"运行中但没挂载"，盘不在本机和盘
   // 在本机只是没恢复挂载，用户要做的事完全不同，不能糊成同一句话。
-  if (info.instance_status != bridge::kInstanceStatusRunning || info.mounted) {
+  const bool directory = info.storage_mode == dscc::InstanceStorageMode::kDirectory;
+  const bool active = directory ? (info.directory_available && info.access_active) : info.mounted;
+  if (info.instance_status != bridge::kInstanceStatusRunning || active) {
     return text;
   }
   switch (info.locality) {
@@ -33,10 +35,10 @@ std::string InstanceStatusDisplayText(const dscc::InstanceInfo& info) {
       text += "（其他设备）";
       break;
     case bridge::kInstanceLocalityDeviceMissing:
-      text += "（磁盘未连接）";
+      text += directory ? "（目录/原挂载不可用）" : "（磁盘未连接）";
       break;
     default:
-      text += "（未挂载）";
+      text += directory ? "（访问控制未恢复）" : "（未挂载）";
       break;
   }
   return text;
@@ -96,6 +98,12 @@ bool EnsureInstanceRunning(const dscc::InstanceInfo& info, const std::string& ac
   if (info.instance_status != bridge::kInstanceStatusRunning) {
     output::PrintError("实例 \"" + ToStd(info.instance_name) + "\" 不在运行状态，无法" +
                        action_text);
+    return false;
+  }
+  if (info.storage_mode == dscc::InstanceStorageMode::kDirectory &&
+      (!info.directory_available || !info.access_active)) {
+    output::PrintError("目录实例的本机访问控制未启用，无法" + action_text +
+                       "；请恢复原目录/挂载并执行 dv instance start " + ToStd(info.instance_code));
     return false;
   }
   return true;

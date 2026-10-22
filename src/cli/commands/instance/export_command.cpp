@@ -75,8 +75,8 @@ int ExportFileCommand::Run(const cli_support::AppContext& ctx, const CommandOpti
     if (trimmed.empty()) {
       continue;
     }
-    const bridge::OpResult result =
-        runtime.bridge.ExportFileFromInstance(instance->instance_code, ToQ(trimmed));
+    const bridge::OpResult result = runtime.bridge.ExportFileFromInstance(
+        instance->instance_code, ToQ(utils::CanonicalizePath(trimmed)));
     if (!result.ok) {
       output::PrintError(ToStd(result.error) + " (" + trimmed + ")");
       return cli_support::kGeneralErrorCode;
@@ -100,7 +100,7 @@ void ExportFileCommand::PrintHelp() const {
   std::cout << "  -f, --files <路径>  要导出的文件路径，逗号分隔 (必填)" << std::endl;
   std::cout << "  --reason <原因>     申请原因 (最多500字符)" << std::endl;
   std::cout << std::endl;
-  std::cout << "说明: 文件必须位于实例挂载目录内；需实例处于运行中。" << std::endl;
+  std::cout << "说明: 文件必须规范化后位于实例根目录内；需实例处于运行中。" << std::endl;
   std::cout << "      导出申请没有时限，审核通过后永久有效。" << std::endl;
   std::cout << "      审核通过后即可用 cp/mv 自行导出。申请后不要再改动文件：内容须与" << std::endl;
   std::cout << "      申请时一致才能导出；导出进行中该文件不能被写入。" << std::endl;

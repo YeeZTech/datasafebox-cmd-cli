@@ -111,17 +111,10 @@ int main(int argc, char* argv[]) {
     CHECK_OR_FAIL(parser.Execute() == 2, "instance resolve without path should exit 2");
   }
   {
-    // resolve 普通路径：未登录也能完成分类（典枢普通下载场景零开销），
-    // stdout 末行为 not_instance_path 的单行 JSON，退出码 5。
+    // Ordinary paths can be configured directory roots; no /mnt-only shortcut.
     ArgvBuilder args({"instance", "resolve", "/nonexistent/plain/dir", "--format=json"});
     CommandParser parser(args.argc(), args.argv());
-    std::stringstream captured;
-    std::streambuf* old_buf = std::cout.rdbuf(captured.rdbuf());
-    const int resolve_rc = parser.Execute();
-    std::cout.rdbuf(old_buf);
-    CHECK_OR_FAIL(resolve_rc == 5, "instance resolve plain dir should exit 5");
-    CHECK_OR_FAIL(captured.str().find("\"reason\":\"not_instance_path\"") != std::string::npos,
-                  "resolve json should carry not_instance_path reason");
+    CHECK_OR_FAIL(parser.Execute() == 3, "all root-aware resolution requires a session");
   }
 
   {
@@ -168,6 +161,39 @@ int main(int argc, char* argv[]) {
     ArgvBuilder args({"domain", "--help"});
     CommandParser parser(args.argc(), args.argv());
     CHECK_OR_FAIL(parser.Execute() == 0, "domain --help should exit 0");
+  }
+
+  // Presence, not nonempty values, chooses the storage source. Parse errors
+  // precede login and cannot contact the resident daemon.
+  for (const auto& selectors :
+       std::vector<std::vector<std::string>>{{},
+                                             {"--disk="},
+                                             {"--disk"},
+                                             {"--path="},
+                                             {"--path"},
+                                             {"--disk=", "--path=/tmp"},
+                                             {"--disk=/dev/mock", "--path="},
+                                             {"--disk=/dev/mock", "--path=/tmp"},
+                                             {"--path=/"},
+                                             {"--path=relative"},
+                                             {"--disk=/dev/mock", "--storage-mode=99"}}) {
+    std::vector<std::string> command{"instance", "create", "-d", "DOM", "-n", "new", "--force"};
+    command.insert(command.end(), selectors.begin(), selectors.end());
+    ArgvBuilder args(command);
+    CommandParser parser(args.argc(), args.argv());
+    CHECK_OR_FAIL(parser.Execute() == 2, "storage source validation must precede login");
+  }
+  {
+    ArgvBuilder args({"instance", "create", "--disk=", "--path=/tmp"});
+    CommandParser parser(args.argc(), args.argv());
+    CHECK_OR_FAIL(parser.GetOptions().HasOption("disk") && parser.GetOptions().HasOption("path"),
+                  "empty option must retain presence");
+  }
+  {
+    ArgvBuilder args(
+        {"instance", "create", "-d", "DOM", "-n", "new", "--disk=/dev/mock", "--force"});
+    CommandParser parser(args.argc(), args.argv());
+    CHECK_OR_FAIL(parser.Execute() == 3, "valid legacy disk selection reaches login gate");
   }
 
   // ---- 环境选择 (test/prod) ----

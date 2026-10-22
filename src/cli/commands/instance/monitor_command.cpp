@@ -55,7 +55,7 @@ int MonitorCommand::Run(const cli_support::AppContext& ctx, const CommandOptions
         const char* state = s.state == 1 ? "运行中" : "已停止";
         std::cout << "[" << ToStd(bridge::FormatTimestamp(s.last_event_ts / 1000000ULL)) << "] "
                   << "状态=" << state << " 域ID=" << s.domain_id
-                  << " 挂载点=" << ToStd(s.mount_point) << std::endl;
+                  << " 实例根=" << ToStd(s.mount_point) << std::endl;
         return true;  // keep streaming until the process is interrupted
       },
       &error);

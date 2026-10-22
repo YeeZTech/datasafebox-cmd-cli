@@ -52,6 +52,7 @@ int ShowCommand::Run(const cli_support::AppContext& ctx, const CommandOptions& o
     domain_name = domain->domain_name;
   }
 
+  const bool directory = instance->storage_mode == dscc::InstanceStorageMode::kDirectory;
   if (section == "all" || section == "info") {
     std::vector<std::pair<std::string, std::string>> items = {
         {"实例编号", ToStd(instance->instance_code)},
@@ -59,7 +60,9 @@ int ShowCommand::Run(const cli_support::AppContext& ctx, const CommandOptions& o
         {"所属安全域", ToStd(domain_name)},
         {"状态", InstanceStatusDisplayText(*instance)},
         {"创建者", ResolveDisplayName(runtime, instance->creator_user_id)},
-        {"磁盘分区", ToStd(instance->disk_partition)},
+        {"存储模式", directory ? "目录（仅本机访问控制，无 LUKS 加密）" : "加密磁盘"},
+        {directory ? "配置目录" : "磁盘分区",
+         ToStd(directory ? instance->directory_path : instance->disk_partition)},
         {"授权期限", FormatExpireAt(instance->expire_at)},
         {"创建时间", ToStd(bridge::FormatTimestamp(instance->created_at))}};
     if (instance->instance_status == bridge::kInstanceStatusRunning) {
@@ -67,14 +70,20 @@ int ShowCommand::Run(const cli_support::AppContext& ctx, const CommandOptions& o
       // 挂载点、是否挂载、数据卷在不在本机，都由守护进程按 CoreLib 的约定算好下发。
       // 没挂载时给的下一步动作要看原因：盘不在本机时叫用户去 start 只会白跑一趟。
       std::string mount_text;
-      if (instance->mounted) {
+      if (directory) {
+        mount_text = instance->directory_available
+                         ? (instance->access_active
+                                ? "本机访问控制已启用"
+                                : "访问控制未恢复（可执行 dv instance start " + code + "）")
+                         : ToStd(bridge::InstanceLocalityReasonText(*instance));
+      } else if (instance->mounted) {
         mount_text = ToStd(instance->mount_point);
       } else if (!bridge::IsInstanceLocallyAvailable(*instance)) {
         mount_text = "未挂载（" + ToStd(bridge::InstanceLocalityReasonText(*instance)) + "）";
       } else {
         mount_text = "未挂载（可执行 dv instance start " + code + " 恢复）";
       }
-      items.insert(items.begin() + 4, {"挂载点", mount_text});
+      items.insert(items.begin() + 4, {directory ? "访问控制" : "挂载点", mount_text});
     }
     std::cout << std::endl;
     output::PrintDetailBox("基本信息", items);

@@ -1,3 +1,5 @@
+#include <QDir>
+#include <QFileInfo>
 #include <QThread>
 #include <iostream>
 #include <memory>
@@ -31,7 +33,7 @@ using cli_support::ToStd;
 // 超时按"仍待审核"优雅返回 0，不视为失败。
 int WaitDianshuAuthorizeAndStart(const cli_support::CommandRuntime& runtime,
                                  const QString& instance_code, const dscc::DomainInfo& domain,
-                                 const std::string& name, const std::string& disk,
+                                 const std::string& name, const std::string& source, bool directory,
                                  const std::string& whitelist, int64_t expire_date_ms) {
   constexpr int kPollIntervalMs = 2000;
   constexpr int kMaxWaitMs = 120 * 1000;
@@ -52,10 +54,10 @@ int WaitDianshuAuthorizeAndStart(const cli_support::CommandRuntime& runtime,
         {"所属安全域", ToStd(domain.domain_name)},
         {"状态", status_text},
         {"创建者", ResolveDisplayName(runtime, runtime.session.user_id)},
-        {"磁盘分区", disk},
+        {directory ? "配置目录（无加密）" : "磁盘分区", source},
         {"授权期限", utils::FormatExpireDate(expire_date_ms)}};
     if (with_mount) {
-      items.push_back({"挂载点", ToStd(mount_point)});
+      items.push_back({directory ? "配置目录" : "挂载点", ToStd(mount_point)});
     }
     return items;
   };
@@ -98,9 +100,12 @@ int WaitDianshuAuthorizeAndStart(const cli_support::CommandRuntime& runtime,
     return 0;
   }
 
-  // 已授权（或已运行）：自动启动。
-  if (status != bridge::kInstanceStatusRunning) {
-    std::cout << "授权完成，正在自动启动安全域实例（解锁并挂载加密盘）..." << std::endl;
+  // Backend running state does not prove this boot owns an active domain.
+  // Idempotent start also restores directory access control (mounted stays false).
+  {
+    std::cout << (directory ? "授权完成，正在启用目录本机访问控制（无 LUKS 加密）..."
+                            : "授权完成，正在自动启动安全域实例（解锁并挂载加密盘）...")
+              << std::endl;
     const bridge::OpResult start = runtime.bridge.StartInstance(instance_code);
     if (!start.ok) {
       output::PrintError(ToStd(start.error));
@@ -130,6 +135,34 @@ int CreateCommand::Run(const cli_support::AppContext& ctx, const CommandOptions&
   const std::string domain_id = options.GetOption("d", options.GetOption("domain"));
   const std::string name = options.GetOption("n", options.GetOption("name"));
   const std::string disk = options.GetOption("disk");
+  const bool directory = options.HasOption("path");
+  std::string directory_path = options.GetOption("path");
+  // Check presence, not only values: --disk= --path=/data is also invalid.
+  if (options.HasOption("disk") == directory) {
+    output::PrintError("必须且只能指定 --disk <分区> 或 --path <现有目录>，不可同时指定");
+    return cli_support::kUnknownActionErrorCode;
+  }
+  if (options.HasOption("storage-mode") || options.HasOption("storageMode") ||
+      options.HasOption("storage_mode")) {
+    output::PrintError("请用 --disk 或 --path 选择存储模式，不支持 --storage-mode/--storageMode");
+    return cli_support::kUnknownActionErrorCode;
+  }
+  if (directory) {
+    const QFileInfo root(ToQ(directory_path));
+    if (directory_path.empty() || directory_path.find(char(0)) != std::string::npos ||
+        !root.isAbsolute() || !root.isDir()) {
+      output::PrintError("--path 必须是已存在的绝对目录路径，不会自动创建目录");
+      return cli_support::kUnknownActionErrorCode;
+    }
+    directory_path = ToStd(root.canonicalFilePath());
+    if (directory_path.empty() || directory_path == "/") {
+      output::PrintError("--path 不允许使用根目录 /，且必须能解析为现有目录");
+      return cli_support::kUnknownActionErrorCode;
+    }
+  } else if (ToQ(disk).trimmed().isEmpty() || disk == "true") {
+    output::PrintError("--disk 必须提供非空磁盘分区块设备路径");
+    return cli_support::kUnknownActionErrorCode;
+  }
   std::string whitelist = options.GetOption("whitelist", "");
   const std::string expire_date_option = options.GetOption("expire-date", "");
 
@@ -164,10 +197,6 @@ int CreateCommand::Run(const cli_support::AppContext& ctx, const CommandOptions&
     output::PrintError("请提供实例名称 (-n 或 --name)");
     return cli_support::kUnknownActionErrorCode;
   }
-  if (disk.empty()) {
-    output::PrintError("请提供磁盘分区块设备路径 (--disk)");
-    return cli_support::kUnknownActionErrorCode;
-  }
   if (!options.GetOption("whitelist-ttl", "").empty()) {
     output::PrintError(
         "--whitelist-ttl 已废弃，请改用 --expire-date <日期>，它同时作为实例与随附白名单的期限");
@@ -178,6 +207,25 @@ int CreateCommand::Run(const cli_support::AppContext& ctx, const CommandOptions&
   if (!utils::ParseExpireDateToMs(expire_date_option, &expire_date_ms, &validation_error)) {
     output::PrintError(validation_error);
     return cli_support::kUnknownActionErrorCode;
+  }
+
+  if (directory) {
+    output::PrintWarning(
+        "目录模式仅提供本机 trammel 访问控制，不创建 LUKS "
+        "盘、不提供静态加密，安全性弱于加密分区。");
+    output::PrintWarning(
+        "不控制 NAS 服务器、其他客户端、启用前已存在的树外硬链接/挂载别名或底层裸设备访问；"
+        "启用过程不保证一致性快照。");
+    if (!options.force) {
+      if (!utils::IsInteractiveStdin()) {
+        output::PrintError("目录模式的较弱安全性需要确认；非交互环境请显式使用 --force");
+        return cli_support::kUnknownActionErrorCode;
+      }
+      if (!output::Confirm("确认仅为现有目录配置本机访问控制（不加密、不修改原目录数据）？")) {
+        output::PrintInfo("操作已取消。");
+        return 0;
+      }
+    }
   }
 
   cli_support::CommandRuntime runtime(ctx);
@@ -234,7 +282,10 @@ int CreateCommand::Run(const cli_support::AppContext& ctx, const CommandOptions&
   dscc::InstanceInfo info;
   info.domain_code = domain->domain_code;
   info.instance_name = ToQ(name).trimmed();
-  info.disk_partition = ToQ(disk).trimmed();
+  info.storage_mode = directory ? dscc::InstanceStorageMode::kDirectory
+                                : dscc::InstanceStorageMode::kEncryptedDevice;
+  info.disk_partition = directory ? QString() : ToQ(disk).trimmed();
+  info.directory_path = directory ? ToQ(directory_path) : QString();
   info.creator_user_id = runtime.session.user_id;
 
   QString instance_code;
@@ -247,7 +298,8 @@ int CreateCommand::Run(const cli_support::AppContext& ctx, const CommandOptions&
 
   // 典枢安全域(domainType=2)：后端自动授权 + 客户端自动启动，同步等待并输出进度。
   if (domain->domain_type == bridge::kDomainTypeDianshu) {
-    return WaitDianshuAuthorizeAndStart(runtime, instance_code, *domain, name, disk, whitelist,
+    return WaitDianshuAuthorizeAndStart(runtime, instance_code, *domain, name,
+                                        directory ? directory_path : disk, directory, whitelist,
                                         expire_date_ms);
   }
 
@@ -261,7 +313,7 @@ int CreateCommand::Run(const cli_support::AppContext& ctx, const CommandOptions&
       {"所属安全域", ToStd(domain->domain_name)},
       {"状态", "待审核"},
       {"创建者", ResolveDisplayName(runtime, runtime.session.user_id)},
-      {"磁盘分区", disk},
+      {directory ? "配置目录（无加密）" : "磁盘分区", directory ? directory_path : disk},
       {"授权期限", utils::FormatExpireDate(expire_date_ms)}};
   output::PrintDetailBox("实例详情", items);
   if (!whitelist.empty()) {
@@ -280,7 +332,10 @@ void CreateCommand::PrintHelp() const {
   std::cout << "选项:" << std::endl;
   std::cout << "  -d, --domain <安全域编号>  所属安全域编号 (必填)" << std::endl;
   std::cout << "  -n, --name <名称>      实例名称 (必填)" << std::endl;
-  std::cout << "  --disk <设备路径>      独立磁盘分区块设备路径 (必填)" << std::endl;
+  std::cout << "  --disk <设备路径>      独立磁盘分区，使用 LUKS 加密（与 --path 二选一）"
+            << std::endl;
+  std::cout << "  --path <现有绝对目录>  仅配置目录本机访问控制，不加密（与 --disk 二选一）"
+            << std::endl;
   std::cout << "  --whitelist <路径>     应用白名单主程序路径" << std::endl;
   std::cout << "  -- <程序> [参数...]    把随附白名单收紧到这一条命令行（细粒度授权，" << std::endl;
   std::cout << "                         与 dv instance add-whitelist 同一套规则）" << std::endl;
@@ -290,12 +345,18 @@ void CreateCommand::PrintHelp() const {
   std::cout << "                         写法，当日 23:59:59 (UTC+8) 前有效。不填则默认"
             << std::endl;
   std::cout << "                         60 天，并进入交互确认" << std::endl;
-  std::cout << "  --force                跳过授权期限确认，直接采用 60 天默认值" << std::endl;
+  std::cout << "  --force                跳过授权期限及目录较弱安全性确认" << std::endl;
   std::cout << std::endl;
   std::cout << "说明:" << std::endl;
   std::cout << "  --disk 必须是磁盘分区的块设备路径（如 /dev/sdb1），且当前未被挂载或占用。"
             << std::endl;
   std::cout << "  设备将作为 LUKS 加密盘使用，空白盘会在首次启动实例时自动初始化。" << std::endl;
+  std::cout << "  --path 支持普通目录及已挂载 NFS/CIFS 目录；必须已存在，可非空，不创建或挂载。"
+            << std::endl;
+  std::cout << "  目录模式需要支持 ABI 6 目录访问控制的内核模块，不提供 LUKS 静态加密。"
+            << std::endl;
+  std::cout << "  不控制 NAS 服务器/其他客户端、既有树外硬链接/挂载别名或裸设备，不保证启用快照。"
+            << std::endl;
   std::cout << "  典枢安全域的实例由后端自动授权并自动启动，本命令会同步等待至实例进入运行中。"
             << std::endl;
   std::cout << "  --expire-date 同时作为实例与随附应用白名单的授权期限（后端以同一值记录两者）。"
@@ -305,6 +366,8 @@ void CreateCommand::PrintHelp() const {
   std::cout << std::endl;
   std::cout << "示例:" << std::endl;
   std::cout << "  dv instance create -d DOM_xxx -n \"开发实例1\" --disk /dev/sdb1" << std::endl;
+  std::cout << "  dv instance create -d DOM_xxx -n \"现有目录\" --path /srv/existing-data --force"
+            << std::endl;
   std::cout << "  dv instance create -d DOM_yyy -n \"财务实例\" --disk /dev/sdc1 "
                "--whitelist /usr/bin/ls --expire-date 2026-07-30"
             << std::endl;

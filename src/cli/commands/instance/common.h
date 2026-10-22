@@ -39,16 +39,8 @@ bool EnsureNoCreateFailedConflict(const cli_support::CommandRuntime& runtime,
                                   const QString& domain_code, const std::string& instance_name,
                                   const std::string& disk_partition, int* rc);
 
-// 实例挂载根。**这是 CoreLib 约定的镜像**，权威定义在
-// dscc::storage::MountPointForInstance / LuksMapperPathForInstance。
-//
-// 瘦客户端不链接 CoreLib，拿不到那个函数；而 `dv instance resolve` 对"普通路径"
-// 必须做到零开销——不登录、不连守护进程就能分类（典枢客户端每次普通下载都会
-// 调它，见 test/cli_contract_smoke.cpp 的契约）。因此这里保留唯一一份镜像，
-// 仅用于**快速排除**明显无关的路径；一旦形状匹配，真正的判定仍交给守护进程的
-// ResolvePath（它走 CoreLib）。
-//
-// 改 CoreLib 的挂载布局时这里必须同步改，contract 测试负责让"只改了一边"失败。
+// Legacy device-layout mirror for compatibility/tests only. Never use its shape
+// to classify directories or to bypass the authenticated root-aware RPC.
 inline constexpr const char* kInstanceMountRoot = "/mnt/";
 
 // 路径形状上是否可能属于某个实例；返回候选实例编号，不匹配返回空串。

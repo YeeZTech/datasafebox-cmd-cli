@@ -95,7 +95,7 @@ void ImportFileCommand::PrintHelp() const {
   std::cout << "选项:" << std::endl;
   std::cout << "  -f, --file <路径>  要导入的文件路径 (必填)" << std::endl;
   std::cout << std::endl;
-  std::cout << "说明: .sealed 文件会用安全域私钥自动解密后写入实例挂载目录；"
+  std::cout << "说明: .sealed 文件会用安全域私钥自动解密后写入实例根目录；"
                "其余文件直接复制。需实例处于运行中。"
             << std::endl;
   std::cout << "      若文件还在数据安全柜那台机器上，无需手工拷贝，"
