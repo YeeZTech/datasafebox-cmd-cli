@@ -656,7 +656,7 @@ endif
 # ("unsupported kernel" once obfuscated) instead of a missing-member error.
 # Probe both actual hook-head and callback-union members, not kernel versions.
 # Keep this snippet identical to the production module Makefile.
-ft_ioctl_probe = $(call try-run,printf '%s\n' '\#include <linux/lsm_hooks.h>' 'int ft_probe(void); int ft_probe(void) { return sizeof(((struct security_hook_heads *)0)->$(1)) + sizeof(((union security_list_options *)0)->$(1)); }' | $(CC) $(KBUILD_CPPFLAGS) $(KBUILD_CFLAGS) $(LINUXINCLUDE) -Werror -x c -c -o "$$TMP" -,1,0)
+ft_ioctl_probe = $(call try-run,printf '%b\n' '\043include <linux/lsm_hooks.h>' 'int ft_probe(void); int ft_probe(void) { return sizeof(((struct security_hook_heads *)0)->$(1)) + sizeof(((union security_list_options *)0)->$(1)); }' | $(CC) $(KBUILD_CPPFLAGS) $(KBUILD_CFLAGS) $(LINUXINCLUDE) -Werror -x c -c -o "$$TMP" -,1,0)
 ccflags-y += -DFT_LSM_HAS_FILE_IOCTL=$(call ft_ioctl_probe,file_ioctl)
 ccflags-y += -DFT_LSM_HAS_FILE_IOCTL_COMPAT=$(call ft_ioctl_probe,file_ioctl_compat)
 # All topology hooks are required for the optional directory capability.

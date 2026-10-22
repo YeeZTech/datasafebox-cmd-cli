@@ -67,6 +67,92 @@ class PackagingContract(unittest.TestCase):
             check=True, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env,
         ).stdout
 
+    def real_probe_contract(self, makefile, missing_hook=None, missing_owner=None):
+        compiler = shutil.which("cc")
+        if not compiler:
+            self.skipTest("host C compiler unavailable")
+        hooks = ("file_ioctl", "file_ioctl_compat", *TOPOLOGY_HOOKS)
+        kernel_root = self.work / "real-kernel"
+        include_root = kernel_root / "include"
+        lsm_header = include_root / "linux/lsm_hooks.h"
+        lsm_header.parent.mkdir(parents=True, exist_ok=True)
+        head_fields = [
+            hook for hook in hooks
+            if not (hook == missing_hook and missing_owner == "head")
+        ]
+        union_fields = [
+            hook for hook in hooks
+            if not (hook == missing_hook and missing_owner == "union")
+        ]
+        header = "struct security_hook_heads {\n"
+        header += "".join(f"    int {hook};\n" for hook in head_fields)
+        header += "};\nunion security_list_options {\n"
+        header += "".join(f"    int {hook};\n" for hook in union_fields)
+        header += "};\n"
+        lsm_header.write_text(header, encoding="utf-8")
+
+        query = self.work / "real-query.mk"
+        tmpout = self.work / "real-kbuild-tmp"
+        query.write_text(
+            "TMPOUT = " + str(tmpout) + "\n"
+            "try-run = $(shell set -e; TMP=$(TMPOUT)/tmp; TMPO=$(TMPOUT)/tmp.o; mkdir -p $(TMPOUT); trap 'rm -rf $(TMPOUT)' EXIT; if ($(1)) >/dev/null 2>&1; then echo \"$(2)\"; else echo \"$(3)\"; fi)\n"
+            "KBUILD_CPPFLAGS = -I" + str(include_root) + "\n"
+            "KBUILD_CFLAGS =\n"
+            "LINUXINCLUDE =\n"
+            "srctree = " + str(kernel_root) + "\n"
+            "include " + str(makefile) + "\n"
+            "$(info HOOK_FLAGS=$(ccflags-y))\n"
+            ".PHONY: print-contract\nprint-contract:; @:\n",
+            encoding="utf-8",
+        )
+        env = os.environ.copy()
+        for name in ("MAKEFLAGS", "MFLAGS", "KERNELRELEASE", "EXTRA_CFLAGS", "ccflags-y", *OVERRIDES):
+            env.pop(name, None)
+        result = subprocess.run(
+            ["make", "-rR", "--no-print-directory", "-f", str(query), "print-contract",
+             "KERNELRELEASE=fixture", f"CC={compiler}"],
+            text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env,
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        flags = next((line for line in result.stdout.splitlines() if line.startswith("HOOK_FLAGS=")), None)
+        self.assertIsNotNone(flags, result.stdout + result.stderr)
+        return flags
+
+    def test_real_compiler_ioctl_and_topology_header_probes(self):
+        self.write_makefile()
+        makefile = self.work / "Makefile"
+        complete = self.real_probe_contract(makefile)
+        self.assertIn("-DFT_LSM_HAS_FILE_IOCTL=1", complete)
+        self.assertIn("-DFT_LSM_HAS_FILE_IOCTL_COMPAT=1", complete)
+        self.assertIn("-DFT_LSM_HAS_DIRECTORY_TOPOLOGY=1", complete)
+
+        for hook in ("file_ioctl", "file_ioctl_compat", *TOPOLOGY_HOOKS):
+            for owner in ("head", "union"):
+                with self.subTest(missing_hook=hook, missing_owner=owner):
+                    flags = self.real_probe_contract(makefile, hook, owner)
+                    if hook == "file_ioctl":
+                        self.assertIn("-DFT_LSM_HAS_FILE_IOCTL=0", flags)
+                        self.assertIn("-DFT_LSM_HAS_FILE_IOCTL_COMPAT=1", flags)
+                        self.assertIn("-DFT_LSM_HAS_DIRECTORY_TOPOLOGY=1", flags)
+                    elif hook == "file_ioctl_compat":
+                        self.assertIn("-DFT_LSM_HAS_FILE_IOCTL=1", flags)
+                        self.assertIn("-DFT_LSM_HAS_FILE_IOCTL_COMPAT=0", flags)
+                        self.assertIn("-DFT_LSM_HAS_DIRECTORY_TOPOLOGY=1", flags)
+                    else:
+                        self.assertIn("-DFT_LSM_HAS_FILE_IOCTL=1", flags)
+                        self.assertIn("-DFT_LSM_HAS_FILE_IOCTL_COMPAT=1", flags)
+                        self.assertNotIn("-DFT_LSM_HAS_DIRECTORY_TOPOLOGY", flags)
+
+    def test_raw_guard_keeps_fail_closed_capability_checks(self):
+        raw_guard = ROOT / "trammel_lkm/raw_guard.c"
+        if not raw_guard.is_file():
+            self.skipTest("kernel source checkout unavailable")
+        source = raw_guard.read_text(encoding="utf-8")
+        self.assertIn("!FT_LSM_HAS_FILE_IOCTL", source)
+        self.assertIn("IS_ENABLED(CONFIG_COMPAT) && !FT_LSM_HAS_FILE_IOCTL_COMPAT", source)
+        self.assertIn("!IS_ENABLED(CONFIG_BLK_DEV_DM)", source)
+        self.assertIn("return -EOPNOTSUPP;", source)
+
     def test_helper_overrides_without_baked_fingerprints(self):
         self.write_makefile()
         for variables in ({}, {"KERNELRELEASE": "fixture"}, OVERRIDES):
@@ -134,10 +220,12 @@ class PackagingContract(unittest.TestCase):
 
     def test_ioctl_header_facts_and_existing_genetlink_probe(self):
         makefile = self.write_makefile()
-        self.assertIn("#include <linux/lsm_hooks.h>", makefile)
+        self.assertIn(r"\043include <linux/lsm_hooks.h>", makefile)
         self.assertIn("struct security_hook_heads *)0)->$(1)", makefile)
         self.assertIn("union security_list_options *)0)->$(1)", makefile)
-        self.assertIn("printf '%s" + chr(92) + "n'", makefile)
+        self.assertIn("printf '%b" + chr(92) + "n'", makefile)
+        self.assertIn(r"'\043include <linux/lsm_hooks.h>'", makefile)
+        self.assertNotIn(r"'\#include", makefile)
         self.assertNotIn("FT_HAS_FILE_IOCTL_COMPAT", makefile)
         self.assertIn("$(CC) $(KBUILD_CPPFLAGS) $(KBUILD_CFLAGS) $(LINUXINCLUDE) -Werror", makefile)
         self.assertNotIn("KERNEL_VERSION", makefile)
