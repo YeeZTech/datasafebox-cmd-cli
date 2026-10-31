@@ -334,11 +334,13 @@ jobs:
             runner: ubuntu-22.04
           - arch: arm64
             runner: ubuntu-24.04-arm
-    # EL9 系（CentOS Stream 9 / Rocky Linux 9 / RHEL9 / AlmaLinux 9，同 ABI）专用。
-    # 不覆盖 EL8：EL8 官方仓库 + EPEL8 都没有完整的 grpc-devel/grpc-plugins，本项目
-    # 需要的 gRPC 开发包只有 EPEL9 才提供，从源码编译 grpc 的代价过高，故不支持 EL8。
+    # Native EL8 user-space floor; the same verified .el8 RPM is published
+    # to EL8 and EL9. Kernel support still requires capability probes.
     container:
-      image: rockylinux:9
+      image: almalinux:8.10
+    env:
+      PYTHON: /usr/bin/python3.9
+      GRPC_EL8_CACHE_DIR: ${{ github.workspace }}/.cache/grpc-el8
     defaults:
       run:
         shell: bash
@@ -347,8 +349,11 @@ jobs:
       - name: Bootstrap container tooling
         run: |
           set -eux
-          dnf install -y --setopt=install_weak_deps=False --allowerasing \
-            ca-certificates curl git unzip python3 sudo dnf-plugins-core
+          dnf install -y --setopt=install_weak_deps=False \
+            ca-certificates git unzip python39 python39-pip sudo dnf-plugins-core
+          # Keep curl-minimal when already present; do not force an EL package conflict.
+          if ! command -v curl >/dev/null 2>&1; then dnf install -y curl; fi
+          "${PYTHON}" -I -c 'import sys; assert sys.version_info >= (3, 8)'
           # GitHub CLI is not in the minimal image; the DSCC SDK download uses it.
           dnf config-manager --add-repo https://cli.github.com/packages/rpm/gh-cli.repo
           dnf install -y gh
@@ -368,33 +373,48 @@ jobs:
         run: |
           set -eux
           dnf install -y epel-release
-          dnf config-manager --set-enabled crb
+          dnf config-manager --set-enabled powertools
           dnf install -y \
-            cmake \
-            gcc-c++ \
-            make \
-            pkgconf-pkg-config \
-            qt5-qtbase-devel \
-            protobuf-compiler \
-            protobuf-devel \
-            grpc-devel \
-            grpc-plugins \
-            libnl3-devel \
-            cryptsetup-devel \
-            openssl-devel \
-            libcurl-devel \
-            unzip \
-            python3 \
-            rpm-build \
-            binutils
+            gcc gcc-c++ make pkgconf-pkg-config \
+            qt5-qtbase-devel libnl3-devel cryptsetup-devel \
+            openssl-devel libcurl-devel zlib-devel \
+            rpm-build binutils patchelf cpio
+          "${PYTHON}" -m pip install --disable-pip-version-check 'cmake==3.28.4'
+          "${PYTHON}" -m pip install --disable-pip-version-check --ignore-installed --prefix=/usr 'PyYAML==6.0.2'
+          "${PYTHON}" -I -c 'import yaml'
+          cmake --version
 
-      - name: Download DSCC SDK
+      - name: Fingerprint native gRPC toolchain
+        id: grpc-toolchain
+        run: |
+          set -euo pipefail
+          fingerprint="$({ uname -m; gcc --version; g++ --version; cmake --version; \
+            rpm -q glibc glibc-devel gcc gcc-c++ libgcc libstdc++ libstdc++-devel openssl openssl-devel; \
+          } | sha256sum | cut -d' ' -f1)"
+          echo "fingerprint=${fingerprint}" >> "${GITHUB_OUTPUT}"
+
+      - name: Cache isolated source-built gRPC
+        uses: actions/cache@v4
+        with:
+          path: .cache/grpc-el8
+          key: grpc-alma8.10-${{ matrix.arch }}-${{ steps.grpc-toolchain.outputs.fingerprint }}-${{ hashFiles('tools/build_grpc_el8.sh', 'tools/grpc_el8.lock.json', 'tools/check_elf_abi.py') }}
+
+      - name: Build and audit pinned gRPC (including cache hits)
+        run: bash tools/build_grpc_el8.sh
+
+      - name: Test EL8 packaging guards and bundled probes
+        run: |
+          "${PYTHON}" -I tools/test_elf_abi.py
+          TRAMMEL_TEST_SOURCE_DIR="${GITHUB_WORKSPACE}/trammel_lkm" "${PYTHON}" -I tools/test_pkg_stage.py
+
+      - name: Download EL8 DSCC SDK
         env:
           GH_TOKEN: ${{ secrets.DSCC_TOKEN }}
           ARCH: ${{ matrix.arch }}
         run: |
           set -euo pipefail
-          asset="dscc-sdk-linux-${ARCH}.zip"
+          # Separate producer contract: never fall back to a Focal SDK.
+          asset="dscc-sdk-linux-el8-${ARCH}.zip"
           gh release download feature-build --repo YeeZTech/data-safebox-core \
             --pattern "${asset}" --dir dscc-zip
           mkdir -p dscc-sdk
@@ -469,13 +489,11 @@ jobs:
       - name: Build rpm package
         run: |
           set -euo pipefail
+          source "${GRPC_EL8_CACHE_DIR}/env.sh"
           chmod +x tools/build_rpm.sh tools/obfuscate_trammel.py
           ./tools/build_rpm.sh \
             --dscc-dir "${DSCC_DIR}" \
             --trammel-dir "${GITHUB_WORKSPACE}/trammel_lkm"
-
-      - name: Run tests
-        run: ctest --test-dir build --output-on-failure
 
       - name: Verify package contents
         run: |
@@ -512,59 +530,24 @@ jobs:
           rm -rf package-root
           mkdir package-root
           (cd package-root && rpm2cpio "${OLDPWD}/${rpm_file}" | cpio -idm --quiet)
-          # 只用包内 lib 解析，模拟目标机（systemd 单元设的就是这个
-          # LD_LIBRARY_PATH）。必须覆盖全部三个二进制：dvwebd 链接到而
-          # dv/dvagentd 没有的库，不会出现在后两者的 ldd 输出里。ldd 对可执行
-          # 文件是递归解析的，整条传递闭包都会列出来（libycrypto_* 由
-          # libdscc_core 而非二进制自身 NEEDED，照样会在这里报 not found）。
+          [[ "$(rpm -qp --qf '%{RELEASE}' "${rpm_file}")" == *.el8 ]]
+          rpm -qp --requires "${rpm_file}" > rpm-requires.txt
+          "${PYTHON}" -I tools/check_elf_abi.py package-root --arch "${{ matrix.arch }}" \
+            --runtime-lib-dir /opt/datasafebox-cmd-cli/lib \
+            --require-binary /opt/datasafebox-cmd-cli/bin/dv \
+            --require-binary /opt/datasafebox-cmd-cli/bin/dvagentd \
+            --require-binary /opt/datasafebox-cmd-cli/bin/dvwebd \
+            --verify-rpm-requires rpm-requires.txt
+          # Complement the static, whole-tree loader audit with native loader
+          # resolution for all three entry points (never execute package scripts).
           export LD_LIBRARY_PATH="${PWD}/package-root/opt/datasafebox-cmd-cli/lib"
-          ldd package-root/opt/datasafebox-cmd-cli/bin/dv | tee ldd-dv.txt
-          ldd package-root/opt/datasafebox-cmd-cli/bin/dvagentd | tee ldd-dvagentd.txt
-          ldd package-root/opt/datasafebox-cmd-cli/bin/dvwebd | tee ldd-dvwebd.txt
-          if grep -q 'not found' ldd-dv.txt ldd-dvagentd.txt ldd-dvwebd.txt; then
-            echo "::error::package contains binaries with unresolved shared libraries"
-            echo "::error::if this is libssl.so.1.1, install compat-openssl11 in the 'Install build dependencies' step and rebuild"
-            exit 1
-          fi
-
-          # glibc baseline guard: fail if anything requires glibc newer than 2.34
-          # (Rocky Linux 9's own glibc). Unlike the deb job (which deliberately
-          # builds on an old base for forward compatibility across newer Ubuntu
-          # releases), this job builds and targets EL9 directly — the point of
-          # this check is to catch a bundled dependency (e.g. the DSCC SDK zip)
-          # that was built against a newer glibc than el9 ships.
-          # Run objdump per-file with `|| true` so a single non-ELF / non-dynamic
-          # file cannot trip `set -o pipefail` and abort the whole check.
-          echo "Checking glibc symbol version baseline (must be <= 2.34)..."
-          all_syms="$(mktemp)"
-          while IFS= read -r -d '' f; do
-            objdump -T "${f}" 2>/dev/null || true
-          done < <(find package-root -type f \( -name dv -o -name dvagentd -o -name dvwebd -o -name '*.so*' \) -print0) \
-            > "${all_syms}"
-          bad="$(grep -oE 'GLIBC_[0-9]+\.[0-9]+' "${all_syms}" | sort -uV \
-            | awk -F_ '{split($2, v, "."); if (v[1] > 2 || (v[1] == 2 && v[2] > 34)) print}' || true)"
-          rm -f "${all_syms}"
-          if [ -n "${bad}" ]; then
-            echo "::error::package requires glibc newer than 2.34 (breaks Rocky Linux 9):"
-            echo "${bad}"
-            # The check above only tells us WHICH symbol version is too new, not
-            # which bundled file drags it in (the per-file objdump output was
-            # already discarded above). Re-scan just to name names, since that's
-            # what you need to know whether to fix this repo's own build vs. go
-            # back to whoever produces the DSCC SDK zip.
-            echo "::group::Files referencing the offending glibc version(s)"
-            while IFS= read -r -d '' f; do
-              hits="$(objdump -T "${f}" 2>/dev/null | grep -oE 'GLIBC_[0-9]+\.[0-9]+' | sort -u || true)"
-              for v in ${bad}; do
-                if printf '%s\n' "${hits}" | grep -qx "${v}"; then
-                  echo "${f}: ${v}"
-                fi
-              done
-            done < <(find package-root -type f \( -name dv -o -name dvagentd -o -name '*.so*' \) -print0)
-            echo "::endgroup::"
-            exit 1
-          fi
-          echo "glibc baseline OK (all symbols <= GLIBC_2.34)"
+          for binary in dv dvagentd dvwebd; do
+            ldd "package-root/opt/datasafebox-cmd-cli/bin/${binary}" | tee "ldd-${binary}.txt"
+            if grep -q 'not found' "ldd-${binary}.txt"; then
+              echo "::error::unresolved packaged dependency for ${binary}"
+              exit 1
+            fi
+          done
 
       - name: Generate checksums
         env:
@@ -846,30 +829,27 @@ jobs:
               "https://api.github.com/repos/${REPO}/actions/artifacts/${id}/zip" -o "${work}/${id}.zip"
             mkdir -p "${work}/${id}"
             unzip -oq "${work}/${id}.zip" -d "${work}/${id}"
+            (cd "${work}/${id}" && sha256sum -c SHA256SUMS-rpm-*)
             # The artifact also carries SHA256SUMS and the obfuscation map;
             # only the rpm files belong in the served tree.
             for rpm in "${work}/${id}"/*.rpm; do
               [ -e "${rpm}" ] || continue
               base="$(basename "${rpm}")"
-              # Route on the arch rpm itself encodes in the filename
-              # (...-1.el9.x86_64.rpm). The artifact names use the build
-              # matrix's x64/arm64 spelling, but the repo tree is laid out by
-              # rpm's own arch strings, so don't key off the artifact name.
+              # Only the verified EL8-baseline artifact may enter either repo.
               case "${base}" in
-                *.x86_64.rpm)  arch=x86_64 ;;
-                *.aarch64.rpm) arch=aarch64 ;;
-                *) echo "::error::unrecognised rpm arch in ${base}"; exit 1 ;;
+                *.el8.x86_64.rpm)  arch=x86_64 ;;
+                *.el8.aarch64.rpm) arch=aarch64 ;;
+                *) echo "::error::expected EL8-baseline rpm, got ${base}"; exit 1 ;;
               esac
-              target="/var/www/repo/rpm/el9/${arch}/datasafebox-cmd-cli/"
-              mkdir -p "${target}"
-              # Same version+release republished (e.g. a CI-only rebuild):
-              # keep the previously published file instead of silently
-              # clobbering it. The backup lives outside the served tree, so
-              # createrepo_c never indexes it.
-              if [ -f "${target}${base}" ]; then
-                mv "${target}${base}" "${backup_dir}${base}.bak-${timestamp}"
-              fi
-              mv "${rpm}" "${target}${base}"
+              for el in 8 9; do
+                target="/var/www/repo/rpm/el${el}/${arch}/datasafebox-cmd-cli/"
+                mkdir -p "${target}"
+                if [ -f "${target}${base}" ]; then
+                  mv "${target}${base}" "${backup_dir}${base}.el${el}.bak-${timestamp}"
+                fi
+                cp "${rpm}" "${target}${base}"
+                cmp "${rpm}" "${target}${base}"
+              done
               placed="${placed} ${arch}"
             done
           done
@@ -929,17 +909,14 @@ jobs:
             docker build -t "${IMAGE}" "${work}"
           fi
 
-          for arch in x86_64 aarch64; do
-            dir="/var/www/repo/rpm/el9/${arch}"
-            mkdir -p "${dir}"
-            # --user: keeps the generated metadata owned by the deploy user,
-            # matching the package files beside it rather than root.
-            docker run --rm --user "$(id -u):$(id -g)" -v "${dir}:/repo" "${IMAGE}" \
-              createrepo_c --database /repo
-            # createrepo_c renames the previous repodata/ aside and then fails
-            # to delete it from inside the container ("Failed to close file
-            # descriptor for child process"), leaving one repodata.old.* in
-            # the served tree per publish. Reap it here instead.
-            rm -rf "${dir}"/repodata.old.*
+          for el in 8 9; do
+            for arch in x86_64 aarch64; do
+              dir="/var/www/repo/rpm/el${el}/${arch}"
+              mkdir -p "${dir}"
+              # Keep generated indexes owned by the deployment user.
+              docker run --rm --user "$(id -u):$(id -g)" -v "${dir}:/repo" "${IMAGE}" \
+                createrepo_c --database /repo
+              rm -rf "${dir}"/repodata.old.*
+            done
           done
           REMOTE

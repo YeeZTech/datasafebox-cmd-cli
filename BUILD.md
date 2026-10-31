@@ -36,8 +36,9 @@
 - libnl-genl-3.0（`dvagentd` 的 `KernelChannel` 订阅 trammel netlink「events」组）
 - 已编译的 DSCC-SDK（`data-safebox-core` 检出目录，先在其中完成构建；仅 `dvagentd` 链接它）
 - 仅打包（`tools/build_deb.sh` / `tools/build_rpm.sh`）时另需：`dkms` 与目标内核头文件，
-  用于在安装机上构建 trammel 内核模块。trammel 支持 4.19–6.11（x86_64 / ARM64，6.12 起
-  编译即拒绝），DKMS 范围取自 `trammel_lkm/dkms.conf.in`。trammel 新增 `.c` 文件时须同步
+  用于在安装机上构建 trammel 内核模块。4.19–6.11 只是版本入口范围（x86_64 / ARM64，
+  6.12 起编译即拒绝），不代表该范围内所有 vendor 内核受支持；仍须通过真实头文件的
+  必需能力探测。DKMS 范围取自 `trammel_lkm/dkms.conf.in`。trammel 新增 `.c` 文件时须同步
   `tools/lib/pkg_stage.sh` 的 `TRAMMEL_BUNDLE_SOURCES`，否则混淆步骤会报错中止打包
 
 Ubuntu / Debian：
@@ -52,18 +53,24 @@ sudo apt-get install -y \
 sudo apt-get install -y dkms linux-headers-$(uname -r)
 ```
 
-CentOS Stream 9 / Rocky Linux 9 / RHEL9 / AlmaLinux 9（仅 EL9，见 §8.2）：
+EL8 原生 RPM 构建（AlmaLinux 8.10 / GCC8 / glibc 2.28，见 §8.2）：
 
 ```bash
-sudo dnf install -y epel-release
-sudo dnf config-manager --set-enabled crb   # RHEL 上是 --enable rhel-CRB
+sudo dnf install -y epel-release dnf-plugins-core
+sudo dnf config-manager --set-enabled powertools
 sudo dnf install -y \
-  cmake gcc-c++ make pkgconf-pkg-config qt5-qtbase-devel \
-  protobuf-compiler protobuf-devel grpc-devel grpc-plugins \
-  libnl3-devel cryptsetup-devel openssl-devel
-# 打包时另需：
-sudo dnf install -y dkms kernel-devel rpm-build
+  gcc gcc-c++ make pkgconf-pkg-config qt5-qtbase-devel \
+  libnl3-devel cryptsetup-devel openssl-devel libcurl-devel zlib-devel \
+  python39 python39-pip rpm-build binutils patchelf cpio git
+python3.9 -m pip install 'cmake==3.28.4'
+# 不安装系统 protobuf/grpc 开发包；固定源码构建至独立 prefix。
+export PYTHON=/usr/bin/python3.9
+bash tools/build_grpc_el8.sh
+source .cache/grpc-el8/env.sh
+# 打包目标机另需 EPEL 中的 dkms，以及实际受支持内核的匹配头文件。
 ```
+
+Debian/Ubuntu 仍使用上面的系统 gRPC/protobuf 和原 Focal SDK，未切换到 EL8 资产。
 
 ## 3. CMake 配置输入
 
@@ -238,7 +245,7 @@ DV_AGENT_SOCKET=/tmp/dvagent.sock ./bin/dv whoami
 
 ## 8. 打包（deb / rpm）
 
-`tools/build_deb.sh`（Debian 系）与 `tools/build_rpm.sh`（EL9 系）都产出**单包双环境**
+`tools/build_deb.sh`（Debian 系）与 `tools/build_rpm.sh`（EL8 构建、面向 EL8/EL9 用户态）都产出**单包双环境**
 包（同时从 `tools/build_env/{prod,test}.env` 注入两套端点，产物不带环境后缀；`--env`
 参数保留但忽略）。两者共用 `tools/lib/pkg_stage.sh`（cmake 构建、二进制/依赖库收集、
 trammel DKMS 混淆拼装等发行版无关逻辑），只有打包元数据/维护脚本这一层各自实现。
@@ -261,20 +268,70 @@ trammel DKMS 混淆拼装等发行版无关逻辑），只有打包元数据/维
 sudo dpkg -i ./dist/datasafebox-cmd-cli_*.deb || sudo apt-get install -f -y
 ```
 
-### 8.2 rpm（仅 EL9：CentOS Stream 9 / Rocky Linux 9 / RHEL9 / AlmaLinux 9）
+### 8.2 rpm（EL8 原生基线，同一 `.el8` 产物用于 EL8/EL9 用户态）
 
-不支持 EL8：EL8 官方仓库与 EPEL8 都没有完整的 `grpc-devel`/`grpc-plugins`，本项目需要的
-gRPC 开发包只有 EPEL9 才提供。
+先由 core 的新增 EL8 SDK job 从源码构建依赖并生成
+`dscc-sdk-[version-]linux-el8-{x64,arm64}.zip`。RPM workflow 只下载
+`dscc-sdk-linux-el8-${ARCH}.zip`，缺少资产直接失败，绝不使用 Focal 的 `linux-*` zip。
+因此上线顺序是 **core 先产出 EL8 SDK，CLI 再消费**；原 Focal/DEB 发布契约不变。
+
+`tools/grpc_el8.lock.json` 固定 gRPC v1.51.3 和 protobuf 3.21.6 的完整 commit/gitlink。
+`tools/build_grpc_el8.sh` 在原生 GCC8/glibc 2.28 下构建同源的共享库、`protoc` 与
+`grpc_cpp_plugin`。RPM 验收须在与产物架构一致的 AlmaLinux 8.10 原生 x86_64/aarch64 环境，
+使用 GCC8/G++8（非交叉编译）、CMake 3.28.4 和 Python 3.9；workflow 固定 PyYAML 6.0.2，
+并安装到隔离模式可见的 `/usr` 前缀后显式导入验证，用于不可跳过的 YAML 契约测试。模块依赖使用锁定子模块，OpenSSL 使用 EL8 1.1 provider；构建选项含
+PIC、模块安装和统一 `lib`。缓存按架构、工具链/原生包版本、源码 lock、脚本/审计器及选项
+隔离，命中仍审计并编译一个实际 pkg-config/find_program 消费样例。失败的半成品不会被
+自动删除或当成缓存复用；可选择新的 `GRPC_EL8_CACHE_DIR` 重试。
 
 ```bash
-./tools/build_rpm.sh           # 产出 dist/datasafebox-cmd-cli-<version>-<release>.<arch>.rpm
-sudo dnf install ./dist/datasafebox-cmd-cli-*.rpm
+export PYTHON=/usr/bin/python3.9       # 必须 >=3.8；EL8 默认 python3 可能太旧
+python3.9 -m pip install 'cmake==3.28.4'
+python3.9 -m pip install --ignore-installed --prefix=/usr 'PyYAML==6.0.2'
+python3.9 -I -c 'import yaml'
+bash tools/build_grpc_el8.sh
+source .cache/grpc-el8/env.sh         # 或 GRPC_EL8_ENV_FILE 指定的文件
+# PATH/PKG_CONFIG_PATH/CMAKE_PREFIX_PATH 指向同一 prefix，禁止混用旧系统 protobuf
+python3.9 -I tools/test_elf_abi.py
+TRAMMEL_TEST_SOURCE_DIR=/path/to/trammel_lkm python3.9 -I tools/test_pkg_stage.py
+./tools/build_rpm.sh --dscc-dir /path/to/el8-sdk --trammel-dir /path/to/trammel_lkm
+# dist/datasafebox-cmd-cli-<version>-<release>.el8.<arch>.rpm
 ```
 
-目标机需要先启用 EPEL（`sudo dnf install epel-release`）才能满足 `dkms` 运行期依赖，
-EL9 默认仓库不带 `dkms`。构建机除 EPEL 外还需启用 CRB（CodeReady Builder，Rocky/Alma
-上是 `dnf config-manager --set-enabled crb`）才能装到 `protobuf-devel`/`protobuf-compiler`
-/`cryptsetup-devel`。
+`build_rpm.sh` 在构建后、拆分调试符号和暂存之前，会对它新建的临时 `${BUILD_DIR}` 执行
+`ctest --output-on-failure --no-tests=error`；失败测试或零个已发现测试都会中止打包，构建退出时再清理该目录。
+
+打包前与 RPM 解包后均用 `tools/check_elf_abi.py` 扫描完整 ELF 树（包括 `dv`、
+`dvagentd`、`dvwebd` 和所有私有库），上限是 GLIBC 2.28、GLIBCXX 3.4.25、CXXABI 1.3.11、
+GCC 7.0.0。检查 UND **和 VERNEED**（不将版本定义误判为需求），允许精确的
+`CXXABI_FLOAT128`/`CXXABI_TM_1`，拒绝 RELR、错误 ELF 头/架构、空 dynsym、readelf
+失败、逃逸 symlink/RPATH 及装载不可达/缺失的传递依赖。装载模型显式使用包装器与两个
+systemd 单元的 `/opt/datasafebox-cmd-cli/lib`，区分 RPATH 继承与 RUNPATH 不继承。
+构建树绝对 RPATH 在暂存副本上改为 origin 相对路径；收集依赖时仍用
+`env -u LD_LIBRARY_PATH ldd`，避免旧安装污染新包。
+
+glibc/libstdc++/libgcc 不随包捆绑。`AutoReqProv: no` 只避免把私有 SONAME 误写成系统依赖；
+审计器另外生成实际基础运行库及版本符号的 RPM Requires，并验证最终 RPM 没有丢失这些
+约束。发布代码校验 checksum 后将**同一 `.el8` 文件**复制到 el8/el9 两棵仓库并分别生成
+索引；这不是在 EL9 重新构建另一个包。
+
+目标机需要 EPEL 中的 `dkms` 和匹配的、具备必需能力的内核头文件。用户态 EL8 基线
+**不意味着默认 EL8 4.18 或原始 Anolis `5.10.134-18.an8` 内核受支持**；缺组播权限或
+compat ioctl 等能力继续安全拒绝，vendor backport 按真实头文件编译探测。
+
+本轮 Windows 仅用于源码阅读、修改与同步；所有编译、Python/Bash 检查及 workflow 契约测试
+均在远端 Linux 环境执行，真实 cc/make/readelf 用例实际运行而非跳过。原生 EL8 x86_64
+（GCC 8.5 / glibc 2.28）构建的 10 项 CTest 通过，最终 RPM 的 118 个 ELF ABI/loader audit
+通过；同一 RPM 在隔离 EL8（glibc 2.28）与 EL9（glibc 2.34）rootfs 解包后，`dv`、
+`dvagentd`、`dvwebd` 的 `ldd` 均无缺失，`dv --help` 直接及 `/usr/bin/dv` 入口均通过。
+此项验收未安装 RPM 或执行 scriptlets；ARM64、Anolis 目标机的内核模块加载及安全域
+端到端运行仍未验收，不能由用户态加载验证替代。打包后的内核源码另已在 Ubuntu 5.4
+头文件上通过 Kbuild/modpost，但这不等于在 Anolis 目标内核上完成安装和模块运行验收。
+
+```bash
+python3.9 -I tools/test_elf_abi.py
+TRAMMEL_TEST_SOURCE_DIR=/path/to/trammel_lkm python3.9 -I tools/test_pkg_stage.py
+```
 
 ## 9. web 端增量部署（改完就看效果，不打包）
 

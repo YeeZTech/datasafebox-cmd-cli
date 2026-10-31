@@ -20,6 +20,7 @@ MODULE_NAME="trammel"
 APP_DIR="/opt/${PKG_NAME}"
 TRAMMEL_DIR="${TRAMMEL_DIR:-${ROOT_DIR}/trammel_lkm}"
 DSCC_DIR="${DSCC_DIR:-}"
+PYTHON="${PYTHON:-python3}"
 BUILD_ENV_DIR="${ROOT_DIR}/tools/build_env"
 BUILD_DIR="${BUILD_DIR:-${ROOT_DIR}/build}"
 VERSION="${VERSION:-$(sed -n 's/^project(dv VERSION \([0-9][0-9.]*\).*/\1/p' "${ROOT_DIR}/CMakeLists.txt" | head -n 1)}"
@@ -84,6 +85,14 @@ PROFILE_KEYS=(
   CASDOOR_STATE_URL
   TRANSFER_SIGNAL_URL
   SENTRY_DSN
+)
+# Keep the explicit plugin/dlopen roots shared with the RPM ABI audit.
+VENDOR_RUNTIME_PATTERNS=(
+  'libycrypto*.so*'
+  'libcrypto_stdeth.so*'
+  'libterminus.so*'
+  'libbinary_reader.so*'
+  'libsecp256k1.so*'
 )
 BUILD_ENV=""
 
@@ -216,6 +225,12 @@ configure_and_build_cli() {
     CMAKE_PROFILE_ARGS+=("-DDSCC_DIR=${DSCC_DIR}")
   fi
 
+  # The source archive may not contain the trammel git submodule; compile against
+  # the same external source tree that is later staged for DKMS.
+  if [[ -n "${TRAMMEL_DIR}" ]]; then
+    CMAKE_PROFILE_ARGS+=("-DTRAMMEL_INCLUDE_DIR=${TRAMMEL_DIR}")
+  fi
+
   # RelWithDebInfo 而非 Release：Sentry 的 native 栈没有 DWARF 就只剩函数名，
   # 崩溃基本不可读。调试信息随后由 split_debug_symbols 拆出来单独归档，发行
   # 二进制仍然是 strip 过的，包体不会变大。
@@ -300,10 +315,10 @@ resolve_effective_dscc_dir() {
   fi
 }
 
-# DSCC SDK 的第三方运行时库有两种布局：源码检出是 third_party/linux/<pkg>/lib，
-# CMake 安装树/发布 zip 是 deps/<pkg>/lib。两种都要覆盖——历史上这里只写死了
-# /usr/local/lib，而 ycrypto 从来不装在那儿，glob 匹配为空又被 nullglob 静默
-# 吞掉，于是 libycrypto_* 无声漏出安装包。
+# DSCC SDK 的第三方运行时库有多种布局：源码检出是 third_party/linux/<pkg>/lib，
+# 安装树/发布 zip 是 deps/<pkg>/lib，也可能将运行时闭包平铺在 deps/lib。都要覆盖——
+# 历史上这里只写死了 /usr/local/lib，而 ycrypto 从来不装在那儿，glob 匹配为空又被
+# nullglob 静默吞掉，于是 libycrypto_* 无声漏出安装包。
 init_lib_search_dirs() {
   local dscc_root
   dscc_root="$(resolve_effective_dscc_dir)"
@@ -312,6 +327,7 @@ init_lib_search_dirs() {
   if [[ -n "${dscc_root}" ]]; then
     candidates+=(
       "${dscc_root}/lib"
+      "${dscc_root}/deps/lib"
       "${dscc_root}/build/lib"
       "${dscc_root}/deps/ycrypto/lib"
       "${dscc_root}/deps/wcdb/lib"
@@ -320,6 +336,9 @@ init_lib_search_dirs() {
       "${dscc_root}/third_party/linux/wcdb/lib"
       "${dscc_root}/third_party/linux/fflib/lib"
     )
+  fi
+  if [[ -n "${GRPC_EL8_PREFIX:-}" ]]; then
+    candidates+=("${GRPC_EL8_PREFIX}/lib")
   fi
   candidates+=(/usr/local/lib)
 
@@ -347,19 +366,11 @@ find_lib_in_search_dirs() {
 # 的），所以在依赖收集之外再显式捞一遍。这里找不到不算错误——真正的硬性校验由
 # stage_runtime_dependencies 的未解析依赖检查负责。
 stage_vendor_libs() {
-  local -a patterns=(
-    'libycrypto*.so*'
-    'libcrypto_stdeth.so*'
-    'libterminus.so*'
-    'libbinary_reader.so*'
-    'libsecp256k1.so*'
-  )
-
   shopt -s nullglob
   local dir pattern f base
   for dir in "${DSCC_LIB_SEARCH_DIRS[@]:-}"; do
     [[ -n "${dir}" ]] || continue
-    for pattern in "${patterns[@]}"; do
+    for pattern in "${VENDOR_RUNTIME_PATTERNS[@]}"; do
       for f in "${dir}"/${pattern}; do
         [[ -f "${f}" ]] || continue
         base="$(basename "${f}")"
@@ -606,7 +617,7 @@ obfuscate_trammel_sources() {
     fail "missing trammel obfuscation script: ${OBFUSCATE_SCRIPT}"
   fi
 
-  local cmd=(python3 "${OBFUSCATE_SCRIPT}" \
+  local cmd=("${PYTHON}" "${OBFUSCATE_SCRIPT}" \
     --src-dir "${DKMS_STAGE_SOURCE_DIR}" \
     --map-path "${OBFUSCATION_MAP_PATH}" \
     --output-file trammel.c)
@@ -650,27 +661,64 @@ ifneq ($(strip $(BLKID_PATH_OVERRIDE)),)
     ccflags-y += -DFT_BLKID_PATH_OVERRIDE='"$(BLKID_PATH_OVERRIDE)"'
 endif
 
-# Same probe as trammel_lkm/Makefile: a genetlink without the multicast
-# permission fix (neither GENL_MCAST_CAP_SYS_ADMIN nor cap_sys_admin) cannot
-# restrict the events group; with the flag the module stops at its #error
-# ("unsupported kernel" once obfuscated) instead of a missing-member error.
-# Probe both actual hook-head and callback-union members, not kernel versions.
-# Keep this snippet identical to the production module Makefile.
+# kbuild pass: compile actual header signatures with warnings as errors.
+# All event transports default off; only the exact audited fallback may replace
+# native multicast permission enforcement. Missing facts never grant support.
+# Vendor backports are detected from BOTH actual LSM header members.
+# Keep this exact snippet in bundled module Makefiles as well.
 ft_ioctl_probe = $(call try-run,printf '%b\n' '\043include <linux/lsm_hooks.h>' 'int ft_probe(void); int ft_probe(void) { return sizeof(((struct security_hook_heads *)0)->$(1)) + sizeof(((union security_list_options *)0)->$(1)); }' | $(CC) $(KBUILD_CPPFLAGS) $(KBUILD_CFLAGS) $(LINUXINCLUDE) -Werror -x c -c -o "$$TMP" -,1,0)
-ccflags-y += -DFT_LSM_HAS_FILE_IOCTL=$(call ft_ioctl_probe,file_ioctl)
-ccflags-y += -DFT_LSM_HAS_FILE_IOCTL_COMPAT=$(call ft_ioctl_probe,file_ioctl_compat)
+# Octal C commas avoid make's argument separator in compile probes.
+# Per-file modname_flags are not in KBUILD_CFLAGS: provide the quoted context
+# that networking headers need, without redefining a caller-supplied modname.
+ft_api_probe = $(call try-run,printf '%b\n' '\043ifndef KBUILD_MODNAME' '\043define KBUILD_MODNAME "trammel_probe"' '\043endif' $(1) | $(CC) $(KBUILD_CPPFLAGS) $(KBUILD_CFLAGS) $(LINUXINCLUDE) -Werror -x c -c -o "$$TMP" -,1,0)
+ccflags-y += -DFT_LSM_HAS_HLIST=$(call ft_api_probe,'\043include <linux/lsm_hooks.h>' 'typedef char ft_head[__builtin_types_compatible_p(__typeof__(((struct security_hook_list *)0)->head)\054 struct hlist_head *) ? 1 : -1];' 'typedef char ft_node[__builtin_types_compatible_p(__typeof__(((struct security_hook_list *)0)->list)\054 struct hlist_node) ? 1 : -1];')
+ccflags-y += -DFT_LSM_FILE_OPEN_HAS_CRED=$(call ft_api_probe,'\043include <linux/lsm_hooks.h>' 'typedef char ft_open[__builtin_types_compatible_p(__typeof__(((union security_list_options *)0)->file_open)\054 int (*)(struct file *\054 const struct cred *)) ? 1 : -1];')
+ccflags-y += -DFT_TASK_KILL_USES_KERNEL_SIGINFO=$(call ft_api_probe,'\043include <linux/lsm_hooks.h>' 'typedef char ft_kill[__builtin_types_compatible_p(__typeof__(((union security_list_options *)0)->task_kill)\054 int (*)(struct task_struct *\054 struct kernel_siginfo *\054 int\054 const struct cred *)) ? 1 : -1];')
+ccflags-y += -DFT_TASK_WORK_HAS_NOTIFY_MODE=$(call ft_api_probe,'\043include <linux/task_work.h>' 'typedef char ft_notify[sizeof(enum task_work_notify_mode)];' 'int ft_probe(void); int ft_probe(void) { return TWA_RESUME; }')
+ccflags-y += -DFT_LSM_XATTR_HAS_IDMAP=$(call ft_api_probe,'\043include <linux/lsm_hooks.h>' 'typedef char ft_xattr[__builtin_types_compatible_p(__typeof__(((union security_list_options *)0)->inode_setxattr)\054 int (*)(struct mnt_idmap *\054 struct dentry *\054 const char *\054 const void *\054 size_t\054 int)) ? 1 : -1];')
+ccflags-y += -DFT_LSM_XATTR_HAS_USERNS=$(call ft_api_probe,'\043include <linux/lsm_hooks.h>' 'typedef char ft_xattr[__builtin_types_compatible_p(__typeof__(((union security_list_options *)0)->inode_setxattr)\054 int (*)(struct user_namespace *\054 struct dentry *\054 const char *\054 const void *\054 size_t\054 int)) ? 1 : -1];')
+ccflags-y += -DFT_LSM_SETATTR_HAS_IDMAP=$(call ft_api_probe,'\043include <linux/lsm_hooks.h>' 'typedef char ft_setattr[__builtin_types_compatible_p(__typeof__(((union security_list_options *)0)->inode_setattr)\054 int (*)(struct mnt_idmap *\054 struct dentry *\054 struct iattr *)) ? 1 : -1];')
+# A partial ACL backport enables the full guarded hook set and fails to compile.
+ft_acl_hooks := $(foreach h,inode_set_acl inode_get_acl inode_remove_acl,$(call ft_ioctl_probe,$(h)))
+ccflags-y += -DFT_HAS_ACL_HOOKS=$(if $(filter 1,$(ft_acl_hooks)),1,0)
+# Ioctl registration needs exact head AND callback types, not just member names.
+# Unknown/malformed probe output must never become verified member absence.
+ft_ioctl_probe_result = $(if $(filter 1,$(words $(1))),$(if $(filter 1,$(1)),1,$(if $(filter 0,$(1)),0,-1)),-1)
+ft_ioctl_type_probe = $(call ft_api_probe,'\043include <linux/lsm_hooks.h>' 'typedef char ft_head[__builtin_types_compatible_p(__typeof__(((struct security_hook_heads *)0)->$(1))\054 struct hlist_head) ? 1 : -1];' 'typedef char ft_ioctl[__builtin_types_compatible_p(__typeof__(((union security_list_options *)0)->$(1))\054 int (*)(struct file *\054 unsigned int\054 unsigned long)) ? 1 : -1];')
+# Probe each compat member separately: a partial/wrong-type backport is not absence.
+# A void expression also detects legal non-pointer/bitfield members.
+ft_ioctl_member_probe = $(call ft_api_probe,'\043include <linux/lsm_hooks.h>' 'int ft_probe(void); int ft_probe(void) { (void)((($(1) *)0)->file_ioctl_compat); return 0; }')
+ccflags-y += -DFT_LSM_HAS_FILE_IOCTL=$(call ft_ioctl_probe_result,$(call ft_ioctl_type_probe,file_ioctl))
+ccflags-y += -DFT_LSM_HAS_FILE_IOCTL_COMPAT=$(call ft_ioctl_probe_result,$(call ft_ioctl_type_probe,file_ioctl_compat))
+ccflags-y += -DFT_LSM_IOCTL_COMPAT_HEAD_PRESENT=$(call ft_ioctl_probe_result,$(call ft_ioctl_member_probe,struct security_hook_heads))
+ccflags-y += -DFT_LSM_IOCTL_COMPAT_UNION_PRESENT=$(call ft_ioctl_probe_result,$(call ft_ioctl_member_probe,union security_list_options))
+# Only the audited official Anolis packages use this shared-dispatch exception.
+# This checks the audit's release/config scope, not provenance of modified sources.
+ft_ioctl_anolis_shared_probe = $(call ft_api_probe,'\043include <generated/utsrelease.h>' '\043include <linux/compat.h>' '\043if !defined(CONFIG_X86_64) || !defined(CONFIG_COMPAT) || !defined(CONFIG_IA32_EMULATION) || defined(CONFIG_X86_X32) || defined(CONFIG_X86_X32_ABI)' '\043error outside audited Anolis ioctl configuration' '\043endif' 'typedef char ft_release[__builtin_strcmp(UTS_RELEASE\054 "5.10.134-18.an8.x86_64") == 0 ? 1 : -1];' 'int ft_probe(void); int ft_probe(void) { return in_compat_syscall(); }')
+ccflags-y += -DFT_IOCTL_AUDITED_ANOLIS_SHARED=$(call ft_ioctl_probe_result,$(ft_ioctl_anolis_shared_probe))
 # All topology hooks are required for the optional directory capability.
 ft_directory_hooks := $(foreach h,sb_mount sb_umount sb_pivotroot move_mount,$(call ft_ioctl_probe,$(h)))
 ifeq ($(filter 0,$(ft_directory_hooks)),)
 ccflags-y += -DFT_LSM_HAS_DIRECTORY_TOPOLOGY=1
 endif
 
-ft_genetlink_h := $(wildcard $(srctree)/include/net/genetlink.h)
-ifneq ($(ft_genetlink_h),)
-ifeq ($(shell grep -Eqs 'GENL_MCAST_CAP_SYS_ADMIN|cap_sys_admin' $(ft_genetlink_h) && echo y),)
-ccflags-y += -DFT_GENL_NO_MCAST_PERM
-endif
-endif
+# Never use grep or sizeof(bitfield) to infer native multicast permissions.
+ft_genl_probe_result = $(if $(filter 1,$(call ft_ioctl_probe_result,$(1))),1,0)
+ft_genl_flags_probe = $(call ft_api_probe,'\043include <net/genetlink.h>' 'int ft_probe(void); int ft_probe(void) { struct genl_multicast_group g = { .flags = GENL_MCAST_CAP_SYS_ADMIN }; return g.flags; }')
+ft_genl_cap_probe = $(call ft_api_probe,'\043include <net/genetlink.h>' 'int ft_probe(void); int ft_probe(void) { struct genl_multicast_group g = { .cap_sys_admin = 1 }; return g.cap_sys_admin; }')
+ccflags-y += -DFT_GENL_HAS_MCAST_FLAGS=$(call ft_genl_probe_result,$(ft_genl_flags_probe))
+ccflags-y += -DFT_GENL_HAS_MCAST_CAP_SYS_ADMIN=$(call ft_genl_probe_result,$(ft_genl_cap_probe))
+# The shared ioctl audit gate already checks the exact release, x86_64, compat,
+# ia32, disabled x32 and in_compat_syscall API required by this source audit.
+# Compile every borrowed receiver/file and filtered-send interface actually used.
+ft_genl_filtered_probe = $(call ft_api_probe,'\043include <net/genetlink.h>' '\043include <linux/capability.h>' '\043include <linux/compiler.h>' '\043include <linux/cred.h>' '\043include <linux/net.h>' '\043include <linux/netlink.h>' '\043include <net/net_namespace.h>' '\043include <net/sock.h>' 'typedef char ft_broadcast[__builtin_types_compatible_p(__typeof__(&netlink_broadcast_filtered)\054 int (*)(struct sock *\054 struct sk_buff *\054 __u32\054 __u32\054 gfp_t\054 int (*)(struct sock *\054 struct sk_buff *\054 void *)\054 void *)) ? 1 : -1];' 'typedef char ft_capable[__builtin_types_compatible_p(__typeof__(&file_ns_capable)\054 bool (*)(const struct file *\054 struct user_namespace *\054 int)) ? 1 : -1];' 'typedef char ft_offset[__builtin_types_compatible_p(__typeof__(((struct genl_family *)0)->mcgrp_offset)\054 unsigned int) ? 1 : -1];' 'typedef char ft_groups[__builtin_types_compatible_p(__typeof__(((struct genl_family *)0)->n_mcgrps)\054 u8) ? 1 : -1];' 'typedef char ft_genl_sock[__builtin_types_compatible_p(__typeof__(init_net.genl_sock)\054 struct sock *) ? 1 : -1];' 'typedef char ft_socket[__builtin_types_compatible_p(__typeof__(((struct sock *)0)->sk_socket)\054 struct socket *) ? 1 : -1];' 'typedef char ft_file[__builtin_types_compatible_p(__typeof__(((struct socket *)0)->file)\054 struct file *) ? 1 : -1];' 'typedef char ft_dst[__builtin_types_compatible_p(__typeof__(NETLINK_CB((struct sk_buff *)0).dst_group)\054 __u32) ? 1 : -1];' 'int ft_probe(struct sock *sk\054 struct sk_buff *skb); int ft_probe(struct sock *sk\054 struct sk_buff *skb) { struct socket *sock = READ_ONCE(sk->sk_socket); struct file *file = READ_ONCE(sock->file); NETLINK_CB(skb).dst_group = 1; return net_eq(sock_net(sk)\054 &init_net) && file_ns_capable(file\054 &init_user_ns\054 CAP_SYS_ADMIN); }')
+# Read the ACTUAL target's export table, not declarations or symbol addresses.
+# Reject missing/malformed tables and duplicate, namespaced or non-vmlinux
+# required exports. GPL exports are usable by this GPL module. No fallback
+# imports appear in native transport builds (the source excludes that branch).
+ft_genl_exports_probe = $(shell test -r "$(objtree)/Module.symvers" && test -s "$(objtree)/Module.symvers" && awk 'BEGIN { n=split("netlink_broadcast_filtered file_ns_capable init_net init_user_ns", a); for (i=1;i<=n;i++) need[a[i]]=1 } NF < 4 || NF > 5 || length($$1) != 10 || $$1 !~ /^0x[[:xdigit:]]+$$/ || $$2 !~ /^[[:alnum:]_]+$$/ || $$4 !~ /^EXPORT_SYMBOL(_GPL)?$$/ { bad=1 } ($$2 in need) { seen[$$2]++; if ($$3 != "vmlinux" || NF != 4) bad=1 } END { for (s in need) if (seen[s] != 1) bad=1; print bad ? 0 : 1 }' "$(objtree)/Module.symvers" 2>/dev/null || printf '0\n')
+ft_genl_filtered_safe := $(if $(filter 1,$(call ft_genl_probe_result,$(ft_ioctl_anolis_shared_probe))),$(if $(filter 1,$(call ft_genl_probe_result,$(ft_genl_exports_probe))),$(call ft_genl_probe_result,$(ft_genl_filtered_probe)),0),0)
+ccflags-y += -DFT_GENL_HAS_FILTERED_MULTICAST=$(ft_genl_filtered_safe)
 endif
 
 obj-m = trammel.o

@@ -9,7 +9,7 @@
 #include <netlink/socket.h>
 #include <poll.h>
 
-#include "trammel_lkm/trammel_genl.h"
+#include "trammel_genl.h"
 
 namespace daemon_rt {
 namespace {
