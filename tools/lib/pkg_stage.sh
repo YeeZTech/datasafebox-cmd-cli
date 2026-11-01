@@ -536,6 +536,8 @@ install_systemd_unit() {
   fi
   mkdir -p "${STAGE_DIR}${SYSTEMD_UNIT_DIR}"
   install -m 0644 "${unit_source}" "${STAGE_DIR}${SYSTEMD_UNIT_DIR}/dvagent.service"
+  # Windows checkout 的 CRLF 续行不被 systemd 239 接受；只规范化暂存文件的行尾。
+  sed -i 's/\r$//' "${STAGE_DIR}${SYSTEMD_UNIT_DIR}/dvagent.service"
 
   # 可视化网关的单元只在实际打包了 dvwebd 时安装，否则会留下一个必然启动失败的服务。
   if [[ -n "${DVWEBD_BIN_SOURCE:-}" ]]; then
@@ -544,6 +546,7 @@ install_systemd_unit() {
       fail "missing systemd unit: ${web_unit}"
     fi
     install -m 0644 "${web_unit}" "${STAGE_DIR}${SYSTEMD_UNIT_DIR}/dvweb.service"
+    sed -i 's/\r$//' "${STAGE_DIR}${SYSTEMD_UNIT_DIR}/dvweb.service"
   fi
 }
 
@@ -836,11 +839,45 @@ module_is_loaded() {
   lsmod | grep -q "^\${MODULE_NAME} "
 }
 
+# Check the actual file selected by kmod, not just the resident module.
+# Kernel-release metadata does not establish file ownership or module version.
+validate_disk_module() {
+  if ! command -v modinfo >/dev/null 2>&1; then
+    warn "modinfo is not available on this system."
+    return 1
+  fi
+  if ! disk_module_path="\$(modinfo -k "\${CURRENT_KERNEL_RELEASE}" -n "\${MODULE_NAME}")"; then
+    warn "cannot resolve \${MODULE_NAME} on disk for kernel \${CURRENT_KERNEL_RELEASE}."
+    return 1
+  fi
+  if [ "\${disk_module_path}" = "(builtin)" ] || [ ! -f "\${disk_module_path}" ]; then
+    warn "\${MODULE_NAME} does not resolve to an existing module file: \${disk_module_path}"
+    return 1
+  fi
+  if ! disk_module_name="\$(modinfo -F name "\${disk_module_path}")"; then
+    warn "cannot read the module name from \${disk_module_path}."
+    return 1
+  fi
+  if [ "\${disk_module_name}" != "\${MODULE_NAME}" ]; then
+    warn "unexpected module name in \${disk_module_path}: \${disk_module_name}"
+    return 1
+  fi
+  if ! disk_module_vermagic="\$(modinfo -F vermagic "\${disk_module_path}")"; then
+    warn "cannot read vermagic from \${disk_module_path}."
+    return 1
+  fi
+  if [ "\${disk_module_vermagic%%[[:space:]]*}" != "\${CURRENT_KERNEL_RELEASE}" ]; then
+    warn "module file \${disk_module_path} does not match kernel \${CURRENT_KERNEL_RELEASE}: \${disk_module_vermagic}"
+    return 1
+  fi
+  return 0
+}
+
 # Route A never force-unloads the self-pinned module. This helper stages the
 # freshly built module for autoload; it becomes active on the next reboot.
 write_autoload_conf() {
-  mkdir -p /etc/modules-load.d
-  printf '%s\n' "\${MODULE_NAME}" > "\${AUTOLOAD_CONF}"
+  mkdir -p /etc/modules-load.d || return \$?
+  printf '%s\n' "\${MODULE_NAME}" > "\${AUTOLOAD_CONF}" || return \$?
 }
 
 # trammel fixes a process's DVAgent identity when the process execs, so a
@@ -873,12 +910,10 @@ cleanup_autoload_conf() {
   rm -f "\${AUTOLOAD_CONF}" "\${LEGACY_AUTOLOAD_CONF}"
 }
 
-cleanup_legacy_static_module() {
-  if [ -f "\${CURRENT_EXTRA_MODULE_PATH}" ]; then
-    rm -f "\${CURRENT_EXTRA_MODULE_PATH}"
-    if ! depmod "\${CURRENT_KERNEL_RELEASE}"; then
-      warn "depmod failed for \${CURRENT_KERNEL_RELEASE} after removing the legacy static module."
-    fi
+# DKMS also uses extra/: the path alone cannot identify a legacy static file.
+warn_retained_module_path() {
+  if [ -e "\${CURRENT_EXTRA_MODULE_PATH}" ] || [ -L "\${CURRENT_EXTRA_MODULE_PATH}" ]; then
+    warn "leaving \${CURRENT_EXTRA_MODULE_PATH} to DKMS; file ownership cannot be determined from this path."
   fi
 }
 
@@ -951,33 +986,6 @@ ensure_dkms_added() {
   return 0
 }
 
-# Kernels that are installed but not running - typically an upgrade whose
-# reboot is still pending. DKMS autoinstall only covers kernels installed after
-# the module was registered, so a kernel that landed before this package would
-# boot without trammel and leave safe domains unprotected (seen in the field:
-# kernel upgraded, package installed, reboot). Best-effort: this boot runs the
-# current kernel, so a failure here only warns.
-install_other_kernels() {
-  for kernel_dir in /lib/modules/*; do
-    kernel_release="\$(basename "\${kernel_dir}")"
-    if [ "\${kernel_release}" = "\${CURRENT_KERNEL_RELEASE}" ]; then
-      continue
-    fi
-    # Removed kernels can leave their directory behind, without a kernel/ tree.
-    if [ ! -d "\${kernel_dir}/kernel" ]; then
-      continue
-    fi
-    if [ ! -d "\${kernel_dir}/build" ]; then
-      warn "no headers for installed kernel \${kernel_release}: \${MODULE_NAME} is not built for it, and booting it leaves /dev/\${MODULE_NAME} missing. Install its headers and rerun: \$0 install"
-      continue
-    fi
-    if ! dkms build -m "\${MODULE_NAME}" -v "\${MODULE_VERSION}" -k "\${kernel_release}" --force ||
-       ! dkms install -m "\${MODULE_NAME}" -v "\${MODULE_VERSION}" -k "\${kernel_release}" --force; then
-      warn "failed to build or install \${MODULE_NAME} for installed kernel \${kernel_release}; booting it leaves /dev/\${MODULE_NAME} missing."
-    fi
-  done
-}
-
 # update-notifier, motd and most fleet tooling watch these.
 mark_reboot_required() {
   touch /run/reboot-required 2>/dev/null || true
@@ -1011,10 +1019,9 @@ install_current_kernel() {
   # and it used to be rewritten only after a successful build - so one failed
   # build left a machine that would not even try to load the module once a
   # later DKMS autoinstall (new headers, new kernel) had built it.
-  write_autoload_conf
+  write_autoload_conf || return \$?
 
-  install_other_kernels
-
+  # Only prepare the running kernel; leave kernel-upgrade hooks to DKMS.
   # install --force may reuse a cached build for the same module version.
   # Refresh it from the currently packaged sources before replacing the .ko.
   if ! dkms build -m "\${MODULE_NAME}" -v "\${MODULE_VERSION}" -k "\${CURRENT_KERNEL_RELEASE}" --force; then
@@ -1028,8 +1035,16 @@ install_current_kernel() {
     return 1
   fi
 
-  # Drop any stale statically-installed module so the DKMS build wins on reboot.
-  cleanup_legacy_static_module
+  if ! depmod "\${CURRENT_KERNEL_RELEASE}"; then
+    warn "depmod failed for \${CURRENT_KERNEL_RELEASE} after DKMS installation."
+    return 1
+  fi
+  if ! validate_disk_module; then
+    warn "DKMS did not leave a usable module file for \${CURRENT_KERNEL_RELEASE}."
+    show_retry_hint
+    return 1
+  fi
+  warn_retained_module_path
 
   if module_is_loaded; then
     # Route A: a previous trammel module is still resident and self-pinned. We
@@ -1068,10 +1083,7 @@ install_current_kernel() {
 # load it now, instead of leaving the machine without trammel until someone
 # reinstalls the package.
 ensure_loaded() {
-  if module_is_loaded; then
-    return 0
-  fi
-  if ! modprobe -n "\${MODULE_NAME}" >/dev/null 2>&1; then
+  if ! validate_disk_module; then
     if ! command -v dkms >/dev/null 2>&1 || [ ! -d "\${DKMS_SOURCE_DIR}" ]; then
       warn "\${MODULE_NAME} is not installed for \${CURRENT_KERNEL_RELEASE} and cannot be built here."
       show_retry_hint
@@ -1081,12 +1093,30 @@ ensure_loaded() {
       warn "failed to register \${MODULE_NAME} with DKMS."
       return 1
     fi
-    info "\${MODULE_NAME} is not built for the running kernel \${CURRENT_KERNEL_RELEASE}; building it now."
+    info "\${MODULE_NAME} has no usable module file for the running kernel \${CURRENT_KERNEL_RELEASE}; repairing it now."
     if ! dkms install -m "\${MODULE_NAME}" -v "\${MODULE_VERSION}" -k "\${CURRENT_KERNEL_RELEASE}" --force; then
-      warn "failed to build \${MODULE_NAME} for kernel \${CURRENT_KERNEL_RELEASE}."
+      warn "failed to build or install \${MODULE_NAME} for kernel \${CURRENT_KERNEL_RELEASE}."
       show_retry_hint
       return 1
     fi
+    if ! depmod "\${CURRENT_KERNEL_RELEASE}"; then
+      warn "depmod failed for \${CURRENT_KERNEL_RELEASE} after DKMS repair."
+      return 1
+    fi
+    if ! validate_disk_module; then
+      warn "DKMS did not repair the module file for \${CURRENT_KERNEL_RELEASE}."
+      show_retry_hint
+      return 1
+    fi
+    write_autoload_conf || return \$?
+    if module_is_loaded; then
+      info "\${MODULE_NAME} is ready on disk for \${CURRENT_KERNEL_RELEASE}, but the resident module has not been replaced."
+      info "REBOOT REQUIRED to activate the repaired on-disk module; the resident module is never force-unloaded."
+      mark_reboot_required
+      return 0
+    fi
+  elif module_is_loaded; then
+    return 0
   fi
   if ! modprobe "\${MODULE_NAME}"; then
     warn "failed to load \${MODULE_NAME} for kernel \${CURRENT_KERNEL_RELEASE}."
@@ -1096,7 +1126,7 @@ ensure_loaded() {
     warn "/dev/\${MODULE_NAME} was not created after loading the module."
     return 1
   fi
-  write_autoload_conf
+  write_autoload_conf || return \$?
   info "\${MODULE_NAME} loaded for \${CURRENT_KERNEL_RELEASE}."
   restart_running_dvagent
 }
@@ -1108,12 +1138,13 @@ remove_all() {
     dkms remove -m "\${MODULE_NAME}" -v "\${MODULE_VERSION}" --all >/dev/null 2>&1 || true
   fi
 
-  cleanup_legacy_static_module
+  warn_retained_module_path
 
   if module_is_loaded; then
     # Route A: the resident module is self-pinned and cannot be force-unloaded.
-    # Disk state is cleaned so it will not reload after the next reboot.
-    info "\${MODULE_NAME} is still loaded and self-protected; it will not be reloaded after the next reboot."
+    # Unowned files are retained, so removal cannot promise no future reload.
+    info "\${MODULE_NAME} is still loaded and self-protected; it is left running until reboot."
+    info "Check retained module files before reboot; they may still be loaded afterwards."
   fi
 }
 

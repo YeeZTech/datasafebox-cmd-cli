@@ -267,12 +267,10 @@ cleanup_autoload_conf() {
   rm -f "\${AUTOLOAD_CONF}" "\${LEGACY_AUTOLOAD_CONF}"
 }
 
-remove_legacy_static_module() {
-  if [ -f "\${CURRENT_EXTRA_MODULE_PATH}" ]; then
-    rm -f "\${CURRENT_EXTRA_MODULE_PATH}"
-    if ! depmod "\${CURRENT_KERNEL_RELEASE}"; then
-      warn "depmod failed for \${CURRENT_KERNEL_RELEASE} after removing the legacy static module."
-    fi
+# DKMS also uses extra/: never infer static-file ownership from this path.
+warn_retained_module_path() {
+  if [ -e "\${CURRENT_EXTRA_MODULE_PATH}" ] || [ -L "\${CURRENT_EXTRA_MODULE_PATH}" ]; then
+    warn "leaving \${CURRENT_EXTRA_MODULE_PATH} to DKMS; file ownership cannot be determined from this path."
   fi
 }
 
@@ -287,7 +285,7 @@ dkms_remove_this_version() {
 warn_resident_module() {
   if module_is_loaded; then
     info "\${MODULE_NAME} is loaded and self-protected; it is left running and is never force-unloaded."
-    info "REBOOT REQUIRED to complete activation/removal of \${MODULE_NAME}."
+    info "Reboot is required to end this resident module; check retained module files before reboot."
   fi
 }
 
@@ -315,13 +313,13 @@ case "\$1" in
   0)
     stop_dvagent_service "\$1"
     cleanup_autoload_conf
-    remove_legacy_static_module
     dkms_remove_this_version
+    warn_retained_module_path
     warn_resident_module
     ;;
   1)
     stop_dvagent_service "\$1"
-    remove_legacy_static_module
+    warn_retained_module_path
     warn_resident_module
     ;;
 esac
@@ -338,16 +336,13 @@ warn() {
   echo "WARNING: \$*" >&2
 }
 
-remove_legacy_static_module() {
-  if [ -f "\${CURRENT_EXTRA_MODULE_PATH}" ]; then
-    rm -f "\${CURRENT_EXTRA_MODULE_PATH}"
-    if ! depmod "\${CURRENT_KERNEL_RELEASE}"; then
-      warn "depmod failed for \${CURRENT_KERNEL_RELEASE} after removing the legacy static module."
-    fi
+# DKMS also uses extra/: never infer static-file ownership from this path.
+warn_retained_module_path() {
+  if [ -e "\${CURRENT_EXTRA_MODULE_PATH}" ] || [ -L "\${CURRENT_EXTRA_MODULE_PATH}" ]; then
+    warn "leaving \${CURRENT_EXTRA_MODULE_PATH} to DKMS; file ownership cannot be determined from this path."
   fi
 }
 
-remove_legacy_static_module
 # 升级时（\$1=1），新包若带的是同一个模块版本（只升 release），这份 DKMS 源码
 # 目录此刻仍归新包所有、依然存在：这时 dkms remove 删的是新包刚编好的模块，
 # 必须跳过。版本不同时旧目录已随旧包文件删除，照常注销旧版本。
@@ -356,6 +351,7 @@ if command -v dkms >/dev/null 2>&1; then
     dkms remove -m "\${MODULE_NAME}" -v "\${MODULE_VERSION}" --all >/dev/null 2>&1 || true
   fi
 fi
+warn_retained_module_path
 
 # 同 preun 脚本：只有 \$1=0（彻底卸载）才清 autoload conf，\$1=1（升级）留给新包的
 # post 脚本去维护，这里清了反而会冲掉新包刚写好的状态。

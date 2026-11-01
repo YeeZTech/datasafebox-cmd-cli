@@ -216,12 +216,10 @@ cleanup_autoload_conf() {
   rm -f "\${AUTOLOAD_CONF}" "\${LEGACY_AUTOLOAD_CONF}"
 }
 
-remove_legacy_static_module() {
-  if [ -f "\${CURRENT_EXTRA_MODULE_PATH}" ]; then
-    rm -f "\${CURRENT_EXTRA_MODULE_PATH}"
-    if ! depmod "\${CURRENT_KERNEL_RELEASE}"; then
-      warn "depmod failed for \${CURRENT_KERNEL_RELEASE} after removing the legacy static module."
-    fi
+# DKMS also uses extra/: never infer static-file ownership from this path.
+warn_retained_module_path() {
+  if [ -e "\${CURRENT_EXTRA_MODULE_PATH}" ] || [ -L "\${CURRENT_EXTRA_MODULE_PATH}" ]; then
+    warn "leaving \${CURRENT_EXTRA_MODULE_PATH} to DKMS; file ownership cannot be determined from this path."
   fi
 }
 
@@ -235,11 +233,11 @@ dkms_remove_this_version() {
 # clear the old DKMS registration so postinst can build/install the new version;
 # the resident module keeps protecting the system until the next reboot, when
 # the freshly built module is loaded instead. On removal we additionally drop
-# the autoload entry so nothing reloads after the reboot.
+# the package autoload entry; files of unknown ownership are retained.
 warn_resident_module() {
   if module_is_loaded; then
     info "\${MODULE_NAME} is loaded and self-protected; it is left running and is never force-unloaded."
-    info "REBOOT REQUIRED to complete activation/removal of \${MODULE_NAME}."
+    info "Reboot is required to end this resident module; check retained module files before reboot."
   fi
 }
 
@@ -263,15 +261,15 @@ stop_dvagent_service() {
 case "\${1:-}" in
   upgrade|deconfigure)
     stop_dvagent_service "\${1:-}"
-    remove_legacy_static_module
     dkms_remove_this_version
+    warn_retained_module_path
     warn_resident_module
     ;;
   remove)
     stop_dvagent_service "\${1:-}"
     cleanup_autoload_conf
-    remove_legacy_static_module
     dkms_remove_this_version
+    warn_retained_module_path
     warn_resident_module
     ;;
 esac
@@ -295,21 +293,19 @@ warn() {
   echo "WARNING: \$*" >&2
 }
 
-cleanup_legacy_static_module() {
-  if [ -f "\${CURRENT_EXTRA_MODULE_PATH}" ]; then
-    rm -f "\${CURRENT_EXTRA_MODULE_PATH}"
-    if ! depmod "\${CURRENT_KERNEL_RELEASE}"; then
-      warn "depmod failed for \${CURRENT_KERNEL_RELEASE} after removing the legacy static module."
-    fi
+# DKMS also uses extra/: never infer static-file ownership from this path.
+warn_retained_module_path() {
+  if [ -e "\${CURRENT_EXTRA_MODULE_PATH}" ] || [ -L "\${CURRENT_EXTRA_MODULE_PATH}" ]; then
+    warn "leaving \${CURRENT_EXTRA_MODULE_PATH} to DKMS; file ownership cannot be determined from this path."
   fi
 }
 
 case "\${1:-}" in
   remove|purge|upgrade|failed-upgrade|abort-install|abort-upgrade|disappear)
-    cleanup_legacy_static_module
     if command -v dkms >/dev/null 2>&1; then
       dkms remove -m "\${MODULE_NAME}" -v "\${MODULE_VERSION}" --all >/dev/null 2>&1 || true
     fi
+    warn_retained_module_path
     ;;
 esac
 

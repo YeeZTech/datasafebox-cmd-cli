@@ -24,8 +24,7 @@ Group=dvweb
 # 不需要碰这个单元文件（升级包会重装它，改这里的参数不持久）。要暴露到网络
 # 必须同时在 config.ini 提供 tls_cert/tls_key，否则 dvwebd 拒绝以明文启动；
 # 远程访问也可以继续用 SSH 端口转发：ssh -L 8080:127.0.0.1:8080 <host>
-ExecStart=/opt/datasafebox-cmd-cli/bin/dvwebd \
-    --static-root /opt/datasafebox-cmd-cli/web
+ExecStart=/opt/datasafebox-cmd-cli/bin/dvwebd --static-root /opt/datasafebox-cmd-cli/web
 Environment=LD_LIBRARY_PATH=/opt/datasafebox-cmd-cli/lib
 # 数据根。注意：dvagentd 与 dv 都钉在 HOME=/root，其数据根为
 # /root/.local/share/dv；本单元让 dvwebd 使用独立数据根，因此它有**自己的**
