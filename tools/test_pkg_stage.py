@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Disposable packaging fixtures using a host C compiler, not real kernel builds.
 
-No DKMS, installed files or devices are touched.
+No real DKMS, installed files, devices or services are touched. Lifecycle
+fixtures run production-generated scripts using private, stateful command fakes.
 
 Run: python3 -I tools/test_pkg_stage.py
 """
@@ -60,8 +61,309 @@ def run_stage(script, *args):
          'source "${ROOT_DIR}/tools/lib/pkg_stage.sh"\nshift\n' + script,
          "pkg-stage-test", ROOT.as_posix(), *[a.as_posix() if isinstance(a, Path) else str(a) for a in args]],
         check=True, text=True, encoding="utf-8", stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-        env=dict(os.environ, PYTHON=Path(sys.executable).as_posix()),
+        env=dict(os.environ, PYTHON=Path(sys.executable).as_posix()), timeout=120,
     ).stdout
+
+
+class _LifecycleSandbox:
+    # Execute production-generated scripts, never a reimplementation of them.
+    version = "9.8.7"  # run_stage's explicit fixture VERSION, not the release version.
+    kernel = "fixture-current"
+
+    def __init__(self, root, web=True):
+        self.root = root.resolve()
+        self.root.mkdir(parents=True)
+        self.bin = self.root / "fake-bin"
+        self.bin.mkdir()
+        self.events_path = self.root / "events.jsonl"
+        self.state_path = self.root / "state.json"
+        self.app = self.root / "opt/datasafebox-cmd-cli"
+        self.helper_dir = self.root / "usr/lib/datasafebox-cmd-cli"
+        self.source = self.root / ("usr/src/trammel-" + self.version)
+        self.generated = self.root / "generated"
+        self.helper = self.helper_dir / "manage.sh"
+        for directory in (self.app / "bin", self.helper_dir, self.source,
+                          self.generated, self.root / "run", self.root / "dev",
+                          self.root / "tmp", self.root / "stage/DEBIAN",
+                          self.root / "lib/modules" / self.kernel / "build"):
+            directory.mkdir(parents=True, exist_ok=True)
+        if web:
+            binary = self.app / "bin/dvwebd"
+            binary.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+            binary.chmod(0o755)
+        self.update(records=[], query_rc=0, fail={}, loaded=False,
+                    discoverable=False, no_device=False, group=False, user=False)
+        self._write_fakes()
+        self.env = {
+            "PATH": self.bin.as_posix(), "HOME": self.root.as_posix(),
+            "TMPDIR": (self.root / "tmp").as_posix(), "LANG": "C", "LC_ALL": "C",
+            "FIXTURE_ROOT": self.root.as_posix(), "PYTHONNOUSERSITE": "1",
+        }
+        run_stage(
+            'HELPER_STAGE_DIR="$1"\nDKMS_SOURCE_DIR="$2"\n'
+            'MANAGE_HEADERS_HINT="fixture headers"\nMANAGE_RETRY_HINT="fixture retry"\n'
+            'write_manage_script\n', self.generated, self.source,
+        )
+        original = self.generated / "manage.sh"
+        original.write_text(self._sandbox_paths(original.read_text(encoding="utf-8")),
+                            encoding="utf-8")
+        self._check_script(original)
+        self.helper.write_text(
+            '#!/bin/sh\nprintf \'["helper", "%s"]\\n\' "$1" >> "$FIXTURE_ROOT/events.jsonl"\n'
+            'exec /bin/sh "' + original.as_posix() + '" "$@"\n', encoding="utf-8",
+        )
+        self.helper.chmod(0o755)
+
+    def update(self, **changes):
+        state = json.loads(self.state_path.read_text(encoding="utf-8")) if self.state_path.exists() else {}
+        state.update(changes)
+        self.state_path.write_text(json.dumps(state), encoding="utf-8")
+
+    def events(self):
+        if not self.events_path.exists():
+            return []
+        return [json.loads(line) for line in self.events_path.read_text(encoding="utf-8").splitlines()]
+
+    def calls(self, command, action=None):
+        return [event for event in self.events()
+                if event[0] == command and (action is None or event[1:2] == [action])]
+
+    def _sandbox_paths(self, script):
+        # These are the only production constants changed in the TEST COPY.
+        for prefix in ("/etc/modules-load.d", "/lib/modules", "/run/reboot-required",
+                       "/var/lib/dkms", "/var/lib/dvweb", "/usr/src",
+                       "/dev/${MODULE_NAME}"):
+            script = re.sub(r"(?<![\w./-])" + re.escape(prefix),
+                            lambda match: self.root.as_posix() + match.group(0), script)
+        return script
+
+    @staticmethod
+    def _check_script(script):
+        content = script.read_text(encoding="utf-8")
+        # Fail closed if a new production side-effect path has not been mapped.
+        forbidden = r'(?<![\w./-])/(?:etc/|run/|lib/modules|usr/src|var/lib/|dev/(?!null\b))'
+        if re.search(forbidden, content):
+            raise AssertionError("unsandboxed production path in " + str(script))
+        if re.search(r'(?m)^\s*/(?:usr/)?s?bin/(?!sh\b)', content):
+            raise AssertionError("absolute external command bypasses fixture PATH")
+
+    def run(self, script, *args):
+        self._check_script(script)
+        return subprocess.run(
+            ["/bin/sh", str(script), *map(str, args)], cwd=self.root,
+            env=self.env, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            timeout=15,
+        )
+
+    def manage(self, action="install"):
+        return self.run(self.helper, action)
+
+    @staticmethod
+    def _production_function(filename, name, following):
+        source = (ROOT / "tools" / filename).read_text(encoding="utf-8")
+        start = re.search(r"(?m)^" + re.escape(name) + r"\(\) \{\s*$", source)
+        if start is None:
+            raise AssertionError("missing production function " + name)
+        end = re.search(r"(?m)^" + re.escape(following) + r"\(\) \{\s*$", source[start.end():])
+        if end is None:
+            raise AssertionError("missing production boundary " + following)
+        # A non-greedy ^} match would stop at shell functions inside the spec heredoc.
+        return source[start.start():start.end() + end.start()]
+
+    def rpm_scripts(self):
+        function = self._production_function("build_rpm.sh", "write_spec", "build_package")
+        spec = self.root / "fixture.spec"
+        requires = self.root / "requires.txt"
+        requires.write_text("glibc >= 2.28\n", encoding="utf-8")
+        run_stage(
+            'APP_DIR="$1"\nHELPER_DIR="$2"\nDKMS_SOURCE_DIR="$3"\n'
+            'STAGE_DIR="$4"\nRPM_REQUIRES_FILE="$5"\n'
+            'ARCH=x86_64\nRPM_RELEASE=2\nSYSTEMD_UNIT_DIR=/usr/lib/systemd/system\n'
+            'DVWEBD_BIN_SOURCE=fixture-web\n' + function + '\nwrite_spec "$6"\n',
+            self.app, self.helper_dir, self.source, self.root / "stage", requires, spec,
+        )
+        sections = {}
+        spec_text = spec.read_text(encoding="utf-8")
+        for section in ("post", "posttrans"):
+            match = re.search(r"(?ms)^%" + section + r"\s*\n(.*?)(?=^%[a-z]|\Z)", spec_text)
+            if match is None:
+                raise AssertionError("missing generated RPM section " + section)
+            script = self.root / ("rpm-" + section + ".sh")
+            script.write_text(self._sandbox_paths(match.group(1)), encoding="utf-8")
+            sections[section] = script
+        return sections
+
+    def deb_postinst(self):
+        function = self._production_function("build_deb.sh", "write_postinst", "write_prerm")
+        run_stage('APP_DIR="$1"\nHELPER_DIR="$2"\nSTAGE_DIR="$3"\n'
+                  + function + '\nwrite_postinst\n',
+                  self.app, self.helper_dir, self.root / "stage")
+        script = self.root / "stage/DEBIAN/postinst"
+        script.write_text(self._sandbox_paths(script.read_text(encoding="utf-8")), encoding="utf-8")
+        return script
+
+    def _write_fakes(self):
+        dispatcher = self.bin / "fixture-command"
+        dispatcher.write_text("#!" + sys.executable + " -I\n" + r'''
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+
+root = Path(os.environ['FIXTURE_ROOT']).resolve()
+state_path = root / 'state.json'
+state = json.loads(state_path.read_text(encoding='utf-8'))
+command, args = Path(sys.argv[0]).name, sys.argv[1:]
+with (root / 'events.jsonl').open('a', encoding='utf-8') as events:
+    events.write(json.dumps([command, *args]) + '\n')
+
+
+def private(value):
+    path = Path(value).resolve()
+    if path != root and root not in path.parents:
+        raise ValueError('refusing non-private path: ' + value)
+    return path
+
+
+def option(name):
+    return args[args.index(name) + 1] if name in args else None
+
+
+def matching(record):
+    return re.match(r'^trammel(?:/9\.8\.7(?=[:,\s])|,\s*9\.8\.7(?=[:,\s]))', record)
+
+
+def perform():
+    if command == 'uname':
+        print('fixture-current' if args == ['-r'] else 'x86_64')
+    elif command == 'lsmod':
+        print('Module Size Used by')
+        if state['loaded']:
+            print('trammel 16384 1')
+    elif command == 'dkms':
+        action = args[0]
+        if option('-m') != 'trammel' or option('-v') != '9.8.7':
+            raise ValueError('unexpected DKMS module/version: ' + repr(args))
+        if action == 'status':
+            print('\n'.join(state['records']), end='\n' if state['records'] else '')
+            return state['query_rc']
+        key = 'dkms ' + action
+        code = state['fail'].get(key + ' ' + str(option('-k')), state['fail'].get(key, 0))
+        if code:
+            return code
+        registered = any(matching(record) for record in state['records'])
+        if action == 'add':
+            if registered:
+                print('DKMS tree already contains: trammel-9.8.7', file=sys.stderr)
+                return 3
+            state['records'].append('trammel/9.8.7: added')
+        elif action in ('build', 'install'):
+            if not registered:
+                return 4
+            state['records'] = [record for record in state['records'] if not matching(record)]
+            state['records'].append('trammel/9.8.7, ' + str(option('-k'))
+                                    + ', x86_64: ' + ('built' if action == 'build' else 'installed'))
+            if action == 'install' and option('-k') == 'fixture-current':
+                state['discoverable'] = True
+        else:
+            raise ValueError('unexpected DKMS action: ' + action)
+    elif command == 'modprobe':
+        if '-r' in args or '--remove' in args:
+            raise ValueError('module unload is forbidden')
+        if args == ['-n', 'trammel']:
+            return 0 if state['discoverable'] else 1
+        if args != ['trammel']:
+            raise ValueError('unexpected modprobe arguments')
+        if state['fail'].get('modprobe'):
+            return state['fail']['modprobe']
+        if not state['discoverable']:
+            return 1
+        state['loaded'] = True
+        if not state['no_device']:
+            private(str(root / 'dev/trammel')).touch()
+    elif command == 'rmmod':
+        raise ValueError('module unload is forbidden')
+    elif command == 'depmod':
+        return state['fail'].get('depmod', 0)
+    elif command == 'systemctl':
+        if args[0] == 'is-active':
+            return 0 if state.get('agent_active', False) else 3
+        if args[0] not in ('daemon-reload', 'reset-failed', 'enable', 'restart', 'start'):
+            raise ValueError('unexpected systemctl operation: ' + repr(args))
+        if (args[0] in ('restart', 'start') and 'dvagent.service' in args
+                and state.get('startpre', True)):
+            # Emulate ExecStartPre. A whole-helper lock would deadlock this nested call.
+            result = subprocess.run(
+                ['/bin/sh', str(root / 'usr/lib/datasafebox-cmd-cli/manage.sh'), 'ensure'],
+                env=os.environ.copy(), cwd=root, timeout=5,
+            )
+            state.update(json.loads(state_path.read_text(encoding='utf-8')))
+            if result.returncode == 0:
+                state['agent_active'] = True
+            return result.returncode
+    elif command == 'getent':
+        if args != ['group', 'dvweb']:
+            raise ValueError('unexpected getent query')
+        if state['group']:
+            print('dvweb:x:991:')
+        return 0 if state['group'] else 2
+    elif command == 'id':
+        if args == ['-u']:
+            print('0')
+        elif args == ['dvweb']:
+            return 0 if state['user'] else 1
+        else:
+            raise ValueError('unexpected identity query')
+    elif command in ('groupadd', 'useradd'):
+        if args[-1] != 'dvweb':
+            raise ValueError('unexpected identity mutation')
+        if command == 'useradd':
+            private(option('--home-dir'))
+        state['group' if command == 'groupadd' else 'user'] = True
+    elif command in ('mkdir', 'touch', 'rm', 'chmod', 'chown'):
+        operands = [arg for arg in args if not arg.startswith('-')]
+        if command in ('chmod', 'chown'):
+            mode, operands = operands[0], operands[1:]
+        for value in operands:
+            path = private(value)
+            if command == 'mkdir':
+                path.mkdir(parents=True, exist_ok=True)
+            elif command == 'touch':
+                path.touch()
+            elif command == 'rm':
+                if path.exists():
+                    path.unlink()
+            elif command == 'chmod':
+                path.chmod(int(mode, 8))
+            # chown records intent only; never changes host identities/ownership.
+    elif command == 'sleep':
+        pass  # Device polling is deterministic; no wall-clock sleeps in this fixture.
+    else:
+        raise ValueError('unapproved fixture command: ' + command)
+    return 0
+
+try:
+    status = perform()
+except (ValueError, OSError, subprocess.TimeoutExpired) as error:
+    print('FIXTURE GUARD: ' + str(error), file=sys.stderr)
+    status = 125
+state_path.write_text(json.dumps(state), encoding='utf-8')
+sys.exit(status)
+''', encoding="utf-8")
+        dispatcher.chmod(0o755)
+        for name in ("dkms", "systemctl", "modprobe", "rmmod", "lsmod", "uname", "depmod",
+                     "getent", "id", "groupadd", "useradd", "mkdir", "touch", "rm",
+                     "chmod", "chown", "sleep"):
+            (self.bin / name).symlink_to(dispatcher)
+        # Only read-only text tools may escape the fake dispatcher, by explicit name.
+        # PATH never includes a host bin/sbin directory or an inherited fallback.
+        for name in ("grep", "awk", "sed", "cut", "head", "tail", "tr", "basename", "dirname"):
+            executable = shutil.which(name)
+            if not executable:
+                raise unittest.SkipTest("lifecycle fixture requires " + name)
+            (self.bin / name).symlink_to(Path(executable).resolve())
 
 
 class PackagingContract(unittest.TestCase):
@@ -69,6 +371,291 @@ class PackagingContract(unittest.TestCase):
         temp = tempfile.TemporaryDirectory(prefix="trammel-packaging-test.")
         self.addCleanup(temp.cleanup)
         self.work = Path(temp.name)
+
+    def lifecycle(self, name="lifecycle", web=True):
+        if os.name != "posix" or not Path("/bin/sh").is_file():
+            self.skipTest("sandboxed lifecycle fixtures require a POSIX shell")
+        return _LifecycleSandbox(self.work / name, web=web)
+
+    def assert_script_succeeds(self, result):
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assert_no_fixture_errors(result)
+
+    def assert_script_fails(self, result):
+        self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assert_no_fixture_errors(result)
+
+    def assert_no_fixture_errors(self, result):
+        output = result.stdout + result.stderr
+        self.assertNotIn("FIXTURE GUARD:", output)
+        self.assertNotIn("Traceback (most recent call last)", output)
+        self.assertNotRegex(output, r": [\w.-]+: (?:command )?not found")
+
+    def assert_service_order(self, fixture, web=True):
+        events = fixture.events()
+        helper = events.index(["helper", "install"])
+        reset = next(i for i, event in enumerate(events) if event[:2] == ["systemctl", "reset-failed"])
+        starts = [(i, event[-1]) for i, event in enumerate(events)
+                  if event[0] == "systemctl" and event[1] in ("start", "restart")]
+        self.assertLess(helper, reset, events)
+        self.assertEqual([service for _, service in starts],
+                         ["dvagent.service", "dvweb.service"] if web else ["dvagent.service"], events)
+        self.assertLess(reset, starts[0][0], events)
+        if web:
+            for command in ("groupadd", "useradd"):
+                prepared = next(i for i, event in enumerate(events) if event[0] == command)
+                self.assertLess(prepared, starts[0][0], events)
+
+    def test_manage_registers_absent_module_once(self):
+        fixture = self.lifecycle()
+        self.assert_script_succeeds(fixture.manage())
+        self.assertEqual(len(fixture.calls("dkms", "add")), 1, fixture.events())
+
+    def test_manage_reuses_legacy_and_modern_registered_states(self):
+        for style in ("legacy", "modern"):
+            for state in ("added", "built", "installed"):
+                with self.subTest(style=style, state=state):
+                    fixture = self.lifecycle(style + "-" + state)
+                    record = ("trammel, " if style == "legacy" else "trammel/") + fixture.version
+                    if state != "added":
+                        record += ", fixture-current, x86_64"
+                    fixture.update(records=[record + ": " + state])
+                    self.assert_script_succeeds(fixture.manage())
+                    self.assertEqual(fixture.calls("dkms", "add"), [], fixture.events())
+
+    def test_manage_repeated_install_does_not_reregister(self):
+        fixture = self.lifecycle()
+        for _ in range(2):
+            self.assert_script_succeeds(fixture.manage())
+        self.assertEqual(len(fixture.calls("dkms", "add")), 1, fixture.events())
+        self.assertEqual(len(fixture.calls("dkms", "build")), 2, fixture.events())
+
+    def test_manage_retries_failed_build_without_repeating_add(self):
+        fixture = self.lifecycle()
+        fixture.update(fail={"dkms build": 23})
+        self.assert_script_fails(fixture.manage())
+        fixture.update(fail={})
+        self.assert_script_succeeds(fixture.manage())
+        self.assertEqual(len(fixture.calls("dkms", "add")), 1, fixture.events())
+
+    def test_manage_matches_exact_module_and_full_version(self):
+        for style in ("legacy", "modern"):
+            for module, version in (("trammel-extra", "9.8.7"), ("trammelx", "9.8.7"),
+                                    ("tram", "9.8.7"), ("trammel", "9.8.70"),
+                                    ("trammel", "9.8.7.1"), ("trammel", "9.8.7-rc1"),
+                                    ("trammel", "9.8")):
+                with self.subTest(style=style, module=module, version=version):
+                    fixture = self.lifecycle(style + "-" + module + "-" + version)
+                    separator = ", " if style == "legacy" else "/"
+                    fixture.update(records=[module + separator + version + ": added"])
+                    self.assert_script_succeeds(fixture.manage())
+                    self.assertEqual(len(fixture.calls("dkms", "add")), 1, fixture.events())
+
+    def test_manage_preserves_status_failure_even_with_matching_stdout(self):
+        fixture = self.lifecycle()
+        fixture.update(records=["trammel/9.8.7: added"], query_rc=17)
+        self.assert_script_fails(fixture.manage())
+        self.assertEqual([event[1] for event in fixture.calls("dkms")], ["status"], fixture.events())
+
+    def test_manage_rejects_broken_records_even_when_healthy_record_precedes_them(self):
+        for style in ("legacy", "modern"):
+            with self.subTest(style=style):
+                fixture = self.lifecycle(style)
+                prefix = "trammel, 9.8.7" if style == "legacy" else "trammel/9.8.7"
+                fixture.update(records=[prefix + ", fixture-current, x86_64: installed",
+                                        prefix + ": broken"])
+                self.assert_script_fails(fixture.manage())
+                self.assertEqual([event[1] for event in fixture.calls("dkms")], ["status"], fixture.events())
+
+    def test_manage_rejects_malformed_status_instead_of_guessing_registration(self):
+        for index, record in enumerate(("trammel/9.8.7", "trammel, 9.8.7:",
+                                        "trammel/9.8.7: unknown", "unparseable dkms output")):
+            with self.subTest(record=record):
+                fixture = self.lifecycle("malformed-" + str(index))
+                fixture.update(records=[record])
+                self.assert_script_fails(fixture.manage())
+                self.assertEqual([event[1] for event in fixture.calls("dkms")], ["status"], fixture.events())
+
+    def test_manage_preserves_add_failure_without_attempting_build(self):
+        fixture = self.lifecycle()
+        fixture.update(fail={"dkms add": 21})
+        self.assert_script_fails(fixture.manage())
+        self.assertEqual([event[1] for event in fixture.calls("dkms")], ["status", "add"], fixture.events())
+
+    def test_manage_preserves_build_failure_without_attempting_install(self):
+        fixture = self.lifecycle()
+        fixture.update(fail={"dkms build": 22})
+        self.assert_script_fails(fixture.manage())
+        self.assertEqual(fixture.calls("dkms", "install"), [], fixture.events())
+        self.assertEqual(fixture.calls("modprobe"), [], fixture.events())
+
+    def test_manage_preserves_install_failure_without_loading_module(self):
+        fixture = self.lifecycle()
+        fixture.update(fail={"dkms install": 24})
+        self.assert_script_fails(fixture.manage())
+        self.assertEqual(fixture.calls("modprobe"), [], fixture.events())
+
+    def test_manage_preserves_module_load_failure(self):
+        fixture = self.lifecycle()
+        fixture.update(fail={"modprobe": 25})
+        self.assert_script_fails(fixture.manage())
+        self.assertEqual(fixture.calls("modprobe"), [["modprobe", "trammel"]], fixture.events())
+
+    def test_manage_preserves_missing_device_failure(self):
+        fixture = self.lifecycle()
+        fixture.update(no_device=True)
+        self.assert_script_fails(fixture.manage())
+        self.assertTrue(fixture.calls("sleep"), fixture.events())
+
+    def test_manage_explicit_install_refreshes_build_before_forced_install(self):
+        fixture = self.lifecycle()
+        fixture.update(records=["trammel/9.8.7, fixture-current, x86_64: installed"],
+                       discoverable=True)
+        self.assert_script_succeeds(fixture.manage())
+        operations = [event for event in fixture.calls("dkms") if event[1] in ("build", "install")]
+        self.assertEqual([event[1] for event in operations], ["build", "install"], fixture.events())
+        for operation in operations:
+            self.assertIn("--force", operation)
+            self.assertEqual(operation[operation.index("-k") + 1], fixture.kernel)
+
+    def test_manage_ensure_reuses_discoverable_module_without_dkms(self):
+        fixture = self.lifecycle()
+        fixture.update(discoverable=True)
+        self.assert_script_succeeds(fixture.manage("ensure"))
+        self.assertEqual(fixture.calls("dkms"), [], fixture.events())
+        self.assertEqual(fixture.calls("modprobe"),
+                         [["modprobe", "-n", "trammel"], ["modprobe", "trammel"]], fixture.events())
+
+    def test_manage_ensure_reuses_loaded_module_without_dkms_or_modprobe(self):
+        fixture = self.lifecycle()
+        fixture.update(loaded=True, discoverable=True)
+        self.assert_script_succeeds(fixture.manage("ensure"))
+        self.assertEqual(fixture.calls("dkms") + fixture.calls("modprobe"), [], fixture.events())
+
+    def test_manage_ensure_builds_missing_module_without_duplicate_registration(self):
+        fixture = self.lifecycle()
+        fixture.update(records=["trammel, 9.8.7: added"])
+        self.assert_script_succeeds(fixture.manage("ensure"))
+        self.assertEqual(fixture.calls("dkms", "add"), [], fixture.events())
+        self.assertTrue(fixture.calls("dkms", "install"), fixture.events())
+
+    def test_manage_other_kernel_failure_remains_best_effort(self):
+        fixture = self.lifecycle()
+        for kernel, headers in (("fixture-other", True), ("fixture-no-headers", False)):
+            directory = fixture.root / "lib/modules" / kernel
+            (directory / "kernel").mkdir(parents=True)
+            if headers:
+                (directory / "build").mkdir()
+        fixture.update(fail={"dkms build fixture-other": 26, "dkms install fixture-other": 26})
+        result = fixture.manage()
+        self.assert_script_succeeds(result)
+        attempted_kernels = [event[event.index("-k") + 1] for event in fixture.calls("dkms") if "-k" in event]
+        self.assertIn("fixture-other", attempted_kernels)
+        self.assertNotIn("fixture-no-headers", attempted_kernels)
+        self.assertIn("WARNING:", result.stderr)
+
+    def test_manage_active_agent_restart_allows_nested_ensure_without_deadlock(self):
+        fixture = self.lifecycle()
+        fixture.update(agent_active=True)
+        self.assert_script_succeeds(fixture.manage())
+        self.assertEqual(fixture.calls("systemctl", "restart"),
+                         [["systemctl", "restart", "dvagent.service"]], fixture.events())
+        self.assertIn(["helper", "ensure"], fixture.events())
+        self.assertEqual(len(fixture.calls("dkms", "add")), 1, fixture.events())
+
+    def test_manage_loaded_self_pinned_module_marks_reboot_without_unload(self):
+        fixture = self.lifecycle()
+        fixture.update(loaded=True, discoverable=True,
+                       records=["trammel/9.8.7, fixture-current, x86_64: installed"])
+        result = fixture.manage()
+        self.assert_script_succeeds(result)
+        self.assertTrue((fixture.root / "run/reboot-required").is_file())
+        self.assertIn("datasafebox-cmd-cli", (fixture.root / "run/reboot-required.pkgs").read_text())
+        self.assertEqual(fixture.calls("modprobe") + fixture.calls("rmmod"), [], fixture.events())
+        self.assertIn("REBOOT REQUIRED", result.stderr)
+
+    def test_rpm_post_prepares_identities_without_starting_either_service(self):
+        fixture = self.lifecycle()
+        scripts = fixture.rpm_scripts()
+        self.assert_script_succeeds(fixture.run(scripts["post"], "1"))
+        self.assertEqual(fixture.calls("helper"), [], fixture.events())
+        self.assertEqual([event for event in fixture.calls("systemctl")
+                          if event[1] in ("start", "restart", "reset-failed")], [], fixture.events())
+        self.assertEqual(len(fixture.calls("groupadd")), 1, fixture.events())
+        self.assertEqual(len(fixture.calls("useradd")), 1, fixture.events())
+
+    def test_rpm_clean_install_sets_up_module_before_reset_and_ordered_starts(self):
+        fixture = self.lifecycle()
+        scripts = fixture.rpm_scripts()
+        self.assert_script_succeeds(fixture.run(scripts["post"], "1"))
+        self.assert_script_succeeds(fixture.run(scripts["posttrans"], "1"))
+        self.assert_service_order(fixture)
+        self.assertEqual(len(fixture.calls("dkms", "add")), 1, fixture.events())
+        self.assertIn(["helper", "ensure"], fixture.events())
+
+    def test_rpm_repeated_lifecycle_does_not_repeat_dkms_add(self):
+        fixture = self.lifecycle()
+        scripts = fixture.rpm_scripts()
+        for count in ("1", "2"):
+            self.assert_script_succeeds(fixture.run(scripts["post"], count))
+            self.assert_script_succeeds(fixture.run(scripts["posttrans"], count))
+        self.assertEqual(len(fixture.calls("dkms", "add")), 1, fixture.events())
+        self.assertEqual(len(fixture.calls("dkms", "build")), 2, fixture.events())
+        self.assertEqual(len(fixture.calls("groupadd")), 1, fixture.events())
+        self.assertTrue((fixture.root / "run/reboot-required").is_file())
+
+    def test_rpm_posttrans_starts_only_agent_when_web_binary_is_absent(self):
+        fixture = self.lifecycle(web=False)
+        scripts = fixture.rpm_scripts()
+        self.assert_script_succeeds(fixture.run(scripts["post"], "1"))
+        self.assert_script_succeeds(fixture.run(scripts["posttrans"], "1"))
+        self.assert_service_order(fixture, web=False)
+        self.assertEqual(fixture.calls("groupadd") + fixture.calls("useradd"), [], fixture.events())
+
+    def test_rpm_posttrans_preserves_missing_or_failed_helper_with_successful_systemctl(self):
+        for kind in ("missing", "nonzero"):
+            with self.subTest(helper=kind):
+                fixture = self.lifecycle(kind)
+                scripts = fixture.rpm_scripts()
+                fixture.update(startpre=False)
+                self.assert_script_succeeds(fixture.run(scripts["post"], "1"))
+                if kind == "missing":
+                    fixture.helper.unlink()
+                else:
+                    fixture.helper.write_text(
+                        '#!/bin/sh\nprintf \'["helper", "%s"]\\n\' "$1" >> "$FIXTURE_ROOT/events.jsonl"\n'
+                        'exit 37\n', encoding="utf-8")
+                result = fixture.run(scripts["posttrans"], "1")
+                self.assert_script_fails(result)
+                starts = [event[-1] for event in fixture.calls("systemctl") if event[1] in ("start", "restart")]
+                self.assertEqual(starts, ["dvagent.service", "dvweb.service"], fixture.events())
+                self.assertIn("ERROR:", result.stderr)
+
+    def test_deb_shared_helper_is_idempotent_and_preserves_service_order(self):
+        fixture = self.lifecycle()
+        postinst = fixture.deb_postinst()
+        self.assert_script_succeeds(fixture.run(postinst, "configure"))
+        self.assert_service_order(fixture)
+        self.assert_script_succeeds(fixture.run(postinst, "reconfigure"))
+        self.assertEqual(len(fixture.calls("dkms", "add")), 1, fixture.events())
+        self.assertEqual(len(fixture.calls("dkms", "build")), 2, fixture.events())
+
+    def test_deb_shared_helper_failure_is_not_hidden_by_successful_service_setup(self):
+        fixture = self.lifecycle()
+        postinst = fixture.deb_postinst()
+        fixture.update(fail={"dkms build": 29}, startpre=False)
+        self.assert_script_fails(fixture.run(postinst, "configure"))
+        self.assert_service_order(fixture)
+
+    def test_lifecycle_fixture_refuses_nonprivate_filesystem_writes(self):
+        fixture = self.lifecycle()
+        result = subprocess.run(
+            [str(fixture.bin / "mkdir"), "-p", "/etc/datasafebox-fixture-must-not-exist"],
+            cwd=fixture.root, env=fixture.env, text=True,
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=5,
+        )
+        self.assertEqual(result.returncode, 125, result.stdout + result.stderr)
+        self.assertIn("refusing non-private path", result.stderr)
 
     def write_makefile(self):
         run_stage('DKMS_STAGE_SOURCE_DIR="$1"\nwrite_bundled_trammel_makefile', self.work)

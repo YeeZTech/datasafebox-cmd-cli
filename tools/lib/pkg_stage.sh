@@ -891,9 +891,64 @@ show_retry_hint() {
 }
 
 ensure_dkms_added() {
-  if ! dkms status -m "\${MODULE_NAME}" -v "\${MODULE_VERSION}" 2>/dev/null | grep -q "^\${MODULE_NAME}, \${MODULE_VERSION},"; then
-    dkms add -m "\${MODULE_NAME}" -v "\${MODULE_VERSION}" >/dev/null
+  # DKMS 2/3 report absence as a successful, empty query. A failed query is
+  # not absence, even if it printed a matching record before failing.
+  if dkms_status="\$(dkms status -m "\${MODULE_NAME}" -v "\${MODULE_VERSION}")"; then
+    :
+  else
+    dkms_query_status=\$?
+    [ -z "\${dkms_status}" ] || printf '%s\n' "\${dkms_status}" >&2
+    warn "DKMS status query failed for \${MODULE_NAME}/\${MODULE_VERSION} (exit \${dkms_query_status})."
+    return "\${dkms_query_status}"
   fi
+
+  # Match full names/versions without interpreting them as regexes. Scan all
+  # records: a healthy row must not hide another broken row for this version.
+  if printf '%s\n' "\${dkms_status}" | awk -v module="\${MODULE_NAME}" -v version="\${MODULE_VERSION}" '
+    function trim(value) {
+      sub(/^[[:space:]]+/, "", value)
+      sub(/[[:space:]]+$/, "", value)
+      return value
+    }
+    /^[[:space:]]*$/ { next }
+    {
+      separator = index(\$0, ":")
+      if (!separator) { invalid = 1; next }
+      count = split(substr(\$0, 1, separator - 1), fields, ",")
+      for (i = 1; i <= count; i++) fields[i] = trim(fields[i])
+      if (index(fields[1], "/")) {
+        if (split(fields[1], identity, "/") != 2) { invalid = 1; next }
+        name = identity[1]
+        release = identity[2]
+      } else {
+        if (count < 2) { invalid = 1; next }
+        name = fields[1]
+        release = fields[2]
+      }
+      state = trim(substr(\$0, separator + 1))
+      if (!name || !release ||
+          (state != "added" && state !~ /^(built|installed)([[:space:]]+\(.*\))?$/ &&
+           state !~ /^installed-weak[[:space:]]+from[[:space:]]+[^[:space:]]+$/)) {
+        invalid = 1
+        next
+      }
+      if (name "/" release == module "/" version) registered = 1
+    }
+    END { if (invalid) exit 2; if (!registered) exit 1 }
+  '; then
+    return 0
+  else
+    dkms_status_result=\$?
+    if [ "\${dkms_status_result}" -ne 1 ]; then
+      printf '%s\n' "\${dkms_status}" >&2
+      warn "DKMS status is broken or unrecognized for \${MODULE_NAME}/\${MODULE_VERSION}; repair it before retrying."
+      return 1
+    fi
+  fi
+
+  # Explicitly propagate failures: callers use if !, which disables errexit.
+  dkms add -m "\${MODULE_NAME}" -v "\${MODULE_VERSION}" >/dev/null || return \$?
+  return 0
 }
 
 # Kernels that are installed but not running - typically an upgrade whose
@@ -916,8 +971,9 @@ install_other_kernels() {
       warn "no headers for installed kernel \${kernel_release}: \${MODULE_NAME} is not built for it, and booting it leaves /dev/\${MODULE_NAME} missing. Install its headers and rerun: \$0 install"
       continue
     fi
-    if ! dkms install -m "\${MODULE_NAME}" -v "\${MODULE_VERSION}" -k "\${kernel_release}" --force; then
-      warn "failed to build \${MODULE_NAME} for installed kernel \${kernel_release}; booting it leaves /dev/\${MODULE_NAME} missing."
+    if ! dkms build -m "\${MODULE_NAME}" -v "\${MODULE_VERSION}" -k "\${kernel_release}" --force ||
+       ! dkms install -m "\${MODULE_NAME}" -v "\${MODULE_VERSION}" -k "\${kernel_release}" --force; then
+      warn "failed to build or install \${MODULE_NAME} for installed kernel \${kernel_release}; booting it leaves /dev/\${MODULE_NAME} missing."
     fi
   done
 }
@@ -959,8 +1015,15 @@ install_current_kernel() {
 
   install_other_kernels
 
+  # install --force may reuse a cached build for the same module version.
+  # Refresh it from the currently packaged sources before replacing the .ko.
+  if ! dkms build -m "\${MODULE_NAME}" -v "\${MODULE_VERSION}" -k "\${CURRENT_KERNEL_RELEASE}" --force; then
+    warn "failed to build \${MODULE_NAME} for kernel \${CURRENT_KERNEL_RELEASE}."
+    show_retry_hint
+    return 1
+  fi
   if ! dkms install -m "\${MODULE_NAME}" -v "\${MODULE_VERSION}" -k "\${CURRENT_KERNEL_RELEASE}" --force; then
-    warn "failed to build or install \${MODULE_NAME} for kernel \${CURRENT_KERNEL_RELEASE}."
+    warn "failed to install \${MODULE_NAME} for kernel \${CURRENT_KERNEL_RELEASE}."
     show_retry_hint
     return 1
   fi

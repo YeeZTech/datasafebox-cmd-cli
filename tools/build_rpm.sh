@@ -199,17 +199,11 @@ case "\$1" in
 
     if command -v systemctl >/dev/null 2>&1; then
       systemctl daemon-reload || true
-      # 清掉上一次失败留下的限流状态：服务若在 StartLimitIntervalSec(300s) 内已连败
-      # StartLimitBurst 次，下面的 restart 会被 systemd 直接拒绝（start-limit-hit），
-      # 用户装包失败后立即重装就会撞上。
-      systemctl reset-failed dvagent.service dvweb.service >/dev/null 2>&1 || true
+      # 这里只准备服务；网关也不能提前启动，否则 Requires 会连带拉起 dvagent，
+      # 其 ExecStartPre 会在模块 helper 之前进入 DKMS。
       systemctl enable dvagent.service || true
-      systemctl restart dvagent.service || true
-      # 网关依赖 dvagent，放在其后启动。dvagent 是 Type=simple，restart 返回时它未必
-      # 已在监听（要先恢复运行中的实例）；dvwebd 启动时会自己等它就绪。
       if [ -x '${APP_DIR}/bin/dvwebd' ]; then
         systemctl enable dvweb.service || true
-        systemctl restart dvweb.service || true
       fi
     fi
     ;;
@@ -231,9 +225,11 @@ fi
 
 if command -v systemctl >/dev/null 2>&1; then
   systemctl daemon-reload || true
+  # 模块 helper 已执行完毕，再清掉上次失败的 start-limit-hit 状态并按依赖顺序启动。
+  systemctl reset-failed dvagent.service dvweb.service >/dev/null 2>&1 || true
   systemctl enable dvagent.service || true
   systemctl restart dvagent.service || true
-  # 网关依赖 dvagent，放在其后启动。
+  # 网关依赖 dvagent，放在其后启动。Type=simple 的 agent 未必已监听，网关会等待就绪。
   if [ -x '${APP_DIR}/bin/dvwebd' ]; then
     systemctl enable dvweb.service || true
     systemctl restart dvweb.service || true
