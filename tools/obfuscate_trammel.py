@@ -214,6 +214,10 @@ EXTERNAL_MACRO_NAMES = {
     "FT_LSM_HAS_FILE_IOCTL",
     "FT_LSM_HAS_FILE_IOCTL_COMPAT",
     "FT_LSM_HAS_DIRECTORY_TOPOLOGY",
+    "FT_LSM_HAS_NFS_MOUNT_OPTS",
+    "FT_NFS_MOUNT_API",
+    "FT_NFS_FTRACE_REGS",
+    "FT_NFS_FTRACE_PTREGS",
     "FT_LSM_HAS_HLIST",
     "FT_LSM_FILE_OPEN_HAS_CRED",
     "FT_TASK_KILL_USES_KERNEL_SIGINFO",
@@ -1842,18 +1846,20 @@ def substitute_condition_expression(
     boolean_conditions: Dict[str, str],
 ) -> str:
     ident_match = IDENT_ONLY_RE.match(expr)
-    if ident_match is None:
-        return expr.strip()
-
-    name = ident_match.group(1)
-    if name in EXTERNAL_MACRO_NAMES:
-        # Hoisted includes precede local defaults; an unset probe means false.
-        return f"defined({name}) && {name}"
-    if name in boolean_conditions:
-        return boolean_conditions[name]
-    if name in simple_values:
-        return simple_values[name].strip()
-    return expr.strip()
+    if ident_match is not None:
+        name = ident_match.group(1)
+        if name in boolean_conditions:
+            expr = boolean_conditions[name]
+        elif name in simple_values and name not in EXTERNAL_MACRO_NAMES:
+            expr = simple_values[name].strip()
+    # Hoisted includes precede local probe defaults. Guard each external term
+    # in composite gates too, without rewriting the operand of defined(...).
+    return re.sub(
+        r"\bdefined\s*(?:\(\s*[A-Za-z_]\w*\s*\)|[A-Za-z_]\w*)|\b[A-Za-z_]\w*\b",
+        lambda match: f"(defined({match.group(0)}) ? {match.group(0)} : 0)"
+        if match.group(0) in EXTERNAL_MACRO_NAMES else match.group(0),
+        expr.strip(),
+    )
 
 
 def rewrite_condition_line(
