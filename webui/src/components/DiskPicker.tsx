@@ -15,19 +15,27 @@ export function DiskPicker({ open, onPick, onClose }: {
 }) {
   const t = useT();
   const [devices, setDevices] = useState<BlockDevice[]>([]);
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [selected, setSelected] = useState<BlockDevice | null>(null);
 
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      setDevices([]);
+      setSelected(null);
+      setLoading(true);
+      return;
+    }
+    let active = true;
+    setDevices([]);
     setLoading(true);
     setError("");
     setSelected(null);
     fsApi.disks()
-      .then((result) => setDevices(result.devices ?? []))
-      .catch((e) => setError(errorText(e)))
-      .finally(() => setLoading(false));
+      .then((result) => { if (active) setDevices(result.devices ?? []); })
+      .catch((e) => { if (active) { setDevices([]); setSelected(null); setError(errorText(e)); } })
+      .finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
   }, [open]);
 
   if (!open) return null;
@@ -41,7 +49,7 @@ export function DiskPicker({ open, onPick, onClose }: {
       footer={
         <>
           <Button onClick={onClose}>{t("common.cancel")}</Button>
-          <Button variant="primary" disabled={!selected} onClick={() => { if (selected) { onPick(selected); onClose(); } }}>
+          <Button variant="primary" disabled={!selected || loading || !!error} onClick={() => { if (selected && !loading && !error) { onPick(selected); onClose(); } }}>
             {t("common.select")}
           </Button>
         </>
@@ -74,7 +82,7 @@ export function DiskPicker({ open, onPick, onClose }: {
             return (
               <div
                 key={device.path}
-                onClick={() => { if (device.eligible) setSelected(device); }}
+                onClick={() => { if (device.eligible && !loading && !error) setSelected(device); }}
                 style={{
                   display: "flex", alignItems: "center", gap: 12,
                   padding: "12px", fontSize: "13px",

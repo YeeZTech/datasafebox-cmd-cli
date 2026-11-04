@@ -79,6 +79,7 @@ bool IsDeniedPath(const std::string& canonical_path);
 bool ListDirectory(const std::string& path, const ListOptions& options, DirListing* out,
                    int* error_code, std::string* error);
 
+// 探测失败时返回空列表并填 error；未知元数据绝不作为空白盘放行。
 // 枚举可作为 `dv instance create --disk` 目标的块设备（含不可用者，附中文原因）。
 //
 // occupied_by：设备路径 -> 占用它的安全域实例编号。已授权但尚未启动的实例的加密盘
@@ -86,7 +87,7 @@ bool ListDirectory(const std::string& path, const ListOptions& options, DirListi
 // 这里的自由函数不碰 CoreLib，故由调用方（守护进程）枚举全部安全域下未被拒绝的
 // 实例、按 disk_partition 建好这张表再传进来。
 std::vector<BlockDevice> ListBlockDevices(
-    const std::map<std::string, std::string>& occupied_by = {});
+    const std::map<std::string, std::string>& occupied_by = {}, std::string* error = nullptr);
 
 }  // namespace fs_browser
 }  // namespace daemon_rt

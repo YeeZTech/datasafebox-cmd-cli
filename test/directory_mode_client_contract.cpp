@@ -5,6 +5,7 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonDocument>
+#include <QJsonArray>
 #include <QTemporaryDir>
 #include <atomic>
 #include <iostream>
@@ -24,6 +25,7 @@
 #include "web/api_routes.h"
 #include "web/instance_create_policy.h"
 #include "web/json_mapper.h"
+#include "web/web_session.h"
 
 #define CHECK(condition)                                                \
   do {                                                                  \
@@ -41,6 +43,7 @@ class MockAgent final : public wire::DvAgent::Service {
   std::atomic<int> creates{0};
   std::atomic<int> starts{0};
   std::atomic<int> deletes{0};
+  std::atomic<bool> disk_failure{false};
   std::mutex mutex;
   wire::InstanceInfo instance;
   wire::InstanceInfo created;
@@ -118,6 +121,22 @@ class MockAgent final : public wire::DvAgent::Service {
     std::lock_guard<std::mutex> lock(mutex);
     instance.set_access_active(true);
     *out->mutable_instance() = instance;
+    return grpc::Status::OK;
+  }
+  grpc::Status ListBlockDevices(grpc::ServerContext*, const wire::Empty*,
+                                wire::BlockDeviceListReply* out) override {
+    ++calls;
+    auto* disk = out->add_devices();
+    disk->set_path("/dev/synthetic-only");
+    disk->set_fs_type("ext4");
+    disk->set_label("archive");
+    disk->set_model("fixture");
+    disk->set_eligible(true);
+    if (disk_failure) {
+      // Even a faulty peer carrying a row with an error must not yield HTTP success.
+      out->mutable_status()->set_code(1);
+      out->mutable_status()->set_message("disk discovery unavailable");
+    }
     return grpc::Status::OK;
   }
   grpc::Status ResolvePath(grpc::ServerContext*, const wire::ResolvePathRequest* req,
@@ -399,6 +418,32 @@ int main(int argc, char** argv) {
                                 "application/json");
     CHECK(response && response->status == 400);
     CHECK(mock.calls == before);
+  }
+  {
+    // Real authentication confined to the disposable DV_DATA_DIR; the cookie
+    // identity matches MockAgent::WhoAmI rather than bypassing the guard.
+    const int before = mock.calls;
+    auto response = client.Get("/api/fs/disks");
+    CHECK(response && response->status == 401 && mock.calls == before);
+    QString auth_error;
+    CHECK(web::SessionSigner::Init(&auth_error));
+    const httplib::Headers headers{{"Cookie", std::string(web::SessionSigner::kCookieName) + "=" +
+        web::SessionSigner::Issue(QStringLiteral("user"), QStringLiteral("fixture"), 3600)}};
+    response = client.Get("/api/fs/disks", headers);
+    CHECK(response && response->status == 200);
+    const auto body = QJsonDocument::fromJson(QByteArray::fromStdString(response->body)).object();
+    const auto devices = body.value("devices").toArray();
+    CHECK(devices.size() == 1 && devices[0].toObject().value("fsType").toString() == "ext4");
+    CHECK(devices[0].toObject().value("eligible").toBool());
+    CHECK(devices[0].toObject().value("label").toString() == "archive");
+    mock.disk_failure = true;
+    response = client.Get("/api/fs/disks", headers);
+    CHECK(response && response->status == 500);
+    const auto failure = QJsonDocument::fromJson(QByteArray::fromStdString(response->body)).object();
+    CHECK(failure.value("code").toInt() == 1);
+    CHECK(failure.value("message").toString() == "disk discovery unavailable");
+    CHECK(!failure.contains("devices") && response->body.find("synthetic-only") == std::string::npos);
+    mock.disk_failure = false;
   }
   CHECK(web::IsDeviceOnlyInstanceCreate(QJsonObject{{"diskPartition", "/dev/mock"}}));
   CHECK(web::IsDeviceOnlyInstanceCreate(QJsonObject{{"storageMode", "encrypted_device"}}));

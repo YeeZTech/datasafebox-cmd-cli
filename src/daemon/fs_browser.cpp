@@ -1,4 +1,5 @@
 #include "daemon/fs_browser.h"
+#include "daemon/fs_browser_internal.h"
 
 #include <QDateTime>
 #include <QDir>
@@ -7,20 +8,37 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
-#include <QProcess>
+#include <QElapsedTimer>
+#include <QStandardPaths>
+#include <QRegularExpression>
 #include <QString>
 #include <QStringList>
 #include <algorithm>
+#include <cerrno>
+#include <cmath>
+#include <chrono>
+#include <condition_variable>
 #include <fstream>
+#include <iostream>
+#include <mutex>
+#include <set>
 #include <sstream>
+#include <thread>
 #include <utility>
 
+#include <dirent.h>
+#include <fcntl.h>
+#include <poll.h>
+#include <signal.h>
 #include <limits.h>
 #include <stdlib.h>
 #include <sys/stat.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
 #include "bridge/app_paths.h"
+
+extern char** environ;
 
 namespace daemon_rt {
 namespace fs_browser {
@@ -58,62 +76,374 @@ std::string DefaultStartPath() {
   return "/";
 }
 
-// /proc/self/mountinfo 里所有已挂载的设备源，用于判定块设备是否被占用。
-// 复用 mountinfo 而不是 mount(8)：无需外部进程，且给的是内核视角的真值。
-std::vector<std::pair<std::string, std::string>> ReadMountedSources() {
-  std::vector<std::pair<std::string, std::string>> mounts;  // (source, mount_point)
-  std::ifstream mountinfo("/proc/self/mountinfo");
-  if (!mountinfo.is_open()) {
-    return mounts;
+// Unknown metadata must never be interpreted as an unused/blank device.
+struct MountSnapshot {
+  std::map<std::string, std::string> points;  // major:minor -> decoded mountpoint
+  std::string root_source;
+};
+
+bool DeviceIdentity(const QString& value) {
+  static const QRegularExpression pattern(QStringLiteral("^[0-9]+:[0-9]+$"));
+  if (!pattern.match(value).hasMatch()) return false;
+  bool major_ok = false, minor_ok = false;
+  value.section(':', 0, 0).toUInt(&major_ok);
+  value.section(':', 1, 1).toUInt(&minor_ok);
+  return major_ok && minor_ok &&
+         QString::number(value.section(':', 0, 0).toUInt()) + ':' +
+                 QString::number(value.section(':', 1, 1).toUInt()) == value;
+}
+
+bool DecodeMountField(const std::string& raw, std::string* decoded) {
+  decoded->clear();
+  for (size_t i = 0; i < raw.size(); ++i) {
+    if (raw[i] != '\\') { decoded->push_back(raw[i]); continue; }
+    if (i + 3 >= raw.size()) return false;
+    const std::string escape = raw.substr(i + 1, 3);
+    if (escape == "040") decoded->push_back(' ');
+    else if (escape == "011") decoded->push_back('\t');
+    else if (escape == "012") decoded->push_back('\n');
+    else if (escape == "134") decoded->push_back('\\');
+    else return false;
+    i += 3;
   }
+  return true;
+}
+
+bool ReadMountedSources(const std::string& path, MountSnapshot* mounts, std::string* error) {
+  std::ifstream input(path);
+  if (!input.is_open()) { *error = "mountinfo unavailable"; return false; }
   std::string line;
-  while (std::getline(mountinfo, line)) {
-    // 格式: id parent major:minor root mount_point options... - fstype source super_options
+  bool root_seen = false;
+  while (std::getline(input, line)) {
     std::istringstream iss(line);
     std::vector<std::string> fields;
-    std::string field;
-    while (iss >> field) {
-      fields.push_back(field);
-    }
+    for (std::string field; iss >> field;) fields.push_back(field);
     const auto separator = std::find(fields.begin(), fields.end(), "-");
-    if (separator == fields.end() || fields.size() < 5) {
-      continue;
+    const size_t index = static_cast<size_t>(separator - fields.begin());
+    if (separator == fields.end() || index < 6 || index + 4 != fields.size() ||
+        !DeviceIdentity(ToQ(fields[2]))) {
+      *error = "mountinfo malformed"; return false;
     }
-    const size_t source_index = static_cast<size_t>(separator - fields.begin()) + 2;
-    if (source_index < fields.size()) {
-      mounts.emplace_back(fields[source_index], fields[4]);
+    std::string point, source, root;
+    if (!DecodeMountField(fields[4], &point) || point.empty() || point[0] != '/' ||
+        !DecodeMountField(fields[3], &root) || root.empty() || root[0] != '/' ||
+        !DecodeMountField(fields[index + 2], &source)) {
+      *error = "mountinfo invalid path"; return false;
     }
+    mounts->points.emplace(fields[2], point);
+    if (point == "/") { root_seen = true; mounts->root_source = source; }
   }
-  return mounts;
-}
-
-// lsblk 一次给全 fstype/label/mountpoint/model，比逐个 sysfs 文件拼可靠得多。
-// 不可用时（精简系统/容器）回退到纯 sysfs，功能降级但不报错。
-bool RunLsblk(QJsonDocument* out) {
-  QProcess process;
-  process.start(QStringLiteral("lsblk"),
-                {QStringLiteral("-J"), QStringLiteral("-b"), QStringLiteral("-o"),
-                 QStringLiteral("NAME,PATH,SIZE,FSTYPE,LABEL,MOUNTPOINT,RM,MODEL,TYPE,MAJ:MIN")});
-  if (!process.waitForStarted(3000) || !process.waitForFinished(5000)) {
-    process.kill();
+  if (input.bad() || !root_seen) {
+    *error = input.bad() ? "mountinfo read failed" : "mountinfo missing root mount";
     return false;
   }
-  if (process.exitStatus() != QProcess::NormalExit || process.exitCode() != 0) {
-    return false;
-  }
-  QJsonParseError error{};
-  *out = QJsonDocument::fromJson(process.readAllStandardOutput(), &error);
-  return error.error == QJsonParseError::NoError && out->isObject();
+  return true;
 }
 
-// 承载根文件系统的那块设备一定不能拿去做实例盘（会被格式化）。
-std::string RootBackingSource() {
-  for (const auto& mount : ReadMountedSources()) {
-    if (mount.second == "/") {
-      return mount.first;
+// A SIGKILL cannot complete while a child is in uninterruptible kernel I/O.
+// Retain ownership outside the serialized bridge, with at most one pending
+// child. Further discovery fails closed until that child has been reaped.
+class LsblkChildSupervisor {
+ public:
+  LsblkChildSupervisor() : worker_([this] { Reap(); }) {}
+  ~LsblkChildSupervisor() {
+    {
+      std::lock_guard<std::mutex> lock(mutex_);
+      stopping_ = true;
+    }
+    changed_.notify_one();
+    worker_.join();
+  }
+  bool Pending() {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return child_ != 0;
+  }
+  void Adopt(pid_t child) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    child_ = child;
+    changed_.notify_one();
+  }
+  std::mutex operation;
+
+ private:
+  void Reap() {
+    std::unique_lock<std::mutex> lock(mutex_);
+    for (;;) {
+      if (child_ != 0) {
+        int status = 0;
+        const pid_t result = ::waitpid(child_, &status, WNOHANG);
+        if (result == child_ || (result < 0 && errno == ECHILD)) {
+          child_ = 0;
+          std::cerr << "[fs_browser] lsblk delayed cleanup complete\n";
+        }
+      }
+      if (stopping_) {
+        if (child_ != 0) {
+          // Process teardown must not wait for device I/O. The kernel retains
+          // the pending kill and reparents this child when the daemon exits.
+          ::kill(child_, SIGKILL);
+          std::cerr << "[fs_browser] lsblk cleanup pending at process exit\n";
+        }
+        return;
+      }
+      if (child_ == 0) changed_.wait(lock);
+      else changed_.wait_for(lock, std::chrono::milliseconds(20));
     }
   }
-  return std::string();
+  std::mutex mutex_;
+  std::condition_variable changed_;
+  pid_t child_ = 0;
+  bool stopping_ = false;
+  std::thread worker_;
+};
+
+std::string BoundedStderr(const QByteArray& data) {
+  QString text = QString::fromLocal8Bit(data.left(240));
+  text.replace(QRegularExpression(QStringLiteral("[\\x00-\\x1f\\x7f]")), QStringLiteral(" "));
+  return ToStd(text);
+}
+
+bool RunLsblk(const internal::DiskProbe& probe, QJsonDocument* out, std::string* error) {
+  static LsblkChildSupervisor supervisor;
+  std::lock_guard<std::mutex> operation(supervisor.operation);
+  if (supervisor.Pending()) {
+    *error = "lsblk previous timeout cleanup pending; discovery not started";
+    return false;
+  }
+  const QByteArray program = QFile::encodeName(QStandardPaths::findExecutable(ToQ(probe.lsblk_program)));
+  if (program.isEmpty()) { *error = "lsblk start failed; executable unavailable"; return false; }
+
+  // Native pipes/waitpid avoid the unbounded QProcess destructor wait on kill.
+  // The exec-status pipe closes on successful exec, preserving a start deadline.
+  int pipes[3][2] = {{-1, -1}, {-1, -1}, {-1, -1}};
+  auto close_pipes = [&] {
+    for (auto& pair : pipes) for (int& fd : pair) {
+      if (fd >= 0) ::close(fd);
+      fd = -1;
+    }
+  };
+  for (auto& pair : pipes) {
+    if (::pipe2(pair, O_CLOEXEC) != 0) {
+      close_pipes(); *error = "lsblk start failed; pipe unavailable"; return false;
+    }
+    // Keep pipe descriptors away from stdio even if the daemon inherited a
+    // closed standard descriptor; child dup2/close must not alias a pipe end.
+    for (int& fd : pair) {
+      if (fd > STDERR_FILENO) continue;
+      const int replacement = ::fcntl(fd, F_DUPFD_CLOEXEC, STDERR_FILENO + 1);
+      if (replacement < 0) {
+        close_pipes(); *error = "lsblk start failed; pipe descriptor setup failed"; return false;
+      }
+      ::close(fd);
+      fd = replacement;
+    }
+    if (::fcntl(pair[0], F_SETFL, O_NONBLOCK) < 0) {
+      close_pipes(); *error = "lsblk start failed; pipe setup failed"; return false;
+    }
+  }
+  // EL8 util-linux 2.32 lacks PATH. KNAME is the kernel basename, not tree text.
+  char* const args[] = {const_cast<char*>(program.constData()), const_cast<char*>("-J"),
+      const_cast<char*>("-b"), const_cast<char*>("--tree"), const_cast<char*>("-o"),
+      const_cast<char*>("NAME,KNAME,SIZE,FSTYPE,LABEL,MOUNTPOINT,RM,MODEL,TYPE,MAJ:MIN"), nullptr};
+  const char* executable = program.constData();
+  char** const environment = environ;
+  const pid_t child = ::fork();
+  if (child == 0) {
+    // Only async-signal-safe calls between fork and exec in this threaded daemon.
+    if (::dup2(pipes[0][1], STDOUT_FILENO) >= 0 &&
+        ::dup2(pipes[1][1], STDERR_FILENO) >= 0) {
+      ::close(pipes[0][0]); ::close(pipes[0][1]);
+      ::close(pipes[1][0]); ::close(pipes[1][1]); ::close(pipes[2][0]);
+      ::execve(executable, args, environment);
+    }
+    const int exec_error = errno;
+    (void)::write(pipes[2][1], &exec_error, sizeof(exec_error));
+    ::_exit(127);
+  }
+  if (child < 0) {
+    const int fork_error = errno;
+    close_pipes(); *error = "lsblk start failed; fork errno=" + std::to_string(fork_error);
+    return false;
+  }
+  for (auto& pair : pipes) { ::close(pair[1]); pair[1] = -1; }
+  QByteArray output, diagnostic;
+  int status = 0;
+  bool reaped = false, started = false, ended[2] = {false, false}, oversized = false;
+  QElapsedTimer deadline;
+  deadline.start();
+  auto drain = [&](int index, QByteArray* bytes, int limit) {
+    char buffer[4096];
+    // Bound each drain too: continuous writes cannot defeat the deadline.
+    for (int n = 0; !ended[index] && n < 64; ++n) {
+      const ssize_t count = ::read(pipes[index][0], buffer, sizeof(buffer));
+      if (count == 0) ended[index] = true;
+      if (count <= 0) break;
+      const int room = std::max(0, limit - bytes->size());
+      if (index == 0 && count > room) oversized = true;
+      bytes->append(buffer, std::min<int>(count, room));
+    }
+  };
+  for (;;) {
+    drain(0, &output, 8 * 1024 * 1024);
+    drain(1, &diagnostic, 240);
+    if (!started) {
+      int exec_error = 0;
+      const ssize_t count = ::read(pipes[2][0], &exec_error, sizeof(exec_error));
+      if (count > 0) {
+        *error = "lsblk start failed; exec errno=" + std::to_string(exec_error); break;
+      }
+      if (count == 0) { started = true; deadline.restart(); }
+      else if (errno != EAGAIN && errno != EINTR) {
+        *error = "lsblk start failed; exec status unavailable"; break;
+      }
+    }
+    const pid_t result = ::waitpid(child, &status, WNOHANG);
+    if (result == child) { reaped = true; break; }
+    if (result < 0 && errno != EINTR) {
+      reaped = errno == ECHILD;
+      *error = "lsblk wait failed; errno=" + std::to_string(errno); break;
+    }
+    if (deadline.elapsed() >= (started ? probe.finish_timeout_ms : probe.start_timeout_ms)) {
+      *error = started ? "lsblk timeout" : "lsblk start failed; timeout"; break;
+    }
+    if (oversized) { *error = "lsblk output limit exceeded"; break; }
+    pollfd ready[] = {{ended[0] ? -1 : pipes[0][0], POLLIN, 0},
+                      {ended[1] ? -1 : pipes[1][0], POLLIN, 0},
+                      {started ? -1 : pipes[2][0], POLLIN, 0}};
+    ::poll(ready, 3, 10);
+  }
+  if (!reaped) {
+    ::kill(child, SIGKILL);
+    QElapsedTimer grace;
+    grace.start();
+    while (grace.elapsed() < probe.kill_timeout_ms) {
+      const pid_t result = ::waitpid(child, &status, WNOHANG);
+      if (result == child || (result < 0 && errno == ECHILD)) { reaped = true; break; }
+      ::poll(nullptr, 0, 5);
+    }
+    if (!reaped) supervisor.Adopt(child);
+    *error += reaped ? "; cleanup=reaped" : "; cleanup=supervised";
+  }
+  drain(0, &output, 8 * 1024 * 1024);
+  drain(1, &diagnostic, 240);
+  close_pipes();
+  if (oversized) *error = "lsblk output limit exceeded";
+  if (!error->empty()) { *error += "; stderr=" + BoundedStderr(diagnostic); return false; }
+  if (!WIFEXITED(status) || WEXITSTATUS(status) != 0) {
+    *error = "lsblk exit=" + std::to_string(WIFEXITED(status) ? WEXITSTATUS(status) : WTERMSIG(status)) +
+             " abnormal=" + std::to_string(!WIFEXITED(status)) +
+             "; stderr=" + BoundedStderr(diagnostic);
+    return false;
+  }
+  QJsonParseError parse{};
+  *out = QJsonDocument::fromJson(output, &parse);
+  if (parse.error != QJsonParseError::NoError || !out->isObject()) {
+    *error = "lsblk JSON category=" + std::to_string(parse.error) +
+             " offset=" + std::to_string(parse.offset);
+    return false;
+  }
+  return true;
+}
+
+bool ReadDirectory(const std::string& path, std::set<std::string>* entries) {
+  DIR* dir = ::opendir(path.c_str());
+  if (!dir) return false;
+  errno = 0;
+  while (const dirent* entry = ::readdir(dir)) {
+    const std::string name(entry->d_name);
+    if (name != "." && name != "..") entries->insert(name);
+  }
+  const int read_error = errno;
+  const int close_error = ::closedir(dir);
+  return read_error == 0 && close_error == 0;
+}
+
+bool ValidateNode(const QJsonObject& node, const internal::DiskProbe& probe,
+                  std::string* error, int depth = 0) {
+  if (depth > 64) { *error = "lsblk topology too deep"; return false; }
+  for (const char* key : {"name", "kname", "type", "maj:min"}) {
+    if (!node.value(QLatin1String(key)).isString() ||
+        node.value(QLatin1String(key)).toString().isEmpty()) {
+      *error = std::string("lsblk missing/invalid ") + key; return false;
+    }
+  }
+  for (const char* key : {"fstype", "mountpoint", "label", "model"}) {
+    const QJsonValue value = node.value(QLatin1String(key));
+    if (!value.isString() && !value.isNull()) {
+      *error = std::string("lsblk missing/invalid ") + key; return false;
+    }
+  }
+  const QString kname = node.value(QStringLiteral("kname")).toString();
+  static const QRegularExpression kernel_name(QStringLiteral("^[A-Za-z0-9_!+.-]+$"));
+  if (!kernel_name.match(kname).hasMatch() || kname == "." || kname == ".." ||
+      !DeviceIdentity(node.value(QStringLiteral("maj:min")).toString())) {
+    *error = "lsblk invalid kernel identity"; return false;
+  }
+  const QJsonValue size = node.value(QStringLiteral("size"));
+  bool size_ok = false;
+  if (size.isString()) {
+    static const QRegularExpression digits(QStringLiteral("^[0-9]+$"));
+    size.toString().toULongLong(&size_ok);
+    size_ok = size_ok && digits.match(size.toString()).hasMatch();
+  } else if (size.isDouble()) {
+    const double value = size.toDouble();
+    size_ok = std::isfinite(value) && value >= 0 && value < std::ldexp(1.0, 64) &&
+              std::floor(value) == value;
+  }
+  const QJsonValue rm = node.value(QStringLiteral("rm"));
+  if (!size_ok || !(rm.isBool() || (rm.isDouble() && (rm.toDouble() == 0 || rm.toDouble() == 1)) ||
+                   (rm.isString() && (rm.toString() == "0" || rm.toString() == "1")))) {
+    *error = "lsblk invalid size/removable"; return false;
+  }
+  if (node.contains(QStringLiteral("children")) &&
+      !node.value(QStringLiteral("children")).isArray()) {
+    *error = "lsblk invalid children"; return false;
+  }
+  std::set<std::string> reported_holders, reported_parts;
+  for (const QJsonValue& value : node.value(QStringLiteral("children")).toArray()) {
+    if (!value.isObject() || !ValidateNode(value.toObject(), probe, error, depth + 1)) {
+      if (error->empty()) *error = "lsblk invalid child node";
+      return false;
+    }
+    const QJsonObject child = value.toObject();
+    (child.value(QStringLiteral("type")).toString() == "part" ? reported_parts : reported_holders)
+        .insert(ToStd(child.value(QStringLiteral("kname")).toString()));
+  }
+  const QString type = node.value(QStringLiteral("type")).toString();
+  if (type != "disk" && type != "part") return true;
+  const std::string sys = probe.sys_class_block + "/" + ToStd(kname);
+  QFile dev(ToQ(sys + "/dev"));
+  if (!dev.open(QIODevice::ReadOnly) ||
+      QString::fromUtf8(dev.readAll()).trimmed() != node.value(QStringLiteral("maj:min")).toString() ||
+      dev.error() != QFile::NoError) {
+    *error = "sysfs device identity unavailable/inconsistent"; return false;
+  }
+  std::set<std::string> holders;
+  if (!ReadDirectory(sys + "/holders", &holders) || holders != reported_holders) {
+    *error = "sysfs holders unavailable/inconsistent with lsblk"; return false;
+  }
+  if (type == "disk") {
+    std::set<std::string> entries, partitions;
+    if (!ReadDirectory(sys, &entries)) { *error = "sysfs partitions unavailable"; return false; }
+    for (const std::string& entry : entries) {
+      struct stat st{};
+      if (::stat((sys + "/" + entry + "/partition").c_str(), &st) == 0) {
+        partitions.insert(entry);
+      } else if (errno != ENOENT && errno != ENOTDIR) {
+        *error = "sysfs partition metadata unavailable"; return false;
+      }
+    }
+    if (partitions != reported_parts) {
+      *error = "sysfs partitions inconsistent with lsblk"; return false;
+    }
+  }
+  return true;
+}
+
+std::string NodeMount(const QJsonObject& node, const MountSnapshot& mounts) {
+  const auto found = mounts.points.find(ToStd(node.value(QStringLiteral("maj:min")).toString()));
+  return found != mounts.points.end() ? found->second
+      : ToStd(node.value(QStringLiteral("mountpoint")).toString());
 }
 
 // 一个节点自身之下（分区表 / LVM / dm-crypt 映射等）是否已经"长出"了别的设备，
@@ -126,7 +456,7 @@ struct DescendantInfo {
   std::string mount_point;           // 子孙中第一个非空挂载点，空表示都没挂载
 };
 
-DescendantInfo InspectDescendants(const QJsonObject& node) {
+DescendantInfo InspectDescendants(const QJsonObject& node, const MountSnapshot& mounts) {
   DescendantInfo info;
   for (const QJsonValue& child_value : node.value(QStringLiteral("children")).toArray()) {
     if (!child_value.isObject()) {
@@ -137,11 +467,11 @@ DescendantInfo InspectDescendants(const QJsonObject& node) {
     if (ToStd(child.value(QStringLiteral("type")).toString()) == "part") {
       info.has_partition_child = true;
     }
-    const std::string child_mount = ToStd(child.value(QStringLiteral("mountpoint")).toString());
+    const std::string child_mount = NodeMount(child, mounts);
     if (info.mount_point.empty() && !child_mount.empty()) {
       info.mount_point = child_mount;
     }
-    const DescendantInfo nested = InspectDescendants(child);
+    const DescendantInfo nested = InspectDescendants(child, mounts);
     info.has_partition_child = info.has_partition_child || nested.has_partition_child;
     if (info.mount_point.empty()) {
       info.mount_point = nested.mount_point;
@@ -233,24 +563,24 @@ void EvaluateEligibility(BlockDevice* device, const std::string& type,
   device->eligible = true;
 }
 
-void CollectFromLsblkNode(const QJsonObject& node, const std::string& root_source,
+void CollectFromLsblkNode(const QJsonObject& node, const MountSnapshot& mounts,
+                          const internal::DiskProbe& probe,
                           const std::map<std::string, std::string>& occupied_by,
                           std::vector<BlockDevice>* out, const std::string& parent_model) {
   BlockDevice device;
   device.name = ToStd(node.value(QStringLiteral("name")).toString());
-  device.path = ToStd(node.value(QStringLiteral("path")).toString());
-  if (device.path.empty() && !device.name.empty()) {
-    device.path = "/dev/" + device.name;
-  }
+  device.path = CanonicalizePath(probe.device_root + "/" +
+                                 ToStd(node.value(QStringLiteral("kname")).toString()));
   const QJsonValue size = node.value(QStringLiteral("size"));
   device.size_bytes =
       size.isString() ? size.toString().toULongLong() : static_cast<uint64_t>(size.toDouble());
   device.fs_type = ToStd(node.value(QStringLiteral("fstype")).toString());
   device.label = ToStd(node.value(QStringLiteral("label")).toString());
-  device.mount_point = ToStd(node.value(QStringLiteral("mountpoint")).toString());
+  device.mount_point = NodeMount(node, mounts);
   const QJsonValue removable = node.value(QStringLiteral("rm"));
   device.removable =
-      removable.isString() ? removable.toString() == QStringLiteral("1") : removable.toBool();
+      removable.isString() ? removable.toString() == QStringLiteral("1")
+                           : (removable.isBool() ? removable.toBool() : removable.toDouble() == 1);
   device.model = ToStd(node.value(QStringLiteral("model")).toString());
   if (device.model.empty()) {
     device.model = parent_model;
@@ -261,7 +591,7 @@ void CollectFromLsblkNode(const QJsonObject& node, const std::string& root_sourc
   const int major_number = maj_min.section(QLatin1Char(':'), 0, 0).toInt();
 
   const auto occupied_it = occupied_by.find(device.path);
-  EvaluateEligibility(&device, type, root_source, InspectDescendants(node), major_number,
+  EvaluateEligibility(&device, type, mounts.root_source, InspectDescendants(node, mounts), major_number,
                       occupied_it != occupied_by.end() ? occupied_it->second : std::string());
   if (type == "part" || type == "disk") {
     out->push_back(device);
@@ -269,57 +599,9 @@ void CollectFromLsblkNode(const QJsonObject& node, const std::string& root_sourc
 
   for (const QJsonValue& child : node.value(QStringLiteral("children")).toArray()) {
     if (child.isObject()) {
-      CollectFromLsblkNode(child.toObject(), root_source, occupied_by, out, device.model);
+      CollectFromLsblkNode(child.toObject(), mounts, probe, occupied_by, out, device.model);
     }
   }
-}
-
-std::string ReadSysfsLine(const QString& path) {
-  QFile file(path);
-  if (!file.open(QIODevice::ReadOnly | QIODevice::Text)) {
-    return std::string();
-  }
-  return ToStd(QString::fromUtf8(file.readLine()).trimmed());
-}
-
-// lsblk 不可用时的降级路径：只从 sysfs 拿名字/容量/可移动位，拿不到 fstype/label。
-std::vector<BlockDevice> ListBlockDevicesFromSysfs(
-    const std::map<std::string, std::string>& occupied_by) {
-  std::vector<BlockDevice> devices;
-  const std::string root_source = RootBackingSource();
-  const auto mounts = ReadMountedSources();
-
-  QDir sys_block(QStringLiteral("/sys/block"));
-  for (const QString& disk : sys_block.entryList(QDir::Dirs | QDir::NoDotAndDotDot)) {
-    const QString disk_dir = sys_block.filePath(disk);
-    const std::string model = ReadSysfsLine(disk_dir + QStringLiteral("/device/model"));
-    QDir disk_entry(disk_dir);
-    for (const QString& part :
-         disk_entry.entryList(QStringList() << disk + QStringLiteral("*"), QDir::Dirs)) {
-      BlockDevice device;
-      device.name = ToStd(part);
-      device.path = "/dev/" + device.name;
-      device.model = model;
-      // sysfs 的 size 单位是 512 字节扇区。
-      device.size_bytes =
-          ToQ(ReadSysfsLine(disk_entry.filePath(part) + QStringLiteral("/size"))).toULongLong() *
-          512ULL;
-      device.removable = ReadSysfsLine(disk_dir + QStringLiteral("/removable")) == "1";
-      for (const auto& mount : mounts) {
-        if (mount.first == device.path) {
-          device.mount_point = mount.second;
-          break;
-        }
-      }
-      // 降级路径没有 lsblk 的树形结构（拿不到子设备/挂载/主设备号），只能按
-      // "无子设备、非软驱" 处理——这里枚举的都是分区子目录，本就不会遇到软驱。
-      const auto occupied_it = occupied_by.find(device.path);
-      EvaluateEligibility(&device, "part", root_source, DescendantInfo{}, /*major_number=*/0,
-                          occupied_it != occupied_by.end() ? occupied_it->second : std::string());
-      devices.push_back(device);
-    }
-  }
-  return devices;
 }
 
 }  // namespace
@@ -486,19 +768,45 @@ bool ListDirectory(const std::string& path, const ListOptions& options, DirListi
   return true;
 }
 
-std::vector<BlockDevice> ListBlockDevices(const std::map<std::string, std::string>& occupied_by) {
+namespace internal {
+std::vector<BlockDevice> ListBlockDevicesWithProbe(
+    const DiskProbe& probe, const std::map<std::string, std::string>& occupied_by,
+    std::string* error) {
+  if (error) error->clear();
+  std::string failure;
   QJsonDocument document;
-  if (!RunLsblk(&document)) {
-    return ListBlockDevicesFromSysfs(occupied_by);
-  }
-  std::vector<BlockDevice> devices;
-  const std::string root_source = RootBackingSource();
-  for (const QJsonValue& node : document.object().value(QStringLiteral("blockdevices")).toArray()) {
-    if (node.isObject()) {
-      CollectFromLsblkNode(node.toObject(), root_source, occupied_by, &devices, std::string());
+  MountSnapshot mounts;
+  const auto fail = [&]() -> std::vector<BlockDevice> {
+    std::cerr << "dvagentd: disk discovery failed: " << failure << "; fallback=disabled\n";
+    if (error) *error = "无法安全枚举磁盘: " + failure;
+    return {};
+  };
+  if (!ReadMountedSources(probe.mountinfo_path, &mounts, &failure) ||
+      !RunLsblk(probe, &document, &failure)) return fail();
+  const QJsonValue nodes = document.object().value(QStringLiteral("blockdevices"));
+  if (!nodes.isArray()) { failure = "lsblk missing/invalid blockdevices"; return fail(); }
+  for (const QJsonValue& node : nodes.toArray()) {
+    if (!node.isObject() || !ValidateNode(node.toObject(), probe, &failure)) {
+      if (failure.empty()) failure = "lsblk invalid device node";
+      return fail();
     }
   }
+  std::map<std::string, std::string> occupied = occupied_by;
+  for (const auto& item : occupied_by) {
+    // Preserve exact keys and recognize existing aliases without basename guessing.
+    occupied.emplace(CanonicalizePath(item.first), item.second);
+  }
+  std::vector<BlockDevice> devices;
+  for (const QJsonValue& node : nodes.toArray()) {
+    CollectFromLsblkNode(node.toObject(), mounts, probe, occupied, &devices, {});
+  }
   return devices;
+}
+}  // namespace internal
+
+std::vector<BlockDevice> ListBlockDevices(const std::map<std::string, std::string>& occupied_by,
+                                           std::string* error) {
+  return internal::ListBlockDevicesWithProbe(internal::DiskProbe{}, occupied_by, error);
 }
 
 }  // namespace fs_browser
