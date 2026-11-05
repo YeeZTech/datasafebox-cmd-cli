@@ -1679,6 +1679,61 @@ class PackagingContract(unittest.TestCase):
         output = run_stage('GRPC_EL8_PREFIX="$1"\ninit_lib_search_dirs\nprintf "%s\\n" "${DSCC_LIB_SEARCH_DIRS[@]}"', prefix)
         self.assertIn(prefix.as_posix() + "/lib", output.splitlines())
 
+    def test_sdk_abi8_guard_checks_headers_and_linked_library_on_reconfigure(self):
+        cmake, cxx = shutil.which("cmake"), shutil.which("c++")
+        if not cmake or not cxx:
+            self.skipTest("cmake and C++ compiler required")
+        source = self.work / "sdk-guard-source"
+        headers = self.work / "sdk-headers" / "dscc/core/kernel"
+        source.mkdir()
+        headers.mkdir(parents=True)
+        (headers / "trammel_client.h").write_text(
+            "namespace dscc { class Notification {}; namespace kernel { "
+            "class TrammelClient { public: virtual bool CheckDirectoryMounts(int, Notification&); }; }}\n",
+            encoding="utf-8")
+        dev_header = headers / "trammel_dev.h"
+        dev_header.write_text(
+            "#include <sys/ioctl.h>\n#define TRAMMEL_ABI_VERSION 8\n"
+            "#define TRAMMEL_STATUS_NFS_SINGLE_MOUNT (1u << 7)\n"
+            "#define TRAMMEL_STATUS_NFS_MOUNT_QUERY (1u << 8)\n"
+            "#define TRAMMEL_IOCTL_CHECK_DIRECTORY_MOUNTS _IOW('T', 16, int)\n",
+            encoding="utf-8")
+        implementation = self.work / "sdk.cc"
+        implementation.write_text(
+            '#include "dscc/core/kernel/trammel_client.h"\n'
+            'bool dscc::kernel::TrammelClient::CheckDirectoryMounts(int, dscc::Notification&) { return false; }\n',
+            encoding="utf-8")
+        good, old = self.work / "libgood.so", self.work / "libold.so"
+        subprocess.run([cxx, "-shared", "-fPIC", "-I", str(headers.parents[2]),
+                        str(implementation), "-o", str(good)], check=True, capture_output=True)
+        implementation.write_text('int old_sdk() { return 0; }\n', encoding="utf-8")
+        subprocess.run([cxx, "-shared", "-fPIC", str(implementation), "-o", str(old)],
+                       check=True, capture_output=True)
+        (source / "CMakeLists.txt").write_text(
+            'cmake_minimum_required(VERSION 3.14)\nproject(guard LANGUAGES CXX)\n'
+            'add_library(Qt5::Core INTERFACE IMPORTED)\n'
+            f'include("{(ROOT / "tools/check_dscc_sdk.cmake").as_posix()}")\n'
+            'check_dscc_sdk_abi8()\n', encoding="utf-8")
+        build = self.work / "sdk-guard-build"
+
+        def configure(library):
+            return subprocess.run(
+                [cmake, "-S", str(source), "-B", str(build),
+                 "-DCMAKE_CXX_FLAGS=-O2", "-DDSCC_INCLUDE_DIR=" + str(headers.parents[2]),
+                 "-DDSCC_CORE_LIBRARY=" + str(library)],
+                text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+
+        result = configure(good)
+        self.assertEqual(result.returncode, 0, result.stdout)
+        mixed = configure(old)
+        self.assertNotEqual(mixed.returncode, 0, mixed.stdout)
+        self.assertIn("must support ABI 8", mixed.stdout)
+        result = configure(good)
+        self.assertEqual(result.returncode, 0, result.stdout)
+        dev_header.write_text(dev_header.read_text(encoding="utf-8").replace(
+            "TRAMMEL_ABI_VERSION 8", "TRAMMEL_ABI_VERSION 7"), encoding="utf-8")
+        self.assertNotEqual(configure(good).returncode, 0)
+
     def test_build_passes_external_trammel_header_directory_to_cmake(self):
         mock_root = self.work / "cli source"
         mock_bin = self.work / "mock-bin"
@@ -2006,6 +2061,69 @@ stage_runtime_dependencies
         failure = run_ctest(failing_build)
         self.assertNotEqual(failure.returncode, 0)
         self.assertIn("deliberate_failure", failure.stdout + failure.stderr)
+
+    def test_nfs_readiness_abi_survives_obfuscation(self):
+        header = KERNEL_SOURCE / "trammel_dev.h"
+        if not header.is_file():
+            self.skipTest("kernel source checkout unavailable")
+        compiler = shutil.which("cc")
+        if not compiler or sys.platform != "linux":
+            self.skipTest("Linux host C compiler required for the ioctl ABI fixture")
+        source = self.work / "source"
+        source.mkdir()
+        shutil.copy2(header, source / header.name)
+        fixture = source / "abi_fixture.c"
+        fixture.write_text('''#include <stddef.h>
+#include "trammel_dev.h"
+_Static_assert(TRAMMEL_ABI_VERSION == 8, "NFS readiness requires ABI 8");
+_Static_assert(TRAMMEL_STATUS_NFS_SINGLE_MOUNT == (1u << 7), "strict NFS bit");
+_Static_assert(TRAMMEL_STATUS_NFS_MOUNT_QUERY == (1u << 8), "pinned-fd query bit");
+_Static_assert(TRAMMEL_STATUS_DIRECTORY_ACCESS == (1u << 5), "local ABI 6 access");
+_Static_assert(TRAMMEL_STATUS_DIRECTORY_QUERY == (1u << 6), "local ABI 6 query");
+_Static_assert(sizeof(struct trammel_ioctl_status) == 32, "status layout");
+_Static_assert(TRAMMEL_IOCTL_GET_STATUS == 0x80207409UL, "status command unchanged");
+_Static_assert(TRAMMEL_IOCTL_ADD_DOMAIN_DIRECTORY == 0x5010740eUL, "local add unchanged");
+_Static_assert(TRAMMEL_IOCTL_QUERY_DOMAIN_DIRECTORY == 0x5010740fUL, "local query unchanged");
+_Static_assert(sizeof(struct trammel_ioctl_check_directory_mounts) == 32, "query size");
+_Static_assert(offsetof(struct trammel_ioctl_check_directory_mounts, directory_fd) == 0, "fd");
+_Static_assert(offsetof(struct trammel_ioctl_check_directory_mounts, flags) == 4, "flags");
+_Static_assert(offsetof(struct trammel_ioctl_check_directory_mounts, reserved) == 8, "reserved");
+_Static_assert(TRAMMEL_IOCTL_CHECK_DIRECTORY_MOUNTS == 0x40207410UL, "command 16");
+int nfs_readiness_fixture(void) {
+    struct trammel_ioctl_check_directory_mounts request = {
+        .directory_fd = -1, .flags = 0, .reserved = { 0 }
+    };
+    return request.directory_fd != -1 || request.flags || request.reserved[5];
+}
+''', encoding="utf-8")
+        mapping = self.work / "mapping.json"
+        symbol = "nfs_readiness_fixture"
+        # Compile the real public header before and after flattening/renaming.
+        for obfuscated in (False, True):
+            with self.subTest(obfuscated=obfuscated):
+                if obfuscated:
+                    subprocess.run(
+                        [sys.executable, "-I", str(ROOT / "tools/obfuscate_trammel.py"),
+                         "--src-dir", str(source), "--map-path", str(mapping)],
+                        check=True, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                    )
+                    payload = json.loads(mapping.read_text(encoding="utf-8"))
+                    symbol = payload["global"][symbol]
+                    fixture = source / "trammel.c"
+                    self.assertFalse((source / header.name).exists())
+                entry = self.work / "main.c"
+                entry.write_text(
+                    f"int {symbol}(void); int main(void) {{ return {symbol}(); }}",
+                    encoding="utf-8",
+                )
+                binary = self.work / "check"
+                result = subprocess.run(
+                    [compiler, "-std=c11", "-Wall", "-Wextra", "-Werror",
+                     str(fixture), str(entry), "-o", str(binary)],
+                    text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                )
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                subprocess.run([str(binary)], check=True)
 
     def test_directory_obfuscation_compiles_with_and_without_topology(self):
         source = self.work / "source"

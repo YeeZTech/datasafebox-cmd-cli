@@ -145,17 +145,33 @@ ldd bin/dvagentd bin/dv bin/dvwebd
 清理路径保护。不要使用会重载内核模块、格式化磁盘或修改真实挂载的集成脚本替代它们。
 这些测试不代表真实 NFS/CIFS 或已加载模块的执行验证，后者需另设可丢弃的安全环境。
 
-NFS 单挂载保护需配套的 `data-safebox-core` SDK 与 ABI 7 trammel（状态位
-`TRAMMEL_STATUS_NFS_SINGLE_MOUNT`）；不需要后端接口变更，也不要在守护进程重复实现
-SDK 的创建/激活前置检查。NFS 生命周期拦截当前仅开放已审计的 x86_64 Linux 5.4，
+NFS 单挂载保护需配套的 `data-safebox-core` SDK 与 ABI 8 trammel，同时具备状态位
+`TRAMMEL_STATUS_NFS_SINGLE_MOUNT`（bit 7）和 `TRAMMEL_STATUS_NFS_MOUNT_QUERY`（bit 8）；
+ABI 7 不足以用于 NFS，普通本地目录仍兼容 ABI 6。构建 CLI 时 SDK 头文件和实际链接的
+core 库均须支持 ABI 8 与 `CheckDirectoryMounts`；这是 SDK 构建下限，而非本地内核下限。
+不需要后端或协议 schema 变更，
+也不要在守护进程重复实现 SDK 的创建/激活前置检查。SDK 使用固定的目录 fd 调用
+`TRAMMEL_IOCTL_CHECK_DIRECTORY_MOUNTS`（命令 16，`_IOW('t', 16, ...) = 0x40207410`），
+32 字节请求为 `s32 directory_fd; u32 flags; u32 reserved[6];`，flags/reserved 必须为零。
+此预检按内核实际 NFS 端点和完整 FSID 检查别名，不使用 `statfs.f_fsid` 近似值，不注册
+保护，实际注册仍须重新验证。NFS 生命周期拦截当前仅开放已审计的 x86_64 Linux 5.4，
 并非整个 DKMS 内核版本范围都支持 NFS；其他内核须拒绝该能力，普通目录仍独立工作。
 DKMS 拼装必须包含 `nfs_mount.c` / `nfs_mount.h`，并与模块
 Makefile 保持实际头文件能力探测一致。缺少 NFS 头文件或必要跟踪支持时可以不提供该
 能力，但 NFS 目录实例必须拒绝创建/激活，不可降级。`tools/test_pkg_stage.py` 验证源码
 白名单、混淆保留的外部宏及探测一致性；实际挂载/bind/命名空间拒绝验收需在可丢弃环境
-执行。已有重复 NFS 挂载应先由管理员移除多余别名后重试；同挂载下非重叠目录仍可共存。
-安装新包不会替换已驻留的自保护模块，必须重启后再验收新能力，不能以打包或编译成功
-当作当前内核保护已经生效。
+执行。该策略只约束受保护的 NFS 存储，不是整机 NFS 全局去重；已有重复挂载应先由
+管理员移除多余别名后重试，同挂载下非重叠目录仍可共存。NFS 保护准备中或生效期间，
+独立 LSM 检查拒绝写入 `/proc/sys/kernel/ftrace_enabled`，包括预打开 fd 及特权/白名单
+调用者，避免运行期间关闭跟踪使单挂载保护失效。模块加载前必须启用 `ftrace_enabled=1`，
+并确认模块已由可信启动流程在不可信拓扑或跟踪操作之前成功加载；安装时即时加载或较晚的
+ensure_loaded 不能证明早期条件，仅重启也不足以证明。加载前已获准的操作不在此机制保证范围内。
+加载时未启用跟踪、观察到跟踪关闭，或者无准备中/活动 NFS 保护时对该 sysctl 的任何获准写入
+（包括写入 1），都会永久关闭本次模块生命周期的 NFS 就绪。保护期间被拒绝的写入不会触发该状态；
+失去就绪后需要重启并确认可信早期加载成功，普通本地目录不受影响。构建验证需覆盖实际生成的混淆模块：
+完整能力、NFS API 禁用和 ftrace API 禁用三种配置；源码编译不代表运行时就绪。
+正确部署配套 SDK、守护进程和 DKMS 模块后，安装新包仍不会替换驻留的自保护模块，
+必须重启后再验收 ABI 与两项 NFS 状态位，不能以打包或编译成功当作当前内核保护已生效。
 
 先构建 DSCC-SDK：
 

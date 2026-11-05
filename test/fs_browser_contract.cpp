@@ -7,18 +7,18 @@
 #include <QCoreApplication>
 #include <QDir>
 #include <QElapsedTimer>
-#include <QThread>
 #include <QFile>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QTemporaryDir>
+#include <QThread>
 #include <algorithm>
 #include <cerrno>
 #include <csignal>
 #include <cstdlib>
-#include <sstream>
 #include <iostream>
+#include <sstream>
 #include <string>
 
 #include <sys/stat.h>
@@ -65,10 +65,16 @@ bool WriteBytes(const QString& path, const QByteArray& content) {
 
 QJsonObject DiskNode(const char* name, const char* type, const char* identity,
                      const QJsonValue& fs = QJsonValue(QJsonValue::Null)) {
-  return {{"name", name}, {"kname", name}, {"type", type}, {"maj:min", identity},
-          {"fstype", fs}, {"mountpoint", QJsonValue(QJsonValue::Null)},
-          {"size", "1073741824"}, {"label", QJsonValue(QJsonValue::Null)},
-          {"model", QJsonValue(QJsonValue::Null)}, {"rm", false}};
+  return {{"name", name},
+          {"kname", name},
+          {"type", type},
+          {"maj:min", identity},
+          {"fstype", fs},
+          {"mountpoint", QJsonValue(QJsonValue::Null)},
+          {"size", "1073741824"},
+          {"label", QJsonValue(QJsonValue::Null)},
+          {"model", QJsonValue(QJsonValue::Null)},
+          {"rm", false}};
 }
 
 struct DiskFixture {
@@ -85,8 +91,7 @@ struct DiskFixture {
   }
   bool Script(const QByteArray& body) {
     const QString path = QString::fromStdString(probe.lsblk_program);
-    return WriteBytes(path, "#!/bin/sh\n" + body) &&
-           ::chmod(path.toStdString().c_str(), 0700) == 0;
+    return WriteBytes(path, "#!/bin/sh\n" + body) && ::chmod(path.toStdString().c_str(), 0700) == 0;
   }
   bool Mounts(const QByteArray& data = "1 0 0:99 / / rw - tmpfs rootfs rw\n") {
     return WriteBytes(QString::fromStdString(probe.mountinfo_path), data);
@@ -108,8 +113,10 @@ struct DiskFixture {
       const QString child_name = child.value("kname").toString();
       if (child.value("type").toString() == "part") {
         if (!QDir().mkpath(sys + "/" + child_name) ||
-            !WriteBytes(sys + "/" + child_name + "/partition", "1")) return false;
-      } else if (!QDir().mkpath(sys + "/holders/" + child_name)) return false;
+            !WriteBytes(sys + "/" + child_name + "/partition", "1"))
+          return false;
+      } else if (!QDir().mkpath(sys + "/holders/" + child_name))
+        return false;
     }
     return true;
   }
@@ -117,15 +124,18 @@ struct DiskFixture {
     if (!temp.isValid() || !QDir().mkpath(QString::fromStdString(probe.sys_class_block)) ||
         !QDir().mkpath(QString::fromStdString(probe.device_root)) || !Mounts() || !Json(nodes))
       return false;
-    for (const auto& node : nodes) if (!Install(node.toObject())) return false;
+    for (const auto& node : nodes)
+      if (!Install(node.toObject())) return false;
     // Exact production arguments: common EL8 columns, NAME/tree retained, no PATH.
-    return Script("[ \"$#\" = 5 ] && [ \"$1\" = -J ] && [ \"$2\" = -b ] && "
-                  "[ \"$3\" = --tree ] && [ \"$4\" = -o ] && "
-                  "[ \"$5\" = NAME,KNAME,SIZE,FSTYPE,LABEL,MOUNTPOINT,RM,MODEL,TYPE,MAJ:MIN ] "
-                  "|| exit 91\nexec /bin/cat '" + temp.path().toUtf8() + "/nodes.json'\n");
+    return Script(
+        "[ \"$#\" = 5 ] && [ \"$1\" = -J ] && [ \"$2\" = -b ] && "
+        "[ \"$3\" = --tree ] && [ \"$4\" = -o ] && "
+        "[ \"$5\" = NAME,KNAME,SIZE,FSTYPE,LABEL,MOUNTPOINT,RM,MODEL,TYPE,MAJ:MIN ] "
+        "|| exit 91\nexec /bin/cat '" +
+        temp.path().toUtf8() + "/nodes.json'\n");
   }
   std::vector<fb::BlockDevice> List(std::string* error,
-      const std::map<std::string, std::string>& occupied = {}) {
+                                    const std::map<std::string, std::string>& occupied = {}) {
     return fb::internal::ListBlockDevicesWithProbe(probe, occupied, error);
   }
 };
@@ -153,29 +163,38 @@ int DiskContracts() {
     DiskFixture f;
     CHECK_OR_FAIL(f.Setup({disk, ext4, blank, blank_part}), "setup screenshot fixture");
     CHECK_OR_FAIL(f.Mounts("1 0 253:0 / / rw - xfs /dev/mapper/root-alias rw\n"
-                          "2 1 253:1 / /home rw - xfs /dev/mapper/home-alias rw\n"), "mounts");
+                           "2 1 253:1 / /home rw - xfs /dev/mapper/home-alias rw\n"),
+                  "mounts");
     auto rows = f.List(&error);
     CHECK_OR_FAIL(error.empty() && rows.size() == 6, "screenshot discovery: " + error);
     CHECK_OR_FAIL(!rows[0].eligible && !rows[1].eligible && !rows[2].eligible,
                   "disk, mounted xfs boot and LVM root/home/swap must be disabled");
     CHECK_OR_FAIL(rows[1].fs_type == "xfs" && rows[2].fs_type == "LVM2_member" &&
-                  rows[2].ineligible_reason == "已挂载于 /",
+                      rows[2].ineligible_reason == "已挂载于 /",
                   "preserve filesystem fields and descendant mount reason");
     CHECK_OR_FAIL(rows[1].model == "Virtual disk" && rows[3].eligible &&
-                  rows[3].fs_type == "ext4" && rows[3].label == "archive" && rows[3].removable &&
-                  rows[3].size_bytes == 2147483648ULL, "independent ext4 and full fields");
+                      rows[3].fs_type == "ext4" && rows[3].label == "archive" &&
+                      rows[3].removable && rows[3].size_bytes == 2147483648ULL,
+                  "independent ext4 and full fields");
     CHECK_OR_FAIL(rows[4].eligible && rows[5].eligible && rows[4].fs_type.empty(),
                   "complete blank disk and partition remain eligible");
-    auto shortened = lvm; shortened.remove("children");
+    auto shortened = lvm;
+    shortened.remove("children");
     CHECK_OR_FAIL(f.Json(QJsonArray{shortened}) && f.List(&error).empty() &&
-                  error.find("holders") != std::string::npos, "omitted LVM holders fail closed");
-    auto no_parts = disk; no_parts.remove("children");
+                      error.find("holders") != std::string::npos,
+                  "omitted LVM holders fail closed");
+    auto no_parts = disk;
+    no_parts.remove("children");
     CHECK_OR_FAIL(f.Json(QJsonArray{no_parts}) && f.List(&error).empty() &&
-                  error.find("partitions") != std::string::npos, "omitted partitions fail closed");
-    auto malformed = root; malformed.remove("fstype");
-    auto bad_lvm = lvm; bad_lvm["children"] = QJsonArray{malformed};
+                      error.find("partitions") != std::string::npos,
+                  "omitted partitions fail closed");
+    auto malformed = root;
+    malformed.remove("fstype");
+    auto bad_lvm = lvm;
+    bad_lvm["children"] = QJsonArray{malformed};
     CHECK_OR_FAIL(f.Json(QJsonArray{bad_lvm}) && f.List(&error).empty() &&
-                  error.find("fstype") != std::string::npos, "hidden LVM metadata must validate");
+                      error.find("fstype") != std::string::npos,
+                  "hidden LVM metadata must validate");
   }
   {
     // All lsblk mountpoints are null: only the nested mountinfo identity reveals
@@ -187,11 +206,11 @@ int DiskContracts() {
     nested["children"] = QJsonArray{mapping};
     CHECK_OR_FAIL(f.Setup({nested}), "setup nested home-only fixture");
     CHECK_OR_FAIL(f.Mounts("1 0 0:99 / / rw - tmpfs rootfs rw\n"
-                          "2 1 253:1 / /home rw - xfs /dev/mapper/home-alias rw\n"),
+                           "2 1 253:1 / /home rw - xfs /dev/mapper/home-alias rw\n"),
                   "home-only identity mount");
     const auto rows = f.List(&error);
     CHECK_OR_FAIL(error.empty() && rows.size() == 1 && !rows[0].eligible &&
-                  rows[0].ineligible_reason == "已挂载于 /home",
+                      rows[0].ineligible_reason == "已挂载于 /home",
                   "nested mount must not degrade to generic child-volume exclusion");
   }
   std::cout << "disk screenshot/tree/fields/EL8 arguments contracts OK\n";
@@ -200,37 +219,40 @@ int DiskContracts() {
     CHECK_OR_FAIL(f.Setup({ext4, blank}), "setup policy fixture");
     const std::string path = f.probe.device_root + "/vdb1";
     CHECK_OR_FAIL(f.Mounts("1 0 0:99 / / rw - tmpfs rootfs rw\n"
-                          "2 1 252:17 / /media/with\\040space rw - ext4 /dev/alias rw\n"),
+                           "2 1 252:17 / /media/with\\040space rw - ext4 /dev/alias rw\n"),
                   "identity mount fixture");
     auto rows = f.List(&error);
-    CHECK_OR_FAIL(error.empty() && !rows[0].eligible &&
-                  rows[0].mount_point == "/media/with space", "direct mount identity and decoding");
+    CHECK_OR_FAIL(error.empty() && !rows[0].eligible && rows[0].mount_point == "/media/with space",
+                  "direct mount identity and decoding");
     CHECK_OR_FAIL(f.Mounts(), "reset mounts");
     rows = f.List(&error, {{path, "INS"}, {f.probe.device_root + "/vdc", "PENDING"}});
     CHECK_OR_FAIL(error.empty() && !rows[0].eligible && !rows[1].eligible &&
-                  rows[1].ineligible_reason.find("PENDING") != std::string::npos,
+                      rows[1].ineligible_reason.find("PENDING") != std::string::npos,
                   "occupied including not-started blank remains excluded");
     const QString alias = f.temp.path() + "/alias";
     CHECK_OR_FAIL(QFile::link(QString::fromStdString(path), alias), "create occupied alias");
     rows = f.List(&error, {{alias.toStdString(), "ALIAS"}});
     CHECK_OR_FAIL(error.empty() && !rows[0].eligible &&
-                  rows[0].ineligible_reason.find("ALIAS") != std::string::npos,
+                      rows[0].ineligible_reason.find("ALIAS") != std::string::npos,
                   "resolvable occupied alias remains excluded");
-    auto display = ext4; display["name"] = "└─not-a-device-path";
+    auto display = ext4;
+    display["name"] = "└─not-a-device-path";
     display["rm"] = "1";
     CHECK_OR_FAIL(f.Json(QJsonArray{display}), "display name fixture");
     rows = f.List(&error);
     CHECK_OR_FAIL(error.empty() && rows[0].path == path && rows[0].eligible && rows[0].removable,
                   "path comes from KNAME not arbitrary NAME tree display");
     for (const char* fs : {"crypto_LUKS", "xfs", "swap"}) {
-      auto node = ext4; node["fstype"] = fs;
+      auto node = ext4;
+      node["fstype"] = fs;
       CHECK_OR_FAIL(f.Json(QJsonArray{node}), "unsupported fs fixture");
       rows = f.List(&error);
       CHECK_OR_FAIL(error.empty() && !rows[0].eligible && rows[0].fs_type == fs,
                     "unsupported filesystem remains excluded");
     }
     for (const char* size : {"0", "16777216"}) {
-      auto node = ext4; node["size"] = size;
+      auto node = ext4;
+      node["size"] = size;
       CHECK_OR_FAIL(f.Json(QJsonArray{node}), "size fixture");
       rows = f.List(&error);
       CHECK_OR_FAIL(error.empty() && !rows[0].eligible, "zero/small disks excluded");
@@ -240,28 +262,34 @@ int DiskContracts() {
   {
     DiskFixture f;
     CHECK_OR_FAIL(f.Setup({blank}), "setup metadata failures");
-    for (const char* key : {"name", "kname", "type", "maj:min", "size", "fstype",
-                            "mountpoint", "label", "model", "rm"}) {
-      auto missing = blank; missing.remove(key);
+    for (const char* key : {"name", "kname", "type", "maj:min", "size", "fstype", "mountpoint",
+                            "label", "model", "rm"}) {
+      auto missing = blank;
+      missing.remove(key);
       CHECK_OR_FAIL(f.Json(QJsonArray{missing}) && f.List(&error).empty() && !error.empty(),
                     std::string("missing field must fail closed: ") + key);
-      auto wrong = blank; wrong[key] = QJsonArray{};
+      auto wrong = blank;
+      wrong[key] = QJsonArray{};
       CHECK_OR_FAIL(f.Json(QJsonArray{wrong}) && f.List(&error).empty() && !error.empty(),
                     std::string("wrong field type must fail closed: ") + key);
     }
-    for (const auto& child : {QJsonValue(QJsonValue::Null), QJsonValue(QJsonObject{}),
-                              QJsonValue("invalid")}) {
-      auto malformed = blank; malformed["children"] = child;
+    for (const auto& child :
+         {QJsonValue(QJsonValue::Null), QJsonValue(QJsonObject{}), QJsonValue("invalid")}) {
+      auto malformed = blank;
+      malformed["children"] = child;
       CHECK_OR_FAIL(f.Json(QJsonArray{malformed}) && f.List(&error).empty() && !error.empty(),
                     "malformed children fail closed");
     }
-    auto leaf = blank; leaf["children"] = QJsonArray{};
+    auto leaf = blank;
+    leaf["children"] = QJsonArray{};
     CHECK_OR_FAIL(f.Json(QJsonArray{leaf}) && f.List(&error).size() == 1 && error.empty(),
                   "explicit empty child array is a valid leaf");
-    auto bad_child = blank; bad_child["children"] = QJsonArray{1};
+    auto bad_child = blank;
+    bad_child["children"] = QJsonArray{1};
     CHECK_OR_FAIL(f.Json(QJsonArray{bad_child}) && f.List(&error).empty() && !error.empty(),
                   "non-object child must not be silently ignored");
-    auto bad_path = blank; bad_path["kname"] = "../../real-device";
+    auto bad_path = blank;
+    bad_path["kname"] = "../../real-device";
     CHECK_OR_FAIL(f.Json(QJsonArray{bad_path}) && f.List(&error).empty() && !error.empty(),
                   "invalid KNAME cannot escape fixture/device root");
     CHECK_OR_FAIL(f.Json(QJsonArray{blank}), "restore valid JSON");
@@ -272,46 +300,52 @@ int DiskContracts() {
                   "missing sysfs identity must fail closed");
     CHECK_OR_FAIL(WriteBytes(dev, "252:32"), "restore sysfs identity");
     CHECK_OR_FAIL(QDir().rmdir(QString::fromStdString(f.probe.sys_class_block) + "/vdc/holders") &&
-                  f.List(&error).empty() && error.find("holders") != std::string::npos,
+                      f.List(&error).empty() && error.find("holders") != std::string::npos,
                   "missing holders must not mean no holders");
   }
   {
     DiskFixture f;
     CHECK_OR_FAIL(f.Setup({blank}), "setup mount failures");
-    for (const QByteArray& mounts : {QByteArray(), QByteArray("bad record\n"),
-           QByteArray("1 0 0:99 / /not-root rw - tmpfs rootfs rw\n"),
-           QByteArray("1 0 0:99 / /bad\\999path rw - tmpfs rootfs rw\n")}) {
+    for (const QByteArray& mounts :
+         {QByteArray(), QByteArray("bad record\n"),
+          QByteArray("1 0 0:99 / /not-root rw - tmpfs rootfs rw\n"),
+          QByteArray("1 0 0:99 / /bad\\999path rw - tmpfs rootfs rw\n")}) {
       CHECK_OR_FAIL(f.Mounts(mounts) && f.List(&error).empty() && !error.empty(),
                     "empty/malformed/rootless mount snapshots fail closed");
     }
     CHECK_OR_FAIL(QFile::remove(QString::fromStdString(f.probe.mountinfo_path)) &&
-                  f.List(&error).empty() && error.find("mountinfo") != std::string::npos,
+                      f.List(&error).empty() && error.find("mountinfo") != std::string::npos,
                   "unavailable mountinfo fails closed");
   }
   {
     DiskFixture f;
     CHECK_OR_FAIL(f.Setup({blank}), "setup process failures");
-    for (const QByteArray& json : {QByteArray("{"), QByteArray("[]"), QByteArray("{}"),
-           QByteArray("{\"blockdevices\":null}"), QByteArray("{\"blockdevices\":[1]}")}) {
-      CHECK_OR_FAIL(WriteBytes(f.temp.path() + "/nodes.json", json) &&
-                    f.List(&error).empty() && !error.empty(), "invalid/truncated JSON fails closed");
+    for (const QByteArray& json :
+         {QByteArray("{"), QByteArray("[]"), QByteArray("{}"),
+          QByteArray("{\"blockdevices\":null}"), QByteArray("{\"blockdevices\":[1]}")}) {
+      CHECK_OR_FAIL(WriteBytes(f.temp.path() + "/nodes.json", json) && f.List(&error).empty() &&
+                        !error.empty(),
+                    "invalid/truncated JSON fails closed");
     }
     CHECK_OR_FAIL(f.Json(QJsonArray{}), "valid empty inventory");
-    CHECK_OR_FAIL(f.List(&error).empty() && error.empty(), "confirmed empty inventory is not failure");
+    CHECK_OR_FAIL(f.List(&error).empty() && error.empty(),
+                  "confirmed empty inventory is not failure");
     CHECK_OR_FAIL(f.Script("printf 'probe-failed\\nsecond-line' >&2\nexit 7\n"), "nonzero fake");
     std::ostringstream diagnostics;
     auto* saved = std::cerr.rdbuf(diagnostics.rdbuf());
     auto rows = f.List(&error);
     std::cerr.rdbuf(saved);
-    CHECK_OR_FAIL(rows.empty() && error.find("exit=7") != std::string::npos &&
-                  diagnostics.str().find("stderr=probe-failed second-line") != std::string::npos &&
-                  diagnostics.str().find("fallback=disabled") != std::string::npos,
-                  "bounded process diagnostics and disabled fallback");
+    CHECK_OR_FAIL(
+        rows.empty() && error.find("exit=7") != std::string::npos &&
+            diagnostics.str().find("stderr=probe-failed second-line") != std::string::npos &&
+            diagnostics.str().find("fallback=disabled") != std::string::npos,
+        "bounded process diagnostics and disabled fallback");
     CHECK_OR_FAIL(f.Script("kill -KILL $$\n") && f.List(&error).empty() &&
-                  error.find("abnormal=1") != std::string::npos, "abnormal process exit");
+                      error.find("abnormal=1") != std::string::npos,
+                  "abnormal process exit");
     f.probe.finish_timeout_ms = 100;
-    CHECK_OR_FAIL(f.Script("echo $$ > '" + f.temp.path().toUtf8() +
-                          "/pid'\nwhile :; do :; done\n"), "timeout fake");
+    CHECK_OR_FAIL(f.Script("echo $$ > '" + f.temp.path().toUtf8() + "/pid'\nwhile :; do :; done\n"),
+                  "timeout fake");
     CHECK_OR_FAIL(f.List(&error).empty() && error.find("timeout") != std::string::npos,
                   "process timeout fails closed");
     QFile pid(f.temp.path() + "/pid");
@@ -326,7 +360,8 @@ int DiskContracts() {
     QElapsedTimer elapsed;
     elapsed.start();
     CHECK_OR_FAIL(f.List(&error).empty() && error.find("cleanup=supervised") != std::string::npos &&
-                  elapsed.elapsed() < 1000, "post-kill handoff must return within a bound");
+                      elapsed.elapsed() < 1000,
+                  "post-kill handoff must return within a bound");
     pid.close();
     CHECK_OR_FAIL(pid.open(QIODevice::ReadOnly), "supervised child pid");
     const int delayed = pid.readAll().trimmed().toInt(&pid_ok);
@@ -342,16 +377,16 @@ int DiskContracts() {
     f.probe.kill_timeout_ms = 200;
     f.probe.finish_timeout_ms = 1000;
     CHECK_OR_FAIL(WriteBytes(QString::fromStdString(f.probe.lsblk_program),
-                            "#!/nonexistent-dv-synthetic-interpreter\n") &&
-                  ::chmod(f.probe.lsblk_program.c_str(), 0700) == 0 &&
-                  f.List(&error).empty() && error.find("exec errno=") != std::string::npos,
+                             "#!/nonexistent-dv-synthetic-interpreter\n") &&
+                      ::chmod(f.probe.lsblk_program.c_str(), 0700) == 0 && f.List(&error).empty() &&
+                      error.find("exec errno=") != std::string::npos,
                   "executable with unavailable interpreter fails closed and is reaped");
     CHECK_OR_FAIL(f.Setup({blank}), "prepare bounded output fixture");
     CHECK_OR_FAIL(WriteBytes(f.temp.path() + "/nodes.json", QByteArray(8 * 1024 * 1024 + 1, 'x')) &&
-                  f.List(&error).empty() && error.find("output limit") != std::string::npos,
+                      f.List(&error).empty() && error.find("output limit") != std::string::npos,
                   "oversized process output fails closed without unbounded buffering");
     CHECK_OR_FAIL(QFile::remove(QString::fromStdString(f.probe.lsblk_program)) &&
-                  f.List(&error).empty() && error.find("start failed") != std::string::npos,
+                      f.List(&error).empty() && error.find("start failed") != std::string::npos,
                   "unavailable executable fails closed without sysfs fallback");
   }
   std::cout << "disk metadata/mount/process/JSON/diagnostics/reaping contracts OK\n";
@@ -493,7 +528,8 @@ int main(int argc, char* argv[]) {
                   "default listing should succeed: " + error);
     CHECK_OR_FAIL(HasEntryNamed(listing, "visible.txt"), "visible.txt should be listed");
     CHECK_OR_FAIL(!HasEntryNamed(listing, ".hidden"), "hidden files are off by default");
-    CHECK_OR_FAIL(listing.parent == owned.path().toStdString(), "parent should be the containing dir");
+    CHECK_OR_FAIL(listing.parent == owned.path().toStdString(),
+                  "parent should be the containing dir");
 
     options.show_hidden = true;
     CHECK_OR_FAIL(daemon_rt::fs_browser::ListDirectory(sandbox.toStdString(), options, &listing,

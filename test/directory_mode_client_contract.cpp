@@ -4,8 +4,8 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
-#include <QJsonDocument>
 #include <QJsonArray>
+#include <QJsonDocument>
 #include <QTemporaryDir>
 #include <atomic>
 #include <iostream>
@@ -427,8 +427,10 @@ int main(int argc, char** argv) {
     CHECK(response && response->status == 401 && mock.calls == before);
     QString auth_error;
     CHECK(web::SessionSigner::Init(&auth_error));
-    const httplib::Headers headers{{"Cookie", std::string(web::SessionSigner::kCookieName) + "=" +
-        web::SessionSigner::Issue(QStringLiteral("user"), QStringLiteral("fixture"), 3600)}};
+    const httplib::Headers headers{
+        {"Cookie",
+         std::string(web::SessionSigner::kCookieName) + "=" +
+             web::SessionSigner::Issue(QStringLiteral("user"), QStringLiteral("fixture"), 3600)}};
     response = client.Get("/api/fs/disks", headers);
     CHECK(response && response->status == 200);
     const auto body = QJsonDocument::fromJson(QByteArray::fromStdString(response->body)).object();
@@ -439,10 +441,12 @@ int main(int argc, char** argv) {
     mock.disk_failure = true;
     response = client.Get("/api/fs/disks", headers);
     CHECK(response && response->status == 500);
-    const auto failure = QJsonDocument::fromJson(QByteArray::fromStdString(response->body)).object();
+    const auto failure =
+        QJsonDocument::fromJson(QByteArray::fromStdString(response->body)).object();
     CHECK(failure.value("code").toInt() == 1);
     CHECK(failure.value("message").toString() == "disk discovery unavailable");
-    CHECK(!failure.contains("devices") && response->body.find("synthetic-only") == std::string::npos);
+    CHECK(!failure.contains("devices") &&
+          response->body.find("synthetic-only") == std::string::npos);
     mock.disk_failure = false;
   }
   CHECK(web::IsDeviceOnlyInstanceCreate(QJsonObject{{"diskPartition", "/dev/mock"}}));

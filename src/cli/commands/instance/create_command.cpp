@@ -355,8 +355,11 @@ void CreateCommand::PrintHelp() const {
             << std::endl;
   std::cout << "  目录模式需要支持 ABI 6 目录访问控制的内核模块，不提供 LUKS 静态加密。"
             << std::endl;
-  std::cout << "  不控制 NAS 服务器/其他客户端、既有树外硬链接/挂载别名或裸设备，不保证启用快照。"
+  std::cout << "  NFS 目录另需 ABI 8 单挂载及挂载查询能力；已有重复挂载/bind 别名会拒绝。"
             << std::endl;
+  std::cout << "  不控制 NAS 服务器/其他客户端、既有树外硬链接或裸设备，不保证启用快照。"
+            << std::endl;
+  std::cout << "  非 NFS 存储的既有挂载别名不在 NFS 单挂载检查范围内。" << std::endl;
   std::cout << "  典枢安全域的实例由后端自动授权并自动启动，本命令会同步等待至实例进入运行中。"
             << std::endl;
   std::cout << "  --expire-date 同时作为实例与随附应用白名单的授权期限（后端以同一值记录两者）。"

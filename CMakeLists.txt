@@ -75,6 +75,12 @@ else()
     message(FATAL_ERROR "DSCC SDK headers not found under '${DSCC_DIR}'. Expected dscc/core/interface/user_assets.h.")
 endif()
 
+# Resolve SDK libraries again when a cached build switches prefixes.
+foreach(_dscc_library DSCC_CORE_LIBRARY DSCC_COMMON_LIBRARY DSCC_TRANSFER_LIBRARY)
+    unset(${_dscc_library} CACHE)
+    unset(${_dscc_library})
+endforeach()
+
 find_library(DSCC_CORE_LIBRARY dscc_core
     HINTS "${DSCC_DIR}/build_debug/lib" "${DSCC_DIR}/build/lib" "${DSCC_DIR}/lib"
     NO_DEFAULT_PATH)
@@ -135,6 +141,8 @@ message(STATUS "WCDB include: ${WCDB_INCLUDE_DIR}")
 message(STATUS "WCDB library: ${WCDB_LIBRARY}")
 
 find_package(Qt5 5.12 REQUIRED COMPONENTS Core Network)
+include("${CMAKE_CURRENT_SOURCE_DIR}/tools/check_dscc_sdk.cmake")
+check_dscc_sdk_abi8()
 
 # ---- sentry-native (崩溃与错误上报) ----
 # 版本对齐桌面客户端（其上报事件里的 SDK 为 sentry.native 0.16.0），保证两端的
