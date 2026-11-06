@@ -1718,9 +1718,17 @@ def collect_macro_names(text: str) -> List[str]:
 
 def collect_simple_macro_values(lines: Sequence[str]) -> Dict[str, str]:
     values: Dict[str, str] = {}
-    for line in lines:
+    # C splices physical lines before removing comments; neither operation may
+    # insert a space into an identifier or treat a quoted URL as a comment.
+    text = re.sub(r"\\\r?\n", "", "".join(lines))
+    text = re.sub(
+        r'"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'|/\*.*?\*/|//[^\n]*',
+        lambda match: " " if match.group(0).startswith(("/*", "//")) else match.group(0),
+        text, flags=re.S,
+    )
+    for line in text.splitlines():
         match = DEFINE_NAME_RE.match(line)
-        if match is None:
+        if match is None or match.group(2).startswith("("):
             continue
         name = match.group(1)
         body = match.group(2).strip()
@@ -1845,17 +1853,40 @@ def substitute_condition_expression(
     simple_values: Dict[str, str],
     boolean_conditions: Dict[str, str],
 ) -> str:
-    ident_match = IDENT_ONLY_RE.match(expr)
-    if ident_match is not None:
-        name = ident_match.group(1)
-        if name in boolean_conditions:
-            expr = boolean_conditions[name]
-        elif name in simple_values and name not in EXTERNAL_MACRO_NAMES:
-            expr = simple_values[name].strip()
+    # Keep quoted preprocessing tokens and comments opaque in both recursive
+    # expansion and external-probe guarding, including literal prefixes.
+    # Comments are preprocessing whitespace around defined's operand too.
+    trivia = r"(?:\s|/\*[\s\S]*?\*/)*"
+    pattern = (
+        rf"(?:u8|[uUL])?(?:{STRING_OR_CHAR_RE.pattern})|"
+        r"/\*[\s\S]*?\*/|//[^\n]*|"
+        rf"\bdefined{trivia}(?:\({trivia}[A-Za-z_]\w*{trivia}\)|[A-Za-z_]\w*)|\b[A-Za-z_]\w*\b"
+    )
+    expanding: Set[str] = set()
+
+    def expand(match: re.Match) -> str:
+        name = match.group(0)
+        if name in EXTERNAL_MACRO_NAMES or name in expanding:
+            return name
+        value = boolean_conditions.get(name)
+        if value is not None:
+            value = f"({value})"
+        else:
+            value = simple_values.get(name)
+        if value is None:
+            return name
+        expanding.add(name)
+        value = re.sub(pattern, expand, value.strip())
+        expanding.remove(name)
+        return f" {value} "
+
+    # Local aliases also occur inside composite gates. Never expand the
+    # operand of defined(), function-like macros, or target-supplied probes.
+    expr = re.sub(pattern, expand, expr)
     # Hoisted includes precede local probe defaults. Guard each external term
     # in composite gates too, without rewriting the operand of defined(...).
     return re.sub(
-        r"\bdefined\s*(?:\(\s*[A-Za-z_]\w*\s*\)|[A-Za-z_]\w*)|\b[A-Za-z_]\w*\b",
+        pattern,
         lambda match: f"(defined({match.group(0)}) ? {match.group(0)} : 0)"
         if match.group(0) in EXTERNAL_MACRO_NAMES else match.group(0),
         expr.strip(),
@@ -2163,6 +2194,9 @@ def transform_flattened_output(
     global_mapping: Dict[str, str],
     local_mapping: Dict[Tuple[str, str, str], str],
 ) -> Tuple[str, Dict[str, str], List[str]]:
+    # Include extraction and boolean gates must see the same logical lines as
+    # the macro collector, not a dangling backslash from a physical #define.
+    text = re.sub(r"\\\r?\n", "", text)
     lines = text.splitlines(keepends=True)
     macro_names = collect_macro_names(text)
     simple_values = collect_simple_macro_values(lines)

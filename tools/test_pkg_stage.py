@@ -13,6 +13,7 @@ import lzma
 import os
 from pathlib import Path
 import re
+import runpy
 import shutil
 import subprocess
 import sys
@@ -1635,6 +1636,266 @@ class PackagingContract(unittest.TestCase):
         for name in ("nfs_mount.c", "nfs_mount.h"):
             self.assertEqual((plain_stage / name).read_bytes(), (source / name).read_bytes())
 
+    def test_hoisted_macro_values_use_complete_logical_object_definitions(self):
+        obfuscator = runpy.run_path(str(ROOT / "tools/obfuscate_trammel.py"))
+        values = obfuscator["collect_simple_macro_values"]([
+            "#define FIXTURE_GATE \\\r\n",
+            " (FT_NFS_MOUNT_\\\r\n",
+            "API /* probe */ && \\\r\n",
+            " FT_NFS_FTRACE_REGS) // ignored \\\r\n",
+            " continuation must remain a comment\r\n",
+            "#define FIXTURE_CALL(x) (x)\r\n",
+            '#define FIXTURE_TEXT "https://fixture/*literal*/"\r\n',
+        ])
+        self.assertEqual(" ".join(values["FIXTURE_GATE"].split()),
+                         "(FT_NFS_MOUNT_API && FT_NFS_FTRACE_REGS)")
+        self.assertNotIn("FIXTURE_CALL", values)
+        self.assertEqual(values["FIXTURE_TEXT"], '"https://fixture/*literal*/"')
+
+        # Object-like substitution is textual: extra parentheses would change
+        # unparenthesized replacement precedence, and tokens must not merge.
+        expand = obfuscator["substitute_condition_expression"]
+        self.assertEqual(" ".join(expand("FIXTURE_GATE && 0", {"FIXTURE_GATE": "1 || 0"}, {}).split()),
+                         "1 || 0 && 0")
+        self.assertEqual(" ".join(expand("FIXTURE_MINUS-1", {"FIXTURE_MINUS": "-"}, {}).split()), "- -1")
+        self.assertEqual(expand("defined(FIXTURE_GATE)", values, {}), "defined(FIXTURE_GATE)")
+
+    def test_hoisted_conditions_keep_quoted_and_comment_tokens_opaque(self):
+        obfuscator = runpy.run_path(str(ROOT / "tools/obfuscate_trammel.py"))
+        expand = obfuscator["substitute_condition_expression"]
+        values = dict.fromkeys(("X", "L", "u", "U", "u8", "x58"), "0")
+        probe = "FT_NFS_MOUNT_API"
+        for prefix in ("", "L", "u", "U", "u8"):
+            for quoted in ("'X'", r"'\x58'", r"'\''", '"X"', r'"X\"X\\X"', f'"{probe}"'):
+                literal = prefix + quoted
+                with self.subTest(literal=literal):
+                    self.assertEqual(expand(literal, values, {}), literal)
+                with self.subTest(alias=literal):
+                    aliases = dict(values, FIXTURE_CHAR=literal, FIXTURE_ALIAS="FIXTURE_CHAR")
+                    self.assertEqual(expand("FIXTURE_ALIAS", aliases, {}).strip(), literal)
+        for comment in (f"/* X {probe} */", f"/* X\n{probe} */", f"// X {probe}\n"):
+            with self.subTest(comment=comment):
+                result = expand(f"X {comment} + X", values, {})
+                self.assertIn(comment, result)
+                self.assertEqual(result.replace(comment, "").split(), ["0", "+", "0"])
+        for condition in ("defined(X)", "defined X"):
+            self.assertEqual(expand(condition, values, {}), condition)
+        self.assertEqual(" ".join(expand("X || 1 && X", values, {}).split()), "0 || 1 && 0")
+
+    def test_hoisted_defined_operands_keep_comment_trivia_opaque(self):
+        obfuscator = runpy.run_path(str(ROOT / "tools/obfuscate_trammel.py"))
+        expand = obfuscator["substitute_condition_expression"]
+        forms = ("defined(/* note */ {name})", "defined/**/({name})",
+                 "defined /* note */ {name}", "defined({name} /* note */)",
+                 "defined/**/{name}", "defined /* before */ ( /* operand */ {name} /* after */ )")
+        for name in ("X", "FT_NFS_MOUNT_API"):
+            for form in forms:
+                condition = form.format(name=name)
+                for value in ("0", "1"):
+                    with self.subTest(condition=condition, value=value):
+                        values = {name: value, "FIXTURE_GATE": condition, "FIXTURE_ALIAS": "FIXTURE_GATE"}
+                        self.assertEqual(expand(condition, values, {}), condition)
+                        self.assertEqual(expand("FIXTURE_ALIAS", values, {}).strip(), condition)
+                        self.assertEqual(expand("FIXTURE_ALIAS", values, {"FIXTURE_GATE": condition}).strip(),
+                                         f"({condition})")
+                with self.subTest(condition=condition, undefined=True):
+                    self.assertEqual(expand(condition, {}, {}), condition)
+
+    def test_hoisted_commented_defined_guards_match_real_compiler(self):
+        compiler = shutil.which("cc")
+        if not compiler:
+            self.skipTest("host C compiler unavailable")
+        obfuscator = runpy.run_path(str(ROOT / "tools/obfuscate_trammel.py"))
+        forms = ("defined(/* note */ {name})", "defined/**/({name})",
+                 "defined /* note */ {name}", "defined({name} /* note */)",
+                 "defined /* before */ ( /* operand */ {name} /* after */ )")
+        for name in ("X", "FT_NFS_MOUNT_API"):
+            for form in forms:
+                condition = form.format(name=name)
+                for mode, value in (("local", 0), ("local", 1), ("external", 0),
+                                    ("external", 1), ("undefined", None)):
+                    definitions = f"#define {name} {value}\n" if mode == "local" else ""
+                    flags = [compiler, "-std=c11", "-Wall", "-Wextra", "-Werror", "-Wundef", "-I", str(self.work)]
+                    if mode == "external":
+                        flags.append(f"-D{name}={value}")
+                    present = value is not None
+                    for alias in (False, True):
+                        with self.subTest(condition=condition, mode=mode, value=value, alias=alias):
+                            gates = (f"#if {condition}\n#define FIXTURE_GATE 1\n#else\n"
+                                     "#define FIXTURE_GATE 0\n#endif\n#define FIXTURE_ALIAS FIXTURE_GATE\n") if alias else ""
+                            guard = "FIXTURE_ALIAS" if alias else condition
+                            source = (definitions + gates + f"#if {guard}\n#include <fixture_defined.h>\n"
+                                      "#else\n#include <fixture_undefined.h>\n#endif\n")
+                            values = obfuscator["collect_simple_macro_values"](source.splitlines(keepends=True))
+                            booleans = obfuscator["collect_boolean_macro_conditions"](source.splitlines(keepends=True))
+                            includes, _ = obfuscator["extract_top_includes"](source, values, booleans)
+                            # Existence, not numeric truth: even X=0 selects the
+                            # defined header. The disabled header does not exist.
+                            for header, selected in (("fixture_defined.h", present),
+                                                     ("fixture_undefined.h", not present)):
+                                path = self.work / header
+                                if selected:
+                                    path.write_text(f"enum {{ FIXTURE_DEFINED = {int(present)} }};\n", encoding="utf-8")
+                                elif path.exists():
+                                    path.unlink()
+                            check = f'_Static_assert(FIXTURE_DEFINED == {int(present)}, "macro existence");\n'
+                            original = self.work / "original-defined.c"
+                            generated = self.work / "hoisted-defined.c"
+                            original.write_text(source + check, encoding="utf-8")
+                            # Keep the macro environment identical around both
+                            # include lists to isolate condition substitution.
+                            generated.write_text(definitions + "".join(includes) + check, encoding="utf-8")
+                            preprocessed = []
+                            for path in (original, generated):
+                                result = subprocess.run(
+                                    [*flags, "-E", "-P", str(path)],
+                                    text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                )
+                                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                                preprocessed.append(result.stdout)
+                                result = subprocess.run(
+                                    [*flags, "-fsyntax-only", str(path)],
+                                    text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                )
+                                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                            self.assertEqual(*preprocessed)
+
+    def test_hoisted_character_constant_guards_compile_without_macro_corruption(self):
+        compiler = shutil.which("cc")
+        if not compiler:
+            self.skipTest("host C compiler unavailable")
+        obfuscator = runpy.run_path(str(ROOT / "tools/obfuscate_trammel.py"))
+        source = (
+            "#define X 0\n#define FIXTURE_CHAR 'X'\n#define FIXTURE_ALIAS FIXTURE_CHAR\n"
+            "#if 'X' == 88 /* X must stay a character constant */\n"
+            "#include <fixture_direct.h>\n#endif\n"
+            "#if FIXTURE_ALIAS == 88\n#include <fixture_alias.h>\n#endif\n"
+            "#if 'X' == 0\n#include <fixture_disabled.h>\n#endif\n"
+        )
+        values = obfuscator["collect_simple_macro_values"](source.splitlines(keepends=True))
+        includes, _ = obfuscator["extract_top_includes"](source, values, {})
+        generated = self.work / "quoted-guard.c"
+        generated.write_text(
+            "".join(includes)
+            + "int main(void) { return FIXTURE_DIRECT_READY + FIXTURE_ALIAS_READY != 10; }\n",
+            encoding="utf-8",
+        )
+        # These headers must be selected before local macro definitions; the
+        # disabled header deliberately does not exist.
+        for name, constant, value in (("fixture_direct.h", "FIXTURE_DIRECT_READY", 7),
+                                      ("fixture_alias.h", "FIXTURE_ALIAS_READY", 3)):
+            (self.work / name).write_text(f"enum {{ {constant} = {value} }};\n", encoding="utf-8")
+        flags = [compiler, "-std=c11", "-Wall", "-Wextra", "-Werror", "-Wundef", "-I", str(self.work)]
+        preprocessed = subprocess.run(
+            [*flags, "-E", "-P", str(generated)],
+            text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        )
+        self.assertEqual(preprocessed.returncode, 0, preprocessed.stdout + preprocessed.stderr)
+        for constant in ("FIXTURE_DIRECT_READY", "FIXTURE_ALIAS_READY"):
+            self.assertIn(f"enum {{ {constant}", preprocessed.stdout)
+        binary = self.work / "quoted-guard"
+        result = subprocess.run(
+            [*flags, str(generated), "-o", str(binary)],
+            text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        subprocess.run([str(binary)], check=True)
+
+    def test_multiline_nfs_include_guard_preserves_probe_semantics(self):
+        compiler = shutil.which("cc")
+        if not compiler:
+            self.skipTest("host C compiler unavailable")
+        lists = run_stage(
+            'printf "%s\n" "${TRAMMEL_BUNDLE_SOURCES[@]}" --headers-- "${TRAMMEL_FLATTEN_HEADERS[@]}"'
+        )
+        source_list, header_list = lists.split("--headers--\n")
+        source, stage = self.work / "source", self.work / "stage"
+        source.mkdir()
+        for name in source_list.splitlines():
+            (source / name).write_text("", encoding="utf-8")
+        for name in header_list.splitlines():
+            guard = "FIXTURE_" + name.replace(".", "_").upper()
+            (source / name).write_text(f"#ifndef {guard}\n#define {guard}\n#endif\n", encoding="utf-8")
+        defaults = "".join(f"#ifndef {name}\n#define {name} 0\n#endif\n"
+                           for name in (DIRECTORY_PROBE, *NFS_PROBES))
+        # Match kernel_compat.h's real object-like NFS expression, including
+        # its physical continuation lines, rather than a one-line stand-in.
+        (source / "kernel_compat.h").write_text(
+            "#ifndef FIXTURE_KERNEL_COMPAT_H\n#define FIXTURE_KERNEL_COMPAT_H\n" + defaults
+            + "#define FT_NFS_SINGLE_MOUNT_BUILD                                      \\\n"
+              "\t(FT_LSM_HAS_DIRECTORY_TOPOLOGY && FT_LSM_HAS_NFS_MOUNT_OPTS && \\\n"
+              "\t FT_NFS_MOUNT_API && (FT_NFS_FTRACE_REGS || FT_NFS_FTRACE_PTREGS))\n"
+              "#define FIXTURE_NFS_ALIAS (FT_NFS_SINGLE_MOUNT_BUILD)\n#endif\n",
+            encoding="utf-8",
+        )
+        (source / "nfs_mount.c").write_text(
+            '#include "kernel_compat.h"\n#if FT_NFS_SINGLE_MOUNT_BUILD\n'
+            '#include <fixture_nfs.h>\nstatic int nfs_value = FIXTURE_NFS_READY;\n'
+            '#else\nstatic int nfs_value = 0;\n#endif\n'
+            '#if FIXTURE_NFS_ALIAS && defined(FT_NFS_MOUNT_API)\n'
+            '#include <fixture_nfs_probe.h>\n#endif\n'
+            'int nfs_mount_fixture(void) {\n#if FT_NFS_SINGLE_MOUNT_BUILD\n'
+            'return nfs_value + FIXTURE_NFS_PROBE_READY;\n#else\nreturn nfs_value;\n#endif\n}\n',
+            encoding="utf-8",
+        )
+        (source / "Makefile").write_text("# fixture production Makefile\n", encoding="utf-8")
+        (source / "dkms.conf.in").write_text('PACKAGE_VERSION="@MODULE_VERSION@"\n', encoding="utf-8")
+        mapping = self.work / "mapping.json"
+        run_stage(
+            'TRAMMEL_DIR="$1"\nDKMS_STAGE_SOURCE_DIR="$2"\nOBFUSCATION_MAP_PATH="$3"\n'
+            'TRAMMEL_OBFUSCATE=1\ncopy_trammel_sources\nobfuscate_trammel_sources\nfinalize_bundled_trammel_layout',
+            source, stage, mapping,
+        )
+        payload = json.loads(mapping.read_text(encoding="utf-8"))
+        bundled = (stage / "trammel.c").read_text(encoding="utf-8")
+        self.assertNotRegex(bundled, r"(?m)^\s*#(?:if|elif)\s*\\\s*$")
+        self.assertNotIn("FT_NFS_SINGLE_MOUNT_BUILD", "".join(payload["top_includes"]))
+        self.assertNotIn("FIXTURE_NFS_ALIAS", "".join(payload["top_includes"]))
+        for name in (DIRECTORY_PROBE, *NFS_PROBES):
+            self.assertNotIn(name, payload["macro_mapping"])
+        includes = self.work / "include"
+        includes.mkdir()
+        enabled_regs = dict.fromkeys((DIRECTORY_PROBE, *NFS_PROBES), 1)
+        enabled_regs["FT_NFS_FTRACE_PTREGS"] = 0
+        enabled_ptregs = dict(enabled_regs, FT_NFS_FTRACE_REGS=0, FT_NFS_FTRACE_PTREGS=1)
+        cases = [("defaults", {}), ("external-regs", enabled_regs), ("external-ptregs", enabled_ptregs)]
+        for name in (DIRECTORY_PROBE, *NFS_PROBES[:3]):
+            cases.append(("missing-" + name, {key: value for key, value in enabled_regs.items() if key != name}))
+            cases.append(("disabled-" + name, dict(enabled_regs, **{name: 0})))
+        for label, probes in cases:
+            enabled = bool(probes.get(DIRECTORY_PROBE) and probes.get(NFS_PROBES[0])
+                           and probes.get(NFS_PROBES[1])
+                           and (probes.get(NFS_PROBES[2]) or probes.get(NFS_PROBES[3])))
+            with self.subTest(case=label):
+                # Missing headers make any accidental unconditional/disabled
+                # include fail; enabled headers prove external probes survive.
+                for name, constant, value in (("fixture_nfs.h", "FIXTURE_NFS_READY", 7),
+                                              ("fixture_nfs_probe.h", "FIXTURE_NFS_PROBE_READY", 3)):
+                    header = includes / name
+                    if enabled:
+                        header.write_text(f"enum {{ {constant} = {value} }};\n", encoding="utf-8")
+                    elif header.exists():
+                        header.unlink()
+                flags = [compiler, "-std=c11", "-Wall", "-Wextra", "-Werror", "-Wundef", "-I", str(includes),
+                         *[f"-D{name}={value}" for name, value in probes.items()]]
+                preprocessed = subprocess.run(
+                    [*flags, "-E", "-P", str(stage / "trammel.c")],
+                    text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                )
+                self.assertEqual(preprocessed.returncode, 0, preprocessed.stdout + preprocessed.stderr)
+                self.assertEqual("FIXTURE_NFS_READY" in preprocessed.stdout, enabled)
+                entry = self.work / "main.c"
+                symbol = payload["global"]["nfs_mount_fixture"]
+                entry.write_text(f"int {symbol}(void); int main(void) {{ return {symbol}() != {10 if enabled else 0}; }}",
+                                 encoding="utf-8")
+                binary = self.work / "check"
+                result = subprocess.run(
+                    [*flags, str(stage / "trammel.c"), str(entry), "-o", str(binary)],
+                    text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                )
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                subprocess.run([str(binary)], check=True)
+
     def test_nfs_guard_sources_are_required_for_bundling(self):
         lists = run_stage(
             'printf "%s\n" "${TRAMMEL_BUNDLE_SOURCES[@]}" --headers-- "${TRAMMEL_FLATTEN_HEADERS[@]}"'
@@ -2146,7 +2407,9 @@ struct kretprobe { struct kprobe kp; };
 ''', encoding="utf-8")
         config = source / "config.h"
         nfs_defaults = "".join(f"#ifndef {name}\n#define {name} 0\n#endif\n" for name in NFS_PROBES)
-        nfs_gate = "#define FT_NFS_SINGLE_MOUNT_BUILD (FT_LSM_HAS_DIRECTORY_TOPOLOGY && FT_LSM_HAS_NFS_MOUNT_OPTS && FT_NFS_MOUNT_API && (FT_NFS_FTRACE_REGS || FT_NFS_FTRACE_PTREGS))\n"
+        nfs_gate = ("#define FT_NFS_SINGLE_MOUNT_BUILD \\\n"
+                    "\t(FT_LSM_HAS_DIRECTORY_TOPOLOGY && FT_LSM_HAS_NFS_MOUNT_OPTS && \\\n"
+                    "\t FT_NFS_MOUNT_API && (FT_NFS_FTRACE_REGS || FT_NFS_FTRACE_PTREGS))\n")
         config.write_text(config.read_text().rsplit("#endif", 1)[0] + nfs_defaults + nfs_gate + "#endif\n", encoding="utf-8")
         (source / "directory.h").write_text('''#ifndef FIXTURE_DIRECTORY_H
 #define FIXTURE_DIRECTORY_H
