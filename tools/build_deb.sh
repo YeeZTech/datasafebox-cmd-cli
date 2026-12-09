@@ -366,6 +366,7 @@ install_systemd_unit
 copy_trammel_sources
 obfuscate_trammel_sources
 finalize_bundled_trammel_layout
+rewrite_staged_elf_rpaths "${STAGE_DIR}"
 
 echo "[4/5] Write package metadata"
 write_control

@@ -66,7 +66,11 @@ bool KernelChannel::Open(std::string* error) {
 
   const int group = genl_ctrl_resolve_grp(sk_, TRAMMEL_GENL_NAME, TRAMMEL_MCGRP_EVENTS);
   if (group < 0) {
-    if (error) *error = "trammel netlink family/group not found (kernel module loaded?)";
+    if (error) {
+      *error =
+          "trammel netlink family/group not found "
+          "(kernel module not loaded, or protected event channel disabled on this kernel)";
+    }
     nl_socket_free(sk_);
     sk_ = nullptr;
     return false;

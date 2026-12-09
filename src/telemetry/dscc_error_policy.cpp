@@ -96,7 +96,11 @@ bool IsInternalDsccCode(int code) {
     case N::kUpdaterInvalidDomainPriKey:
 
     // ---- trammel 内核集成 ----
-    // 设备节点打不开 / ioctl 失败 = 模块没装或版本不匹配，属部署缺陷。
+    // 设备节点打不开 / ioctl 失败 = 模块没装、版本不匹配或受控操作被内核拒绝。
+    // 注：CoreLib 自 94b51b26 起为保持 NotificationCode 枚举布局稳定，也将白名单/
+    // raw-helper 租约达上限（ENOSPC）、目录注册 EXDEV 及 automount/跟踪不可用
+    // （EOPNOTSUPP）复用到 kTrammelIoctlFailed（通过 reason 字段区分）；本表仅按
+    // 整型枚举码分级，仍统一归入上报白名单。
     case N::kTrammelOpenDeviceFailed:
     case N::kTrammelIoctlFailed:
     // 就绪门禁：模块根本没加载，或已加载的模块不认这个 dvagentd（多为升级后未重启，

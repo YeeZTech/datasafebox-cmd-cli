@@ -24,7 +24,12 @@ ExecStartPre=-/usr/lib/datasafebox-cmd-cli/manage.sh ensure
 ExecStart=/opt/datasafebox-cmd-cli/bin/dvagentd
 # A DKMS build in ExecStartPre can take minutes on a slow machine.
 TimeoutStartSec=600
-Environment=LD_LIBRARY_PATH=/opt/datasafebox-cmd-cli/lib
+# Do NOT set LD_LIBRARY_PATH (or other loader/runtime injection vars such as
+# LD_PRELOAD, QT_PLUGIN_PATH, OPENSSL_*): trammel_lkm checks the execve
+# environment of dvagentd before userspace starts and withholds DVAgent
+# control authorization if any blacklisted name is present (even when empty).
+# Packaged ELFs resolve /opt/datasafebox-cmd-cli/lib via embedded
+# $ORIGIN:$ORIGIN/../lib written by rewrite_staged_elf_rpaths.
 # systemd 默认不为系统服务注入 HOME，QStandardPaths 的数据根会解析到 "/.local/share"
 # 而非 "/root/.local/share"，与交互式 dv CLI 不一致，导致 daemon 读不到 dv 写的
 # config.ini/session.json、退化为 prod 环境。显式钉到 root 家目录，让 dv 与 dvagentd

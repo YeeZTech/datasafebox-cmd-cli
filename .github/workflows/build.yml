@@ -104,6 +104,7 @@ jobs:
             libssl-dev \
             libcurl4-openssl-dev \
             unzip \
+            patchelf \
             python3
 
       - name: Download DSCC SDK
@@ -228,13 +229,12 @@ jobs:
           rm -rf package-root
           mkdir package-root
           dpkg-deb -x "${deb}" package-root
-          # 只用包内 lib 解析，模拟目标机（systemd 单元设的就是这个
-          # LD_LIBRARY_PATH）。必须覆盖全部三个二进制：dvwebd 链接到而
-          # dv/dvagentd 没有的库，不会出现在后两者的 ldd 输出里。
-          export LD_LIBRARY_PATH="${PWD}/package-root/opt/datasafebox-cmd-cli/lib"
-          ldd package-root/opt/datasafebox-cmd-cli/bin/dv | tee ldd-dv.txt
-          ldd package-root/opt/datasafebox-cmd-cli/bin/dvagentd | tee ldd-dvagentd.txt
-          ldd package-root/opt/datasafebox-cmd-cli/bin/dvwebd | tee ldd-dvwebd.txt
+          # 不依赖 LD_LIBRARY_PATH 解析包内 ELF：dvagent.service 不能设置
+          # LD_LIBRARY_PATH（否则新版 trammel 拒绝 DVAgent 鉴权），全部暂存 ELF
+          # 均须仅靠嵌入的 $ORIGIN:$ORIGIN/../lib 闭环解析。
+          env -u LD_LIBRARY_PATH ldd package-root/opt/datasafebox-cmd-cli/bin/dv | tee ldd-dv.txt
+          env -u LD_LIBRARY_PATH ldd package-root/opt/datasafebox-cmd-cli/bin/dvagentd | tee ldd-dvagentd.txt
+          env -u LD_LIBRARY_PATH ldd package-root/opt/datasafebox-cmd-cli/bin/dvwebd | tee ldd-dvwebd.txt
           # ldd 对可执行文件是递归解析的，整条传递闭包都会列出来（libycrypto_*
           # 由 libdscc_core 而非二进制自身 NEEDED，照样会在这里报 not found），
           # 所以无需再逐个扫描捆绑的 .so。
@@ -539,10 +539,10 @@ jobs:
             --require-binary /opt/datasafebox-cmd-cli/bin/dvwebd \
             --verify-rpm-requires rpm-requires.txt
           # Complement the static, whole-tree loader audit with native loader
-          # resolution for all three entry points (never execute package scripts).
-          export LD_LIBRARY_PATH="${PWD}/package-root/opt/datasafebox-cmd-cli/lib"
+          # resolution for all three entry points without LD_LIBRARY_PATH
+          # (dvagent.service omits it so trammel_lkm accepts DVAgent exec env).
           for binary in dv dvagentd dvwebd; do
-            ldd "package-root/opt/datasafebox-cmd-cli/bin/${binary}" | tee "ldd-${binary}.txt"
+            env -u LD_LIBRARY_PATH ldd "package-root/opt/datasafebox-cmd-cli/bin/${binary}" | tee "ldd-${binary}.txt"
             if grep -q 'not found' "ldd-${binary}.txt"; then
               echo "::error::unresolved packaged dependency for ${binary}"
               exit 1

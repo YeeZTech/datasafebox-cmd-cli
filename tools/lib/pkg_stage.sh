@@ -26,47 +26,48 @@ BUILD_DIR="${BUILD_DIR:-${ROOT_DIR}/build}"
 VERSION="${VERSION:-$(sed -n 's/^project(dv VERSION \([0-9][0-9.]*\).*/\1/p' "${ROOT_DIR}/CMakeLists.txt" | head -n 1)}"
 TRAMMEL_OBFUSCATE="${TRAMMEL_OBFUSCATE:-1}"
 TRAMMEL_BUNDLE_SOURCES=(
-  setup.c
-  hook.c
-  hook_util.c
-  syscall.c
-  util.c
-  fs.c
-  exec.c
-  pipe.c
-  domain.c
-  whitelist.c
-  argv_whitelist.c
-  net.c
-  shm.c
-  proc.c
-  trammel_dev.c
-  trammel_genl.c
-  raw_guard.c
-  directory.c
-  nfs_mount.c
+  src/core/setup.c
+  src/hooks/hook.c
+  src/hooks/hook_util.c
+  src/policy/syscall.c
+  src/core/util.c
+  src/hooks/fs.c
+  src/hooks/exec.c
+  src/hooks/pipe.c
+  src/core/domain.c
+  src/policy/whitelist.c
+  src/policy/argv_whitelist.c
+  src/hooks/net.c
+  src/hooks/shm.c
+  src/hooks/proc.c
+  src/control/trammel_dev.c
+  src/control/trammel_genl.c
+  src/guards/raw_guard.c
+  src/guards/directory.c
+  src/guards/nfs_mount.c
 )
 TRAMMEL_FLATTEN_HEADERS=(
-  config.h
-  kernel_compat.h
-  nfs_mount.h
-  common.h
-  domain.h
-  directory.h
-  err_code.h
-  hook.h
-  hook_util.h
-  log.h
-  pipe.h
-  syscall.h
-  trammel_dev.h
+  include/config.h
+  include/kernel_compat.h
+  include/guards/nfs_mount.h
+  include/common.h
+  include/core/domain.h
+  include/guards/directory.h
+  include/err_code.h
+  include/hooks/hook.h
+  # hook_util.h 引用 trammel_genl.h，必须排在它之前。
+  include/uapi/trammel_genl.h
+  include/hooks/hook_util.h
+  include/log.h
+  include/hooks/pipe.h
+  include/policy/syscall.h
+  include/uapi/trammel_dev.h
   # argv_whitelist.h 引用 trammel_dev.h，而展平是按本列表顺序拼接的（脚本会
   # 校验被依赖者必须排在前面），所以它只能排在 trammel_dev.h 之后。
-  argv_whitelist.h
-  trammel_genl.h
-  util.h
-  whitelist.h
-  raw_guard.h
+  include/policy/argv_whitelist.h
+  include/core/util.h
+  include/policy/whitelist.h
+  include/guards/raw_guard.h
 )
 
 if [[ -z "${VERSION}" ]]; then
@@ -286,6 +287,11 @@ prepare_stage_tree() {
   mkdir -p "${STAGE_DIR}${APP_DIR}/bin"
   mkdir -p "${STAGE_DIR}${APP_DIR}/lib"
   mkdir -p "${STAGE_DIR}${APP_DIR}/include"
+  # 显式收紧为 0755，防止宽松 umask 留下 group/world 可写位，触发新版
+  # trammel_lkm/dkms-make.sh 的 check_trusted_tree() 拒绝 dvagentd 路径。
+  chmod 0755 "${STAGE_DIR}/opt" "${STAGE_DIR}${APP_DIR}" \
+    "${STAGE_DIR}${APP_DIR}/bin" "${STAGE_DIR}${APP_DIR}/lib" \
+    "${STAGE_DIR}${APP_DIR}/include"
   mkdir -p "${STAGE_DIR}/usr/bin"
   mkdir -p "${DKMS_STAGE_SOURCE_DIR}"
   mkdir -p "${HELPER_STAGE_DIR}"
@@ -516,6 +522,29 @@ stage_runtime_dependencies() {
   fi
 }
 
+# 用 origin 相对路径覆盖构建树绝对 RPATH/RUNPATH（二进制与捆绑 .so 同步改写，
+# 满足 DT_RUNPATH 不沿依赖链继承的装载规则）。dvagent.service 不再设置
+# LD_LIBRARY_PATH（新版 trammel 会在 execve 阶段拒绝对带注入类环境变量的
+# dvagentd 授予控制权限），因此 deb 与 rpm 均依赖此步在目标机定位私有库。
+rewrite_staged_elf_rpaths() {
+  local target_root="${1:-${STAGE_DIR}}"
+  if ! command -v patchelf >/dev/null 2>&1; then
+    fail "patchelf not found; required to rewrite staged ELF RPATHs to \$ORIGIN:\$ORIGIN/../lib"
+  fi
+  "${PYTHON}" -I - "${target_root}" <<'PY'
+from pathlib import Path
+import subprocess
+import sys
+
+for path in Path(sys.argv[1]).rglob("*"):
+    if path.is_file() and not path.is_symlink():
+        with path.open("rb") as stream:
+            is_elf = stream.read(4) == b"\x7fELF"
+        if is_elf:
+            subprocess.run(["patchelf", "--set-rpath", "$ORIGIN:$ORIGIN/../lib", str(path)], check=True)
+PY
+}
+
 write_cli_wrapper() {
   cat > "${STAGED_WRAPPER_PATH}" <<'EOF'
 #!/bin/sh
@@ -603,7 +632,7 @@ copy_trammel_sources() {
     install -m "${mode}" "${source_path}" "${target_dir}/$(basename "${rel}")"
   done < <(
     cd "${TRAMMEL_DIR}" && find . \
-      \( -path './test' -o -path './.git' \) -prune -o \
+      \( -path './test' -o -path './.git' -o -path './ci' \) -prune -o \
       -name '*.mod.c' -prune -o \
       -type f \
       \( -name '*.c' -o -name '*.h' -o -name 'Makefile' -o -name 'dkms.conf.in' -o -name 'dkms-make.sh' \) \
@@ -646,24 +675,45 @@ KDIR ?= /lib/modules/$(shell uname -r)/build
 
 # Keep C string quoting local to kbuild, not the recursive make command.
 ifneq ($(KERNELRELEASE),)
-ifneq ($(strip $(DVAGENT_HASH_OVERRIDE)),)
-    ccflags-y += -DFT_DVAGENT_HASH_OVERRIDE='"$(DVAGENT_HASH_OVERRIDE)"'
+# Strict POSIX sh validation of build-time overrides (BLD-01): reject quotes,
+# shell metacharacters, newlines, relative paths, and parent-dir traversals.
+ft_squote = '
+ft_validate_hash = $(if $(filter ok,$(shell FT_V='$(subst $(strip $(ft_squote)),'\'',$(1))' awk 'BEGIN { v = ENVIRON["FT_V"]; if (index(v, "\n") == 0 && length(v) == 64 && v ~ /^[0-9a-fA-F]+$$/) print "ok" }')),$(1),$(error invalid $(2): expected 64 hex digits))
+ft_validate_path = $(if $(filter ok,$(shell FT_V='$(subst $(strip $(ft_squote)),'\'',$(1))' awk 'BEGIN { v = ENVIRON["FT_V"]; if (index(v, "\n") == 0 && v ~ /^\/[A-Za-z0-9._\/@:+-]+$$/ && v !~ /\/\.\.(\/|$$)/) print "ok" }')),$(1),$(error invalid $(2): expected safe absolute path))
+
+ifneq ($(strip $(value DVAGENT_HASH_OVERRIDE)),)
+    ft_dvagent_hash := $(call ft_validate_hash,$(value DVAGENT_HASH_OVERRIDE),DVAGENT_HASH_OVERRIDE)
+    ccflags-y += -DFT_DVAGENT_HASH_OVERRIDE='"$(ft_dvagent_hash)"'
 endif
-ifneq ($(strip $(DVAGENT_PATH_OVERRIDE)),)
-    ccflags-y += -DFT_DVAGENT_PATH_OVERRIDE='"$(DVAGENT_PATH_OVERRIDE)"'
+ifneq ($(strip $(value DVAGENT_PATH_OVERRIDE)),)
+    ft_dvagent_path := $(call ft_validate_path,$(value DVAGENT_PATH_OVERRIDE),DVAGENT_PATH_OVERRIDE)
+    ccflags-y += -DFT_DVAGENT_PATH_OVERRIDE='"$(ft_dvagent_path)"'
 endif
 
-ifneq ($(strip $(MKFS_EXT4_HASH_OVERRIDE)),)
-    ccflags-y += -DFT_MKFS_EXT4_HASH_OVERRIDE='"$(MKFS_EXT4_HASH_OVERRIDE)"'
+ifneq ($(strip $(value MKFS_EXT4_HASH_OVERRIDE)),)
+    ft_mkfs_hash := $(call ft_validate_hash,$(value MKFS_EXT4_HASH_OVERRIDE),MKFS_EXT4_HASH_OVERRIDE)
+    ccflags-y += -DFT_MKFS_EXT4_HASH_OVERRIDE='"$(ft_mkfs_hash)"'
 endif
-ifneq ($(strip $(MKFS_EXT4_PATH_OVERRIDE)),)
-    ccflags-y += -DFT_MKFS_EXT4_PATH_OVERRIDE='"$(MKFS_EXT4_PATH_OVERRIDE)"'
+ifneq ($(strip $(value MKFS_EXT4_PATH_OVERRIDE)),)
+    ft_mkfs_path := $(call ft_validate_path,$(value MKFS_EXT4_PATH_OVERRIDE),MKFS_EXT4_PATH_OVERRIDE)
+    ccflags-y += -DFT_MKFS_EXT4_PATH_OVERRIDE='"$(ft_mkfs_path)"'
 endif
-ifneq ($(strip $(BLKID_HASH_OVERRIDE)),)
-    ccflags-y += -DFT_BLKID_HASH_OVERRIDE='"$(BLKID_HASH_OVERRIDE)"'
+ifneq ($(strip $(value BLKID_HASH_OVERRIDE)),)
+    ft_blkid_hash := $(call ft_validate_hash,$(value BLKID_HASH_OVERRIDE),BLKID_HASH_OVERRIDE)
+    ccflags-y += -DFT_BLKID_HASH_OVERRIDE='"$(ft_blkid_hash)"'
 endif
-ifneq ($(strip $(BLKID_PATH_OVERRIDE)),)
-    ccflags-y += -DFT_BLKID_PATH_OVERRIDE='"$(BLKID_PATH_OVERRIDE)"'
+ifneq ($(strip $(value BLKID_PATH_OVERRIDE)),)
+    ft_blkid_path := $(call ft_validate_path,$(value BLKID_PATH_OVERRIDE),BLKID_PATH_OVERRIDE)
+    ccflags-y += -DFT_BLKID_PATH_OVERRIDE='"$(ft_blkid_path)"'
+endif
+
+ifeq ($(FT_REQUIRE_FULL_COMPAT),1)
+ccflags-y += -DFT_REQUIRE_FULL_COMPAT=1
+endif
+ifeq ($(FT_REQUIRE_PIPE_GUARD),0)
+ccflags-y += -DFT_REQUIRE_PIPE_GUARD=0
+else ifeq ($(FT_REQUIRE_PIPE_GUARD),1)
+ccflags-y += -DFT_REQUIRE_PIPE_GUARD=1
 endif
 
 # kbuild pass: compile actual header signatures with warnings as errors.
@@ -680,12 +730,28 @@ ccflags-y += -DFT_LSM_HAS_HLIST=$(call ft_api_probe,'\043include <linux/lsm_hook
 ccflags-y += -DFT_LSM_FILE_OPEN_HAS_CRED=$(call ft_api_probe,'\043include <linux/lsm_hooks.h>' 'typedef char ft_open[__builtin_types_compatible_p(__typeof__(((union security_list_options *)0)->file_open)\054 int (*)(struct file *\054 const struct cred *)) ? 1 : -1];')
 ccflags-y += -DFT_TASK_KILL_USES_KERNEL_SIGINFO=$(call ft_api_probe,'\043include <linux/lsm_hooks.h>' 'typedef char ft_kill[__builtin_types_compatible_p(__typeof__(((union security_list_options *)0)->task_kill)\054 int (*)(struct task_struct *\054 struct kernel_siginfo *\054 int\054 const struct cred *)) ? 1 : -1];')
 ccflags-y += -DFT_TASK_WORK_HAS_NOTIFY_MODE=$(call ft_api_probe,'\043include <linux/task_work.h>' 'typedef char ft_notify[sizeof(enum task_work_notify_mode)];' 'int ft_probe(void); int ft_probe(void) { return TWA_RESUME; }')
+# Vendor kernels backport the maple-tree VMA iterator without a version bump.
+ccflags-y += -DFT_VMA_HAS_ITERATOR=$(call ft_api_probe,'\043include <linux/mm.h>' 'int ft_probe(void); int ft_probe(void) { VMA_ITERATOR(vmi, (struct mm_struct *)0, 0); (void)vmi; return 0; }')
+# Resolve stacked-fs (overlayfs) backing dentries via d_real() without touching
+# private filesystem layouts (4.19-6.4 take inode; 6.5+ take enum d_real_type).
+ccflags-y += -DFT_D_REAL_TAKES_INODE=$(call ft_api_probe,'\043include <linux/dcache.h>' 'typedef char ft_dreal[__builtin_types_compatible_p(__typeof__(&d_real)\054 struct dentry *(*)(struct dentry *\054 const struct inode *)) ? 1 : -1];')
+ccflags-y += -DFT_D_REAL_TAKES_TYPE=$(call ft_api_probe,'\043include <linux/dcache.h>' 'int ft_probe(struct dentry *d); int ft_probe(struct dentry *d) { return d_real(d\054 D_REAL_DATA) != (struct dentry *)0; }')
+# Linux 6.6 converted struct nsproxy.count from atomic_t to refcount_t.
+ccflags-y += -DFT_NSPROXY_COUNT_IS_REFCOUNT=$(call ft_api_probe,'\043include <linux/nsproxy.h>' '\043include <linux/refcount.h>' 'typedef char ft_nsc[__builtin_types_compatible_p(__typeof__(((struct nsproxy *)0)->count)\054 refcount_t) ? 1 : -1];')
 ccflags-y += -DFT_LSM_XATTR_HAS_IDMAP=$(call ft_api_probe,'\043include <linux/lsm_hooks.h>' 'typedef char ft_xattr[__builtin_types_compatible_p(__typeof__(((union security_list_options *)0)->inode_setxattr)\054 int (*)(struct mnt_idmap *\054 struct dentry *\054 const char *\054 const void *\054 size_t\054 int)) ? 1 : -1];')
 ccflags-y += -DFT_LSM_XATTR_HAS_USERNS=$(call ft_api_probe,'\043include <linux/lsm_hooks.h>' 'typedef char ft_xattr[__builtin_types_compatible_p(__typeof__(((union security_list_options *)0)->inode_setxattr)\054 int (*)(struct user_namespace *\054 struct dentry *\054 const char *\054 const void *\054 size_t\054 int)) ? 1 : -1];')
 ccflags-y += -DFT_LSM_SETATTR_HAS_IDMAP=$(call ft_api_probe,'\043include <linux/lsm_hooks.h>' 'typedef char ft_setattr[__builtin_types_compatible_p(__typeof__(((union security_list_options *)0)->inode_setattr)\054 int (*)(struct mnt_idmap *\054 struct dentry *\054 struct iattr *)) ? 1 : -1];')
 # A partial ACL backport enables the full guarded hook set and fails to compile.
 ft_acl_hooks := $(foreach h,inode_set_acl inode_get_acl inode_remove_acl,$(call ft_ioctl_probe,$(h)))
 ccflags-y += -DFT_HAS_ACL_HOOKS=$(if $(filter 1,$(ft_acl_hooks)),1,0)
+# key_permission switched from unsigned bitmask (4.18-5.4) to enum key_need_perm (5.5+).
+ccflags-y += -DFT_LSM_KEY_PERM_USES_ENUM=$(call ft_api_probe,'\043include <linux/lsm_hooks.h>' '\043ifdef CONFIG_KEYS' 'typedef char ft_keyp[__builtin_types_compatible_p(__typeof__(((union security_list_options *)0)->key_permission)\054 int (*)(key_ref_t\054 const struct cred *\054 enum key_need_perm)) ? 1 : -1];' '\043else' '\043error no keys' '\043endif')
+ccflags-y += -DFT_LSM_HAS_SCTP_BIND_CONNECT=$(call ft_api_probe,'\043include <linux/lsm_hooks.h>' '\043ifdef CONFIG_SECURITY_NETWORK' 'typedef char ft_sctp[__builtin_types_compatible_p(__typeof__(((union security_list_options *)0)->sctp_bind_connect)\054 int (*)(struct sock *\054 int\054 struct sockaddr *\054 int)) ? 1 : -1];' '\043else' '\043error no net' '\043endif')
+ccflags-y += -DFT_LSM_HAS_BPF_HOOKS=$(call ft_api_probe,'\043include <linux/lsm_hooks.h>' '\043ifdef CONFIG_BPF_SYSCALL' 'typedef char ft_bpf[__builtin_types_compatible_p(__typeof__(((union security_list_options *)0)->bpf)\054 int (*)(int\054 union bpf_attr *\054 unsigned int)) ? 1 : -1];' 'typedef char ft_bpfm[__builtin_types_compatible_p(__typeof__(((union security_list_options *)0)->bpf_map)\054 int (*)(struct bpf_map *\054 fmode_t)) ? 1 : -1];' 'typedef char ft_bpfp[__builtin_types_compatible_p(__typeof__(((union security_list_options *)0)->bpf_prog)\054 int (*)(struct bpf_prog *)) ? 1 : -1];' '\043else' '\043error no bpf' '\043endif')
+ccflags-y += -DFT_LSM_HAS_PERF_EVENT_HOOKS=$(call ft_api_probe,'\043include <linux/lsm_hooks.h>' '\043include <linux/perf_event.h>' '\043ifdef CONFIG_PERF_EVENTS' 'typedef char ft_peo[__builtin_types_compatible_p(__typeof__(((union security_list_options *)0)->perf_event_open)\054 int (*)(struct perf_event_attr *\054 int)) ? 1 : -1];' 'typedef char ft_pea[__builtin_types_compatible_p(__typeof__(((union security_list_options *)0)->perf_event_alloc)\054 int (*)(struct perf_event *)) ? 1 : -1];' 'typedef char ft_pet[__builtin_types_compatible_p(__typeof__(((struct perf_event *)0)->hw.target)\054 struct task_struct *) ? 1 : -1];' '\043else' '\043error no perf' '\043endif')
+ccflags-y += -DFT_LSM_HAS_FS_CONTEXT_PARSE_PARAM=$(call ft_api_probe,'\043include <linux/lsm_hooks.h>' '\043include <linux/fs_context.h>' 'typedef char ft_fcp[__builtin_types_compatible_p(__typeof__(((union security_list_options *)0)->fs_context_parse_param)\054 int (*)(struct fs_context *\054 struct fs_parameter *)) ? 1 : -1];')
+ccflags-y += -DFT_LSM_HAS_URING_HOOKS=$(call ft_api_probe,'\043include <linux/lsm_hooks.h>' '\043ifdef CONFIG_IO_URING' 'typedef char ft_uoc[__builtin_types_compatible_p(__typeof__(((union security_list_options *)0)->uring_override_creds)\054 int (*)(const struct cred *)) ? 1 : -1];' 'typedef char ft_usq[__builtin_types_compatible_p(__typeof__(((union security_list_options *)0)->uring_sqpoll)\054 int (*)(void)) ? 1 : -1];' '\043else' '\043error no uring' '\043endif')
+ccflags-y += -DFT_LSM_HAS_URING_CMD=$(call ft_api_probe,'\043include <linux/lsm_hooks.h>' '\043ifdef CONFIG_IO_URING' 'typedef char ft_ucmd[__builtin_types_compatible_p(__typeof__(((union security_list_options *)0)->uring_cmd)\054 int (*)(struct io_uring_cmd *)) ? 1 : -1];' '\043else' '\043error no uring' '\043endif')
 # Ioctl registration needs exact head AND callback types, not just member names.
 # Unknown/malformed probe output must never become verified member absence.
 ft_ioctl_probe_result = $(if $(filter 1,$(words $(1))),$(if $(filter 1,$(1)),1,$(if $(filter 0,$(1)),0,-1)),-1)
@@ -697,14 +763,27 @@ ccflags-y += -DFT_LSM_HAS_FILE_IOCTL=$(call ft_ioctl_probe_result,$(call ft_ioct
 ccflags-y += -DFT_LSM_HAS_FILE_IOCTL_COMPAT=$(call ft_ioctl_probe_result,$(call ft_ioctl_type_probe,file_ioctl_compat))
 ccflags-y += -DFT_LSM_IOCTL_COMPAT_HEAD_PRESENT=$(call ft_ioctl_probe_result,$(call ft_ioctl_member_probe,struct security_hook_heads))
 ccflags-y += -DFT_LSM_IOCTL_COMPAT_UNION_PRESENT=$(call ft_ioctl_probe_result,$(call ft_ioctl_member_probe,union security_list_options))
-# Only the audited official Anolis packages use this shared-dispatch exception.
-# This checks the audit's release/config scope, not provenance of modified sources.
-ft_ioctl_anolis_shared_probe = $(call ft_api_probe,'\043include <generated/utsrelease.h>' '\043include <linux/compat.h>' '\043if !defined(CONFIG_X86_64) || !defined(CONFIG_COMPAT) || !defined(CONFIG_IA32_EMULATION) || defined(CONFIG_X86_X32) || defined(CONFIG_X86_X32_ABI)' '\043error outside audited Anolis ioctl configuration' '\043endif' 'typedef char ft_release[__builtin_strcmp(UTS_RELEASE\054 "5.10.134-18.an8.x86_64") == 0 ? 1 : -1];' 'int ft_probe(void); int ft_probe(void) { return in_compat_syscall(); }')
-ccflags-y += -DFT_IOCTL_AUDITED_ANOLIS_SHARED=$(call ft_ioctl_probe_result,$(ft_ioctl_anolis_shared_probe))
+# Only the audited official Anolis/CentOS packages use this shared-dispatch
+# exception. This checks the audit's release/config scope, not provenance of
+# modified sources.
+ft_ioctl_anolis_shared_probe = $(call ft_api_probe,'\043include <generated/utsrelease.h>' '\043include <linux/compat.h>' '\043if defined(CONFIG_X86_64) && defined(CONFIG_COMPAT) && defined(CONFIG_IA32_EMULATION) && !defined(CONFIG_X86_X32) && !defined(CONFIG_X86_X32_ABI)' 'typedef char ft_release[(__builtin_strcmp(UTS_RELEASE\054 "4.18.0-553.172.1.0.1.an8.x86_64") == 0 || __builtin_strcmp(UTS_RELEASE\054 "4.19.91-28.7.an8.x86_64") == 0 || __builtin_strcmp(UTS_RELEASE\054 "4.19.91-28.4.an8.x86_64") == 0 || __builtin_strcmp(UTS_RELEASE\054 "5.10.134-18.an8.x86_64") == 0 || __builtin_strcmp(UTS_RELEASE\054 "5.10.134-19.9.an8.x86_64") == 0 || __builtin_strcmp(UTS_RELEASE\054 "5.10.134-16.3.an8.x86_64") == 0 || __builtin_strcmp(UTS_RELEASE\054 "5.10.134-12.1.an8.x86_64") == 0 || __builtin_strcmp(UTS_RELEASE\054 "5.10.84-10.3.an8.x86_64") == 0 || __builtin_strcmp(UTS_RELEASE\054 "5.10.60-9.al8.x86_64") == 0 || __builtin_strcmp(UTS_RELEASE\054 "5.10.134-14.1.an23.x86_64") == 0 || __builtin_strcmp(UTS_RELEASE\054 "4.18.0-348.7.1.el8_5.x86_64") == 0 || __builtin_strcmp(UTS_RELEASE\054 "4.18.0-305.25.1.el8_4.x86_64") == 0 || __builtin_strcmp(UTS_RELEASE\054 "4.18.0-240.22.1.el8_3.x86_64") == 0 || __builtin_strcmp(UTS_RELEASE\054 "4.18.0-193.28.1.el8_2.x86_64") == 0 || __builtin_strcmp(UTS_RELEASE\054 "4.18.0-80.11.2.el8_0.x86_64") == 0 || __builtin_strcmp(UTS_RELEASE\054 "4.18.0-553.6.1.el8.x86_64") == 0 || __builtin_strcmp(UTS_RELEASE\054 "5.14.0-70.el9.x86_64") == 0 || __builtin_strcmp(UTS_RELEASE\054 "5.14.0-162.6.1.el9_1.x86_64") == 0 || __builtin_strcmp(UTS_RELEASE\054 "5.14.0-284.11.1.el9_2.x86_64") == 0 || __builtin_strcmp(UTS_RELEASE\054 "5.14.0-362.8.1.el9_3.x86_64") == 0 || __builtin_strcmp(UTS_RELEASE\054 "4.18.0-193.70.1.an8_2.x86_64") == 0 || __builtin_strcmp(UTS_RELEASE\054 "4.19.91-26.an8.x86_64") == 0 || __builtin_strcmp(UTS_RELEASE\054 "4.18.0-348.2.1.an8_4.x86_64") == 0 || __builtin_strcmp(UTS_RELEASE\054 "4.18.0-372.32.1.an8_6.x86_64") == 0 || __builtin_strcmp(UTS_RELEASE\054 "4.18.0-477.36.1.0.1.an8.x86_64") == 0 || __builtin_strcmp(UTS_RELEASE\054 "4.18.0-553.46.1.0.1.an8.x86_64") == 0 || __builtin_strcmp(UTS_RELEASE\054 "4.19.91-27.an8.x86_64") == 0 || __builtin_strcmp(UTS_RELEASE\054 "4.19.91-27.8.an8.x86_64") == 0) ? 1 : -1];' '\043elif defined(CONFIG_X86_64) && defined(CONFIG_COMPAT) && defined(CONFIG_IA32_EMULATION) && defined(CONFIG_X86_X32) && defined(CONFIG_X86_X32_ABI)' 'typedef char ft_release[__builtin_strcmp(UTS_RELEASE\054 "4.18.20-041820-generic") == 0 ? 1 : -1];' '\043elif defined(CONFIG_ARM64) && defined(CONFIG_COMPAT)' 'typedef char ft_release[(__builtin_strcmp(UTS_RELEASE\054 "4.18.0-553.172.1.0.1.an8.aarch64") == 0 || __builtin_strcmp(UTS_RELEASE\054 "4.19.91-28.7.an8.aarch64") == 0 || __builtin_strcmp(UTS_RELEASE\054 "4.19.91-28.4.an8.aarch64") == 0 || __builtin_strcmp(UTS_RELEASE\054 "5.10.134-18.an8.aarch64") == 0 || __builtin_strcmp(UTS_RELEASE\054 "5.10.134-19.9.an8.aarch64") == 0 || __builtin_strcmp(UTS_RELEASE\054 "5.10.134-16.3.an8.aarch64") == 0 || __builtin_strcmp(UTS_RELEASE\054 "5.10.134-12.1.an8.aarch64") == 0 || __builtin_strcmp(UTS_RELEASE\054 "5.10.84-10.3.an8.aarch64") == 0 || __builtin_strcmp(UTS_RELEASE\054 "5.10.60-9.al8.aarch64") == 0 || __builtin_strcmp(UTS_RELEASE\054 "5.10.134-14.1.an23.aarch64") == 0 || __builtin_strcmp(UTS_RELEASE\054 "4.18.20-041820-generic") == 0 || __builtin_strcmp(UTS_RELEASE\054 "4.19.91-26.an8.aarch64") == 0 || __builtin_strcmp(UTS_RELEASE\054 "4.18.0-477.36.1.0.1.an8.aarch64") == 0 || __builtin_strcmp(UTS_RELEASE\054 "4.18.0-553.46.1.0.1.an8.aarch64") == 0 || __builtin_strcmp(UTS_RELEASE\054 "4.19.91-27.an8.aarch64") == 0 || __builtin_strcmp(UTS_RELEASE\054 "4.19.91-27.8.an8.aarch64") == 0) ? 1 : -1];' '\043else' '\043error outside audited Anolis/CentOS ioctl configuration' '\043endif' 'int ft_probe(void); int ft_probe(void) { return in_compat_syscall(); }')
+ft_ioctl_x32_probe = $(call ft_api_probe,'\043include <generated/utsrelease.h>' '\043if !defined(CONFIG_X86_64) || !defined(CONFIG_COMPAT) || !defined(CONFIG_IA32_EMULATION) || !defined(CONFIG_X86_X32) || !defined(CONFIG_X86_X32_ABI)' '\043error x32 syscall context not proved' '\043endif' 'typedef char ft_release[__builtin_strcmp(UTS_RELEASE\054 "4.18.20-041820-generic") == 0 ? 1 : -1];')
+ccflags-y += -DFT_IOCTL_AUDITED_X32=$(call ft_ioctl_probe_result,$(ft_ioctl_x32_probe))
+ccflags-y += -DFT_IOCTL_AUDITED_SHARED_DISPATCH=$(call ft_ioctl_probe_result,$(ft_ioctl_anolis_shared_probe))
 # All topology hooks are required for the optional directory capability.
-ft_directory_hooks := $(foreach h,sb_mount sb_umount sb_pivotroot move_mount,$(call ft_ioctl_probe,$(h)))
+ft_directory_hooks := $(foreach h,sb_mount sb_umount sb_pivotroot,$(call ft_ioctl_probe,$(h)))
+
+# New mount API is independent of the three legacy topology hooks.
+ft_move_mount_hook := $(call ft_ioctl_probe,move_mount)
+ccflags-y += -DFT_LSM_HAS_MOVE_MOUNT=$(ft_move_mount_hook)
+ft_uapi_mount := $(call ft_api_probe,'\043include <uapi/linux/mount.h>' 'typedef char ft_flags[(MS_MOVE && MS_BIND) ? 1 : -1];')
+ccflags-y += -DFT_HAS_UAPI_MOUNT=$(ft_uapi_mount)
+ft_directory_legacy_probe = $(call ft_api_probe,'\043include <generated/utsrelease.h>' '\043if !defined(CONFIG_X86_64) && !defined(CONFIG_ARM64)' '\043error unaudited legacy topology architecture' '\043endif' 'typedef char ft_release[__builtin_strcmp(UTS_RELEASE\054 "4.18.20-041820-generic") == 0 ? 1 : -1];')
+# Only this exact source-proved legacy target may omit the new syscall/hook.
 ifeq ($(filter 0,$(ft_directory_hooks)),)
+ifneq ($(filter 1,$(ft_move_mount_hook) $(ft_directory_legacy_probe)),)
 ccflags-y += -DFT_LSM_HAS_DIRECTORY_TOPOLOGY=1
+endif
 endif
 
 # Exact public interfaces plus audited 5.4 x86_64 namespace lifecycle semantics.
@@ -719,17 +798,25 @@ ft_genl_flags_probe = $(call ft_api_probe,'\043include <net/genetlink.h>' 'int f
 ft_genl_cap_probe = $(call ft_api_probe,'\043include <net/genetlink.h>' 'int ft_probe(void); int ft_probe(void) { struct genl_multicast_group g = { .cap_sys_admin = 1 }; return g.cap_sys_admin; }')
 ccflags-y += -DFT_GENL_HAS_MCAST_FLAGS=$(call ft_genl_probe_result,$(ft_genl_flags_probe))
 ccflags-y += -DFT_GENL_HAS_MCAST_CAP_SYS_ADMIN=$(call ft_genl_probe_result,$(ft_genl_cap_probe))
-# The shared ioctl audit gate already checks the exact release, x86_64, compat,
-# ia32, disabled x32 and in_compat_syscall API required by this source audit.
+# Receiver lifetime is a separate source audit, NOT an ioctl dispatch fact.
+# Exact official package source audit; see test/models/kernel-source-audits.txt. The receiver
+# proof does not require in_compat_syscall or any ioctl hook. New package profiles
+# require matching official source/input evidence, never a version/vendor range.
+ft_genl_anolis_receiver_probe = $(call ft_api_probe,'\043include <generated/utsrelease.h>' '\043if defined(CONFIG_X86_64)' 'typedef char ft_release[(__builtin_strcmp(UTS_RELEASE\054 "4.18.0-553.172.1.0.1.an8.x86_64") == 0 || __builtin_strcmp(UTS_RELEASE\054 "4.19.91-28.7.an8.x86_64") == 0 || __builtin_strcmp(UTS_RELEASE\054 "5.10.134-18.an8.x86_64") == 0 || __builtin_strcmp(UTS_RELEASE\054 "5.10.134-19.9.an8.x86_64") == 0 || __builtin_strcmp(UTS_RELEASE\054 "4.18.20-041820-generic") == 0) ? 1 : -1];' '\043elif defined(CONFIG_ARM64)' 'typedef char ft_release[(__builtin_strcmp(UTS_RELEASE\054 "4.18.0-553.172.1.0.1.an8.aarch64") == 0 || __builtin_strcmp(UTS_RELEASE\054 "4.19.91-28.7.an8.aarch64") == 0 || __builtin_strcmp(UTS_RELEASE\054 "5.10.134-18.an8.aarch64") == 0 || __builtin_strcmp(UTS_RELEASE\054 "5.10.134-19.9.an8.aarch64") == 0 || __builtin_strcmp(UTS_RELEASE\054 "4.18.20-041820-generic") == 0) ? 1 : -1];' '\043else' '\043error outside audited Anolis receiver architecture' '\043endif')
+ft_genl_audited_receiver_lifetime := $(call ft_genl_probe_result,$(ft_genl_anolis_receiver_probe))
+ccflags-y += -DFT_GENL_AUDITED_RECEIVER_LIFETIME=$(ft_genl_audited_receiver_lifetime)
 # Compile every borrowed receiver/file and filtered-send interface actually used.
-ft_genl_filtered_probe = $(call ft_api_probe,'\043include <net/genetlink.h>' '\043include <linux/capability.h>' '\043include <linux/compiler.h>' '\043include <linux/cred.h>' '\043include <linux/net.h>' '\043include <linux/netlink.h>' '\043include <net/net_namespace.h>' '\043include <net/sock.h>' 'typedef char ft_broadcast[__builtin_types_compatible_p(__typeof__(&netlink_broadcast_filtered)\054 int (*)(struct sock *\054 struct sk_buff *\054 __u32\054 __u32\054 gfp_t\054 int (*)(struct sock *\054 struct sk_buff *\054 void *)\054 void *)) ? 1 : -1];' 'typedef char ft_capable[__builtin_types_compatible_p(__typeof__(&file_ns_capable)\054 bool (*)(const struct file *\054 struct user_namespace *\054 int)) ? 1 : -1];' 'typedef char ft_offset[__builtin_types_compatible_p(__typeof__(((struct genl_family *)0)->mcgrp_offset)\054 unsigned int) ? 1 : -1];' 'typedef char ft_groups[__builtin_types_compatible_p(__typeof__(((struct genl_family *)0)->n_mcgrps)\054 u8) ? 1 : -1];' 'typedef char ft_genl_sock[__builtin_types_compatible_p(__typeof__(init_net.genl_sock)\054 struct sock *) ? 1 : -1];' 'typedef char ft_socket[__builtin_types_compatible_p(__typeof__(((struct sock *)0)->sk_socket)\054 struct socket *) ? 1 : -1];' 'typedef char ft_file[__builtin_types_compatible_p(__typeof__(((struct socket *)0)->file)\054 struct file *) ? 1 : -1];' 'typedef char ft_dst[__builtin_types_compatible_p(__typeof__(NETLINK_CB((struct sk_buff *)0).dst_group)\054 __u32) ? 1 : -1];' 'int ft_probe(struct sock *sk\054 struct sk_buff *skb); int ft_probe(struct sock *sk\054 struct sk_buff *skb) { struct socket *sock = READ_ONCE(sk->sk_socket); struct file *file = READ_ONCE(sock->file); NETLINK_CB(skb).dst_group = 1; return net_eq(sock_net(sk)\054 &init_net) && file_ns_capable(file\054 &init_user_ns\054 CAP_SYS_ADMIN); }')
+ft_genl_filtered_probe = $(call ft_api_probe,'\043include <net/genetlink.h>' '\043include <linux/capability.h>' '\043include <linux/compiler.h>' '\043include <linux/cred.h>' '\043include <linux/net.h>' '\043include <linux/netlink.h>' '\043include <net/net_namespace.h>' '\043include <net/sock.h>' 'typedef char ft_broadcast[__builtin_types_compatible_p(__typeof__(&netlink_broadcast_filtered)\054 int (*)(struct sock *\054 struct sk_buff *\054 __u32\054 __u32\054 gfp_t\054 int (*)(struct sock *\054 struct sk_buff *\054 void *)\054 void *)) ? 1 : -1];' 'typedef char ft_capable[__builtin_types_compatible_p(__typeof__(&file_ns_capable)\054 bool (*)(const struct file *\054 struct user_namespace *\054 int)) ? 1 : -1];' 'typedef char ft_offset[__builtin_types_compatible_p(__typeof__(((struct genl_family *)0)->mcgrp_offset)\054 unsigned int) ? 1 : -1];' 'typedef char ft_groups[(__builtin_types_compatible_p(__typeof__(((struct genl_family *)0)->n_mcgrps)\054 u8) || __builtin_types_compatible_p(__typeof__(((struct genl_family *)0)->n_mcgrps)\054 unsigned int)) ? 1 : -1];' 'typedef char ft_genl_sock[__builtin_types_compatible_p(__typeof__(init_net.genl_sock)\054 struct sock *) ? 1 : -1];' 'typedef char ft_socket[__builtin_types_compatible_p(__typeof__(((struct sock *)0)->sk_socket)\054 struct socket *) ? 1 : -1];' 'typedef char ft_file[__builtin_types_compatible_p(__typeof__(((struct socket *)0)->file)\054 struct file *) ? 1 : -1];' 'typedef char ft_dst[__builtin_types_compatible_p(__typeof__(NETLINK_CB((struct sk_buff *)0).dst_group)\054 __u32) ? 1 : -1];' 'int ft_probe(struct sock *sk\054 struct sk_buff *skb); int ft_probe(struct sock *sk\054 struct sk_buff *skb) { struct socket *sock = READ_ONCE(sk->sk_socket); struct file *file = READ_ONCE(sock->file); NETLINK_CB(skb).dst_group = 1; return net_eq(sock_net(sk)\054 &init_net) && file_ns_capable(file\054 &init_user_ns\054 CAP_SYS_ADMIN); }')
 # Read the ACTUAL target's export table, not declarations or symbol addresses.
 # Reject missing/malformed tables and duplicate, namespaced or non-vmlinux
 # required exports. GPL exports are usable by this GPL module. No fallback
 # imports appear in native transport builds (the source excludes that branch).
-ft_genl_exports_probe = $(shell test -r "$(objtree)/Module.symvers" && test -s "$(objtree)/Module.symvers" && awk 'BEGIN { n=split("netlink_broadcast_filtered file_ns_capable init_net init_user_ns", a); for (i=1;i<=n;i++) need[a[i]]=1 } NF < 4 || NF > 5 || length($$1) != 10 || $$1 !~ /^0x[[:xdigit:]]+$$/ || $$2 !~ /^[[:alnum:]_]+$$/ || $$4 !~ /^EXPORT_SYMBOL(_GPL)?$$/ { bad=1 } ($$2 in need) { seen[$$2]++; if ($$3 != "vmlinux" || NF != 4) bad=1 } END { for (s in need) if (seen[s] != 1) bad=1; print bad ? 0 : 1 }' "$(objtree)/Module.symvers" 2>/dev/null || printf '0\n')
-ft_genl_filtered_safe := $(if $(filter 1,$(call ft_genl_probe_result,$(ft_ioctl_anolis_shared_probe))),$(if $(filter 1,$(call ft_genl_probe_result,$(ft_genl_exports_probe))),$(call ft_genl_probe_result,$(ft_genl_filtered_probe)),0),0)
+ft_genl_symvers = $(or $(wildcard $(KDIR)/Module.symvers),$(wildcard $(objtree)/Module.symvers))
+ft_genl_exports_probe = $(shell test -r "$(ft_genl_symvers)" && test -s "$(ft_genl_symvers)" && awk 'BEGIN { n=split("netlink_broadcast_filtered file_ns_capable init_net init_user_ns", a); for (i=1;i<=n;i++) need[a[i]]=1 } NF < 4 || NF > 5 || length($$1) != 10 || $$1 !~ /^0x[0-9a-fA-F]+$$/ || $$2 !~ /^[0-9a-zA-Z_]+$$/ || $$4 !~ /^EXPORT_SYMBOL(_GPL)?$$/ { bad=1 } ($$2 in need) { seen[$$2]++; if ($$3 != "vmlinux" || NF != 4) bad=1 } END { for (s in need) if (seen[s] != 1) bad=1; print bad ? 0 : 1 }' "$(ft_genl_symvers)" 2>/dev/null || printf '0\n')
+ft_genl_filtered_safe := $(if $(filter 1,$(ft_genl_audited_receiver_lifetime)),$(if $(filter 1,$(call ft_genl_probe_result,$(ft_genl_exports_probe))),$(call ft_genl_probe_result,$(ft_genl_filtered_probe)),0),0)
 ccflags-y += -DFT_GENL_HAS_FILTERED_MULTICAST=$(ft_genl_filtered_safe)
+
+ccflags-y += -Werror=incompatible-pointer-types -Wframe-larger-than=1024
 endif
 
 obj-m = trammel.o
@@ -744,7 +831,7 @@ module:
 		echo "Install matching kernel headers first."; \
 		exit 1; \
 	fi
-	$(MAKE) -C $(KDIR) M=$(CURDIR) EXTRA_CFLAGS="$(EXTRA_CFLAGS)" modules
+	$(MAKE) -C "$(KDIR)" M="$(CURDIR)" EXTRA_CFLAGS="$(EXTRA_CFLAGS)" modules
 
 test:
 	@if [ -d test ]; then \
@@ -771,7 +858,7 @@ clean:
 	rm -rf .cache.mk .tmp_versions
 	rm -f Module.symvers modules.order *.ko *.mod *.mod.c *.o *.symvers .*.cmd *.cmd
 	@if [ -d "$(KDIR)" ]; then \
-		$(MAKE) -C $(KDIR) M=$(CURDIR) clean; \
+		$(MAKE) -C "$(KDIR)" M="$(CURDIR)" clean; \
 	fi
 	@if [ -d test ]; then \
 		$(MAKE) -C test clean; \
@@ -788,16 +875,18 @@ finalize_bundled_trammel_layout() {
 
   local -a staged_sources=() staged_headers=()
   local staged_path
-  shopt -s nullglob
-  staged_sources=("${DKMS_STAGE_SOURCE_DIR}"/*.c)
-  staged_headers=("${DKMS_STAGE_SOURCE_DIR}"/*.h)
-  shopt -u nullglob
+  while IFS= read -r -d '' staged_path; do
+    staged_sources+=("${staged_path}")
+  done < <(find "${DKMS_STAGE_SOURCE_DIR}" -type f -name '*.c' -print0 | sort -z)
+  while IFS= read -r -d '' staged_path; do
+    staged_headers+=("${staged_path}")
+  done < <(find "${DKMS_STAGE_SOURCE_DIR}" -type f -name '*.h' -print0 | sort -z)
 
   if [[ ! -f "${DKMS_STAGE_SOURCE_DIR}/trammel.c" ]]; then
     fail "missing flattened staged trammel source: ${DKMS_STAGE_SOURCE_DIR}/trammel.c"
   fi
 
-  if [[ ${#staged_sources[@]} -ne 1 || "$(basename "${staged_sources[0]}")" != "trammel.c" ]]; then
+  if [[ ${#staged_sources[@]} -ne 1 || "${staged_sources[0]}" != "${DKMS_STAGE_SOURCE_DIR}/trammel.c" ]]; then
     fail "expected exactly one staged .c file after flattening, found: ${staged_sources[*]}"
   fi
 
@@ -810,6 +899,8 @@ finalize_bundled_trammel_layout() {
       fail "flattened staged trammel source still contains local includes: ${staged_path}"
     fi
   done
+
+  find "${DKMS_STAGE_SOURCE_DIR}" -mindepth 1 -type d -empty -delete
 
   write_bundled_trammel_makefile
 }

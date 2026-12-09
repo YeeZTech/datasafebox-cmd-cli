@@ -480,20 +480,7 @@ finalize_bundled_trammel_layout
 echo "[4/5] Write package metadata"
 RPM_TOPDIR="$(mktemp -d "${ROOT_DIR}/.pkg-rpmtop.${PKG_NAME}.XXXXXX")"
 RPM_REQUIRES_FILE="${RPM_TOPDIR}/elf-requires.txt"
-# Build-tree absolute SDK RUNPATHs must not leak into the installed payload.
-# The wrapper and services supply APP_DIR/lib; origin paths also support
-# direct startup and independently loaded bundled libraries.
-"${PYTHON}" -I - "${STAGE_DIR}" <<'PY'
-from pathlib import Path
-import subprocess
-import sys
-for path in Path(sys.argv[1]).rglob('*'):
-    if path.is_file() and not path.is_symlink():
-        with path.open('rb') as stream:
-            is_elf = stream.read(4) == b'\x7fELF'
-        if is_elf:
-            subprocess.run(['patchelf', '--set-rpath', '$ORIGIN:$ORIGIN/../lib', str(path)], check=True)
-PY
+rewrite_staged_elf_rpaths "${STAGE_DIR}"
 audit_payload "${STAGE_DIR}" --rpm-requires "${RPM_REQUIRES_FILE}"
 
 echo "[5/5] Build rpm package"

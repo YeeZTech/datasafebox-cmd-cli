@@ -45,8 +45,9 @@ class KernelChannel {
 
   // Resolves the "trammel" family + "events" group, joins it and starts the
   // receive thread. Returns false with *error when the family/group is absent
-  // (kernel module not loaded) — the daemon treats this as best-effort and
-  // keeps serving RPCs.
+  // (kernel module not loaded, or built without a protected generic-netlink
+  // multicast transport on this kernel, in which case enforcement stays active)
+  // — the daemon treats this as best-effort and keeps serving RPCs.
   bool Open(std::string* error);
   void Close();
   bool IsOpen() const { return running_.load(); }

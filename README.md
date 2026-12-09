@@ -130,9 +130,13 @@ dv <子命令组> <操作> [参数] [选项]
 也不提供一致性启用快照；非 NFS 存储的既有挂载别名不在下面的 NFS 单挂载检查范围内。
 应用白名单、导出审核、期限与本机边界限制仍然生效。
 创建前会显示较弱安全性警告并要求确认（`--force` 可显式跳过；非交互时必须给出）。
-普通目录需要 ABI 6 且具备目录访问控制能力的 trammel；ABI 5 仍可用于磁盘实例，但不能
-激活目录实例。**NFS 目录额外要求 ABI 8，以及 `TRAMMEL_STATUS_NFS_SINGLE_MOUNT`
-（bit 7）和 `TRAMMEL_STATUS_NFS_MOUNT_QUERY`（bit 8）两项能力**；ABI 7 不满足该要求。
+普通目录需要支持目录访问控制基线（`TRAMMEL_ABI_DIRECTORY_ACCESS`，ABI 6）且同时具备
+`TRAMMEL_STATUS_DIRECTORY_ACCESS`（bit 5）与 `TRAMMEL_STATUS_DIRECTORY_QUERY`（bit 6）
+能力的 trammel（目录查询同样保持 fail-closed，要求两位同时置位）；仅支持裸设备门禁基线
+（`TRAMMEL_ABI_RAW_DM_GATE`，ABI 5）的模块仍可用于磁盘实例，但不能激活目录实例。**NFS
+目录额外要求受保护 NFS 单挂载基线（`TRAMMEL_ABI_NFS_SINGLE_MOUNT`，ABI 8），以及
+`TRAMMEL_STATUS_NFS_SINGLE_MOUNT`（bit 7）和 `TRAMMEL_STATUS_NFS_MOUNT_QUERY`（bit 8）
+两项能力**；历史 WIP ABI 7 不满足该要求。
 旧模块或缺少必要 NFS/跟踪支持时，创建/启动会拒绝，不会降级为仅路径保护。
 SDK 通过固定的目录 fd 调用内核挂载预检，以实际 NFS 服务端端点及完整 FSID 判断存储身份，
 不以用户态 `statfs.f_fsid` 代替；注册时还会再次验证，预检本身不创建保护。

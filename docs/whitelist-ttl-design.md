@@ -14,7 +14,7 @@
 
 ## 现状与动机
 
-内核模块 `trammel_lkm`（[trammel_dev.h](../trammel_lkm/trammel_dev.h) 等）的白名单只存活于内核
+内核模块 `trammel_lkm`（[trammel_dev.h](../trammel_lkm/include/uapi/trammel_dev.h) 等）的白名单只存活于内核
 内存链表，重启清空。用户态 `datasafebox-cmd-cli` 在机器重启后会自动恢复"运行中"实例并把其进程/文件
 白名单重新下发进新加载的内核模块。引入 TTL 后有两条约束必须同时满足：
 
@@ -44,7 +44,7 @@
    `expireTime`，同一次响应的信封里带着后端的"此刻" `serverTime`，剩余 = 两者相减。本机墙钟不进入
    任何环节 —— 减法的两个操作数都来自后端。
 2. **内核只收相对秒数，用单调时钟自治倒计时。** 提交给内核的仍是相对 `ttl_seconds`
-   （[common.h](../trammel_lkm/common.h) `ktime_get_seconds()`）。两次提交之间，内核**自主**按单调时钟
+   （[common.h](../trammel_lkm/include/common.h) `ktime_get_seconds()`）。两次提交之间，内核**自主**按单调时钟
    到期、惰性回收，不需要持续联网。
 3. **本地不保存时限，fail-closed。** 本地只有"哪些白名单该提交"（来自已同步的 ACL，本就存在），**不保存
    任何 TTL/剩余时间**。提交前现取；后端不可达或返回错误时**拒绝提交**（绝不回退到默认/完整 TTL）。

@@ -28,9 +28,17 @@ NFS_PROBES = (
 )
 API_PROBES = (
     "FT_LSM_HAS_HLIST", "FT_LSM_FILE_OPEN_HAS_CRED", "FT_TASK_KILL_USES_KERNEL_SIGINFO",
-    "FT_TASK_WORK_HAS_NOTIFY_MODE", "FT_LSM_XATTR_HAS_IDMAP", "FT_LSM_XATTR_HAS_USERNS",
-    "FT_LSM_SETATTR_HAS_IDMAP", "FT_HAS_ACL_HOOKS", *NFS_PROBES,
+    "FT_TASK_WORK_HAS_NOTIFY_MODE", "FT_VMA_HAS_ITERATOR",
+    "FT_D_REAL_TAKES_INODE", "FT_D_REAL_TAKES_TYPE", "FT_NSPROXY_COUNT_IS_REFCOUNT",
+    "FT_LSM_XATTR_HAS_IDMAP", "FT_LSM_XATTR_HAS_USERNS",
+    "FT_LSM_SETATTR_HAS_IDMAP", "FT_HAS_ACL_HOOKS",
+    "FT_LSM_KEY_PERM_USES_ENUM", "FT_LSM_HAS_SCTP_BIND_CONNECT",
+    "FT_LSM_HAS_BPF_HOOKS", "FT_LSM_HAS_PERF_EVENT_HOOKS",
+    "FT_LSM_HAS_FS_CONTEXT_PARSE_PARAM", "FT_LSM_HAS_URING_HOOKS",
+    "FT_LSM_HAS_URING_CMD", "FT_LSM_HAS_MOVE_MOUNT", "FT_HAS_UAPI_MOUNT",
+    *NFS_PROBES,
 )
+BUILD_OPTION_PROBES = ("FT_REQUIRE_FULL_COMPAT", "FT_REQUIRE_PIPE_GUARD")
 OVERRIDES = {
     "DVAGENT_HASH_OVERRIDE": "a" * 64,
     "DVAGENT_PATH_OVERRIDE": "/approved/dvagentd",
@@ -42,11 +50,11 @@ OVERRIDES = {
 PROBES = ("FT_LSM_HAS_FILE_IOCTL", "FT_LSM_HAS_FILE_IOCTL_COMPAT")
 GENL_PROBES = (
     "FT_GENL_HAS_MCAST_FLAGS", "FT_GENL_HAS_MCAST_CAP_SYS_ADMIN",
-    "FT_GENL_HAS_FILTERED_MULTICAST",
+    "FT_GENL_AUDITED_RECEIVER_LIFETIME", "FT_GENL_HAS_FILTERED_MULTICAST",
 )
 AUDIT_PROBES = (
-    "FT_IOCTL_AUDITED_ANOLIS_SHARED", "FT_LSM_IOCTL_COMPAT_HEAD_PRESENT",
-    "FT_LSM_IOCTL_COMPAT_UNION_PRESENT",
+    "FT_IOCTL_AUDITED_SHARED_DISPATCH", "FT_IOCTL_AUDITED_X32",
+    "FT_LSM_IOCTL_COMPAT_HEAD_PRESENT", "FT_LSM_IOCTL_COMPAT_UNION_PRESENT",
 )
 DIRECTORY_PROBE = "FT_LSM_HAS_DIRECTORY_TOPOLOGY"
 TOPOLOGY_HOOKS = ("sb_mount", "sb_umount", "sb_pivotroot", "move_mount")
@@ -1238,7 +1246,8 @@ class PackagingContract(unittest.TestCase):
         # Fake kbuild's probe evaluator: inspect the generated command, never compile.
         query = self.work / "query.mk"
         query.write_text(
-            "try-run = $(info PROBE=$(1))$(if $(and $(TEST_MISSING_HOOK),$(findstring ->$(TEST_MISSING_HOOK),$(1))),0,$(if $(findstring file_ioctl_compat,$(1)),$(TEST_COMPAT),$(TEST_NATIVE)))\n"
+            "try-run = $(info PROBE=$(1))$(if $(findstring unaudited legacy topology architecture,$(1)),0,$(if $(and $(TEST_MISSING_HOOK),$(findstring ->$(TEST_MISSING_HOOK),$(1))),0,$(if $(findstring file_ioctl_compat,$(1)),$(TEST_COMPAT),$(TEST_NATIVE))))\n"
+            "KDIR = " + str(self.work / "missing-kdir") + '\n'
             "include " + str(self.work / "Makefile") + '\n'
             "$(info FLAGS=$(EXTRA_CFLAGS))\n$(info HOOK_FLAGS=$(ccflags-y))\n"
             ".PHONY: print-contract\nprint-contract:; @:\n", encoding="utf-8",
@@ -1350,8 +1359,8 @@ class PackagingContract(unittest.TestCase):
                 self.assertIn("-DFT_LSM_HAS_NFS_MOUNT_OPTS=0", flags)
 
     def test_raw_guard_keeps_fail_closed_capability_checks(self):
-        raw_guard = KERNEL_SOURCE / "raw_guard.c"
-        compat = KERNEL_SOURCE / "kernel_compat.h"
+        raw_guard = KERNEL_SOURCE / "src/guards/raw_guard.c"
+        compat = KERNEL_SOURCE / "include/kernel_compat.h"
         if not raw_guard.is_file() or not compat.is_file():
             self.skipTest("kernel source checkout unavailable")
         source = raw_guard.read_text(encoding="utf-8")
@@ -1367,7 +1376,7 @@ class PackagingContract(unittest.TestCase):
                      "FT_LSM_HAS_FILE_IOCTL_COMPAT", "FT_LSM_HAS_SHARED_IOCTL"):
             self.assertIn(term, coverage)
         # The shared-dispatch exception only applies to the audited kernel probe.
-        self.assertIn("FT_IOCTL_AUDITED_ANOLIS_SHARED == 1", header)
+        self.assertIn("FT_IOCTL_AUDITED_SHARED_DISPATCH == 1", header)
 
     def test_helper_overrides_without_baked_fingerprints(self):
         self.write_makefile()
@@ -1470,7 +1479,9 @@ class PackagingContract(unittest.TestCase):
                 # file_ioctl_compat with TEST_NATIVE (the multicast and audit probes).
                 self.assertIn(f"-DFT_GENL_HAS_MCAST_FLAGS={native}", output)
                 self.assertIn(f"-DFT_GENL_HAS_MCAST_CAP_SYS_ADMIN={native}", output)
-                self.assertIn(f"-DFT_IOCTL_AUDITED_ANOLIS_SHARED={native}", output)
+                self.assertIn(f"-DFT_IOCTL_AUDITED_SHARED_DISPATCH={native}", output)
+                self.assertIn(f"-DFT_IOCTL_AUDITED_X32={native}", output)
+                self.assertIn(f"-DFT_GENL_AUDITED_RECEIVER_LIFETIME={native}", output)
                 self.assertIn(f"-DFT_LSM_IOCTL_COMPAT_HEAD_PRESENT={compat}", output)
                 self.assertIn(f"-DFT_LSM_IOCTL_COMPAT_UNION_PRESENT={compat}", output)
                 # The audited fallback also needs the target's Module.symvers,
@@ -1504,18 +1515,25 @@ class PackagingContract(unittest.TestCase):
         production = KERNEL_SOURCE / "Makefile"
         if not production.is_file():
             self.skipTest("kernel source checkout unavailable; fixture generator tests remain independent")
-        def snippet(text):
-            start = text.index("ft_ioctl_probe =")
-            marker = "ccflags-y += -DFT_GENL_HAS_FILTERED_MULTICAST="
-            end = text.index("\n", text.index(marker, start)) + 1
+        def snippet(text, start_marker, end_marker):
+            start = text.index(start_marker)
+            end = text.index("\n", text.index(end_marker, start)) + 1
             return text[start:end]
         actual = production.read_text(encoding="utf-8")
         expected = self.write_makefile()
-        self.assertEqual(snippet(actual), snippet(expected))
-        for macro in API_PROBES:
-            self.assertIn("-D" + macro + "=", snippet(expected))
-        for macro in (*PROBES, *GENL_PROBES, *AUDIT_PROBES):
-            self.assertIn("-D" + macro + "=", snippet(expected))
+        actual_block = snippet(
+            actual,
+            "ft_squote =",
+            "ccflags-y += -Werror=incompatible-pointer-types",
+        )
+        expected_block = snippet(
+            expected,
+            "ft_squote =",
+            "ccflags-y += -Werror=incompatible-pointer-types",
+        )
+        self.assertEqual(actual_block, expected_block)
+        for macro in (*API_PROBES, *PROBES, *GENL_PROBES, *AUDIT_PROBES, *BUILD_OPTION_PROBES):
+            self.assertIn("-D" + macro + "=", expected_block)
         self.assertNotIn("FT_HAS_FILE_IOCTL_COMPAT", actual)
 
     def test_directory_raw_guard_and_nfs_bundle_and_external_names(self):
@@ -1524,43 +1542,50 @@ class PackagingContract(unittest.TestCase):
         )
         source_list, header_list = lists.split("--headers--\n")
         sources, headers = source_list.splitlines(), header_list.splitlines()
-        self.assertEqual(sources.count("directory.c"), 1)
-        self.assertEqual(headers.count("directory.h"), 1)
-        self.assertLess(headers.index("common.h"), headers.index("directory.h"))
-        self.assertEqual(sources.count("raw_guard.c"), 1)
-        self.assertEqual(headers.count("raw_guard.h"), 1)
-        self.assertLess(headers.index("trammel_dev.h"), headers.index("raw_guard.h"))
-        self.assertEqual(sources.count("nfs_mount.c"), 1)
-        self.assertEqual(headers.count("nfs_mount.h"), 1)
-        self.assertLess(headers.index("kernel_compat.h"), headers.index("nfs_mount.h"))
-        self.assertLess(headers.index("nfs_mount.h"), headers.index("common.h"))
+        self.assertEqual(sources.count("src/guards/directory.c"), 1)
+        self.assertEqual(headers.count("include/guards/directory.h"), 1)
+        self.assertLess(headers.index("include/common.h"), headers.index("include/guards/directory.h"))
+        self.assertEqual(sources.count("src/guards/raw_guard.c"), 1)
+        self.assertEqual(headers.count("include/guards/raw_guard.h"), 1)
+        self.assertLess(headers.index("include/uapi/trammel_dev.h"), headers.index("include/guards/raw_guard.h"))
+        self.assertLess(headers.index("include/uapi/trammel_genl.h"), headers.index("include/hooks/hook_util.h"))
+        self.assertEqual(sources.count("src/guards/nfs_mount.c"), 1)
+        self.assertEqual(headers.count("include/guards/nfs_mount.h"), 1)
+        self.assertLess(headers.index("include/kernel_compat.h"), headers.index("include/guards/nfs_mount.h"))
+        self.assertLess(headers.index("include/guards/nfs_mount.h"), headers.index("include/common.h"))
         source, stage = self.work / "source", self.work / "stage"
         source.mkdir()
         stage.mkdir()
         for name in sources:
-            (source / name).write_text("", encoding="utf-8")
+            target = source / name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text("", encoding="utf-8")
         for name in headers:
-            guard = "FIXTURE_" + name.replace(".", "_").upper()
-            (source / name).write_text(f"#ifndef {guard}\n#define {guard}\n\n#endif\n", encoding="utf-8")
+            guard = "FIXTURE_" + re.sub(r"[^A-Za-z0-9]", "_", name).upper()
+            target = source / name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(f"#ifndef {guard}\n#define {guard}\n\n#endif\n", encoding="utf-8")
+        all_external = (*PROBES, *API_PROBES, *GENL_PROBES, *AUDIT_PROBES, *BUILD_OPTION_PROBES, DIRECTORY_PROBE)
         config = "".join(
             f'#ifndef FT_{name}\n#define FT_{name} ""\n#endif\n' for name in OVERRIDES
-        ) + "".join(f"#ifndef {name}\n#define {name} 0\n#endif\n" for name in (*PROBES, *API_PROBES, *GENL_PROBES, *AUDIT_PROBES, DIRECTORY_PROBE))
-        (source / "config.h").write_text(
+        ) + "".join(f"#ifndef {name}\n#define {name} 0\n#endif\n" for name in all_external)
+        (source / "include/config.h").write_text(
             "#ifndef FIXTURE_CONFIG_H\n#define FIXTURE_CONFIG_H\n" + config + "#endif\n", encoding="utf-8",
         )
-        (source / "directory.h").write_text(
+        (source / "include/guards/directory.h").write_text(
             '#ifndef FIXTURE_DIRECTORY_H\n#define FIXTURE_DIRECTORY_H\n#include "common.h"\nint directory_fixture(void);\n#endif\n', encoding="utf-8",
         )
-        (source / "directory.c").write_text(
+        (source / "src/guards/directory.c").write_text(
             '#include "directory.h"\nint directory_fixture(void) {\n#if FT_LSM_HAS_DIRECTORY_TOPOLOGY\nreturn 1;\n#else\nreturn 0;\n#endif\n}\n', encoding="utf-8",
         )
-        (source / "raw_guard.h").write_text(
+        (source / "include/guards/raw_guard.h").write_text(
             '#ifndef FIXTURE_RAW_GUARD_H\n#define FIXTURE_RAW_GUARD_H\n#include "trammel_dev.h"\n'
             'int raw_guard_fixture(struct file *file, dev_t dev);\n#endif\n', encoding="utf-8",
         )
         body = '#include "raw_guard.h"\n'
+        body += "struct fixture_ref { refcount_t refs; };\n"
         body += "".join(f"static const char *pin_{name.lower()} = FT_{name};\n" for name in OVERRIDES)
-        for index, name in enumerate((*PROBES, *API_PROBES, *GENL_PROBES, *AUDIT_PROBES)):
+        for index, name in enumerate((*PROBES, *API_PROBES, *GENL_PROBES, *AUDIT_PROBES, *BUILD_OPTION_PROBES)):
             body += f"#if {name}\nstatic int feature_{index} = 1;\n#else\nstatic int feature_{index} = 0;\n#endif\n"
         body += "extern struct mapped_device *dm_get_md(dev_t dev);\n"
         body += "extern void dm_put(struct mapped_device *md);\n"
@@ -1571,13 +1596,17 @@ class PackagingContract(unittest.TestCase):
         body += "int raw_guard_fixture(struct file *file, dev_t dev) {\n"
         body += "struct mapped_device *md = dm_get_md(dev);\n"
         body += "dm_put(md); deny_write_access(file); allow_write_access(file); fput(file);\nreturn 0;\n}\n"
-        (source / "raw_guard.c").write_text(body, encoding="utf-8")
-        (source / "nfs_mount.h").write_text(
+        (source / "src/guards/raw_guard.c").write_text(body, encoding="utf-8")
+        (source / "include/guards/nfs_mount.h").write_text(
             '#ifndef FIXTURE_NFS_MOUNT_H\n#define FIXTURE_NFS_MOUNT_H\n#include "kernel_compat.h"\n'
             'int nfs_mount_fixture(void);\n#endif\n', encoding="utf-8",
         )
-        (source / "nfs_mount.c").write_text(
+        (source / "src/guards/nfs_mount.c").write_text(
             '#include "nfs_mount.h"\nint nfs_mount_fixture(void) { return 1; }\n', encoding="utf-8",
+        )
+        (source / "include/hooks/hook_util.h").write_text(
+            '#ifndef FIXTURE_HOOK_UTIL_H\n#define FIXTURE_HOOK_UTIL_H\n#include "trammel_genl.h"\n#endif\n',
+            encoding="utf-8",
         )
         (source / "Makefile").write_text("# fixture production Makefile\n", encoding="utf-8")
         (source / "dkms.conf.in").write_text('PACKAGE_VERSION="@MODULE_VERSION@"\n', encoding="utf-8")
@@ -1586,31 +1615,37 @@ class PackagingContract(unittest.TestCase):
         (source / "ignored.mod.c").write_text("not a production source", encoding="utf-8")
         (source / "test").mkdir()
         (source / "test/ignored.c").write_text("not a production source", encoding="utf-8")
+        (source / "ci").mkdir()
+        (source / "ci/fixdep.c").write_text("int main(void) { return 0; }\n", encoding="utf-8")
         mapping = self.work / "mapping.json"
         run_stage(
             'TRAMMEL_DIR="$1"\nDKMS_STAGE_SOURCE_DIR="$2"\nOBFUSCATION_MAP_PATH="$3"\n'
             'TRAMMEL_OBFUSCATE=1\ncopy_trammel_sources\nobfuscate_trammel_sources\nfinalize_bundled_trammel_layout',
             source, stage, mapping,
         )
-        self.assertEqual([path.name for path in stage.glob("*.c")], ["trammel.c"])
-        self.assertEqual(list(stage.glob("*.h")), [])
+        self.assertEqual([path.relative_to(stage).as_posix() for path in stage.rglob("*.c")], ["trammel.c"])
+        self.assertEqual(list(stage.rglob("*.h")), [])
         self.assertFalse((stage / "test").exists())
+        self.assertFalse((stage / "ci").exists())
+        self.assertFalse((stage / "src").exists())
+        self.assertFalse((stage / "include").exists())
         self.assertEqual((stage / "dkms-make.sh").read_bytes(), dkms_script)
         if os.name == "posix":
             self.assertEqual((stage / "dkms-make.sh").stat().st_mode & 0o777, 0o755)
         self.assertEqual((stage / "dkms.conf").read_text(), 'PACKAGE_VERSION="9.8.7"\n')
         bundled = (stage / "trammel.c").read_text(encoding="utf-8")
         payload = json.loads(mapping.read_text(encoding="utf-8"))
-        self.assertIn("directory.c", payload["bundle_sources"])
-        self.assertIn("directory.h", payload["flattened_headers"])
+        self.assertIn("src/guards/directory.c", payload["bundle_sources"])
+        self.assertIn("include/guards/directory.h", payload["flattened_headers"])
         self.assertIn("directory_fixture", payload["global"])
-        self.assertIn("raw_guard.c", payload["bundle_sources"])
-        self.assertIn("raw_guard.h", payload["flattened_headers"])
+        self.assertIn("src/guards/raw_guard.c", payload["bundle_sources"])
+        self.assertIn("include/guards/raw_guard.h", payload["flattened_headers"])
         self.assertIn("raw_guard_fixture", payload["global"])
-        self.assertIn("nfs_mount.c", payload["bundle_sources"])
-        self.assertIn("nfs_mount.h", payload["flattened_headers"])
+        self.assertIn("src/guards/nfs_mount.c", payload["bundle_sources"])
+        self.assertIn("include/guards/nfs_mount.h", payload["flattened_headers"])
         self.assertIn("nfs_mount_fixture", payload["global"])
-        for name in (*["FT_" + key for key in OVERRIDES], *PROBES, *API_PROBES, *GENL_PROBES, *AUDIT_PROBES, DIRECTORY_PROBE):
+        self.assertTrue(any(key.endswith("::refs") for key in payload["field_mapping"]))
+        for name in (*["FT_" + key for key in OVERRIDES], *all_external):
             self.assertNotIn(name, payload["macro_mapping"])
             self.assertNotIn(name, payload["global"])
             self.assertRegex(bundled, rf"\b{re.escape(name)}\b")
@@ -1633,7 +1668,8 @@ class PackagingContract(unittest.TestCase):
             'copy_trammel_sources\nobfuscate_trammel_sources\nfinalize_bundled_trammel_layout',
             source, plain_stage,
         )
-        for name in ("nfs_mount.c", "nfs_mount.h"):
+        self.assertFalse((plain_stage / "ci").exists())
+        for name in ("src/guards/nfs_mount.c", "include/guards/nfs_mount.h"):
             self.assertEqual((plain_stage / name).read_bytes(), (source / name).read_bytes())
 
     def test_hoisted_macro_values_use_complete_logical_object_definitions(self):
@@ -1812,15 +1848,19 @@ class PackagingContract(unittest.TestCase):
         source, stage = self.work / "source", self.work / "stage"
         source.mkdir()
         for name in source_list.splitlines():
-            (source / name).write_text("", encoding="utf-8")
+            target = source / name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text("", encoding="utf-8")
         for name in header_list.splitlines():
-            guard = "FIXTURE_" + name.replace(".", "_").upper()
-            (source / name).write_text(f"#ifndef {guard}\n#define {guard}\n#endif\n", encoding="utf-8")
+            guard = "FIXTURE_" + re.sub(r"[^A-Za-z0-9]", "_", name).upper()
+            target = source / name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(f"#ifndef {guard}\n#define {guard}\n#endif\n", encoding="utf-8")
         defaults = "".join(f"#ifndef {name}\n#define {name} 0\n#endif\n"
                            for name in (DIRECTORY_PROBE, *NFS_PROBES))
         # Match kernel_compat.h's real object-like NFS expression, including
         # its physical continuation lines, rather than a one-line stand-in.
-        (source / "kernel_compat.h").write_text(
+        (source / "include/kernel_compat.h").write_text(
             "#ifndef FIXTURE_KERNEL_COMPAT_H\n#define FIXTURE_KERNEL_COMPAT_H\n" + defaults
             + "#define FT_NFS_SINGLE_MOUNT_BUILD                                      \\\n"
               "\t(FT_LSM_HAS_DIRECTORY_TOPOLOGY && FT_LSM_HAS_NFS_MOUNT_OPTS && \\\n"
@@ -1828,7 +1868,7 @@ class PackagingContract(unittest.TestCase):
               "#define FIXTURE_NFS_ALIAS (FT_NFS_SINGLE_MOUNT_BUILD)\n#endif\n",
             encoding="utf-8",
         )
-        (source / "nfs_mount.c").write_text(
+        (source / "src/guards/nfs_mount.c").write_text(
             '#include "kernel_compat.h"\n#if FT_NFS_SINGLE_MOUNT_BUILD\n'
             '#include <fixture_nfs.h>\nstatic int nfs_value = FIXTURE_NFS_READY;\n'
             '#else\nstatic int nfs_value = 0;\n#endif\n'
@@ -1904,11 +1944,15 @@ class PackagingContract(unittest.TestCase):
         source, stage = self.work / "source", self.work / "stage"
         source.mkdir()
         for name in source_list.splitlines():
-            (source / name).write_text("", encoding="utf-8")
+            target = source / name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text("", encoding="utf-8")
         for name in header_list.splitlines():
-            (source / name).write_text("", encoding="utf-8")
+            target = source / name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text("", encoding="utf-8")
         (source / "dkms.conf.in").write_text('PACKAGE_VERSION="@MODULE_VERSION@"\n', encoding="utf-8")
-        for missing in ("nfs_mount.c", "nfs_mount.h"):
+        for missing in ("src/guards/nfs_mount.c", "include/guards/nfs_mount.h"):
             with self.subTest(missing=missing):
                 shutil.rmtree(stage, ignore_errors=True)
                 (source / missing).unlink()
@@ -1929,9 +1973,27 @@ class PackagingContract(unittest.TestCase):
         rpm_builder = (ROOT / "tools/build_rpm.sh").read_text(encoding="utf-8")
         self.assertIn('for pattern in "${VENDOR_RUNTIME_PATTERNS[@]}"', rpm_builder)
         self.assertIn('audit_args+=(--dlopen-root "${APP_DIR}/lib/${path##*/}")', rpm_builder)
-        for unit in ("dvagent.service", "dvweb.service"):
-            self.assertIn("Environment=LD_LIBRARY_PATH=/opt/datasafebox-cmd-cli/lib",
-                          (ROOT / "packaging" / unit).read_text(encoding="utf-8"))
+        deb_builder = (ROOT / "tools/build_deb.sh").read_text(encoding="utf-8")
+        self.assertIn('rewrite_staged_elf_rpaths "${STAGE_DIR}"', deb_builder)
+        self.assertIn('rewrite_staged_elf_rpaths "${STAGE_DIR}"', rpm_builder)
+        dvagent_directives = [
+            line.strip()
+            for line in (ROOT / "packaging/dvagent.service").read_text(encoding="utf-8").splitlines()
+            if line.strip() and not line.lstrip().startswith("#")
+        ]
+        for line in dvagent_directives:
+            self.assertNotIn("LD_LIBRARY_PATH", line)
+        self.assertIn("Environment=LD_LIBRARY_PATH=/opt/datasafebox-cmd-cli/lib",
+                      (ROOT / "packaging/dvweb.service").read_text(encoding="utf-8"))
+        if os.name == "posix":
+            staged_root = self.work / "umask-root"
+            staged_root.mkdir()
+            stage_dir = run_stage(
+                'ROOT_DIR="$1"\numask 0002\nprepare_stage_tree\nprintf "%s\n" "${STAGE_DIR}"',
+                staged_root,
+            ).strip()
+            for rel in ("opt", "opt/datasafebox-cmd-cli", "opt/datasafebox-cmd-cli/bin"):
+                self.assertEqual((Path(stage_dir) / rel).stat().st_mode & 0o777, 0o755)
         wrapper = self.work / "dv"
         run_stage('STAGED_WRAPPER_PATH="$1"\nwrite_cli_wrapper', wrapper)
         self.assertIn('export LD_LIBRARY_PATH="${APP_ROOT}/lib', wrapper.read_text(encoding="utf-8"))
@@ -1953,12 +2015,15 @@ class PackagingContract(unittest.TestCase):
             "class TrammelClient { public: virtual bool CheckDirectoryMounts(int, Notification&); }; }}\n",
             encoding="utf-8")
         dev_header = headers / "trammel_dev.h"
-        dev_header.write_text(
-            "#include <sys/ioctl.h>\n#define TRAMMEL_ABI_VERSION 8\n"
+        good_header = (
+            "#include <sys/ioctl.h>\n"
+            "#define TRAMMEL_ABI_NFS_SINGLE_MOUNT 8\n"
+            "#define TRAMMEL_ABI_VERSION TRAMMEL_ABI_NFS_SINGLE_MOUNT\n"
             "#define TRAMMEL_STATUS_NFS_SINGLE_MOUNT (1u << 7)\n"
             "#define TRAMMEL_STATUS_NFS_MOUNT_QUERY (1u << 8)\n"
-            "#define TRAMMEL_IOCTL_CHECK_DIRECTORY_MOUNTS _IOW('T', 16, int)\n",
-            encoding="utf-8")
+            "#define TRAMMEL_IOCTL_CHECK_DIRECTORY_MOUNTS _IOW('T', 16, int)\n"
+        )
+        dev_header.write_text(good_header, encoding="utf-8")
         implementation = self.work / "sdk.cc"
         implementation.write_text(
             '#include "dscc/core/kernel/trammel_client.h"\n'
@@ -1988,11 +2053,20 @@ class PackagingContract(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout)
         mixed = configure(old)
         self.assertNotEqual(mixed.returncode, 0, mixed.stdout)
-        self.assertIn("must support ABI 8", mixed.stdout)
+        self.assertIn("TRAMMEL_ABI_NFS_SINGLE_MOUNT", mixed.stdout)
+        self.assertIn("ABI 8", mixed.stdout)
         result = configure(good)
         self.assertEqual(result.returncode, 0, result.stdout)
-        dev_header.write_text(dev_header.read_text(encoding="utf-8").replace(
-            "TRAMMEL_ABI_VERSION 8", "TRAMMEL_ABI_VERSION 7"), encoding="utf-8")
+        dev_header.write_text(
+            good_header.replace("#define TRAMMEL_ABI_NFS_SINGLE_MOUNT 8\n", "")
+            .replace("TRAMMEL_ABI_NFS_SINGLE_MOUNT", "8"),
+            encoding="utf-8",
+        )
+        self.assertNotEqual(configure(good).returncode, 0)
+        dev_header.write_text(
+            good_header.replace("TRAMMEL_ABI_VERSION TRAMMEL_ABI_NFS_SINGLE_MOUNT", "TRAMMEL_ABI_VERSION 7"),
+            encoding="utf-8",
+        )
         self.assertNotEqual(configure(good).returncode, 0)
 
     def test_build_passes_external_trammel_header_directory_to_cmake(self):
@@ -2001,8 +2075,8 @@ class PackagingContract(unittest.TestCase):
         mock_root.mkdir()
         mock_bin.mkdir()
         trammel = self.work / "external-trammel"
-        trammel.mkdir()
-        (trammel / "trammel_genl.h").write_text("/* shared header fixture */\n", encoding="utf-8")
+        (trammel / "include/uapi").mkdir(parents=True)
+        (trammel / "include/uapi/trammel_genl.h").write_text("/* shared header fixture */\n", encoding="utf-8")
         capture = self.work / "cmake-arguments.txt"
         fake_cmake = mock_bin / "cmake"
         fake_cmake.write_text(
@@ -2323,24 +2397,73 @@ stage_runtime_dependencies
         self.assertNotEqual(failure.returncode, 0)
         self.assertIn("deliberate_failure", failure.stdout + failure.stderr)
 
+    def test_macro_referenced_struct_fields_are_pinned(self):
+        compiler = shutil.which("cc")
+        if not compiler:
+            self.skipTest("host C compiler unavailable")
+        source = self.work / "macro-fields"
+        source.mkdir()
+        (source / "slot.h").write_text(
+            "#ifndef FIXTURE_SLOT_H\n#define FIXTURE_SLOT_H\n"
+            "struct fixture_slot { int macro_val; int macro_init; int plain_field; };\n"
+            "#endif\n",
+            encoding="utf-8",
+        )
+        (source / "slot.c").write_text(
+            '#include "slot.h"\n'
+            "#define MAKE_SLOT(a, b) { .macro_val = (a), .macro_init = (b) }\n"
+            "#define READ_SLOT(idx) (slots[(idx)].macro_val + (&slots[(idx)])->macro_init)\n"
+            "static struct fixture_slot slots[1] = { MAKE_SLOT(4, 5) };\n"
+            "int read_fixture_slot(void) { slots[0].plain_field = 1; return READ_SLOT(0) + slots[0].plain_field; }\n",
+            encoding="utf-8",
+        )
+        mapping = self.work / "macro-fields.json"
+        subprocess.run(
+            [sys.executable, "-I", str(ROOT / "tools/obfuscate_trammel.py"),
+             "--src-dir", str(source), "--map-path", str(mapping)],
+            check=True, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        )
+        payload = json.loads(mapping.read_text(encoding="utf-8"))
+        fmap = payload["field_mapping"]
+        self.assertFalse(any(k.endswith("::macro_val") for k in fmap))
+        self.assertFalse(any(k.endswith("::macro_init") for k in fmap))
+        self.assertTrue(any(k.endswith("::plain_field") for k in fmap))
+        symbol = payload["global"]["read_fixture_slot"]
+        entry = self.work / "macro-fields-main.c"
+        entry.write_text(f"int {symbol}(void); int main(void) {{ return {symbol}() != 10; }}\n", encoding="utf-8")
+        binary = self.work / "macro-fields-bin"
+        result = subprocess.run(
+            [compiler, "-std=c11", "-Wall", "-Wextra", "-Werror",
+             str(source / "trammel.c"), str(entry), "-o", str(binary)],
+            text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        subprocess.run([str(binary)], check=True)
+
     def test_nfs_readiness_abi_survives_obfuscation(self):
-        header = KERNEL_SOURCE / "trammel_dev.h"
+        header = KERNEL_SOURCE / "include/uapi/trammel_dev.h"
         if not header.is_file():
             self.skipTest("kernel source checkout unavailable")
         compiler = shutil.which("cc")
         if not compiler or sys.platform != "linux":
             self.skipTest("Linux host C compiler required for the ioctl ABI fixture")
         source = self.work / "source"
-        source.mkdir()
-        shutil.copy2(header, source / header.name)
-        fixture = source / "abi_fixture.c"
+        (source / "include/uapi").mkdir(parents=True)
+        (source / "src").mkdir(parents=True)
+        staged_header = source / "include/uapi/trammel_dev.h"
+        shutil.copy2(header, staged_header)
+        fixture = source / "src/abi_fixture.c"
         fixture.write_text('''#include <stddef.h>
 #include "trammel_dev.h"
-_Static_assert(TRAMMEL_ABI_VERSION == 8, "NFS readiness requires ABI 8");
+_Static_assert(TRAMMEL_ABI_METADATA_EXEMPT == 4, "metadata-exempt milestone (ABI 4)");
+_Static_assert(TRAMMEL_ABI_RAW_DM_GATE == 5, "raw-DM gate milestone (ABI 5)");
+_Static_assert(TRAMMEL_ABI_DIRECTORY_ACCESS == 6, "directory-access milestone (ABI 6)");
+_Static_assert(TRAMMEL_ABI_NFS_SINGLE_MOUNT == 8, "NFS single-mount milestone (ABI 8)");
+_Static_assert(TRAMMEL_ABI_VERSION == TRAMMEL_ABI_NFS_SINGLE_MOUNT, "current ABI matches NFS single-mount");
 _Static_assert(TRAMMEL_STATUS_NFS_SINGLE_MOUNT == (1u << 7), "strict NFS bit");
 _Static_assert(TRAMMEL_STATUS_NFS_MOUNT_QUERY == (1u << 8), "pinned-fd query bit");
-_Static_assert(TRAMMEL_STATUS_DIRECTORY_ACCESS == (1u << 5), "local ABI 6 access");
-_Static_assert(TRAMMEL_STATUS_DIRECTORY_QUERY == (1u << 6), "local ABI 6 query");
+_Static_assert(TRAMMEL_STATUS_DIRECTORY_ACCESS == (1u << 5), "directory-access bit (ABI 6)");
+_Static_assert(TRAMMEL_STATUS_DIRECTORY_QUERY == (1u << 6), "directory-query bit (ABI 6)");
 _Static_assert(sizeof(struct trammel_ioctl_status) == 32, "status layout");
 _Static_assert(TRAMMEL_IOCTL_GET_STATUS == 0x80207409UL, "status command unchanged");
 _Static_assert(TRAMMEL_IOCTL_ADD_DOMAIN_DIRECTORY == 0x5010740eUL, "local add unchanged");
@@ -2371,15 +2494,16 @@ int nfs_readiness_fixture(void) {
                     payload = json.loads(mapping.read_text(encoding="utf-8"))
                     symbol = payload["global"][symbol]
                     fixture = source / "trammel.c"
-                    self.assertFalse((source / header.name).exists())
+                    self.assertFalse(staged_header.exists())
                 entry = self.work / "main.c"
                 entry.write_text(
                     f"int {symbol}(void); int main(void) {{ return {symbol}(); }}",
                     encoding="utf-8",
                 )
                 binary = self.work / "check"
+                include_flags = [] if obfuscated else ["-I", str(source / "include/uapi")]
                 result = subprocess.run(
-                    [compiler, "-std=c11", "-Wall", "-Wextra", "-Werror",
+                    [compiler, "-std=c11", "-Wall", "-Wextra", "-Werror", *include_flags,
                      str(fixture), str(entry), "-o", str(binary)],
                     text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                 )

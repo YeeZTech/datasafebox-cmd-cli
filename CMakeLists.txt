@@ -13,9 +13,13 @@ set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${PROJECT_SOURCE_DIR}/bin/)
 set(CMAKE_ARCHIVE_OUTPUT_DIRECTORY ${PROJECT_SOURCE_DIR}/lib/)
 
 set(TRAMMEL_INCLUDE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/trammel_lkm" CACHE PATH
-    "Directory containing the shared trammel generic-netlink header")
-if(NOT EXISTS "${TRAMMEL_INCLUDE_DIR}/trammel_genl.h")
-    message(FATAL_ERROR "TRAMMEL_INCLUDE_DIR must contain trammel_genl.h: ${TRAMMEL_INCLUDE_DIR}")
+    "Path to trammel_lkm checkout or its include/uapi directory containing trammel_genl.h")
+if(EXISTS "${TRAMMEL_INCLUDE_DIR}/include/uapi/trammel_genl.h")
+    set(TRAMMEL_RESOLVED_INCLUDE_DIR "${TRAMMEL_INCLUDE_DIR}/include/uapi")
+elseif(EXISTS "${TRAMMEL_INCLUDE_DIR}/trammel_genl.h")
+    set(TRAMMEL_RESOLVED_INCLUDE_DIR "${TRAMMEL_INCLUDE_DIR}")
+else()
+    message(FATAL_ERROR "TRAMMEL_INCLUDE_DIR must contain include/uapi/trammel_genl.h or trammel_genl.h: ${TRAMMEL_INCLUDE_DIR}")
 endif()
 
 # Linux-only build
@@ -397,7 +401,7 @@ add_dependencies(dvagentd dvagent_proto)
 target_compile_definitions(dvagentd PRIVATE ${BACKEND_COMPILE_DEFINITIONS})
 target_include_directories(dvagentd PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/src
-    ${TRAMMEL_INCLUDE_DIR}             # shared trammel generic-netlink protocol header
+    ${TRAMMEL_RESOLVED_INCLUDE_DIR}    # shared trammel generic-netlink protocol header
     ${DSCC_INCLUDE_DIR}
     ${WCDB_INCLUDE_DIR}               # for the `dv db` dump (DomainDb -> WCDB::Database)
     ${PROTO_GEN_DIR}

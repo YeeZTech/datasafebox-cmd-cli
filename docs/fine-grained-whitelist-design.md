@@ -117,7 +117,7 @@ spec 里带上每个被点名文件的内容哈希，于是**一个签名同时�
 5. **渲染后的命令行 ≤ 255 字节**（后端 `file_name` 列宽）。超了直接拒绝提交，不截断：审核人对着
    省略号签字等于没审。
 6. 命中 `LD_PRELOAD` / `PYTHONPATH` / `NODE_OPTIONS` 等注入类环境变量的进程，内核一律不授予豁免，
-   无论命令行是否匹配。完整列表见 `trammel_lkm/argv_whitelist.c` 的 `ft_argv_env_blacklist[]`。
+   无论命令行是否匹配。完整列表见 `trammel_lkm/src/policy/argv_whitelist.c` 的 `ft_argv_env_blacklist[]`。
 
 ## 用法
 

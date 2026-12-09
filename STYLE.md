@@ -33,7 +33,7 @@
 
 如果内部 C++ 字段名发生重构，序列化和反序列化仍需保持现有外部协议不变。
 
-`src/kernel/trammel_dev.h` 属于 ABI 镜像头文件，只做格式化、include guard 和
+与 `trammel_lkm/include/uapi/{trammel_dev,trammel_genl}.h` 对齐的 UAPI 头文件（现由 CoreLib 与 `trammel_lkm` 维护）只做格式化、include guard 和
 include 顺序整理，不做协议级命名修改。
 
 ## Local Commands

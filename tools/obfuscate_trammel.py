@@ -119,6 +119,7 @@ SYSTEM_TYPE_NAMES = {
     "mode_t",
     "pid_t",
     "pte_t",
+    "refcount_t",
     "s16",
     "s32",
     "s64",
@@ -205,15 +206,21 @@ SIMPLE_NUMERIC_RE = re.compile(r"^\s*[0-9]+\s*$")
 EXTERNAL_MACRO_NAMES = {
     "FT_DVAGENT_HASH_OVERRIDE",
     "FT_DVAGENT_PATH_OVERRIDE",
+    "FT_REQUIRE_FULL_COMPAT",
+    "FT_REQUIRE_PIPE_GUARD",
     "FT_GENL_HAS_MCAST_FLAGS",
     "FT_GENL_HAS_MCAST_CAP_SYS_ADMIN",
+    "FT_GENL_AUDITED_RECEIVER_LIFETIME",
     "FT_GENL_HAS_FILTERED_MULTICAST",
-    "FT_IOCTL_AUDITED_ANOLIS_SHARED",
+    "FT_IOCTL_AUDITED_SHARED_DISPATCH",
+    "FT_IOCTL_AUDITED_X32",
     "FT_LSM_IOCTL_COMPAT_HEAD_PRESENT",
     "FT_LSM_IOCTL_COMPAT_UNION_PRESENT",
     "FT_LSM_HAS_FILE_IOCTL",
     "FT_LSM_HAS_FILE_IOCTL_COMPAT",
     "FT_LSM_HAS_DIRECTORY_TOPOLOGY",
+    "FT_LSM_HAS_MOVE_MOUNT",
+    "FT_HAS_UAPI_MOUNT",
     "FT_LSM_HAS_NFS_MOUNT_OPTS",
     "FT_NFS_MOUNT_API",
     "FT_NFS_FTRACE_REGS",
@@ -222,10 +229,21 @@ EXTERNAL_MACRO_NAMES = {
     "FT_LSM_FILE_OPEN_HAS_CRED",
     "FT_TASK_KILL_USES_KERNEL_SIGINFO",
     "FT_TASK_WORK_HAS_NOTIFY_MODE",
+    "FT_VMA_HAS_ITERATOR",
+    "FT_D_REAL_TAKES_INODE",
+    "FT_D_REAL_TAKES_TYPE",
+    "FT_NSPROXY_COUNT_IS_REFCOUNT",
     "FT_LSM_XATTR_HAS_IDMAP",
     "FT_LSM_XATTR_HAS_USERNS",
     "FT_LSM_SETATTR_HAS_IDMAP",
     "FT_HAS_ACL_HOOKS",
+    "FT_LSM_KEY_PERM_USES_ENUM",
+    "FT_LSM_HAS_SCTP_BIND_CONNECT",
+    "FT_LSM_HAS_BPF_HOOKS",
+    "FT_LSM_HAS_PERF_EVENT_HOOKS",
+    "FT_LSM_HAS_FS_CONTEXT_PARSE_PARAM",
+    "FT_LSM_HAS_URING_HOOKS",
+    "FT_LSM_HAS_URING_CMD",
     "FT_MKFS_EXT4_HASH_OVERRIDE",
     "FT_MKFS_EXT4_PATH_OVERRIDE",
     "FT_BLKID_HASH_OVERRIDE",
@@ -584,7 +602,7 @@ def hoist_conditional_open_braces(text: str) -> str:
     return "".join(out)
 
 
-def tokenize_source(path: Path) -> FileState:
+def tokenize_source(path: Path, relpath: Optional[str] = None) -> FileState:
     text = hoist_conditional_open_braces(path.read_text(encoding="utf-8"))
     items: List[Union[Token, PPBlock]] = []
     code_tokens: List[Token] = []
@@ -702,7 +720,7 @@ def tokenize_source(path: Path) -> FileState:
 
     return FileState(
         path=path,
-        relpath=path.name,
+        relpath=relpath if relpath is not None else path.name,
         items=items,
         code_tokens=code_tokens,
         protected_names=protected_names,
@@ -1483,18 +1501,37 @@ def collect_states(src_dir: Path) -> List[FileState]:
             continue
         if path.suffix not in {".c", ".h"}:
             continue
-        states.append(tokenize_source(path))
+        states.append(tokenize_source(path, path.relative_to(src_dir).as_posix()))
     if not states:
         fail(f"no .c/.h files found under {src_dir}")
     return states
 
 
 def list_files(src_dir: Path, suffix: str) -> List[str]:
-    return sorted(path.name for path in src_dir.glob(f"*{suffix}") if path.is_file())
+    return sorted(
+        path.relative_to(src_dir).as_posix()
+        for path in src_dir.rglob(f"*{suffix}")
+        if path.is_file()
+    )
 
 
 def find_local_includes(text: str) -> List[str]:
     return [match.group(1) for match in LOCAL_INCLUDE_RE.finditer(text)]
+
+
+def build_header_lookup(headers: Sequence[str]) -> Tuple[Dict[str, str], Set[str]]:
+    exact = {name: name for name in headers}
+    by_base: Dict[str, str] = {}
+    ambiguous: Set[str] = set()
+    for name in headers:
+        base = Path(name).name
+        if base in by_base and by_base[base] != name:
+            ambiguous.add(base)
+        else:
+            by_base[base] = name
+    for base in ambiguous:
+        by_base.pop(base, None)
+    return {**by_base, **exact}, ambiguous
 
 
 def resolve_bundle_sources(src_dir: Path, requested: Sequence[str]) -> List[str]:
@@ -1512,17 +1549,26 @@ def resolve_bundle_sources(src_dir: Path, requested: Sequence[str]) -> List[str]
 
 
 def build_header_dependency_graph(src_dir: Path, headers: Sequence[str]) -> Dict[str, List[str]]:
-    header_set = set(headers)
+    lookup, ambiguous = build_header_lookup(headers)
     graph: Dict[str, List[str]] = {}
     for name in headers:
         path = src_dir / name
         if not path.is_file():
             fail(f"missing header file for flattening: {path}")
         includes = find_local_includes(path.read_text(encoding="utf-8"))
-        missing = [include for include in includes if include not in header_set]
+        resolved: List[str] = []
+        missing: List[str] = []
+        for include in includes:
+            target = lookup.get(include)
+            if target is not None:
+                resolved.append(target)
+            elif include in ambiguous:
+                fail(f"header {name} references ambiguous local header basename: {include}")
+            else:
+                missing.append(include)
         if missing:
             fail(f"header {name} references local headers not listed for flattening: {', '.join(missing)}")
-        graph[name] = includes
+        graph[name] = resolved
     return graph
 
 
@@ -1645,7 +1691,9 @@ def flatten_to_single_c(
         return
 
     output_path = src_dir / output_file
-    if output_path.exists() and output_path.name not in set(bundle_sources):
+    output_resolved = output_path.resolve()
+    bundle_resolved = {(src_dir / source_name).resolve() for source_name in bundle_sources}
+    if output_path.exists() and output_resolved not in bundle_resolved:
         output_path.unlink()
 
     parts: List[str] = []
@@ -1668,8 +1716,13 @@ def flatten_to_single_c(
         (src_dir / header_name).unlink()
     for source_name in bundle_sources:
         source_path = src_dir / source_name
-        if source_path.name != output_file:
+        if source_path.resolve() != output_resolved:
             source_path.unlink()
+    for directory in sorted((p for p in src_dir.rglob("*") if p.is_dir()), reverse=True):
+        try:
+            directory.rmdir()
+        except OSError:
+            pass
 
 
 def parse_pp_directive(line: str) -> Tuple[Optional[str], str]:
@@ -2238,14 +2291,20 @@ def postprocess_flattened_output(
         global_mapping,
         local_mapping,
     )
-    field_mapping = make_field_mapping(struct_fields, global_mapping, local_mapping, macro_mapping)
+    output_path.write_text(combined, encoding="utf-8")
+    final_state = tokenize_source(output_path)
+    pinned_fields = collect_macro_referenced_fields(final_state)
+    field_mapping = make_field_mapping(
+        struct_fields,
+        global_mapping,
+        local_mapping,
+        macro_mapping,
+        pinned_fields,
+    )
     used: Set[str] = set(global_mapping.values())
     used.update(local_mapping.values())
     used.update(macro_mapping.values())
     used.update(field_mapping.values())
-
-    output_path.write_text(combined, encoding="utf-8")
-    final_state = tokenize_source(output_path)
     api_targets, const_targets = collect_alias_targets(final_state)
     api_aliases = make_alias_mapping(api_targets, "api", used)
     const_aliases = make_alias_mapping(const_targets, "const", used)
@@ -2408,18 +2467,47 @@ def collect_all_struct_fields(
     return fields
 
 
+MACRO_MEMBER_RE = re.compile(r"(?<!\.)(?:\.|->)\s*([A-Za-z_][A-Za-z0-9_]*)")
+
+
+def collect_macro_referenced_fields(state: FileState) -> Set[str]:
+    """Pin struct/union field names accessed or designated inside #define
+    bodies (e.g. `.symbol = ...` or `slots[idx].orig(regs)`).
+
+    Macro bodies stay opaque text during field renaming, so renaming those
+    fields on the struct declaration alone leaves macro expansions dangling."""
+    pinned: Set[str] = set()
+    for item in state.items:
+        if not isinstance(item, PPBlock):
+            continue
+        if not DEFINE_DIRECTIVE_RE.match(item.text):
+            continue
+        stripped = re.sub(
+            r'/\*.*?\*/|//[^\n]*|"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'',
+            " ",
+            item.text,
+            flags=re.S,
+        )
+        pinned.update(MACRO_MEMBER_RE.findall(stripped))
+    return pinned
+
+
 def make_field_mapping(
     struct_fields: Dict[str, Dict[str, TypeRef]],
     global_mapping: Dict[str, str],
     local_mapping: Dict[Tuple[str, str, str], str],
     macro_mapping: Dict[str, str],
+    pinned_fields: Iterable[str] = (),
 ) -> Dict[str, str]:
+    pinned = set(pinned_fields)
     used: Set[str] = set(global_mapping.values())
     used.update(local_mapping.values())
     used.update(macro_mapping.values())
     mapping: Dict[str, str] = {}
     for owner in sorted(struct_fields):
         for field_name in sorted(struct_fields[owner]):
+            if field_name in pinned:
+                continue
             key = f"{owner}::{field_name}"
             mapping[key] = stable_name("field", owner, field_name, used)
     return mapping

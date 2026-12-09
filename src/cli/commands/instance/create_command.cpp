@@ -353,9 +353,11 @@ void CreateCommand::PrintHelp() const {
   std::cout << "  设备将作为 LUKS 加密盘使用，空白盘会在首次启动实例时自动初始化。" << std::endl;
   std::cout << "  --path 支持普通目录及已挂载 NFS/CIFS 目录；必须已存在，可非空，不创建或挂载。"
             << std::endl;
-  std::cout << "  目录模式需要支持 ABI 6 目录访问控制的内核模块，不提供 LUKS 静态加密。"
+  std::cout << "  目录模式需要支持目录访问控制（TRAMMEL_ABI_DIRECTORY_ACCESS，ABI 6）的内核模块，"
+               "不提供 LUKS 静态加密。"
             << std::endl;
-  std::cout << "  NFS 目录另需 ABI 8 单挂载及挂载查询能力；已有重复挂载/bind 别名会拒绝。"
+  std::cout << "  NFS 目录另需受保护 NFS 单挂载与挂载查询能力"
+               "（TRAMMEL_ABI_NFS_SINGLE_MOUNT，ABI 8）；已有重复挂载/bind 别名会拒绝。"
             << std::endl;
   std::cout << "  不控制 NAS 服务器/其他客户端、既有树外硬链接或裸设备，不保证启用快照。"
             << std::endl;

@@ -19,7 +19,7 @@
   systemd 单元 `dvagent.service` 见 §7、§8。
 - **trammel 内核模块**（`trammel_lkm/`）：LSM 式访问拦截，以 DKMS 源码随包分发，打包时由
   `tools/obfuscate_trammel.py` 难混淆并扁平化为单个 `trammel.c`。其 generic-netlink 事件面
-  （`trammel_genl.c`）将拦截事件多播给守护进程。
+  （`src/control/trammel_genl.c`，可选：内核既无原生受保护多播又无已审计过滤回退时自动关闭，不影响 LSM 拦截）将拦截事件多播给守护进程。
 
 登录回调、用户搜索、欠费检查等认证侧接口由 `src/bridge/backend_client.cpp` 直连后端（与
 桌面客户端 CasdoorHelper 职责对应），现运行在守护进程内。旧版的本地数据库（WCDB）、HTTP
@@ -36,10 +36,15 @@
 - libnl-genl-3.0（`dvagentd` 的 `KernelChannel` 订阅 trammel netlink「events」组）
 - 已编译的 DSCC-SDK（`data-safebox-core` 检出目录，先在其中完成构建；仅 `dvagentd` 链接它）
 - 仅打包（`tools/build_deb.sh` / `tools/build_rpm.sh`）时另需：`dkms` 与目标内核头文件，
-  用于在安装机上构建 trammel 内核模块。4.19–6.11 只是版本入口范围（x86_64 / ARM64，
-  6.12 起编译即拒绝），不代表该范围内所有 vendor 内核受支持；仍须通过真实头文件的
-  必需能力探测。DKMS 范围取自 `trammel_lkm/dkms.conf.in`。trammel 新增 `.c` 文件时须同步
-  `tools/lib/pkg_stage.sh` 的 `TRAMMEL_BUNDLE_SOURCES`，否则混淆步骤会报错中止打包
+  用于在安装机上构建 trammel 内核模块，另需在构建机安装 `patchelf`（将暂存 ELF 的
+  RPATH/RUNPATH 改写为 `$ORIGIN:$ORIGIN/../lib`）。4.18–6.11 只是版本入口范围
+  （x86_64 / ARM64，6.12 起编译即拒绝），不代表该范围内所有 vendor 内核受支持；仍须通过
+  真实头文件的必需能力探测。DKMS 范围取自 `trammel_lkm/dkms.conf.in`。注意上游默认开启
+  `FT_REQUIRE_PIPE_GUARD=1`，若目标内核缺少 `splice`/`vmsplice`/`tee`/`mq_notify` 的
+  ftrace 保护前置（返回 `-EOPNOTSUPP` / `-ENOENT`），模块会拒绝加载并导致装包失败（除非
+  显式以 `FT_REQUIRE_PIPE_GUARD=0` 重编降级）。trammel 新增 `.c`/`.h` 文件时须同步登记
+  分层相对路径至 `tools/lib/pkg_stage.sh` 的 `TRAMMEL_BUNDLE_SOURCES` /
+  `TRAMMEL_FLATTEN_HEADERS`，否则混淆步骤会报错中止打包
 
 Ubuntu / Debian：
 
@@ -50,7 +55,7 @@ sudo apt-get install -y \
   protobuf-compiler protobuf-compiler-grpc \
   libprotobuf-dev libgrpc++-dev libnl-genl-3-dev
 # 打包时另需：
-sudo apt-get install -y dkms linux-headers-$(uname -r)
+sudo apt-get install -y patchelf dkms linux-headers-$(uname -r)
 ```
 
 EL8 原生 RPM 构建（AlmaLinux 8.10 / GCC8 / glibc 2.28，见 §8.2）：
@@ -145,10 +150,14 @@ ldd bin/dvagentd bin/dv bin/dvwebd
 清理路径保护。不要使用会重载内核模块、格式化磁盘或修改真实挂载的集成脚本替代它们。
 这些测试不代表真实 NFS/CIFS 或已加载模块的执行验证，后者需另设可丢弃的安全环境。
 
-NFS 单挂载保护需配套的 `data-safebox-core` SDK 与 ABI 8 trammel，同时具备状态位
+NFS 单挂载保护需配套的 `data-safebox-core` SDK 与支持受保护 NFS 单挂载基线
+（`TRAMMEL_ABI_NFS_SINGLE_MOUNT`，ABI 8）的 trammel，同时具备状态位
 `TRAMMEL_STATUS_NFS_SINGLE_MOUNT`（bit 7）和 `TRAMMEL_STATUS_NFS_MOUNT_QUERY`（bit 8）；
-ABI 7 不足以用于 NFS，普通本地目录仍兼容 ABI 6。构建 CLI 时 SDK 头文件和实际链接的
-core 库均须支持 ABI 8 与 `CheckDirectoryMounts`；这是 SDK 构建下限，而非本地内核下限。
+未导出的历史 WIP ABI 7 不足以用于 NFS，普通本地目录仍兼容目录访问控制基线
+（`TRAMMEL_ABI_DIRECTORY_ACCESS`，ABI 6；CoreLib 保持 fail-closed，查询同样要求同时具备
+`TRAMMEL_STATUS_DIRECTORY_ACCESS` 与 `TRAMMEL_STATUS_DIRECTORY_QUERY`）。构建 CLI 时 SDK
+头文件和实际链接的 core 库均须定义 `TRAMMEL_ABI_NFS_SINGLE_MOUNT`（8）并导出
+`CheckDirectoryMounts`；这是 SDK 构建下限，而非本地内核下限。
 不需要后端或协议 schema 变更，
 也不要在守护进程重复实现 SDK 的创建/激活前置检查。SDK 使用固定的目录 fd 调用
 `TRAMMEL_IOCTL_CHECK_DIRECTORY_MOUNTS`（命令 16，`_IOW('t', 16, ...) = 0x40207410`），
@@ -156,7 +165,7 @@ core 库均须支持 ABI 8 与 `CheckDirectoryMounts`；这是 SDK 构建下限�
 此预检按内核实际 NFS 端点和完整 FSID 检查别名，不使用 `statfs.f_fsid` 近似值，不注册
 保护，实际注册仍须重新验证。NFS 生命周期拦截当前仅开放已审计的 x86_64 Linux 5.4，
 并非整个 DKMS 内核版本范围都支持 NFS；其他内核须拒绝该能力，普通目录仍独立工作。
-DKMS 拼装必须包含 `nfs_mount.c` / `nfs_mount.h`，并与模块
+DKMS 拼装必须包含 `src/guards/nfs_mount.c` / `include/guards/nfs_mount.h`，并与模块
 Makefile 保持实际头文件能力探测一致。缺少 NFS 头文件或必要跟踪支持时可以不提供该
 能力，但 NFS 目录实例必须拒绝创建/激活，不可降级。`tools/test_pkg_stage.py` 验证源码
 白名单、混淆保留的外部宏及探测一致性；实际挂载/bind/命名空间拒绝验收需在可丢弃环境
@@ -171,7 +180,7 @@ ensure_loaded 不能证明早期条件，仅重启也不足以证明。加载前
 失去就绪后需要重启并确认可信早期加载成功，普通本地目录不受影响。构建验证需覆盖实际生成的混淆模块：
 完整能力、NFS API 禁用和 ftrace API 禁用三种配置；源码编译不代表运行时就绪。
 正确部署配套 SDK、守护进程和 DKMS 模块后，安装新包仍不会替换驻留的自保护模块，
-必须重启后再验收 ABI 与两项 NFS 状态位，不能以打包或编译成功当作当前内核保护已生效。
+必须重启后再验收控制 ABI 基线（`TRAMMEL_ABI_NFS_SINGLE_MOUNT`，ABI 8）与两项 NFS 状态位，不能以打包或编译成功当作当前内核保护已生效。
 
 先构建 DSCC-SDK：
 
@@ -259,9 +268,10 @@ config.ini                          共享:持久化的默认环境
 
 ```bash
 systemctl status dvagent          # 由 deb 安装并 enable
-# 开发期手动起守护进程（前台，需能访问 DSCC_DIR 下的 SDK 动态库）：
-DV_AGENT_SOCKET=/tmp/dvagent.sock LD_LIBRARY_PATH=/path/to/data-safebox-core/build_debug/lib \
-  ./bin/dvagentd
+# 开发期手动起守护进程（前台；依赖构建期嵌入的 RPATH 定位 SDK 动态库，
+# 请勿传入 LD_LIBRARY_PATH / LD_PRELOAD / QT_PLUGIN_PATH / OPENSSL_* 等变量，
+# 否则新版 trammel 会在 execve 阶段拒绝授予 dvagentd 控制权限）：
+DV_AGENT_SOCKET=/tmp/dvagent.sock ./bin/dvagentd
 DV_AGENT_SOCKET=/tmp/dvagent.sock ./bin/dv whoami
 ```
 
@@ -285,9 +295,10 @@ trammel DKMS 混淆拼装等发行版无关逻辑），只有打包元数据/维
   EL 惯例的 `/usr/lib/systemd/system/`）：安装后 `enable` 并启动。
 - trammel DKMS 源码（难混淆后的单文件 `trammel.c`）置于 `/usr/src/trammel-<version>/`，由
   安装后脚本经 DKMS 构建安装；`tools/lib/pkg_stage.sh` 的 `TRAMMEL_BUNDLE_SOURCES` /
-  `TRAMMEL_FLATTEN_HEADERS` 是源码白名单（deb/rpm 共用同一份），**新增 trammel
-  `.c`/`.h` 需同步登记**，否则打包在收集步骤报「unexpected .c files not listed for
-  bundling」。
+  `TRAMMEL_FLATTEN_HEADERS` 是分层相对路径白名单（如 `src/core/setup.c`、
+  `include/uapi/trammel_dev.h`，deb/rpm 共用同一份；`ci/` 与 `test/` 不参与打包），
+  **新增 trammel `.c`/`.h` 需同步登记**，否则打包在收集步骤报「unexpected .c files not
+  listed for bundling」。
 
 ### 8.1 deb
 
@@ -333,10 +344,11 @@ TRAMMEL_TEST_SOURCE_DIR=/path/to/trammel_lkm python3.9 -I tools/test_pkg_stage.p
 `dvagentd`、`dvwebd` 和所有私有库），上限是 GLIBC 2.28、GLIBCXX 3.4.25、CXXABI 1.3.11、
 GCC 7.0.0。检查 UND **和 VERNEED**（不将版本定义误判为需求），允许精确的
 `CXXABI_FLOAT128`/`CXXABI_TM_1`，拒绝 RELR、错误 ELF 头/架构、空 dynsym、readelf
-失败、逃逸 symlink/RPATH 及装载不可达/缺失的传递依赖。装载模型显式使用包装器与两个
-systemd 单元的 `/opt/datasafebox-cmd-cli/lib`，区分 RPATH 继承与 RUNPATH 不继承。
-构建树绝对 RPATH 在暂存副本上改为 origin 相对路径；收集依赖时仍用
-`env -u LD_LIBRARY_PATH ldd`，避免旧安装污染新包。
+失败、逃逸 symlink/RPATH 及装载不可达/缺失的传递依赖。deb 与 rpm 均在暂存副本上通过 `patchelf`（`rewrite_staged_elf_rpaths`）将构建树绝对
+RPATH/RUNPATH 改写为 `$ORIGIN:$ORIGIN/../lib`（覆盖二进制与全部捆绑 `.so`），区分
+RPATH 继承与 RUNPATH 不继承。`dvagent.service` 不再设置 `LD_LIBRARY_PATH`（避免触发
+`trammel_lkm` 对 DVAgent 的 `execve` 环境变量黑名单拒绝），`dv` 包装器与 `dvweb.service`
+仍保留原有设置；收集依赖与包内自检均使用 `env -u LD_LIBRARY_PATH ldd`。
 
 glibc/libstdc++/libgcc 不随包捆绑。`AutoReqProv: no` 只避免把私有 SONAME 误写成系统依赖；
 审计器另外生成实际基础运行库及版本符号的 RPM Requires，并验证最终 RPM 没有丢失这些
