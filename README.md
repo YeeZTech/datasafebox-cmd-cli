@@ -1,17 +1,12 @@
 # 数据安全柜命令行工具（dv）使用说明
 
-本文档只描述当前仓库中的实际实现。
-
-- CLI 真值来源：`src/cli/*.cpp` 与当前帮助输出（`src/cli/sdk_facade.*` 为 gRPC 客户端适配层）
-- 守护进程真值来源：`src/daemon/*.cpp`、`src/bridge/*.cpp`（DSCC-SDK 适配层）
-- IPC 契约真值来源：`proto/dvagent.proto`（`dv` ↔ `dvagentd` gRPC 服务）
-- 构建真值来源：`CMakeLists.txt`
-- C++ 代码风格真值来源：`.clang-format`、`.clang-tidy`、`tools/format_cpp.sh`、`tools/lint_cpp.sh`
-
 相关文档：
 
-- 构建见 [`BUILD.md`](BUILD.md)
+- 构建与打包见 [`BUILD.md`](BUILD.md)
 - C++ 风格与本地检查见 [`STYLE.md`](STYLE.md)
+- 细粒度应用白名单见 [`docs/fine-grained-whitelist-design.md`](docs/fine-grained-whitelist-design.md)
+- 授权期限机制见 [`docs/whitelist-ttl-design.md`](docs/whitelist-ttl-design.md)
+- 加密文件点对点传输见 [`docs/file-transfer.md`](docs/file-transfer.md)
 
 ## 0. 架构
 
@@ -46,15 +41,12 @@ root 常驻，LUKS 解锁/挂载、trammel ioctl 等特权操作都在其内执�
 （`UserAssets::SyncData`，超时则使用本地缓存并提示）→ 读取/提交操作 → 返回结果。`dv` 与
 `dvagentd` 共享同一会话/数据目录，故守护进程持有登录态。
 
-### 0.1 什么该写在这里，什么该写进核心库
+### 0.1 与核心库的职责划分
 
-CoreLib 由本项目、数据安全柜（`DataSafeboxClientQT`）、Web 前端三方共用。**新增功能前
-先按 CoreLib 仓库的 `docs/ownership.md` 判定归属**：产品行为（校验规则、加密产物命名、日期
-语义、磁盘可用性、状态语义）和一切持久状态归核心库；进程形态（gRPC/HTTP 路由、socket、
-systemd、cookie）与呈现（表格、JSON、终端交互）归这里。
-
-"放在守护进程里最省事"永远成立——它有 root、有 CoreLib 句柄、有 Qt 事件循环——所以它
-不是判据。判据是：换一个客户端要做同一件事时，是复用还是重写。
+CoreLib（`data-safebox-core`）由本项目、桌面控制台（`DataSafeboxClientQT`）与 Web 前端共用：
+跨入口一致的业务规则、数据语义、存储/内核交互和持久化状态（`domain.db`）归属核心库；
+本仓库负责进程形态（gRPC/HTTP 路由、Unix socket、systemd 单元、TLS/cookie）与终端/Web 呈现。
+详见核心库仓库的 `docs/ownership.md`。
 
 ## 1. 命令结构
 
@@ -130,36 +122,24 @@ dv <子命令组> <操作> [参数] [选项]
 也不提供一致性启用快照；非 NFS 存储的既有挂载别名不在下面的 NFS 单挂载检查范围内。
 应用白名单、导出审核、期限与本机边界限制仍然生效。
 创建前会显示较弱安全性警告并要求确认（`--force` 可显式跳过；非交互时必须给出）。
-普通目录需要支持目录访问控制基线（`TRAMMEL_ABI_DIRECTORY_ACCESS`，ABI 6）且同时具备
-`TRAMMEL_STATUS_DIRECTORY_ACCESS`（bit 5）与 `TRAMMEL_STATUS_DIRECTORY_QUERY`（bit 6）
-能力的 trammel（目录查询同样保持 fail-closed，要求两位同时置位）；仅支持裸设备门禁基线
-（`TRAMMEL_ABI_RAW_DM_GATE`，ABI 5）的模块仍可用于磁盘实例，但不能激活目录实例。**NFS
-目录额外要求受保护 NFS 单挂载基线（`TRAMMEL_ABI_NFS_SINGLE_MOUNT`，ABI 8），以及
-`TRAMMEL_STATUS_NFS_SINGLE_MOUNT`（bit 7）和 `TRAMMEL_STATUS_NFS_MOUNT_QUERY`（bit 8）
-两项能力**；历史 WIP ABI 7 不满足该要求。
-旧模块或缺少必要 NFS/跟踪支持时，创建/启动会拒绝，不会降级为仅路径保护。
-SDK 通过固定的目录 fd 调用内核挂载预检，以实际 NFS 服务端端点及完整 FSID 判断存储身份，
-不以用户态 `statfs.f_fsid` 代替；注册时还会再次验证，预检本身不创建保护。
-当前 NFS 严格保护仅对已审计的 x86_64 Linux 5.4 接口组合开放；其他内核不承诺支持，
-缺少能力时仅拒绝 NFS 目录实例，不影响普通本地目录。
+普通本地目录需要 `trammel` 支持 `TRAMMEL_ABI_DIRECTORY_ACCESS`（ABI 6）及
+`TRAMMEL_STATUS_DIRECTORY_ACCESS`（bit 5）、`TRAMMEL_STATUS_DIRECTORY_QUERY`（bit 6）能力；
+仅支持 `TRAMMEL_ABI_RAW_DM_GATE`（ABI 5）的模块可用于磁盘实例，但无法激活目录实例。
+**NFS 目录额外要求 `TRAMMEL_ABI_NFS_SINGLE_MOUNT`（ABI 8）及 `TRAMMEL_STATUS_NFS_SINGLE_MOUNT`（bit 7）、
+`TRAMMEL_STATUS_NFS_MOUNT_QUERY`（bit 8）能力**；缺少能力时创建与启动会直接拒绝，不降级。
+SDK 通过固定目录 fd 调用内核挂载预检，依据内核识别的 NFS 服务端端点与完整 FSID 判断重复挂载，
+实际注册时会再次校验。受保护 NFS 单挂载当前仅支持 x86_64 Linux 5.4 特定内核接口组合；
+其他内核不支持该能力，但不影响普通本地目录实例。
 
-**受保护 NFS 存储单挂载**：只约束正在作为安全域目录实例使用的 NFS 存储，不是整机
-所有 NFS 的全局去重策略。同一 NFS 存储只能保留一个挂载点；同一个挂载点下可以配置
-多个互不重叠的安全域目录。创建或启动前若已有重复挂载或 bind 别名，会直接失败；
-请先由管理员移除多余别名、保留实例使用的挂载点，再重试。保护期间内核拒绝该存储的
-第二次挂载、bind 别名及 `nosharecache` 独立超级块绕过。持有活动保护的挂载命名空间
-不能克隆出新的挂载命名空间；此限制不扩展到无关命名空间。NFS 保护准备中或生效期间，
-独立的 LSM 检查会拒绝写入 `/proc/sys/kernel/ftrace_enabled`（包括预先打开的 fd、
-白名单应用和守护进程），防止关闭必要的跟踪；这不是无关 NFS 挂载的全局去重策略。
-必须在模块加载之前将 `ftrace_enabled` 设为 1，并在启动早期、不可信的拓扑或跟踪操作
-之前确认模块已由可信启动流程成功加载。安装时即时加载或较晚的 ensure_loaded 不能证明
-该早期启动条件；仅重启也不能替代确认。模块加载时跟踪未启用，或者无活动/准备中 NFS 保护时对该 sysctl 的任何
-获准写入（即使写入 1），都会在本次模块生命周期永久关闭 NFS 就绪；观察到跟踪关闭
-也会如此。活动/准备期间被拒绝的写入不会触发该状态。失去就绪后需要重启并确认可信早期加载成功；
-普通本地目录不受影响。加载前已获准的拓扑/跟踪操作不在该机制保证范围内。
-该规则不控制其他主机，也不要求后端服务修改；需同步更新本机 SDK 与 trammel。
-正确部署配套的新 SDK、守护进程和 DKMS 模块后，升级安装仍不会替换驻留的旧模块，
-**必须重启机器并重新验收状态能力后，新内核保护才可视为生效**。
+**受保护 NFS 存储单挂载**：仅约束作为安全域目录实例使用的 NFS 存储（不影响其他无关 NFS 挂载）。
+同一受保护 NFS 存储只能保留一个挂载点，同一挂载点下可配置多个互不重叠的安全域目录。
+若创建或启动前已存在重复挂载或 bind 别名会直接失败，需先卸载多余别名再重试；
+保护生效期间内核拒绝同一存储的二次挂载、bind 别名、`nosharecache` 绕过及活动保护命名空间克隆。
+NFS 保护准备或生效期间，内核 LSM 会拒绝写入 `/proc/sys/kernel/ftrace_enabled`。
+启用该能力要求模块加载前已将 `ftrace_enabled` 设为 1；若加载时未开启跟踪、检测到跟踪关闭，
+或在无保护期间发生对 `ftrace_enabled` 的获准写入，当前模块生命周期的 NFS 就绪状态将被关闭
+（需重启恢复，普通本地目录不受影响）。
+由于 `trammel` 模块驻留内存不可热卸载，升级配套 SDK、守护进程与 DKMS 模块后需重启使新模块生效。
 
 目录实例不会成为自有 mapper 挂载：RPC/JSON 的 `mounted` 始终为 false，不能据此判断
 访问控制未启用。`access_active`/Web `accessActive` 表示当前启动周期的本机保护，
@@ -282,7 +262,7 @@ dv events [--domain <域ID>]
   （`域类型`、`所属安全域编号`、`状态码`、`挂载点`）；`instance resolve --format json` 会在
   stdout 最后一行输出单行 JSON（字段含义见「4. 退出码约定」）。
 - 环境选择优先级：`--env` > `DV_ENV` > `dv config use` 持久化默认 > 内置默认（`prod`）。
-- `--no-color`、`-q/--quiet`、`--debug` 当前未实现，传入会被忽略（历史遗留，勿依赖）。
+- `--no-color`、`-q/--quiet`、`--debug` 为保留选项，当前解析后忽略。
 
 ## 3. 典型流程
 
@@ -373,10 +353,8 @@ dv config use test            # 之后命令默认走 test 环境
 缓存在 DSCC-SDK 管理的 `<env>/users/<sha256(uid)>/domain.db` 加密库中，凭证经 OpenBao
 解析。两环境互不干扰，可同时保持登录。
 
-`<env>/records.db` 是守护进程维护的**本地操作流水**（SQLite，属主读写）：加密文件与
-文件传输各一张表，按登录用户隔离。它与 `domain.db` 是两回事——后者是服务端同步态，
-由 DSCC-SDK 管理 schema 与加密凭据；流水纯属本机记录，不上行、不参与同步，删掉只会
-丢失历史列表，不影响任何业务数据。Web 端的「加密记录」「传输记录」读的就是它。
+加密文件与文件传输的本地操作流水保存在同一 `domain.db` 的 `encrypt_record` / `transfer_record` 表中
+（由 DSCC-SDK 统一管理 schema 与加密凭据，按登录用户隔离，供 Web 端的「加密记录」「传输记录」读取）。
 
 环境选择优先级：`--env` > `DV_ENV` > `dv config use` 持久化默认 > 内置默认（prod）。
 

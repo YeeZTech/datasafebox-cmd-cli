@@ -47,10 +47,8 @@ int ConnectErrno(const std::string& path) {
 
 // 等守护进程就绪并取回它的身份（含所在环境）。
 //
-// 开机与装包时 dvagent、dvweb 是同时被拉起的：dvagent 是 Type=simple，dvweb 的
-// After= 只保证它先被 fork，不保证已在监听。此前这里只探测一次、连不上就退出，
-// 靠 systemd 每 2s 重启，5 次（约 10s）后触发 StartLimitBurst 永久放弃——有运行中
-// 实例的机器每次开机、每次装包网关都起不来。
+// 开机与装包时 dvagent 与 dvweb 并行启动：dvagent 为 Type=simple，After= 只保证
+// 启动顺序、不保证套接字已就绪，因此在此轮询等待其可连接。
 //
 // 等待期间只做裸 connect()，不发 RPC：gRPC 通道连接失败后会进入指数退避（可达分钟
 // 级），在它上面轮询的话，守护进程起来了也要等退避到期才重连。连得上再用一个新
@@ -255,8 +253,7 @@ int main(int argc, char* argv[]) {
   web::WebServer server(config);
   if (!server.Start(&error)) {
     std::cerr << "dvwebd 启动失败: " << error.toStdString() << std::endl;
-    // 同 dvagentd：关键流程点，保留告警。固定 fingerprint 尤其重要——端口被占用时
-    // Restart=on-failure 每 2 秒重启一次，曾经攒出 77 条同一故障的事件。
+    // 关键启动失败点：使用固定 fingerprint 归并重复重启产生的同类告警。
     telemetry::CaptureError(QStringLiteral("dvwebd"), QStringLiteral("网关启动失败: %1").arg(error),
                             QVariantMap(), QVariantMap(),
                             QStringList{QStringLiteral("dvwebd"), QStringLiteral("start-failure")});

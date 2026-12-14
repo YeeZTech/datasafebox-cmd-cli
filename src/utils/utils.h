@@ -33,19 +33,12 @@ bool ValidateDomainName(const std::string& name, std::string* error = nullptr);
 // 白名单/导入路径必须解符号链接后再提交：内核比对的是 d_path(exe_file) 的结果，
 // /usr/bin/python3 -> python3.8 这类软链不解开就会因 strcmp 不等而不被识别。
 //
-// 权威实现在 CoreLib（dscc::storage 的路径处理，守护进程侧用那一份）；瘦客户端
-// 不链接 CoreLib，只能自带这一份。放在 utils 而不是各命令组，是因为它此前在
-// instance/common.cpp 与 daemon/fs_browser.cpp 里有两份逐字相同的副本。
+// 瘦客户端不链接 CoreLib，在 utils 中提供统一的路径规范化实现供各命令共用。
 std::string CanonicalizePath(const std::string& raw);
 
 // 字节数的人类可读展示（"512 B" / "1.5 GB"）。
 //
-// 单位表到 PB、字节数不带小数、其余保留一位。此前 dv 的 table_printer 与网关的
-// json_mapper 各写了一份，单位表还不一样（TB vs PB）——同一个容量在命令行和
-// 网页上可能显示成不同的数。
-//
-// 浏览器端不要再算一遍：后端凡是给了 sizeText 的字段一律直接用，webui 的
-// formatBytes 只用于前端自己算出来的字节数（作业进度）。
+// 单位支持至 PB，字节数不带小数、其余单位保留一位小数，供 CLI 与网关共用。
 std::string FormatBytes(unsigned long long bytes);
 
 // Console input utilities

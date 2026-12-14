@@ -6,9 +6,7 @@ Documentation=man:dvagentd(8)
 After=network-online.target local-fs.target
 Wants=network-online.target
 
-# 连续失败 5 次（5 分钟窗口）后进入 failed 而不是无限重启。端口被占用、配置写错
-# 这类起不来的故障，重启多少次都还是起不来，只会每 RestartSec 秒重复上报一次——
-# 曾经因此攒出 77 条同一故障的 Sentry 事件。
+# 5 分钟内连续失败 5 次后进入 failed，避免配置错误或端口冲突导致无限重启循环。
 StartLimitIntervalSec=300
 StartLimitBurst=5
 

@@ -48,12 +48,7 @@ inline constexpr const char* kInstanceMountRoot = "/mnt/";
 std::string InstanceCodeFromPathShape(const std::string& canonical_path);
 
 // 实例状态展示文本；运行中但未挂载时标注"（未挂载）"。
-//
-// 挂载探测已不在这里做：挂载点的命名（/mnt/<编号> ← /dev/mapper/dv-<编号>）是
-// CoreLib 的约定，由它创建、也只该由它解释。守护进程用 dscc::storage 算好后随
-// InstanceInfo 一起下发（mount_point / mounted 两个字段），瘦客户端直接读——
-// 此前这里手写了一份 /proc/self/mountinfo 解析 + 字符串前缀反推，约定一变就
-// 静默失配（把"运行中"的实例显示成"未挂载"）。
+// 挂载状态直接读取守护进程通过 dscc::storage 计算后下发的 mount_point / mounted 字段。
 std::string InstanceStatusDisplayText(const dscc::InstanceInfo& info);
 
 // ---- 授权期限展示 ----

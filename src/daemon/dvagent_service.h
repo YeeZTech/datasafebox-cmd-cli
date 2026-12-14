@@ -96,7 +96,7 @@ class DvAgentServiceImpl final : public dvagent::v1::DvAgent::Service {
   grpc::Status DeleteMessage(grpc::ServerContext*, const dvagent::v1::MessageRef*,
                              dvagent::v1::StatusReply*) override;
 
-  // streaming file transfer (real progress wired in Phase 3)
+  // streaming file transfer
   grpc::Status EncryptFile(grpc::ServerContext*, const dvagent::v1::EncryptFileRequest*,
                            grpc::ServerWriter<dvagent::v1::Progress>*) override;
   grpc::Status ImportFile(grpc::ServerContext*, const dvagent::v1::ImportRequest*,
@@ -104,7 +104,7 @@ class DvAgentServiceImpl final : public dvagent::v1::DvAgent::Service {
   grpc::Status ExportFile(grpc::ServerContext*, const dvagent::v1::ExportRequest*,
                           grpc::ServerWriter<dvagent::v1::Progress>*) override;
 
-  // realtime streams (implemented in Phase 3 with the kernel event channel)
+  // realtime streams
   grpc::Status StreamEvents(grpc::ServerContext*, const dvagent::v1::StreamEventsRequest*,
                             grpc::ServerWriter<dvagent::v1::Event>*) override;
   grpc::Status StreamInstanceStatus(grpc::ServerContext*, const dvagent::v1::InstanceRef*,

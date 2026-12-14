@@ -60,10 +60,7 @@ export default function App() {
 
   useEffect(refreshShell, [refreshShell]);
 
-  // 对齐 Qt 端：DsccBridge 每轮后台同步完成（DataSyncFinished）都会 loadDomainList，
-  // 侧边栏随之更新。Web 端收不到这个信号，此前外壳只在登录后和本页操作成功后才
-  // 刷新——别人审核通过了实例、服务端删掉了安全域，侧边栏的状态点和列表都要手动
-  // 刷新页面才变。用与域详情页同样的 15s 轮询代替（守护进程自己每 10s 同步一次）。
+  // 每 15s 轮询刷新侧边栏域/实例列表，使其他端或服务端的变更能自动同步到页面。
   useEffect(() => {
     if (!session) return;
     const timer = setInterval(refreshLists, 15000);

@@ -61,9 +61,7 @@ const buttonBase: CSSProperties = {
   letterSpacing: "-0.15px",
   cursor: "pointer",
   transition: "background-color 120ms, border-color 120ms",
-  // 内容用 flex 居中：children 为「图标 + 文字」（如删除按钮）时，svg 默认
-  // vertical-align: baseline 会和文字错位，纯文字场景下与原来的 text-align:
-  // center 视觉上一致。
+  // 使用 inline-flex 居中，保证「图标 + 文字」与纯文字按钮垂直对齐一致。
   display: "inline-flex",
   alignItems: "center",
   justifyContent: "center",
@@ -405,8 +403,7 @@ export function ProgressBar({ value, height = 8, label }: {
       )}
       <div style={{ position: "relative", width: "100%", height, borderRadius: height / 2, background: "#f0f0f0", overflow: "hidden" }}>
         {value === null ? (
-          // 总量未知时不知道该填多满——填一段固定长度的色块，让它来回滑动，
-          // 才看得出"仍在跑"而不是卡住了（此前是静止的半透明满宽色块，观感等同冻结）。
+          // 总量未知时展示定长滑块动画，表示任务正在进行。
           <div className="progress-bar-indeterminate" style={{
             position: "absolute",
             top: 0,
@@ -508,23 +505,8 @@ export function GridTable<T>({ columns, rows, rowKey, gap = 24, style }: {
   gap?: number;
   style?: CSSProperties;
 }) {
-  // 行 hover 底色，对应 Qt 端表格行的 hovered ? "#f2f7fd" : "transparent"。
-  //
-  // 曾经在每个单元格上用 box-shadow 左右各"复制"一份半个列间距宽的阴影来拼出整
-  // 行底色，两处都不成立：(1) 外阴影只画在 border-box 之外（规范要求阴影在元素
-  // 自身盒子区域内被裁掉），而单元格本身没有背景色，画面上就只剩每列左右各一条
-  // 色带、列内容处反而是白的；(2) justify-content: space-between 会把富余空间摊
-  // 进各道列间隙，真实间隙远大于 gap（gap 只是下限），半个 gap 的偏移量根本接不上。
-  //
-  // 改回"整行一条底色"，但不再用 position:absolute（旧实现的坑：缺省的 auto 结束
-  // 边会让背景条铺满全表；abspos 子项还可能引入隐式行把数据行顶下去）。现在底色条
-  // 就是一个普通 grid 子项：gridColumn 跨 1 / -1（含被 space-between 撑开的列间隙），
-  // 与本行单元格显式落在同一 grid 行，因此天生等高、连续。两个前提必须一起满足：
-  //   * 一旦有子项写了显式行号，就得给所有子项都写显式行号——自动放置算法会绕开
-  //     已被占用的格子，只给一部分子项定位会把单元格整体挤到下一行；
-  //   * 底色条要排在同行单元格之前——网格子项按文档顺序绘制（等同 inline-block 的
-  //     Z 轴规则），排在前面才垫在底下，不需要 position/z-index。
-  // 空底色条对 max-content 列宽算法没有影响（跨列子项的贡献按 0 摊给各列）。
+  // 行 hover 底色：使用跨 1 / -1 列的普通 grid 子项覆盖整行（含 space-between 列间隙），
+  // 所有子项均声明显式行号且底色条排在同行单元格之前，以按文档顺序自然垫底。
   const [hoveredRow, setHoveredRow] = useState(-1);
   // 离开时只清掉自己那一行：指针从单元格移到列间隙（底色条）时会先 mouseleave
   // 再 mouseenter，无条件清零会把刚设上的行号又抹掉。
@@ -717,9 +699,7 @@ export function Pagination({ page, pageCount, onChange }: {
 }
 
 /**
- * 轻量提示条。接真实接口后每个变更都可能失败，必须有地方显示后端返回的 message，
- * 而不是像原来那样只改本地 state、永远"成功"。
- * 对齐 Qt 端 archiveToast（main.qml）：不设手动关闭按钮，展示 2000ms 后自动消失。
+ * 轻量提示条，用于展示操作结果或错误提示；展示 2000ms 后自动消失。
  */
 export function Toast({ message, kind = "error", onClose }: {
   message: string;

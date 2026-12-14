@@ -42,8 +42,8 @@ SDP/ICE 中继。
 
 ## 2. 协议
 
-与 `file-transfer-go` 的 Web 前端**逐字节兼容** —— 浏览器可以作为任意一端的应急替代，
-这也是本实现的回归验证手段之一。协议全文见 `file-transfer-go/PROTOCOL_ANALYSIS.md`。
+与 `file-transfer-go` 的 Web 前端**逐字节兼容**，浏览器可作为任意一端的应急替代或互操作排查端。
+协议全文见 `file-transfer-go/PROTOCOL_ANALYSIS.md`。
 
 ### 控制面（HTTP）
 
@@ -72,14 +72,14 @@ sender  ── file-list ──────────►  receiver
         ── <256 KiB 二进制> ───►   ├ 每块
         ◄── file-chunk-ack ─────   ┘
         ── file-complete ──────►
-        ◄── file-received ──────    (本实现新增，见下)
+        ◄── file-received ──────    (扩展消息，见下)
 ```
 
 分块大小固定 `256 KiB`，校验用 CRC-32（多项式 `0xEDB88320`，8 位小写十六进制），
 必须与 Web 前端的 `calculateChecksum()` 逐位一致。这些常量由
 `datasafebox-cmd-cli/test/transfer_e2e.cpp --selftest` 守着，在 ctest 里常驻。
 
-### 与 Web 前端实现的三处刻意差异
+### 与 Web 前端的实现差异
 
 | 项 | Web 前端 | 本实现 | 原因 |
 | --- | --- | --- | --- |
@@ -96,7 +96,7 @@ Web 前端不发这条消息，因此发送端等它超时（15s）不算失败�
 ## 3. 部署信令服务
 
 ```bash
-cd /root/file-transfer-go
+cd <path/to/file-transfer-go>
 docker compose up -d          # 或者 go build -o bin/signal-server ./cmd && ./bin/signal-server -port 8080
 ```
 
@@ -168,8 +168,8 @@ cd build && ctest -R transfer_contract --output-on-failure
 sha256sum /tmp/big.sealed /tmp/out/big.sealed                          # 必须一致
 ```
 
-`dv transfer recv` 不再支持运行时覆盖信令地址，上面这条回环验证需要用配置了
+`dv transfer recv` 的信令地址在编译期固定、不支持运行时覆盖；上述回环验证需要用配置了
 `TEST_TRANSFER_SIGNAL_URL=http://127.0.0.1:8080`（或 PROD_）的开发构建，并用
 `dv --env test`（或对应环境）执行。
 
-`transfer_e2e` 刻意不安装：生产环境的发送端是数据安全柜。
+`transfer_e2e` 仅用于本地联调与测试，不随安装包分发。

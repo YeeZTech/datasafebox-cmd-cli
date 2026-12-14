@@ -603,8 +603,7 @@ OpResult DsccBridge::DeleteMessage(const QString& message_code) {
 
 namespace {
 
-// dscc::ArgvWhitelistSpec -> 线上表示。空 spec 一个字段都不落，守护进程那边
-// 读到空 argv 就是原来的按路径授权。
+// dscc::ArgvWhitelistSpec -> proto 表示；空 spec 不写入字段，对应按路径授权。
 template <typename RequestT>
 void FillArgvWhitelist(const dscc::ArgvWhitelistSpec& spec, RequestT* req) {
   if (spec.IsEmpty()) {

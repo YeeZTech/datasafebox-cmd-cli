@@ -9,10 +9,8 @@ namespace {
 
 constexpr const char* kLoginRequiredMessage = "请先登录。使用 'dv auth login' 登录。";
 
-// owner(casdoor 组织)是后加进 Session 的字段——改动前的旧 session.json 没有它，
-// 导致 SearchUser 报"会话缺少组织信息"。owner 就在登录 token 的 JWT claims 里，
-// 这里就地解析补回并回写，让旧会话在同一条命令内自愈，无需被迫重新登录
-// (ResolveAccount 主路径纯本地解析 JWT，过期 token 也能取到 owner)。
+// 若 session.json 缺少 owner（Casdoor 组织），从 access_token 的 JWT claims
+// 本地解析补全并回写，无需重新登录。
 void RecoverSessionOwner(CommandRuntime* runtime) {
   if (!runtime->session.owner.trimmed().isEmpty()) {
     return;

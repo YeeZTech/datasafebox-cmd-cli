@@ -239,9 +239,7 @@ int CreateCommand::Run(const cli_support::AppContext& ctx, const CommandOptions&
   if (!domain.has_value()) {
     return rc;
   }
-  // 按状态**枚举**判定，不按展示文案——文案是给人看的，改一次措辞就会静默改掉
-  // 这里的业务判定。IsDomainInactive 与原先的 `StatusText != "运行中"` 等价
-  // （已关闭 或 创建失败），但不再依赖那串中文。
+  // 按状态枚举判定（已关闭或创建失败），不依赖展示文案。
   if (bridge::IsDomainInactive(*domain)) {
     output::PrintError("安全域 \"" + ToStd(domain->domain_name) + "\" 不在运行状态，无法创建实例");
     return cli_support::kInvalidStateErrorCode;

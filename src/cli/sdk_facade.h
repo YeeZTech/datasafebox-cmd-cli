@@ -1,12 +1,9 @@
 #ifndef DATASAFEBOX_CMD_CLI_SRC_CLI_SDK_FACADE_H_
 #define DATASAFEBOX_CMD_CLI_SRC_CLI_SDK_FACADE_H_
 
-// Thin-client facade. `dv` no longer links CoreLib; it talks to the resident
-// dvagentd daemon over gRPC. This header re-declares exactly the surface the
-// command layer used to get from bridge/dscc_bridge.h — the dscc::* data
-// structs (as plain mirrors), bridge::OpResult, the bridge::DsccBridge class
-// (now a gRPC client with identical method signatures) and the display helpers
-// — so command bodies compile unchanged; only their include line moves here.
+// Thin-client gRPC facade for `dv`. Declares plain mirrors of the dscc::*
+// data structs, bridge::OpResult, display helpers, and the gRPC-backed
+// bridge::DsccBridge client without linking CoreLib.
 
 #include <QList>
 #include <QString>
@@ -411,7 +408,7 @@ class DsccBridge {
   // dst_file 可留空：此时由守护进程按源文件目录 + `.sealed`（重名则 ` (N).sealed`）
   // 推导，并把实际落盘路径写入 result_path。只有守护进程能 stat 目标目录，调用方
   // （尤其是浏览器和 dvwebd）无从判断重名，故推导必须在那一侧完成。
-  // domain_code 只用于给本地加密流水归属安全域（records.db），不参与加密本身。
+  // domain_code 仅用于将本地加密流水记录归属到对应安全域，不参与加密本身。
   // 不传就写不进流水的 domain_code 列，而安全域详情页的「已加密文件」正是按它
   // 过滤的——那样这个列表对任何一次加密都是空的。
   OpResult EncryptFile(const QString& src_file, const QString& dst_file, const QString& public_key,

@@ -582,8 +582,7 @@ function RunningPage({ instance, onChanged }: { instance: InstanceInfo; onChange
     }
   }
 
-  // 导入完成：刷新实例详情，并把结果告诉用户。原先这里是伪造一条记录塞进**导出申请**
-  // 列表（且 size 存的是文件扩展名）——列表错了，数据也是编的。
+  // 导入完成后刷新实例详情并通知用户。
   useEffect(() => {
     if (!importJob.done) return;
     if (importJob.ok) {

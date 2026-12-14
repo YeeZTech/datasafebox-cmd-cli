@@ -23,9 +23,7 @@ class FileTransfer;
 //   StartTransfer 立即返回 transfer_id 后就把传输交给一条后台线程；
 //   WatchTransfer 只是挂上去看，可以反复挂载/断开——网关重启、浏览器关掉标签页，
 //   传输照跑。取件码有效期 1 小时，对方随时可能来取，"没人在看"绝不是中止的理由。
-//   中止只有一条路：显式 Cancel。
-//
-// 这替代了阶段一那版把传输绑在一次 gRPC 流上的廉价实现。
+//   中止只能通过显式 Cancel 触发。
 namespace daemon_rt {
 
 // 与 dscc::kTransferStatus*（dscc/core/interface/user_assets.h）取值一致。

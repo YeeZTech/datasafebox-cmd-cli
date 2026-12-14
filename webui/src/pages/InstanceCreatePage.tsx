@@ -69,8 +69,7 @@ export default function InstanceCreatePage({ domains, onInstanceCreated }: { dom
       setDomain(localDomain);
       return;
     }
-    // 取不到就报错。原先这里会静默回退到 domains[0]，于是用户看着 A 域的名字，
-    // 实例却建到了 B 域上。
+    // 未命中本地列表时查询目标安全域详情，失败直接报错而不回退到其他域。
     domainApi.detail(code).then(setDomain).catch((e: ApiError) => setError(e.message));
   }, [code, domains]);
 

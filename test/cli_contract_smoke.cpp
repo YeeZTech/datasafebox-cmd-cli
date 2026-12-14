@@ -358,8 +358,7 @@ int main(int argc, char* argv[]) {
     CHECK_OR_FAIL(!options.HasOption("batch"), "--batch after -- is not a dv option");
   }
   {
-    // 没有 `--` 时解析必须与改动前逐字节一致：这是全局解析器上唯一的改动点，
-    // 任何既有命令的解析结果都不能因此漂移。
+    // 不带 `--` 时常规短/长选项按标准规则解析，trailing_args 保持为空。
     ArgvBuilder args({"instance", "add-whitelist", "I1", "-p", "/usr/bin/ls", "--reason", "测试"});
     CommandParser parser(args.argc(), args.argv());
     const CommandOptions& options = parser.GetOptions();

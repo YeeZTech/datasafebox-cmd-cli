@@ -21,10 +21,9 @@
   `tools/obfuscate_trammel.py` 难混淆并扁平化为单个 `trammel.c`。其 generic-netlink 事件面
   （`src/control/trammel_genl.c`，可选：内核既无原生受保护多播又无已审计过滤回退时自动关闭，不影响 LSM 拦截）将拦截事件多播给守护进程。
 
-登录回调、用户搜索、欠费检查等认证侧接口由 `src/bridge/backend_client.cpp` 直连后端（与
-桌面客户端 CasdoorHelper 职责对应），现运行在守护进程内。旧版的本地数据库（WCDB）、HTTP
-（libcurl）、密钥（YCrypto/secp256k1）等代码已移除；磁盘（LUKS）与内核模块交互等特权操作
-统一由 root 守护进程执行。
+登录回调、用户搜索、欠费检查等认证侧接口由 `src/bridge/backend_client.cpp` 在守护进程内直连后端
+（与桌面客户端 `CasdoorHelper` 职责对应）；本地数据库、HTTP、加解密由 DSCC-SDK 承载，
+磁盘（LUKS）与内核模块交互等特权操作统一由 root 守护进程执行。
 
 ## 2. 系统要求与依赖
 
@@ -35,16 +34,14 @@
   可执行文件——`dv` 与 `dvagentd` 在构建时由它们生成并链接 `proto/dvagent.proto` 的桩代码
 - libnl-genl-3.0（`dvagentd` 的 `KernelChannel` 订阅 trammel netlink「events」组）
 - 已编译的 DSCC-SDK（`data-safebox-core` 检出目录，先在其中完成构建；仅 `dvagentd` 链接它）
-- 仅打包（`tools/build_deb.sh` / `tools/build_rpm.sh`）时另需：`dkms` 与目标内核头文件，
-  用于在安装机上构建 trammel 内核模块，另需在构建机安装 `patchelf`（将暂存 ELF 的
-  RPATH/RUNPATH 改写为 `$ORIGIN:$ORIGIN/../lib`）。4.18–6.11 只是版本入口范围
-  （x86_64 / ARM64，6.12 起编译即拒绝），不代表该范围内所有 vendor 内核受支持；仍须通过
-  真实头文件的必需能力探测。DKMS 范围取自 `trammel_lkm/dkms.conf.in`。注意上游默认开启
-  `FT_REQUIRE_PIPE_GUARD=1`，若目标内核缺少 `splice`/`vmsplice`/`tee`/`mq_notify` 的
-  ftrace 保护前置（返回 `-EOPNOTSUPP` / `-ENOENT`），模块会拒绝加载并导致装包失败（除非
-  显式以 `FT_REQUIRE_PIPE_GUARD=0` 重编降级）。trammel 新增 `.c`/`.h` 文件时须同步登记
-  分层相对路径至 `tools/lib/pkg_stage.sh` 的 `TRAMMEL_BUNDLE_SOURCES` /
-  `TRAMMEL_FLATTEN_HEADERS`，否则混淆步骤会报错中止打包
+- 仅打包（`tools/build_deb.sh` / `tools/build_rpm.sh`）时另需：`dkms` 与目标内核头文件
+  （用于在目标机构建 trammel 内核模块），以及 `patchelf`（将暂存 ELF 的 RPATH/RUNPATH
+  改写为 `$ORIGIN:$ORIGIN/../lib`）。内核编译范围为 Linux 4.18–6.11（x86_64 / ARM64，
+  6.12+ 编译期直接拒绝），实际兼容性由构建期头文件能力探测决定；DKMS 范围取自
+  `trammel_lkm/dkms.conf.in`。默认开启 `FT_REQUIRE_PIPE_GUARD=1`，目标内核缺少
+  `splice`/`vmsplice`/`tee`/`mq_notify` 的 ftrace 保护前置时模块拒绝加载（可通过
+  `FT_REQUIRE_PIPE_GUARD=0` 降级）。`trammel_lkm` 新增 `.c`/`.h` 文件时需同步登记至
+  `tools/lib/pkg_stage.sh` 的 `TRAMMEL_BUNDLE_SOURCES` / `TRAMMEL_FLATTEN_HEADERS`。
 
 Ubuntu / Debian：
 
@@ -106,7 +103,7 @@ Debian/Ubuntu 仍使用上面的系统 gRPC/protobuf 和原 Focal SDK，未切�
 > 但运行期相关命令会因端点为空而失败。正式包由 `tools/build_deb.sh` 从
 > `tools/build_env/{prod,test}.env` 注入两套真值。
 
-### 3.1 Sentry 上报
+### 3.3 Sentry 上报
 
 `dv` / `dvagentd` / `dvwebd` 三个二进制都接入了 Sentry（sentry-native 0.16.0，由
 CMake `FetchContent` 静态链入，`SENTRY_BACKEND=inproc`）。因此构建机需要
@@ -128,59 +125,21 @@ debug-files upload` 上传符号——没有这一步，Sentry 上的 native 栈
 
 ## 4. 构建步骤
 
-目录模式变更扩展了 SDK 的公开 C++ 模型与接口，必须使用**同一次构建**的 DSCC 头文件及
-全部三个库（`libdscc_core`、`libdscc_common`、`libdscc_transfer`），不能把新头文件与
-旧版已安装动态库混用。使用全新构建目录，避免 `find_library` 缓存选中旧 SDK。
-在用机器上验证时，不执行 install、ldconfig、服务重启或模块重载；手动暂存 SDK 后配置：
+### 4.1 SDK 与内核 ABI 基线
 
-```bash
-cmake -S . -B build_directory_mode \
-  -DDSCC_DIR=/path/to/matching-staged-sdk \
-  -DWCDB_INCLUDE_DIR=/path/to/third-party/include/WCDB \
-  -DWCDB_LIBRARY=/path/to/third-party/lib/libWCDB.so
-export LD_LIBRARY_PATH=
-cmake --build build_directory_mode -j8
-(cd build_directory_mode && ctest --output-on-failure)
-ldd bin/dvagentd bin/dv bin/dvwebd
-```
+- 构建需使用同一套 DSCC SDK 的头文件与三个库（`libdscc_core`、`libdscc_common`、`libdscc_transfer`）；
+  SDK 头文件与链接库均须提供 `TRAMMEL_ABI_NFS_SINGLE_MOUNT`（ABI 8）并导出 `CheckDirectoryMounts`
+  （构建期 SDK 下限，非本机运行内核下限）。切换 SDK 路径时建议使用干净的构建目录。
+- 运行期目录模式要求 `trammel` 具备 `TRAMMEL_ABI_DIRECTORY_ACCESS`（ABI 6）及
+  `TRAMMEL_STATUS_DIRECTORY_ACCESS` / `TRAMMEL_STATUS_DIRECTORY_QUERY`；NFS 目录实例额外要求
+  `TRAMMEL_ABI_NFS_SINGLE_MOUNT`（ABI 8）及 `TRAMMEL_STATUS_NFS_SINGLE_MOUNT` /
+  `TRAMMEL_STATUS_NFS_MOUNT_QUERY`（仅支持 x86_64 Linux 5.4 特定内核接口组合，且要求加载模块前
+  已启用 `ftrace_enabled=1`）。
+- DKMS 拼装包含 `src/guards/nfs_mount.c` 与 `include/guards/nfs_mount.h`，其能力探测与
+  `trammel_lkm/Makefile` 保持一致，由 `tools/test_pkg_stage.py` 校验。
+- 升级安装后驻留的旧 `trammel` 模块不会热替换，需重启机器使新模块生效。
 
-确认 `ldd` 中所有 DSCC 库来自该 SDK（第三方 WCDB/FFLib/YCrypto 可来自依赖目录）。
-`directory_mode_client_contract` 通过 mock gRPC/HTTP 与临时目录验证选择器、协议和 Web
-拒绝策略；`directory_mode_daemon_contract` 验证 core 模型转换、本机性、根解析与
-清理路径保护。不要使用会重载内核模块、格式化磁盘或修改真实挂载的集成脚本替代它们。
-这些测试不代表真实 NFS/CIFS 或已加载模块的执行验证，后者需另设可丢弃的安全环境。
-
-NFS 单挂载保护需配套的 `data-safebox-core` SDK 与支持受保护 NFS 单挂载基线
-（`TRAMMEL_ABI_NFS_SINGLE_MOUNT`，ABI 8）的 trammel，同时具备状态位
-`TRAMMEL_STATUS_NFS_SINGLE_MOUNT`（bit 7）和 `TRAMMEL_STATUS_NFS_MOUNT_QUERY`（bit 8）；
-未导出的历史 WIP ABI 7 不足以用于 NFS，普通本地目录仍兼容目录访问控制基线
-（`TRAMMEL_ABI_DIRECTORY_ACCESS`，ABI 6；CoreLib 保持 fail-closed，查询同样要求同时具备
-`TRAMMEL_STATUS_DIRECTORY_ACCESS` 与 `TRAMMEL_STATUS_DIRECTORY_QUERY`）。构建 CLI 时 SDK
-头文件和实际链接的 core 库均须定义 `TRAMMEL_ABI_NFS_SINGLE_MOUNT`（8）并导出
-`CheckDirectoryMounts`；这是 SDK 构建下限，而非本地内核下限。
-不需要后端或协议 schema 变更，
-也不要在守护进程重复实现 SDK 的创建/激活前置检查。SDK 使用固定的目录 fd 调用
-`TRAMMEL_IOCTL_CHECK_DIRECTORY_MOUNTS`（命令 16，`_IOW('t', 16, ...) = 0x40207410`），
-32 字节请求为 `s32 directory_fd; u32 flags; u32 reserved[6];`，flags/reserved 必须为零。
-此预检按内核实际 NFS 端点和完整 FSID 检查别名，不使用 `statfs.f_fsid` 近似值，不注册
-保护，实际注册仍须重新验证。NFS 生命周期拦截当前仅开放已审计的 x86_64 Linux 5.4，
-并非整个 DKMS 内核版本范围都支持 NFS；其他内核须拒绝该能力，普通目录仍独立工作。
-DKMS 拼装必须包含 `src/guards/nfs_mount.c` / `include/guards/nfs_mount.h`，并与模块
-Makefile 保持实际头文件能力探测一致。缺少 NFS 头文件或必要跟踪支持时可以不提供该
-能力，但 NFS 目录实例必须拒绝创建/激活，不可降级。`tools/test_pkg_stage.py` 验证源码
-白名单、混淆保留的外部宏及探测一致性；实际挂载/bind/命名空间拒绝验收需在可丢弃环境
-执行。该策略只约束受保护的 NFS 存储，不是整机 NFS 全局去重；已有重复挂载应先由
-管理员移除多余别名后重试，同挂载下非重叠目录仍可共存。NFS 保护准备中或生效期间，
-独立 LSM 检查拒绝写入 `/proc/sys/kernel/ftrace_enabled`，包括预打开 fd 及特权/白名单
-调用者，避免运行期间关闭跟踪使单挂载保护失效。模块加载前必须启用 `ftrace_enabled=1`，
-并确认模块已由可信启动流程在不可信拓扑或跟踪操作之前成功加载；安装时即时加载或较晚的
-ensure_loaded 不能证明早期条件，仅重启也不足以证明。加载前已获准的操作不在此机制保证范围内。
-加载时未启用跟踪、观察到跟踪关闭，或者无准备中/活动 NFS 保护时对该 sysctl 的任何获准写入
-（包括写入 1），都会永久关闭本次模块生命周期的 NFS 就绪。保护期间被拒绝的写入不会触发该状态；
-失去就绪后需要重启并确认可信早期加载成功，普通本地目录不受影响。构建验证需覆盖实际生成的混淆模块：
-完整能力、NFS API 禁用和 ftrace API 禁用三种配置；源码编译不代表运行时就绪。
-正确部署配套 SDK、守护进程和 DKMS 模块后，安装新包仍不会替换驻留的自保护模块，
-必须重启后再验收控制 ABI 基线（`TRAMMEL_ABI_NFS_SINGLE_MOUNT`，ABI 8）与两项 NFS 状态位，不能以打包或编译成功当作当前内核保护已生效。
+### 4.2 构建 DSCC-SDK 与本项目
 
 先构建 DSCC-SDK：
 
@@ -309,19 +268,14 @@ sudo dpkg -i ./dist/datasafebox-cmd-cli_*.deb || sudo apt-get install -f -y
 
 ### 8.2 rpm（EL8 原生基线，同一 `.el8` 产物用于 EL8/EL9 用户态）
 
-先由 core 的新增 EL8 SDK job 从源码构建依赖并生成
-`dscc-sdk-[version-]linux-el8-{x64,arm64}.zip`。RPM workflow 只下载
-`dscc-sdk-linux-el8-${ARCH}.zip`，缺少资产直接失败，绝不使用 Focal 的 `linux-*` zip。
-因此上线顺序是 **core 先产出 EL8 SDK，CLI 再消费**；原 Focal/DEB 发布契约不变。
+RPM 构建消费 `data-safebox-core` 产出的 `dscc-sdk-[version-]linux-el8-{x64,arm64}.zip`
+（不复用 Ubuntu Focal 的 `linux-*` SDK）。
 
-`tools/grpc_el8.lock.json` 固定 gRPC v1.51.3 和 protobuf 3.21.6 的完整 commit/gitlink。
-`tools/build_grpc_el8.sh` 在原生 GCC8/glibc 2.28 下构建同源的共享库、`protoc` 与
-`grpc_cpp_plugin`。RPM 验收须在与产物架构一致的 AlmaLinux 8.10 原生 x86_64/aarch64 环境，
-使用 GCC8/G++8（非交叉编译）、CMake 3.28.4 和 Python 3.9；workflow 固定 PyYAML 6.0.2，
-并安装到隔离模式可见的 `/usr` 前缀后显式导入验证，用于不可跳过的 YAML 契约测试。模块依赖使用锁定子模块，OpenSSL 使用 EL8 1.1 provider；构建选项含
-PIC、模块安装和统一 `lib`。缓存按架构、工具链/原生包版本、源码 lock、脚本/审计器及选项
-隔离，命中仍审计并编译一个实际 pkg-config/find_program 消费样例。失败的半成品不会被
-自动删除或当成缓存复用；可选择新的 `GRPC_EL8_CACHE_DIR` 重试。
+`tools/grpc_el8.lock.json` 锁定 gRPC v1.51.3 与 protobuf 3.21.6 版本；`tools/build_grpc_el8.sh`
+在原生 AlmaLinux 8.10（GCC 8 / glibc 2.28 / OpenSSL 1.1，同架构非交叉编译，CMake 3.28.4、
+Python 3.9）下构建共享库、`protoc` 与 `grpc_cpp_plugin`。CI workflow 固定安装 `PyYAML==6.0.2`
+供 YAML 校验脚本使用。缓存按架构、工具链版本、源码 lock 与构建参数隔离，命中缓存后仍执行
+pkg-config / `find_program` 消费验证；失败的半成品不会作为缓存复用。
 
 ```bash
 export PYTHON=/usr/bin/python3.9       # 必须 >=3.8；EL8 默认 python3 可能太旧
@@ -355,18 +309,10 @@ glibc/libstdc++/libgcc 不随包捆绑。`AutoReqProv: no` 只避免把私有 SO
 约束。发布代码校验 checksum 后将**同一 `.el8` 文件**复制到 el8/el9 两棵仓库并分别生成
 索引；这不是在 EL9 重新构建另一个包。
 
-目标机需要 EPEL 中的 `dkms` 和匹配的、具备必需能力的内核头文件。用户态 EL8 基线
-**不意味着默认 EL8 4.18 或原始 Anolis `5.10.134-18.an8` 内核受支持**；缺组播权限或
-compat ioctl 等能力继续安全拒绝，vendor backport 按真实头文件编译探测。
+目标机需要 EPEL 中的 `dkms` 和匹配的内核头文件。用户态 EL8 基线独立于内核支持范围，
+具体目标内核是否支持由构建期头文件能力探测决定。
 
-本轮 Windows 仅用于源码阅读、修改与同步；所有编译、Python/Bash 检查及 workflow 契约测试
-均在远端 Linux 环境执行，真实 cc/make/readelf 用例实际运行而非跳过。原生 EL8 x86_64
-（GCC 8.5 / glibc 2.28）构建的 10 项 CTest 通过，最终 RPM 的 118 个 ELF ABI/loader audit
-通过；同一 RPM 在隔离 EL8（glibc 2.28）与 EL9（glibc 2.34）rootfs 解包后，`dv`、
-`dvagentd`、`dvwebd` 的 `ldd` 均无缺失，`dv --help` 直接及 `/usr/bin/dv` 入口均通过。
-此项验收未安装 RPM 或执行 scriptlets；ARM64、Anolis 目标机的内核模块加载及安全域
-端到端运行仍未验收，不能由用户态加载验证替代。打包后的内核源码另已在 Ubuntu 5.4
-头文件上通过 Kbuild/modpost，但这不等于在 Anolis 目标内核上完成安装和模块运行验收。
+本地脚本自测：
 
 ```bash
 python3.9 -I tools/test_elf_abi.py

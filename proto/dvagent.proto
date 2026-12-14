@@ -127,10 +127,8 @@ message LoginRequest {
   // The browser three-party login + backend token exchange happen on the
   // client; the resulting session is handed to the daemon here.
   //
-  // 本消息必须与 bridge::Session 逐字段对齐：守护进程收到后是用这些字段
-  // 重新构造一个 Session 并覆写 session.json 的，漏一个字段就等于登录成功
-  // 的瞬间把它抹掉（owner 曾经就这样丢过，导致每次 dv auth login 都不肯短路）。
-  // 往 Session 里加字段时，这里也要加。
+  // 须与 bridge::Session 逐字段对齐：守护进程按这些字段构造 Session 并
+  // 持久化到 session.json。
   string user_id = 1;
   string user_name = 2;
   string display_name = 3;
@@ -140,8 +138,7 @@ message LoginRequest {
   // casdoor 组织。缺失会导致按用户名检索用户失败（"会话缺少组织信息"）。
   string owner = 7;
   string avatar = 8;
-  // 由客户端提供，避免客户端与守护进程各写一个时间戳。留空时守护进程回退到
-  // 当前时间（兼容不带此字段的旧版 dv）。
+  // 登录时间戳，由客户端提供；留空时守护进程回退到当前时间。
   string login_time = 9;
 }
 
@@ -204,10 +201,8 @@ message DomainInfo {
   uint64 created_at = 14;
   uint64 updated_at = 15;
   uint32 domain_type = 16;  // 1-用户安全域 2-典枢安全域
-  // 当前登录用户能否管理它（改描述/增删可见用户/停用/归档/删除/审核）。
-  // 由守护进程用 dscc::ops::IsDomainManager 算好下发，各客户端直接读——此前
-  // CLI/Web/webui/控制台各写了一遍"是不是创建者"，口径会漂移。
-  // 注意这只是**界面口径**，真正的裁决在后端（它对每个变更操作都校验创建者）。
+  // 当前登录用户能否管理该安全域（由守护进程通过 dscc::ops::IsDomainManager 计算）。
+  // 仅用于界面入口展示，权威权限校验由后端在变更接口执行。
   bool can_manage = 17;
   // 创建者的可展示名称（认证名>显示名>账号，都没有则为 auth_user_id）。
   // 由守护进程解析，免得每个前端各写一套回落顺序。
@@ -245,7 +240,7 @@ message InstanceInfo {
   uint32 sync_status = 10;
   uint64 created_at = 11;
   repeated InstanceApplyFileInfo instance_apply_files = 12;
-  int32 domain_id = 13;  // kernel-assigned domain id (Phase 5)
+  int32 domain_id = 13;  // kernel-assigned domain id
   // Absolute authorization deadline, epoch ms on the server clock; 0 =
   // permanent. Display only - see dscc/core/daemon/whitelist_ttl.h.
   uint64 expire_at = 14;
@@ -529,9 +524,7 @@ message TransferProgress {
   uint64 total_bytes = 5;
   bool finished = 6;
   StatusReply status = 7;   // finished=true 时填充
-  // 阶段的中文文案，取自 CoreLib 的 dscc::transfer::StageText——发送端与
-  // `dv transfer recv` 因此对同一阶段说同样的话。此前网关自己写了一套措辞
-  // （"等待对方取件" vs 核心库的"等待对方连接"），同一次传输在两个入口显示不同。
+  // 传输阶段中文文案，取自 CoreLib 的 dscc::transfer::StageText，供各端统一展示。
   string stage_text = 8;
   // 1 发送，2 接收。取值同 dscc::kTransferDirection*。订阅者据此决定显示
   // "复制接收命令" 还是落盘路径，不必另记一次自己发起的是哪一种。

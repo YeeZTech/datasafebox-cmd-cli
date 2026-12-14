@@ -216,8 +216,7 @@ export default function DomainDetailPage({
   const [showOutPicker, setShowOutPicker] = useState(false);
   const encryptJob = useJobStream(encryptJobId);
   const isEncrypting = encryptJobId !== null && !encryptJob.done;
-  // 加密流水由守护进程持久化（records.db），这里只负责拉取展示——不再是"本次会话
-  // 内的内存态"，刷新页面、换台机器登录同一账号都看得到。
+  // 加密流水由守护进程持久化在 domain.db 中，页面刷新后仍可拉取展示。
   const [encryptedFiles, setEncryptedFiles] = useState<EncryptRecord[]>([]);
 
   const loadEncryptRecords = useCallback(() => {
@@ -570,16 +569,8 @@ export default function DomainDetailPage({
       .catch((e: ApiError) => { if (!options?.silent) setError(e.message); });
   }
 
-  // 三张表的重建依赖必须按**内容**判定，不能按对象身份。
-  //
-  // 曾经写的是 [code, instances, domain, session]，而下面 15s 的轮询每轮
-  // 都会 setDomain(新对象) 并触发 refreshShell -> setInstances(新数组)：两个依赖
-  // 的身份每轮必变，于是一次 tick 的 4 个请求会被放大成十几个，还会把定时器本身
-  // 反复销毁重建，实际节奏根本不是 15s。
-  //
-  // 这三张表真正用到的只有：人名解析要的 visibleUsers（经 nameSource）、
-  // 实例编号→名称的映射（经 resolveInstanceName）。把它们序列化成稳定的键，
-  // 内容没变就不重建。
+  // 将可见用户和实例名称映射序列化为稳定依赖键，避免 15s 轮询更新对象引用时
+  // 反复重建审批表加载函数与定时器。
   const visibleUsersKey = (domain?.visibleUsers ?? []).map((u) => u.authUserId).join(",");
   const instanceNamesKey = (instances ?? [])
     .map((i) => `${i.instanceCode}:${i.instanceName}`)
@@ -616,14 +607,8 @@ export default function DomainDetailPage({
     );
   }
 
-  // 页面数据一律以详情为准，同 Qt 端 loadDomainSummary 只走 DetailDomainInfo。
-  // 外壳列表里那份只在首帧占位：详情要在守护进程里同步查一次 SSO，要等一两秒。
-  //
-  // 曾经这里依赖 [code, domains]、且列表里有就不再拉详情。而 15s 轮询每轮先
-  // setDomain(详情)、再 onDomainChanged -> refreshShell -> 新的 domains，本 effect
-  // 随即又拿列表项把详情顶掉。两边的 creatorUserName 口径不同（见
-  // resolveDisplayName），"创建方典枢号"就在典枢号和 auth_user_id 之间来回跳。
-  // 所以只随 code 重跑；之后的刷新交给 reloadDomain 和轮询，它们拉的都是详情。
+  // 首帧先用列表项占位，随后拉取详情作为准数据源；仅在 code 变化时重跑，
+  // 避免轮询更新 domains 列表时用列表项覆盖已加载的详情数据。
   useEffect(() => {
     setError("");
     setShowEncryptSuccessModal(false);
@@ -652,13 +637,9 @@ export default function DomainDetailPage({
   // 和网关的 IsDomainInactive 同口径。创建失败的安全域同样不能再编辑描述、加可见
   // 用户或建实例，只能移除。判据来自数值码，不比对网关下发的中文文案。
   const isDeactivated = isDomainInactive(domain ?? undefined);
-  // canManage 由守护进程用 dscc::ops::IsDomainManager 算好下发（见 proto 注释）。
-  // 不再在前端比 creatorUserId===userId——CLI/网关/浏览器/控制台此前各写一遍，
-  // 口径会漂移（一个入口显示按钮、另一个不显示，点了又被后端 403 拒绝）。
+  // canManage 由守护进程通过 dscc::ops::IsDomainManager 计算下发。
   const isCreator = !!domain && domain.canManage === true;
-  // 实例化/白名单/导出三类申请的同意、拒绝只属于创建者，且安全域未停用——即桌面端
-  // SecurityDomainDetail.qml 的 !isDomainReadOnly，同 dv audit 只在本人创建的安全域里
-  // 找申请。使用方点"查看"只能看。此前三个弹窗只按"待审核"判断，使用方也能看到按钮。
+  // 仅安全域创建者且安全域未停用时可执行审批；普通成员仅可查看。
   const canAudit = isCreator && !isDeactivated;
 
   // 变更成功后重新拉一次详情，而不是就地改本地对象：后端会连带更新
@@ -1181,8 +1162,7 @@ export default function DomainDetailPage({
               rowKey={(user, idx) => user.authUserId || idx}
               rows={domain.visibleUsers}
               columns={[
-                // 认证名而不是 displayName：本地 visible_user 表没有 display_name 列，
-                // 读回来是空的，典枢号这一列此前一直是空白。
+                // 本地 visible_user 表不含 display_name 列，通过 resolveDisplayName 解析认证名。
                 { key: "authName", title: t("domain.dianshuId"), value: (u) => resolveDisplayName(u.authUserId) },
                 { key: "account", title: t("domain.nickname"), width: "280px", align: "center", value: (u) => u.account },
                 {

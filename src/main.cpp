@@ -8,17 +8,8 @@
 
 namespace {
 
-// 哪次失败值得变成 Sentry Issue。
-//
-// 退出码在这里已经不作数了。曾经的做法是"非零码除了 3 和显式标记外都上报"，但
-// CLI 的退出码 1/4/5/7/8 全是用户的正常处境——漏参数、找不到安全域、权限不够、
-// 状态不对——于是 "请提供所属安全域 (-d 或 --domain)"、"未找到用户: alice" 这类
-// 都进了 Issues 列表，每条还各发一封邮件。
-//
-// 现在的判据：凡是走到 output::PrintError 的失败，都已经把原因讲给用户了，命令行
-// 侧自己能处理，不需要再告警；只有命令层显式标记过"这是程序自己的问题"才上报。
-// 进程真崩了不走这条路——sentry-native 的 inproc handler 直接抓 SIGSEGV/SIGABRT
-// 那几个信号，与退出码无关。
+// 仅在命令非零退出且被显式标记为内部错误时上报 Sentry；普通参数/权限/状态等
+// 用户侧错误不上报。进程崩溃由 sentry-native 的 inproc 信号处理器直接捕获。
 bool ShouldReport(int exit_code) { return exit_code != 0 && telemetry::WasInternalError(); }
 
 }  // namespace

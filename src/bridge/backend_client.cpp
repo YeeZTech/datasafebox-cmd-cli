@@ -145,9 +145,7 @@ BackendClient::ArrearsOverview BackendClient::GetArrearsOverview(const QString& 
 
 BackendClient::ArrearsResult BackendClient::CheckArrears(const QString& token) const {
   ArrearsResult result;
-  // 停服与否只能从 data.isPaused 读。曾经这里判的是 resp.result_code == 602，
-  // 而 /user/arrears/overview 从不返回 602（后端 BillingServiceImpl.getArrearsOverview
-  // 只调 requireLoginUser），于是这道拦截从未真正拦住过任何东西。
+  // 停服状态由 /user/arrears/overview 响应中的 data.isPaused 字段判定。
   const ArrearsOverview overview = GetArrearsOverview(token);
   if (!overview.ok) {
     result.error = overview.error;

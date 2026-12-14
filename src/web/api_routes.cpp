@@ -614,10 +614,8 @@ void RegisterInstanceRoutes(httplib::Server* server, const cli_support::AppConte
 
 // ---- 审核 ----
 
-// 审批前的权限与状态校验，口径同 dv audit instance/whitelist/export 与桌面端的
-// !isDomainReadOnly：只有安全域创建者能审（can_manage 由守护进程统一算好下发），
-// 停用的安全域不能审。两条审批路由此前都不做这道校验，使用方只要知道编号，
-// 就能从浏览器批掉别人安全域里的申请。不通过时写好错误响应并返回 false。
+// 审批前的权限与状态校验：仅允许安全域创建者（domain.can_manage）在安全域
+// 未停用时执行审批；不通过时写入错误响应并返回 false。
 bool EnsureCanAudit(httplib::Response* res, const dscc::DomainInfo& domain,
                     const QString& action_text) {
   if (!domain.can_manage) {
@@ -867,8 +865,7 @@ void RegisterAuditRoutes(httplib::Server* server, const cli_support::AppContext&
       if (!EnsureCanAudit(&r, *domain, QStringLiteral("审核实例化申请"))) {
         return;
       }
-      // 创建失败的实例不可审核，同 `dv audit instance` 的状态校验。网关此前不做
-      // 任何状态判断，浏览器点一下就会把 TMP_I 编号发去后端。
+      // 创建失败或非待审核状态的实例不可审核，与 `dv audit instance` 保持一致。
       if (bridge::IsInstanceCreateFailed(*instance)) {
         SetError(
             &r, 7,

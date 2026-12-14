@@ -4,9 +4,8 @@
 // 为什么需要这层：后端各处返回的都是 auth_user_id（形如 oi8VE6nogQDBuo_sBZm_ArS9M4eU），
 // 那是 Casdoor 的内部标识，对人没有意义。认证名（形如 dsid_kgmqtfgffs）只在三个地方
 // 拿得到：当前会话、安全域的可见用户列表、本地 visible_user 表（经 /api/users/{id}）。
-// 注意本地库的 domain 表只存创建者的 auth_user_id，visible_user 表也没有 display_name
-// 列——所以既不能指望 DomainInfo.creatorUserName，也不能优先用 displayName，
-// 那正是此前各页面回落到裸 id 的原因。
+// 本地 domain 表仅存创建者的 auth_user_id，visible_user 表不含 display_name 列，
+// 因此统一按认证名优先的顺序解析并缓存。
 import { userApi, type SessionInfo, type VisibleUser } from "./client";
 
 // 已问过的 authUserId -> 认证名（问不到则为空串）。同一个 id 会在创建方、申请方、

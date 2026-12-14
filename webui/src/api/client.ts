@@ -128,10 +128,8 @@ export interface DomainInfo {
   creatorUserName: string;
   creatorDisplayName: string;
   /**
-   * 当前登录用户能否管理它。由守护进程用 dscc::ops::IsDomainManager 算好下发，
-   * 前端**不要**再自己比 creatorUserId===session.userId——那份判定此前在
-   * CLI/网关/本前端/Qt 控制台各有一套，会漂移。
-   * 注意这只是界面口径：真正的裁决在后端，它对每个变更操作都校验创建者。
+   * 当前登录用户能否管理该安全域，由守护进程通过 dscc::ops::IsDomainManager 计算下发。
+   * 仅用于界面入口展示，权威鉴权由后端执行。
    */
   canManage: boolean;
   /** 创建者可展示名（认证名>显示名>账号，兜底 auth_user_id），网关已解析好。 */
@@ -625,8 +623,7 @@ export interface TransferRecord {
 }
 
 /**
- * 本地操作记录。落在守护进程的 records.db 里，按登录用户隔离——
- * 换账号后不会看到上一个人的流水。
+ * 本地操作记录（持久化在当前用户的 domain.db 中，按登录用户隔离）。
  */
 export const recordApi = {
   encrypt: (domainCode?: string, limit?: number) => {

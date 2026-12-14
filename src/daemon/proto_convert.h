@@ -24,9 +24,7 @@ inline std::string S(const QString& v) { return v.toStdString(); }
 //   creator_name : auth_user_id 解析成人看得懂的名字
 //   mount_point / mounted : 按 CoreLib 的命名约定算出挂载点，再查挂载表
 //
-// 算在守护进程一处、随数据一起下发，是为了让 dv / dvwebd / 浏览器三方拿到同一个
-// 答案。此前它们各自计算，口径不一致（同一个账号在一个入口看得到按钮、另一个
-// 看不到），且都在用字符串前缀反推 CoreLib 的挂载命名。
+// 由守护进程统一计算并随数据下发，使 CLI、网关与 Web 前端保持一致。
 struct FillContext {
   QString current_user_id;
   // auth_user_id -> 可展示名；解析不出返回空串（Fill 会回落到 auth_user_id）。
@@ -96,8 +94,7 @@ inline void Fill(dvagent::v1::InstanceApplyFileInfo* out, const dscc::InstanceAp
   }
 }
 
-// 线上表示 -> dscc::ArgvWhitelistSpec。argv 为空即"没有 argv 约束"，也就是
-// 原来的按路径授权，正是 CoreLib 那边空 spec 的含义。
+// proto -> dscc::ArgvWhitelistSpec；argv 为空表示按路径授权（空 spec）。
 inline dscc::ArgvWhitelistSpec FromProto(const dvagent::v1::ArgvWhitelist& in) {
   dscc::ArgvWhitelistSpec spec;
   for (const auto& argument : in.argv()) {

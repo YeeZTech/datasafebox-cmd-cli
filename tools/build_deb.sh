@@ -309,11 +309,8 @@ case "\${1:-}" in
     ;;
 esac
 
-# The autoload entry ("load trammel at boot") belongs to the installed package,
-# not to one version of it. dpkg runs this old postrm in the middle of an
-# upgrade, after the new files are unpacked and before the new postinst; the
-# entry deleted here used to be rewritten only if the new build succeeded, so
-# a failed build left a machine that booted without trammel.
+# Remove boot-time autoload entries only on package removal/purge, not during
+# in-place upgrades (dpkg runs the old postrm before the new postinst).
 case "\${1:-}" in
   remove|purge|abort-install|disappear)
     rm -f "\${AUTOLOAD_CONF}" "\${LEGACY_AUTOLOAD_CONF}"

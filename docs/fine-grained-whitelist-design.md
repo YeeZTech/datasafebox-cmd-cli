@@ -15,12 +15,12 @@
 `/usr/bin/python3`，就等于授权了它能执行的任何脚本。`java -jar`、`node`、`bash`、`perl`
 同理，任何"程序 + 参数决定实际行为"的场景都一样。
 
-于是内核新增了 `TRAMMEL_IOCTL_ADD_PROC_ARGV_WHITELIST`（提交 `5c37754`），把身份收紧到
+内核提供 `TRAMMEL_IOCTL_ADD_PROC_ARGV_WHITELIST`，将进程身份收紧到
 【可执行文件路径 + 其哈希 + 完整 argv + argv 中被声明为文件的那几项的内容哈希】，并支持
 `EXACT` / `PREFIX` 两种匹配。机制与解释器无关：由下发方通过 `file_refs[].argv_index` 点名
 哪些参数是文件，内核不猜。
 
-本文档记录用户态这一侧怎么把这条能力接上。
+本文档说明用户态各层对该能力的接入方式与协议约束。
 
 ## 威胁模型
 
@@ -30,7 +30,7 @@
 - 攻击者**能**：任意读写本地数据库、任意改本机文件与时钟、任何 root 操作。
 - 攻击者**不能**：绕过内核 ioctl 门禁（`CAP_SYS_ADMIN` + DVAgent 二进制哈希校验）；伪造
   安全域创建者的审批签名。
-- **本次要防的攻击目标**：让内核认下一条审核人从未批准过的命令行。
+- **防护目标**：防止未获审核人批准的命令行被提交到内核白名单。
 
 ## 为什么命令行必须被服务端背书
 
@@ -87,15 +87,14 @@ spec 里带上每个被点名文件的内容哈希，于是**一个签名同时�
    驳回了它要跑的脚本"是可能出现的组合。
 5. 任何一步不满足就**不下发**，也不标记 `kernel_submitted`（留待下一轮重试）。
 
-**绝不允许在失败时退回 `AddProcWhitelist`**：那正好把这次要收紧掉的范围原样还回去。这一条由
-`gtest_audit_approval_submitter.cpp` 的 `AuditApprovalSubmitterArgvTest` 四个用例守着。
+上述任意校验失败时都不会下发，且绝不回退到按路径授权的 `AddProcWhitelist`。
 
 ## 架构总览
 
-| 层 | 职责 / 改动 |
+| 层 | 职责 |
 |---|---|
-| 内核 `trammel_lkm` | ioctl 7/8，argv 快照在 `bprm_committed_creds` 采集，四级漏斗比对，环境变量黑名单。**本次未改动** |
-| 后端服务 | **未改动**：命令行搭 `file_name`/`file_hash` 两列过去 |
+| 内核 `trammel_lkm` | ioctl 7/8，在 `bprm_committed_creds` 采集 argv 快照，执行四级比对与环境变量黑名单校验 |
+| 后端服务 | 复用现有 `file_name` / `file_hash` 字段存储与签发命令行条目 |
 | CoreLib `dscc::ArgvWhitelistSpec` | 公共类型 + `ValidateArgvWhitelistSpec` 这一份权威规则 |
 | CoreLib `instance_apply` | 申请文件列表里追加命令行行与各文件参数行；`acl` 持久化 argv |
 | CoreLib `TrammelClient` | `AddProcArgvWhitelist` / `RemoveProcArgvWhitelist` 包 ioctl 7/8 |
@@ -137,7 +136,7 @@ dv instance add-whitelist I1 -- /usr/bin/java -jar /opt/app.jar
 dv instance remove-whitelist I1 -p /usr/bin/python3.8 -- /usr/bin/python3 /opt/infer.py --batch 8
 ```
 
-不带 `--` 时保持原有的按路径授权语义，既有部署不受影响。
+不带 `--` 时使用按路径授权模式。
 
 Web：`POST /api/instances/:code/whitelist`
 

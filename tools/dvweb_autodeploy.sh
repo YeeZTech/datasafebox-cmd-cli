@@ -245,7 +245,7 @@ deploy_dvwebd() {
   local staged="${APP_DIR}/bin/.dvwebd.new"
   local backup="${APP_DIR}/bin/.dvwebd.prev"
 
-  # 单元文件若在本次改动里变了，先同步过去再重启，否则新参数不生效。
+  # 同步最新的 systemd 单元文件后再重启，确保参数更新生效。
   if [[ -f "${REPO_DIR}/packaging/${WEB_SERVICE}" && -d "${UNIT_DIR}" ]]; then
     install -m 0644 "${REPO_DIR}/packaging/${WEB_SERVICE}" "${UNIT_DIR}/${WEB_SERVICE}"
     systemctl daemon-reload || true
@@ -366,9 +366,8 @@ ${REJECTED_PATHS}这些改动涉及 dvagentd / 内核模块 / CLI，请人工执
   git diff --quiet HEAD \
     || fail "工作区有未提交的改动，拒绝 reset --hard（避免抄掉本地代码）。请先提交或清理。"
 
-  # 即使本次改动不需要构建任何东西（比如只碰了 docs/ 或本脚本自己），也要把
-  # 工作区同步到最新 —— 否则那类"被忽略"的路径永远不会真正落到磁盘上，
-  # 下次改动 webui 时它们仍会出现在 diff 里、需要重新判断一遍。
+  # 即使远端提交不需要重新构建（例如只修改了 docs/ 或脚本本身），仍需同步
+  # 工作区到最新提交，避免后续轮询重复检测这些路径。
   log "重置到 origin/${BRANCH}"
   git reset --hard --quiet "${remote_sha}" || fail "git reset 失败"
 
