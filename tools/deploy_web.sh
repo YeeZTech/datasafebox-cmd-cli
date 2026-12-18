@@ -9,11 +9,7 @@ set -euo pipefail
 #   bin/dvwebd       -> ${APP_DIR}/bin/dvwebd（仅当二进制真的变了才替换并重启）
 # dvagentd / 内核模块 / dv CLI 一概不动。那三样改了要走 tools/reinstall_dv.sh。
 #
-# 与 tools/dvweb_autodeploy.sh 的分工：
-#   那个是给 systemd timer 用的无人值守版本，轮询 origin/feature/dvweb，会
-#   `git reset --hard` 覆盖工作区；本脚本相反——完全不碰 git，部署的就是你眼下的
-#   工作区（含未提交的改动），适合开发时反复验证。两者的构建与替换步骤刻意保持一致
-#   （同样的 npm 探测、同样的原子替换、同样的健康检查回滚）。
+# 本脚本完全不碰 git，部署的就是你眼下的工作区（含未提交的改动），适合开发时人工审阅后反复验证。
 #
 # 用法:
 #   sudo tools/deploy_web.sh            # 前端 + 网关（网关二进制没变就不重启）

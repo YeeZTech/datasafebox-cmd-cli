@@ -342,6 +342,4 @@ sudo ./tools/deploy_web.sh --dry-run    # 先看它打算做什么
 改到 `src/bridge`、`src/cli`、内核模块或 `dvagentd` 时本脚本不适用——那些同时编进
 `dv`/`dvagentd`，只换 `dvwebd` 会造成版本分叉，请走 `tools/reinstall_dv.sh` 或重新装包。
 
-另有 `tools/dvweb_autodeploy.sh`：给 systemd timer 用的无人值守版本，轮询
-`origin/feature/dvweb` 并 `git reset --hard` 后部署，供产品经理提交即见效的场景使用。
-开发期在本地反复验证请用 `deploy_web.sh`，别用它——它会覆盖工作区。
+开发期在本地反复验证统一使用 `tools/deploy_web.sh`（手动审阅后部署，不自动拉取远端分支）。
