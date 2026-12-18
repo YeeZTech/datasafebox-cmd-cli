@@ -6,6 +6,7 @@
 #include <mutex>
 #include <optional>
 #include <string>
+#include <vector>
 
 namespace daemon_rt {
 
@@ -33,6 +34,7 @@ class InstanceMonitor {
   std::string TouchByDomain(int domain_id, uint64_t ts);
 
   std::optional<Status> Get(const std::string& instance_code) const;
+  std::vector<std::string> ActiveMountPoints() const;
 
  private:
   mutable std::mutex mutex_;

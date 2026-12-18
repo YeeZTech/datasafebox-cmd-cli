@@ -228,10 +228,10 @@ void RegisterStreamRoutes(httplib::Server* server, const cli_support::AppContext
     // 并在收尾帧回传实际路径。浏览器看不到那台机器的文件系统，推导不了重名。
     const QString dst = body.value(QStringLiteral("dstFile")).toString().trimmed();
     const QString pub_key = body.value(QStringLiteral("publicKey")).toString().trimmed();
-    // 归属安全域：只写进本地加密流水，供详情页的「已加密文件」按域过滤。
+    // 归属安全域为必填：守护进程按 domainCode 查权威公钥加密，禁止脱离安全域自传任意公钥。
     const QString domain_code = body.value(QStringLiteral("domainCode")).toString().trimmed();
-    if (src.isEmpty() || pub_key.isEmpty()) {
-      SetError(&res, 2, QStringLiteral("srcFile / publicKey 均为必填"));
+    if (src.isEmpty() || domain_code.isEmpty()) {
+      SetError(&res, 2, QStringLiteral("srcFile / domainCode 均为必填"));
       return;
     }
     const std::string job_id = JobRegistry::Instance().StartRich(

@@ -198,6 +198,12 @@ class DvAgentServiceImpl final : public dvagent::v1::DvAgent::Service {
 
   // Current-user local roots, including unavailable bindings. Bridge thread only.
   std::vector<dscc::storage::InstanceRootBinding> InstanceRootBindings();
+  void UpdateCachedRoots(const std::vector<dscc::storage::InstanceRootBinding>& roots);
+  void ClearCachedRoots();
+  std::vector<dscc::storage::InstanceRootBinding> SnapshotDomainBindingsForCheck();
+  bool IsPathInAnyDomain(const std::string& canonical_path,
+                         const std::vector<dscc::storage::InstanceRootBinding>& bindings,
+                         std::string* matched_instance = nullptr) const;
 
   BridgeExecutor& executor_;
   bridge::DsccBridge& bridge_;
@@ -205,6 +211,9 @@ class DvAgentServiceImpl final : public dvagent::v1::DvAgent::Service {
   EventDispatcher& dispatcher_;
   InstanceMonitor& monitor_;
   std::mutex op_mutex_;
+  mutable std::mutex roots_mutex_;
+  std::vector<dscc::storage::InstanceRootBinding> cached_roots_;
+  bool roots_initialized_ = false;
   bool reconciled_ = false;
 };
 

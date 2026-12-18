@@ -55,4 +55,16 @@ std::optional<InstanceMonitor::Status> InstanceMonitor::Get(
   return it->second;
 }
 
+std::vector<std::string> InstanceMonitor::ActiveMountPoints() const {
+  std::lock_guard<std::mutex> lock(mutex_);
+  std::vector<std::string> mounts;
+  mounts.reserve(by_code_.size());
+  for (const auto& entry : by_code_) {
+    if (!entry.second.mount_point.empty()) {
+      mounts.push_back(entry.second.mount_point);
+    }
+  }
+  return mounts;
+}
+
 }  // namespace daemon_rt

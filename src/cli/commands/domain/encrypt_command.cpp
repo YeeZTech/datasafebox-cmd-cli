@@ -94,14 +94,15 @@ int EncryptCommand::Run(const cli_support::AppContext& ctx, const CommandOptions
   }
 
   const QString source_file = QFileInfo(ToQ(file_path)).absoluteFilePath();
-  const QString target_file = ResolveTargetFilePath(source_file, ToQ(output_path));
+  const QString trimmed_output = ToQ(output_path).trimmed();
+  if (!trimmed_output.isEmpty() && !QFileInfo(trimmed_output).isDir() &&
+      (QFileInfo::exists(trimmed_output) || QFileInfo(trimmed_output).isSymLink())) {
+    output::PrintError("目标文件已存在，拒绝覆盖: " + output_path);
+    return cli_support::kInvalidStateErrorCode;
+  }
+  const QString target_file = ResolveTargetFilePath(source_file, trimmed_output);
   if (target_file.isEmpty()) {
     output::PrintError("无法确定加密输出路径");
-    return cli_support::kGeneralErrorCode;
-  }
-  QDir target_parent = QFileInfo(target_file).absoluteDir();
-  if (!target_parent.exists() && !target_parent.mkpath(QStringLiteral("."))) {
-    output::PrintError("无法创建输出目录: " + ToStd(target_parent.absolutePath()));
     return cli_support::kGeneralErrorCode;
   }
 

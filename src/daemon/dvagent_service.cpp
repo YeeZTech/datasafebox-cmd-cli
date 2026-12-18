@@ -16,6 +16,8 @@
 #include <string>
 #include <thread>
 
+#include <sys/stat.h>
+
 #include "bridge/jwt_claims.h"
 #include "bridge/session_proto.h"
 #include "bridge/session_store.h"
@@ -37,6 +39,29 @@ using dvagent::v1::StatusReply;
 void SetOk(StatusReply* s) {
   s->set_code(0);
   s->clear_message();
+}
+
+QString NormalizePublicKeyHex(const QString& raw) {
+  QString s = raw.trimmed();
+  if (s.startsWith(QStringLiteral("0x"), Qt::CaseInsensitive)) {
+    s = s.mid(2);
+  }
+  return s.toLower();
+}
+
+bool PathIsUnderRoot(const std::string& path, const std::string& root) {
+  if (root.empty()) {
+    return false;
+  }
+  std::string clean_root = root;
+  while (clean_root.size() > 1 && clean_root.back() == '/') {
+    clean_root.pop_back();
+  }
+  if (path == clean_root) {
+    return true;
+  }
+  return path.size() > clean_root.size() && path.compare(0, clean_root.size(), clean_root) == 0 &&
+         path[clean_root.size()] == '/';
 }
 
 void SetFromOp(StatusReply* s, const bridge::OpResult& r) {
@@ -252,6 +277,7 @@ void DvAgentServiceImpl::ReconcileRunningInstances() {
       }
     }
   }
+  (void)InstanceRootBindings();
 }
 
 void DvAgentServiceImpl::RestoreSession() {
@@ -326,6 +352,8 @@ grpc::Status DvAgentServiceImpl::Logout(grpc::ServerContext*, const dvagent::v1:
                                         dvagent::v1::StatusReply* reply) {
   std::lock_guard<std::mutex> lock(op_mutex_);
   return executor_.Run([&]() -> grpc::Status {
+    reconciled_ = false;
+    ClearCachedRoots();
     bridge_.Shutdown();
     bridge::session_store::Clear();
     SetOk(reply);
@@ -660,6 +688,7 @@ grpc::Status DvAgentServiceImpl::CreateInstance(grpc::ServerContext*,
     SetFromOp(reply->mutable_status(), result);
     if (result.ok) {
       bridge_.SyncData();
+      (void)InstanceRootBindings();
       const auto created = bridge_.DetailInstance(instance_code);
       if (created.has_value()) {
         Fill(reply->mutable_instance(), *created, MakeFillContext());
@@ -721,6 +750,7 @@ grpc::Status DvAgentServiceImpl::StartInstance(grpc::ServerContext*,
                             dscc::storage::RootPathForInstance(*inst));
         }
       }
+      (void)InstanceRootBindings();
     }
     return grpc::Status::OK;
   });
@@ -752,6 +782,7 @@ grpc::Status DvAgentServiceImpl::DeleteInstance(grpc::ServerContext*,
     if (result.ok) {
       monitor_.Unregister(req->instance_code());
       if (existing.has_value()) RemoveMountPointDir(*existing);
+      (void)InstanceRootBindings();
     }
     return grpc::Status::OK;
   });
@@ -970,14 +1001,77 @@ grpc::Status DvAgentServiceImpl::EncryptFile(grpc::ServerContext*,
                                              grpc::ServerWriter<dvagent::v1::Progress>* writer) {
   std::lock_guard<std::mutex> lock(op_mutex_);
   return executor_.Run([&]() -> grpc::Status {
-    dvagent::v1::StatusReply gate;
-    if (!EnsureSession(&gate)) {
+    auto fail_with = [writer](int code, const std::string& msg) -> grpc::Status {
       dvagent::v1::Progress p;
       p.set_finished(true);
-      *p.mutable_status() = gate;
+      p.mutable_status()->set_code(code);
+      p.mutable_status()->set_message(msg);
       writer->Write(p);
       return grpc::Status::OK;
+    };
+    dvagent::v1::StatusReply gate;
+    if (!EnsureSession(&gate)) {
+      return fail_with(gate.code(), gate.message());
     }
+
+    // 1. 源路径安全校验：普通文件、非系统/凭据禁区、严禁位于任何安全域实例内。
+    std::string canonical_src;
+    int src_err_code = 0;
+    std::string src_err;
+    if (!fs_browser::ValidateRegularSourceFile(req->src_file(), &canonical_src, &src_err_code,
+                                               &src_err)) {
+      return fail_with(src_err_code, src_err);
+    }
+    const auto bindings = InstanceRootBindings();
+    std::string matched_inst;
+    if (IsPathInAnyDomain(canonical_src, bindings, &matched_inst)) {
+      return fail_with(4, "安全域实例内文件禁止直接加密导出，请使用导出审批流程");
+    }
+
+    // 2. 权威目标安全域与公钥核验：始终以守护进程查得的 domain_pub_key 为准。
+    const QString domain_code = QString::fromStdString(req->domain_code()).trimmed();
+    if (domain_code.isEmpty()) {
+      return fail_with(2, "请提供目标安全域编号");
+    }
+    const auto domain = bridge_.DetailDomain(domain_code);
+    if (!domain.has_value()) {
+      return fail_with(5, "未找到目标安全域: " + domain_code.toStdString());
+    }
+    if (bridge::IsDomainInactive(*domain)) {
+      return fail_with(7, "目标安全域当前不可写入，无法加密文件");
+    }
+    const QString auth_pub_key = domain->domain_pub_key.trimmed();
+    if (auth_pub_key.isEmpty()) {
+      return fail_with(7, "目标安全域缺少公钥，无法加密文件");
+    }
+    const QString caller_pub_key = QString::fromStdString(req->public_key()).trimmed();
+    if (!caller_pub_key.isEmpty() &&
+        NormalizePublicKeyHex(caller_pub_key) != NormalizePublicKeyHex(auth_pub_key)) {
+      return fail_with(4, "传入公钥与目标安全域公钥不一致");
+    }
+
+    // 3. 目标路径解析与写保护：禁止写入系统执行/持久化目录与安全域，禁止覆盖已有文件/软链。
+    const QString target_raw = dscc::crypto::ResolveSealedTargetPath(
+        QString::fromStdString(canonical_src), QString::fromStdString(req->dst_file()));
+    if (target_raw.isEmpty()) {
+      return fail_with(2, "无法确定加密输出路径");
+    }
+    std::string canonical_target;
+    int dst_err_code = 0;
+    std::string dst_err;
+    if (!fs_browser::ValidateWriteTargetFile(target_raw.toStdString(), &canonical_target,
+                                             &dst_err_code, &dst_err)) {
+      return fail_with(dst_err_code, dst_err);
+    }
+    if (IsPathInAnyDomain(canonical_target, bindings, &matched_inst)) {
+      return fail_with(4, "加密输出路径不能位于安全域实例目录内");
+    }
+    const QString target = QString::fromStdString(canonical_target);
+    QDir target_parent = QFileInfo(target).absoluteDir();
+    if (!target_parent.exists() && !target_parent.mkpath(QStringLiteral("."))) {
+      return fail_with(1, "无法创建输出目录: " + target_parent.absolutePath().toStdString());
+    }
+
     auto progress = [writer](quint64 done, quint64 total) {
       dvagent::v1::Progress p;
       p.set_processed_bytes(done);
@@ -985,27 +1079,12 @@ grpc::Status DvAgentServiceImpl::EncryptFile(grpc::ServerContext*,
       p.set_finished(false);
       writer->Write(p);
     };
-    // dst_file 可留空（Web 端就不填）：重名判定要 stat 目标目录，只有本进程做得到。
-    // 命名规则本身归 CoreLib，命令行/Web/控制台对同一次加密给出同一个文件名。
-    const QString target = dscc::crypto::ResolveSealedTargetPath(
-        QString::fromStdString(req->src_file()), QString::fromStdString(req->dst_file()));
-    if (target.isEmpty()) {
-      dvagent::v1::Progress p;
-      p.set_finished(true);
-      p.mutable_status()->set_code(2);
-      p.mutable_status()->set_message("无法确定加密输出路径");
-      writer->Write(p);
-      return grpc::Status::OK;
-    }
-    const auto result = bridge_.EncryptFile(QString::fromStdString(req->src_file()), target,
-                                            QString::fromStdString(req->public_key()), progress);
+    const auto result =
+        bridge_.EncryptFile(QString::fromStdString(canonical_src), target, auth_pub_key, progress);
 
-    // 落一条本地加密流水（成败都记）。这是"记录加密文件"功能的唯一写入点：
-    // 加密由守护进程执行，只有它知道真实的源/目标路径与产物大小。
-    // 已在 executor_ 线程上，直接写 CoreLib 的 domain.db。
     dscc::EncryptRecordInfo record;
-    record.domain_code = QString::fromStdString(req->domain_code());
-    record.src_path = QString::fromStdString(req->src_file());
+    record.domain_code = domain_code;
+    record.src_path = QString::fromStdString(canonical_src);
     record.dst_path = target;
     record.size = static_cast<uint64_t>(std::max<qint64>(0, QFileInfo(target).size()));
     record.created_at = static_cast<uint64_t>(QDateTime::currentSecsSinceEpoch());
@@ -1015,8 +1094,7 @@ grpc::Status DvAgentServiceImpl::EncryptFile(grpc::ServerContext*,
 
     dvagent::v1::Progress fin;
     fin.set_finished(true);
-    // 回传实际落盘路径：调用方（尤其是浏览器）无从推导重名后的 " (N).sealed"。
-    fin.set_result_path(target.toStdString());
+    fin.set_result_path(canonical_target);
     SetFromOp(fin.mutable_status(), result);
     writer->Write(fin);
     return grpc::Status::OK;
@@ -1043,6 +1121,28 @@ grpc::Status DvAgentServiceImpl::ImportFile(grpc::ServerContext*,
       p.set_finished(false);
       writer->Write(p);
     };
+    std::string canonical_src;
+    int src_err_code = 0;
+    std::string src_err;
+    if (!fs_browser::ValidateRegularSourceFile(req->file_path(), &canonical_src, &src_err_code,
+                                               &src_err)) {
+      dvagent::v1::Progress p;
+      p.set_finished(true);
+      p.mutable_status()->set_code(src_err_code);
+      p.mutable_status()->set_message(src_err);
+      writer->Write(p);
+      return grpc::Status::OK;
+    }
+    const auto bindings = InstanceRootBindings();
+    std::string matched_src_inst;
+    if (IsPathInAnyDomain(canonical_src, bindings, &matched_src_inst)) {
+      dvagent::v1::Progress p;
+      p.set_finished(true);
+      p.mutable_status()->set_code(4);
+      p.mutable_status()->set_message("禁止从安全域实例目录直接导入文件，请先完成导出审批");
+      writer->Write(p);
+      return grpc::Status::OK;
+    }
     const auto instance = bridge_.DetailInstance(QString::fromStdString(req->instance_code()));
     if (!instance.has_value() || !EnsureInstanceLocal(*instance, "导入", &gate)) {
       if (!instance.has_value()) {
@@ -1050,9 +1150,6 @@ grpc::Status DvAgentServiceImpl::ImportFile(grpc::ServerContext*,
         gate.set_message("未找到实例");
       }
     } else {
-      // Only gate the bound root here. Core chooses a unique destination before
-      // checking containment; a colliding basename may be an external symlink
-      // that Core safely leaves untouched by selecting a numbered filename.
       const auto root = dscc::storage::ResolveInstancePath(
           dscc::storage::RootPathForInstance(*instance), InstanceRootBindings());
       if (root.instance_code != req->instance_code() ||
@@ -1069,10 +1166,9 @@ grpc::Status DvAgentServiceImpl::ImportFile(grpc::ServerContext*,
       writer->Write(p);
       return grpc::Status::OK;
     }
-    // Core revalidates the final unique destination immediately before writing.
     const auto result =
         bridge_.ImportFileToInstance(QString::fromStdString(req->instance_code()),
-                                     QString::fromStdString(req->file_path()), progress);
+                                     QString::fromStdString(canonical_src), progress);
     dvagent::v1::Progress fin;
     fin.set_finished(true);
     SetFromOp(fin.mutable_status(), result);
@@ -1251,19 +1347,31 @@ grpc::Status DvAgentServiceImpl::StartTransfer(grpc::ServerContext*,
     reply->mutable_status()->set_message("当前环境未配置文件传输信令服务");
     return grpc::Status::OK;
   }
-  const QString file_path = QString::fromStdString(req->file_path()).trimmed();
-  if (file_path.isEmpty() || !QFileInfo(file_path).isFile()) {
-    reply->mutable_status()->set_code(5);
-    reply->mutable_status()->set_message(
-        QStringLiteral("待发送的文件不存在: %1").arg(file_path).toStdString());
+  std::string canonical_src;
+  int src_err_code = 0;
+  std::string src_err;
+  if (!fs_browser::ValidateRegularSourceFile(req->file_path(), &canonical_src, &src_err_code,
+                                             &src_err)) {
+    reply->mutable_status()->set_code(src_err_code);
+    reply->mutable_status()->set_message(src_err);
+    return grpc::Status::OK;
+  }
+  if (!fs_browser::IsSealedFileName(canonical_src)) {
+    reply->mutable_status()->set_code(2);
+    reply->mutable_status()->set_message("点对点传输仅允许发送 .sealed 加密文件");
+    return grpc::Status::OK;
+  }
+  std::string matched_inst;
+  if (IsPathInAnyDomain(canonical_src, SnapshotDomainBindingsForCheck(), &matched_inst)) {
+    reply->mutable_status()->set_code(4);
+    reply->mutable_status()->set_message("安全域实例内文件禁止直接传输外发，请先完成导出审批");
     return grpc::Status::OK;
   }
 
   QString error;
   const std::string transfer_id = TransferManager::Instance().Start(
-      file_path, QString::fromStdString(req->domain_code()), signaling_url,
-      // 自签名信令服务只在 test 环境容忍，prod 必须校验证书。
-      cli_config::CurrentEnvId() == QStringLiteral("test"), &error);
+      QString::fromStdString(canonical_src), QString::fromStdString(req->domain_code()),
+      signaling_url, cli_config::CurrentEnvId() == QStringLiteral("test"), &error);
   if (transfer_id.empty()) {
     reply->mutable_status()->set_code(7);
     reply->mutable_status()->set_message(error.toStdString());
@@ -1300,23 +1408,35 @@ grpc::Status DvAgentServiceImpl::StartReceive(grpc::ServerContext*,
     return grpc::Status::OK;
   }
 
-  // 落盘目录：空则退回守护进程的 HOME，与"选择文件"对话框的默认起点一致。
-  // 必须在 realpath 之后判定禁区，否则一条软链就能把文件收进守护进程自己的
-  // 凭据目录（app_paths::DataRoot() 下有 session.json 与加密域库）。
+  // 落盘目录：空则使用专用下载目录（<HOME>/dv-downloads，0700）。
+  // 必须在 realpath 之后判定写禁区与安全域归属，禁止落盘至系统执行/持久化目录
+  // 或任何安全域实例目录内。
   std::string output_dir = req->output_dir();
   if (QString::fromStdString(output_dir).trimmed().isEmpty()) {
-    output_dir = QDir::homePath().toStdString();
+    output_dir = fs_browser::DefaultReceiveDir();
+    if (output_dir.empty()) {
+      reply->mutable_status()->set_code(4);
+      reply->mutable_status()->set_message("无法准备默认下载目录");
+      return grpc::Status::OK;
+    }
   }
   output_dir = fs_browser::CanonicalizePath(output_dir);
-  const QFileInfo dir_info(QString::fromStdString(output_dir));
-  if (!dir_info.isDir()) {
+  struct stat dir_st {};
+  if (::stat(output_dir.c_str(), &dir_st) != 0 || !S_ISDIR(dir_st.st_mode)) {
     reply->mutable_status()->set_code(5);
     reply->mutable_status()->set_message("保存目录不存在: " + output_dir);
     return grpc::Status::OK;
   }
-  if (fs_browser::IsDeniedPath(output_dir) || !dir_info.isWritable()) {
+  const QFileInfo dir_info(QString::fromStdString(output_dir));
+  if (fs_browser::IsWriteDeniedPath(output_dir) || !dir_info.isWritable()) {
     reply->mutable_status()->set_code(4);
-    reply->mutable_status()->set_message("保存目录不可写入: " + output_dir);
+    reply->mutable_status()->set_message("保存目录不可写入或位于系统受限路径: " + output_dir);
+    return grpc::Status::OK;
+  }
+  std::string matched_inst;
+  if (IsPathInAnyDomain(output_dir, SnapshotDomainBindingsForCheck(), &matched_inst)) {
+    reply->mutable_status()->set_code(4);
+    reply->mutable_status()->set_message("保存目录不能位于安全域实例目录内");
     return grpc::Status::OK;
   }
 
@@ -1579,7 +1699,76 @@ std::vector<dscc::storage::InstanceRootBinding> DvAgentServiceImpl::InstanceRoot
       }
     }
   }
+  UpdateCachedRoots(roots);
   return roots;
+}
+
+void DvAgentServiceImpl::UpdateCachedRoots(
+    const std::vector<dscc::storage::InstanceRootBinding>& roots) {
+  std::lock_guard<std::mutex> lock(roots_mutex_);
+  cached_roots_ = roots;
+  roots_initialized_ = true;
+}
+
+void DvAgentServiceImpl::ClearCachedRoots() {
+  std::lock_guard<std::mutex> lock(roots_mutex_);
+  cached_roots_.clear();
+  roots_initialized_ = false;
+}
+
+std::vector<dscc::storage::InstanceRootBinding>
+DvAgentServiceImpl::SnapshotDomainBindingsForCheck() {
+  {
+    std::lock_guard<std::mutex> lock(roots_mutex_);
+    if (roots_initialized_) {
+      return cached_roots_;
+    }
+  }
+  std::lock_guard<std::mutex> op_lock(op_mutex_);
+  return executor_.Run([&]() -> std::vector<dscc::storage::InstanceRootBinding> {
+    dvagent::v1::StatusReply ignored;
+    if (!EnsureSession(&ignored)) {
+      return {};
+    }
+    return InstanceRootBindings();
+  });
+}
+
+bool DvAgentServiceImpl::IsPathInAnyDomain(
+    const std::string& canonical_path,
+    const std::vector<dscc::storage::InstanceRootBinding>& bindings,
+    std::string* matched_instance) const {
+  if (canonical_path.empty()) {
+    return false;
+  }
+  const auto by_bindings = dscc::storage::ResolveInstancePath(canonical_path, bindings);
+  if (!by_bindings.instance_code.empty()) {
+    if (matched_instance) *matched_instance = by_bindings.instance_code;
+    return true;
+  }
+  const auto by_mount = dscc::storage::ResolveInstancePath(canonical_path);
+  if (!by_mount.instance_code.empty()) {
+    if (matched_instance) *matched_instance = by_mount.instance_code;
+    return true;
+  }
+  for (const auto& binding : bindings) {
+    if (binding.root_path.empty()) {
+      continue;
+    }
+    const std::string clean_root = fs_browser::CanonicalizePath(binding.root_path);
+    if (PathIsUnderRoot(canonical_path, clean_root)) {
+      if (matched_instance) *matched_instance = binding.instance_code;
+      return true;
+    }
+  }
+  for (const std::string& mount_point : monitor_.ActiveMountPoints()) {
+    const std::string clean_root = fs_browser::CanonicalizePath(mount_point);
+    if (PathIsUnderRoot(canonical_path, clean_root)) {
+      if (matched_instance) *matched_instance = clean_root;
+      return true;
+    }
+  }
+  return false;
 }
 
 // Directory roots cannot be inferred from /mnt. Snapshot current-user roots
