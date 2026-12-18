@@ -559,6 +559,89 @@ int main(int argc, char* argv[]) {
     CHECK_OR_FAIL(!HasEntryNamed(listing, "data.sealed"), "dirs_only must drop regular files");
   }
 
+  // ---- P0 读写路径守卫契约 ----
+  {
+    // 写禁区：系统可执行、systemd、cron、opt、根目录一律拒绝
+    for (const char* bad :
+         {"/", "/usr/lib/systemd/system/evil.service", "/lib/systemd/system/x.service",
+          "/usr/local/bin/tool", "/var/spool/cron/crontabs/root", "/opt/datasafebox-cmd-cli/x",
+          "/etc/passwd", "/root/.ssh/authorized_keys"}) {
+      CHECK_OR_FAIL(fb::IsWriteDeniedPath(bad),
+                    std::string("IsWriteDeniedPath must reject ") + bad);
+    }
+    CHECK_OR_FAIL(!fb::IsWriteDeniedPath(sandbox.toStdString() + "/out.sealed"),
+                  "normal sandbox path must be allowed for write");
+
+    // .sealed 命名判定
+    CHECK_OR_FAIL(fb::IsSealedFileName("/tmp/report.sealed"), "report.sealed must pass");
+    CHECK_OR_FAIL(fb::IsSealedFileName("/tmp/REPORT.SEALED"), "REPORT.SEALED must pass");
+    CHECK_OR_FAIL(!fb::IsSealedFileName("/tmp/.sealed"), "bare .sealed must fail");
+    CHECK_OR_FAIL(!fb::IsSealedFileName("/tmp/plain.txt"), "plain.txt must fail");
+
+    // 源文件校验：普通文件放行；系统禁区软链、凭据软链、目录、FIFO 拒绝
+    std::string canonical_src;
+    int code = 0;
+    std::string error;
+    const std::string ok_src = (sandbox + QStringLiteral("/data.sealed")).toStdString();
+    CHECK_OR_FAIL(fb::ValidateRegularSourceFile(ok_src, &canonical_src, &code, &error),
+                  "regular source file should validate: " + error);
+
+    const std::string link_to_etc = (sandbox + QStringLiteral("/etc_link.sealed")).toStdString();
+    CHECK_OR_FAIL(::symlink("/etc/passwd", link_to_etc.c_str()) == 0, "symlink /etc/passwd");
+    CHECK_OR_FAIL(!fb::ValidateRegularSourceFile(link_to_etc, &canonical_src, &code, &error),
+                  "symlink to /etc/passwd must be rejected");
+    CHECK_OR_FAIL(code == 4, "symlink to /etc/passwd must return code 4");
+
+    const std::string fifo_path = (sandbox + QStringLiteral("/pipe.sealed")).toStdString();
+    CHECK_OR_FAIL(::mkfifo(fifo_path.c_str(), 0600) == 0, "mkfifo");
+    CHECK_OR_FAIL(!fb::ValidateRegularSourceFile(fifo_path, &canonical_src, &code, &error),
+                  "FIFO must be rejected as non-regular source");
+    CHECK_OR_FAIL(
+        !fb::ValidateRegularSourceFile(sandbox.toStdString(), &canonical_src, &code, &error),
+        "directory must be rejected as source");
+
+    // 写目标校验：不存在的普通路径放行；已存在文件、已存在软链、隐藏文件、系统目录拒绝
+    std::string canonical_dst;
+    const std::string fresh_dst = (sandbox + QStringLiteral("/brand_new.sealed")).toStdString();
+    CHECK_OR_FAIL(fb::ValidateWriteTargetFile(fresh_dst, &canonical_dst, &code, &error),
+                  "fresh target should validate: " + error);
+    CHECK_OR_FAIL(!fb::ValidateWriteTargetFile(ok_src, &canonical_dst, &code, &error),
+                  "existing regular target must be rejected (no overwrite)");
+    CHECK_OR_FAIL(code == 7, "existing target must return code 7");
+    CHECK_OR_FAIL(!fb::ValidateWriteTargetFile(link_to_etc, &canonical_dst, &code, &error),
+                  "existing symlink target must be rejected");
+    CHECK_OR_FAIL(!fb::ValidateWriteTargetFile((sandbox + QStringLiteral("/.bashrc")).toStdString(),
+                                               &canonical_dst, &code, &error),
+                  "leading-dot target must be rejected");
+    CHECK_OR_FAIL(
+        !fb::ValidateWriteTargetFile("/usr/local/bin/evil.sealed", &canonical_dst, &code, &error),
+        "system bin target must be rejected");
+
+    // 默认接收目录：新建 <HOME>/dv-downloads 且权限为 0700，软链则拒绝
+    {
+      const QByteArray prev_home = qgetenv("HOME");
+      QTemporaryDir fake_home;
+      CHECK_OR_FAIL(fake_home.isValid(), "create fake_home");
+      qputenv("HOME", fake_home.path().toUtf8());
+      const std::string recv_dir = fb::DefaultReceiveDir();
+      CHECK_OR_FAIL(
+          recv_dir == fb::CanonicalizePath(fake_home.path().toStdString()) + "/dv-downloads",
+          "DefaultReceiveDir mismatch: " + recv_dir);
+      struct stat st {};
+      CHECK_OR_FAIL(
+          ::lstat(recv_dir.c_str(), &st) == 0 && S_ISDIR(st.st_mode) && (st.st_mode & 0777) == 0700,
+          "DefaultReceiveDir must be 0700 dir");
+      // Replace with symlink -> must refuse
+      CHECK_OR_FAIL(::rmdir(recv_dir.c_str()) == 0, "rmdir recv_dir");
+      CHECK_OR_FAIL(::symlink("/tmp", recv_dir.c_str()) == 0, "symlink recv_dir");
+      CHECK_OR_FAIL(fb::DefaultReceiveDir().empty(), "DefaultReceiveDir must reject symlink");
+      if (prev_home.isEmpty())
+        qunsetenv("HOME");
+      else
+        qputenv("HOME", prev_home);
+    }
+  }
+
   CHECK_OR_FAIL(DiskContracts() == 0, "disk discovery contracts");
   std::cout << "fs_browser contract OK" << std::endl;
   return 0;

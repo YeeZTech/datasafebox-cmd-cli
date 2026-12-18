@@ -17,6 +17,8 @@
 #include <chrono>
 #include <cmath>
 #include <condition_variable>
+#include <cstdio>
+#include <cstring>
 #include <fstream>
 #include <iostream>
 #include <mutex>
@@ -763,6 +765,139 @@ bool IsDeniedPath(const std::string& canonical_path) {
     }
   }
   return false;
+}
+
+bool IsWriteDeniedPath(const std::string& canonical_path) {
+  if (canonical_path.empty() || canonical_path == "/") {
+    return true;
+  }
+  if (IsDeniedPath(canonical_path)) {
+    return true;
+  }
+  static const char* const kWriteDenylist[] = {"/usr",       "/lib",  "/lib64",     "/bin",
+                                               "/sbin",      "/opt",  "/var/spool", "/var/run",
+                                               "/var/cache", "/snap", "/srv"};
+  for (const char* prefix : kWriteDenylist) {
+    if (IsUnder(canonical_path, prefix)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+std::string DefaultReceiveDir() {
+  const std::string home = CanonicalizePath(ToStd(QDir::homePath()));
+  if (home.empty() || home == "/") {
+    return std::string();
+  }
+  const std::string dir = home + "/dv-downloads";
+  struct stat st {};
+  if (::lstat(dir.c_str(), &st) == 0) {
+    if (S_ISLNK(st.st_mode) || !S_ISDIR(st.st_mode)) {
+      return std::string();
+    }
+    return dir;
+  }
+  if (::mkdir(dir.c_str(), 0700) != 0 && errno != EEXIST) {
+    return std::string();
+  }
+  if (::lstat(dir.c_str(), &st) != 0 || S_ISLNK(st.st_mode) || !S_ISDIR(st.st_mode)) {
+    return std::string();
+  }
+  return dir;
+}
+
+bool IsSealedFileName(const std::string& canonical_path) {
+  const QString base = QFileInfo(ToQ(canonical_path)).fileName();
+  return base.size() > 7 && base.endsWith(QStringLiteral(".sealed"), Qt::CaseInsensitive);
+}
+
+bool ValidateRegularSourceFile(const std::string& raw_path, std::string* canonical_out,
+                               int* error_code, std::string* error) {
+  const QString trimmed = ToQ(raw_path).trimmed();
+  if (trimmed.isEmpty()) {
+    if (error_code) *error_code = 2;
+    if (error) *error = "源文件路径不能为空";
+    return false;
+  }
+  const std::string canonical = CanonicalizePath(ToStd(trimmed));
+  if (canonical.empty() || canonical[0] != '/') {
+    if (error_code) *error_code = 2;
+    if (error) *error = "源文件路径无效: " + raw_path;
+    return false;
+  }
+  if (IsDeniedPath(canonical)) {
+    if (error_code) *error_code = 4;
+    if (error) *error = "拒绝访问受限系统或凭据路径: " + canonical;
+    return false;
+  }
+  const int fd = ::open(canonical.c_str(), O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
+  if (fd < 0) {
+    const int saved_errno = errno;
+    if (error_code) *error_code = (saved_errno == ENOENT) ? 5 : 4;
+    if (error)
+      *error = "无法打开源文件 (" + std::string(std::strerror(saved_errno)) + "): " + canonical;
+    return false;
+  }
+  struct stat st {};
+  if (::fstat(fd, &st) != 0 || !S_ISREG(st.st_mode)) {
+    ::close(fd);
+    if (error_code) *error_code = 2;
+    if (error) *error = "源路径不是普通文件: " + canonical;
+    return false;
+  }
+  std::string opened_path = canonical;
+  char fd_link[64];
+  std::snprintf(fd_link, sizeof(fd_link), "/proc/self/fd/%d", fd);
+  char resolved[PATH_MAX];
+  const ssize_t n = ::readlink(fd_link, resolved, sizeof(resolved) - 1);
+  if (n > 0) {
+    resolved[n] = '\0';
+    opened_path.assign(resolved, static_cast<size_t>(n));
+  }
+  ::close(fd);
+  if (IsDeniedPath(opened_path)) {
+    if (error_code) *error_code = 4;
+    if (error) *error = "拒绝访问受限系统或凭据路径: " + opened_path;
+    return false;
+  }
+  if (canonical_out) *canonical_out = opened_path;
+  return true;
+}
+
+bool ValidateWriteTargetFile(const std::string& raw_path, std::string* canonical_out,
+                             int* error_code, std::string* error) {
+  const QString trimmed = ToQ(raw_path).trimmed();
+  if (trimmed.isEmpty()) {
+    if (error_code) *error_code = 2;
+    if (error) *error = "目标文件路径不能为空";
+    return false;
+  }
+  const std::string canonical = CanonicalizePath(ToStd(trimmed));
+  if (canonical.empty() || canonical[0] != '/') {
+    if (error_code) *error_code = 2;
+    if (error) *error = "目标文件路径无效: " + raw_path;
+    return false;
+  }
+  if (IsWriteDeniedPath(canonical)) {
+    if (error_code) *error_code = 4;
+    if (error) *error = "目标路径位于禁止写入的系统目录: " + canonical;
+    return false;
+  }
+  const std::string base = ToStd(QFileInfo(ToQ(canonical)).fileName());
+  if (base.empty() || base == "." || base == ".." || base[0] == '.') {
+    if (error_code) *error_code = 4;
+    if (error) *error = "目标文件名无效或不允许写入隐藏文件: " + canonical;
+    return false;
+  }
+  struct stat st {};
+  if (::lstat(canonical.c_str(), &st) == 0) {
+    if (error_code) *error_code = 7;
+    if (error) *error = "目标文件已存在，拒绝覆盖: " + canonical;
+    return false;
+  }
+  if (canonical_out) *canonical_out = canonical;
+  return true;
 }
 
 bool ListDirectory(const std::string& path, const ListOptions& options, DirListing* out,

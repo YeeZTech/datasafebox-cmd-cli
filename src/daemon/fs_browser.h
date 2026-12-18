@@ -74,6 +74,27 @@ std::string CanonicalizePath(const std::string& raw);
 //     块设备走 ListBlockDevices，不从这里出。
 bool IsDeniedPath(const std::string& canonical_path);
 
+// 该路径是否禁止写入/落盘（在 IsDeniedPath 基础上进一步封禁系统可执行与持久化目录，
+// 如 /usr、/lib*、/bin、/sbin、/opt、/var/spool、/ 等）。
+bool IsWriteDeniedPath(const std::string& canonical_path);
+
+// 守护进程代收（StartReceive）未指定目录时的默认落盘目录（<HOME>/dv-downloads），
+// 不存在时按 0700 自动创建，若目标已存在但为软链或非目录则返回空串。
+std::string DefaultReceiveDir();
+
+// 规范路径的文件名是否为合法 .sealed 文件（以 ".sealed" 结尾且基础名非空）。
+bool IsSealedFileName(const std::string& canonical_path);
+
+// 校验待读取的源文件：规范化路径、检查 IsDeniedPath、通过 O_RDONLY|O_NOFOLLOW|O_NONBLOCK
+// 打开并校验 fstat(S_ISREG)，并通过 /proc/self/fd 复核真实内核路径。
+bool ValidateRegularSourceFile(const std::string& raw_path, std::string* canonical_out,
+                               int* error_code, std::string* error);
+
+// 校验待写入的目标文件路径：规范化路径、检查 IsWriteDeniedPath、拒绝前导点隐藏文件、
+// 并通过 lstat 拒绝覆盖任何已存在文件/软链/目录。
+bool ValidateWriteTargetFile(const std::string& raw_path, std::string* canonical_out,
+                             int* error_code, std::string* error);
+
 // 列目录。失败时返回 false 并填 *error_code（4 权限/拒绝，5 不存在，1 其它）与
 // *error。path 为空表示使用默认起点（守护进程的 HOME，退化时为 /）。
 bool ListDirectory(const std::string& path, const ListOptions& options, DirListing* out,
