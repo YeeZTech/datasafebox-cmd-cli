@@ -25,6 +25,7 @@ namespace {
 // 存在 dvweb 组时，把套接字目录/套接字授予该组（0750/0660）而非仅属主可用。
 // 组不存在时保持原有的 0700/0600 —— 未安装 WebUI 的部署不因此放宽任何权限。
 constexpr const char* kWebGroupName = "dvweb";
+constexpr const char* kDefaultSocketDir = "/run/dvagent";
 
 // 返回 dvweb 组的 gid；不存在返回 static_cast<gid_t>(-1)。
 gid_t LookupWebGroup() {
@@ -32,7 +33,23 @@ gid_t LookupWebGroup() {
   return entry != nullptr ? entry->gr_gid : static_cast<gid_t>(-1);
 }
 
+std::string StripTrailingSlashes(std::string path) {
+  while (path.size() > 1 && path.back() == '/') {
+    path.pop_back();
+  }
+  return path;
+}
+
 }  // namespace
+
+bool IsSystemSocketDirRequiringRoot(const std::string& socket_dir, uid_t effective_uid) {
+  if (effective_uid == 0) {
+    return false;
+  }
+  const std::string normalized = StripTrailingSlashes(socket_dir);
+  const std::string prefix = std::string(kDefaultSocketDir) + "/";
+  return normalized == kDefaultSocketDir || normalized.rfind(prefix, 0) == 0;
+}
 
 DvAgentDaemon::DvAgentDaemon() = default;
 
@@ -60,8 +77,25 @@ DvAgentDaemon::~DvAgentDaemon() {
   }
 }
 
-bool DvAgentDaemon::Start(const std::string& socket_path, std::string* error) {
+bool DvAgentDaemon::Start(const std::string& socket_path, std::string* error,
+                          bool* report_to_sentry) {
+  if (report_to_sentry) {
+    *report_to_sentry = true;
+  }
   socket_path_ = socket_path;
+
+  const QString socket_dir = QFileInfo(QString::fromStdString(socket_path)).absolutePath();
+  const std::string socket_dir_path = socket_dir.toStdString();
+  if (IsSystemSocketDirRequiringRoot(socket_dir_path, ::geteuid())) {
+    if (error) {
+      *error = "dvagentd 需要以 root 身份运行（默认套接字目录 " + socket_dir_path +
+               " 仅限 root 管理），请通过 systemctl start dvagent 或 root 身份启动";
+    }
+    if (report_to_sentry) {
+      *report_to_sentry = false;
+    }
+    return false;
+  }
 
   QString data_error;
   if (!app_paths::EnsureDataRoot(&data_error)) {
@@ -82,14 +116,23 @@ bool DvAgentDaemon::Start(const std::string& socket_path, std::string* error) {
   // That is the intended trust model for the WebUI deployment; it is not a
   // "same user or root" restriction, and provisioning must treat the group as
   // a privileged one.
-  const QString socket_dir = QFileInfo(QString::fromStdString(socket_path)).absolutePath();
   if (!QDir().mkpath(socket_dir)) {
-    if (error) *error = "无法创建套接字目录: " + socket_dir.toStdString();
+    const int mkpath_errno = errno;
+    const bool non_root_perm =
+        (mkpath_errno == EACCES || mkpath_errno == EPERM) && ::geteuid() != 0;
+    if (error) {
+      *error = "无法创建套接字目录: " + socket_dir_path;
+      if (non_root_perm) {
+        *error += "（请以 root 身份或通过 systemctl start dvagent 运行）";
+      }
+    }
+    if (non_root_perm && report_to_sentry) {
+      *report_to_sentry = false;
+    }
     return false;
   }
   // 目录权限：默认仅属主(root)可进入；存在 dvweb 组时放行该组，供 dvwebd 连接。
   const gid_t web_gid = LookupWebGroup();
-  const std::string socket_dir_path = socket_dir.toStdString();
   if (web_gid != static_cast<gid_t>(-1)) {
     if (::chown(socket_dir_path.c_str(), static_cast<uid_t>(-1), web_gid) == 0) {
       ::chmod(socket_dir_path.c_str(), 0750);
@@ -103,16 +146,36 @@ bool DvAgentDaemon::Start(const std::string& socket_path, std::string* error) {
     ::chmod(socket_dir_path.c_str(), 0700);
   }
 
-  const std::string lock_path = socket_dir.toStdString() + "/dvagentd.lock";
+  const std::string lock_path = socket_dir_path + "/dvagentd.lock";
   lock_fd_ = ::open(lock_path.c_str(), O_CREAT | O_RDWR, 0600);
   if (lock_fd_ < 0) {
-    if (error) *error = "无法打开锁文件 " + lock_path + ": " + std::strerror(errno);
+    const int open_errno = errno;
+    const bool non_root_perm = (open_errno == EACCES || open_errno == EPERM) && ::geteuid() != 0;
+    if (error) {
+      *error = "无法打开锁文件 " + lock_path + ": " + std::strerror(open_errno);
+      if (non_root_perm) {
+        *error += "（请以 root 身份或通过 systemctl start dvagent 运行）";
+      }
+    }
+    if (non_root_perm && report_to_sentry) {
+      *report_to_sentry = false;
+    }
     return false;
   }
   if (::flock(lock_fd_, LOCK_EX | LOCK_NB) != 0) {
-    if (error) *error = "另一个 dvagentd 实例已在运行";
+    const int flock_errno = errno;
     ::close(lock_fd_);
     lock_fd_ = -1;
+    if (flock_errno == EWOULDBLOCK || flock_errno == EAGAIN) {
+      if (error) *error = "另一个 dvagentd 实例已在运行";
+      if (report_to_sentry) {
+        *report_to_sentry = false;
+      }
+      return false;
+    }
+    if (error) {
+      *error = "无法锁定锁文件 " + lock_path + ": " + std::strerror(flock_errno);
+    }
     return false;
   }
 

@@ -58,15 +58,17 @@ int main(int argc, char* argv[]) {
   daemon_rt::DvAgentDaemon daemon;
   const std::string socket_path = SocketPath();
   std::string error;
-  if (!daemon.Start(socket_path, &error)) {
+  bool report_to_sentry = true;
+  if (!daemon.Start(socket_path, &error, &report_to_sentry)) {
     std::cerr << "dvagentd 启动失败: " << error << std::endl;
-    // 关键流程点：守护进程起不来，整个 CLI 都不可用，必须告警。固定 fingerprint
-    // 是因为 systemd 会反复重启，error 文案里又带端口/路径，否则同一次故障会裂变
-    // 成许多条 Issue、发许多封邮件。
-    telemetry::CaptureError(
-        QStringLiteral("dvagentd"),
-        QStringLiteral("守护进程启动失败: %1").arg(QString::fromStdString(error)), QVariantMap(),
-        QVariantMap(), QStringList{QStringLiteral("dvagentd"), QStringLiteral("start-failure")});
+    if (report_to_sentry) {
+      // 关键流程点：守护进程内部故障导致起不来时告警。非 root 误启或重复启动
+      // （另一个实例已在运行）由 Start() 标为不上报，避免用户误操作噪音。
+      telemetry::CaptureError(
+          QStringLiteral("dvagentd"),
+          QStringLiteral("守护进程启动失败: %1").arg(QString::fromStdString(error)), QVariantMap(),
+          QVariantMap(), QStringList{QStringLiteral("dvagentd"), QStringLiteral("start-failure")});
+    }
     telemetry::Shutdown();
     return 1;
   }

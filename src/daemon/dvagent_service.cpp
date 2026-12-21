@@ -287,6 +287,13 @@ void DvAgentServiceImpl::RestoreSession() {
     if (!session.has_value() || !session->IsValid()) {
       return;
     }
+    // 启动期自动恢复只接管未过期的会话；已过期 JWT 跳过恢复与 OpenBao 凭证
+    // 解析，等待用户重新执行 dv auth login 后由 Login() 触发恢复。
+    if (bridge::IsJwtExpired(session->access_token)) {
+      std::cerr << "dvagentd: 本地会话令牌已过期，跳过启动期自动恢复，请重新执行 dv auth login"
+                << std::endl;
+      return;
+    }
     QString error;
     if (!bridge_.InitializeApp(&error) || !bridge_.StartUserSession(*session, &error)) {
       return;  // best-effort: handlers retry lazily via EnsureSession

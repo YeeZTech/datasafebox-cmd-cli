@@ -591,6 +591,36 @@ target_link_libraries(fs_browser_contract PRIVATE
 )
 add_test(NAME fs_browser_contract COMMAND fs_browser_contract)
 
+# 守护进程启动期契约：过期会话跳过自动恢复、非 root 误启与重复实例锁冲突分级。
+add_executable(daemon_startup_contract
+    test/daemon_startup_contract.cpp
+    ${DAEMON_SOURCES}
+)
+add_dependencies(daemon_startup_contract dvagent_proto)
+target_compile_definitions(daemon_startup_contract PRIVATE ${BACKEND_COMPILE_DEFINITIONS})
+target_include_directories(daemon_startup_contract PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/src
+    ${TRAMMEL_RESOLVED_INCLUDE_DIR}
+    ${DSCC_INCLUDE_DIR}
+    ${WCDB_INCLUDE_DIR}
+    ${PROTO_GEN_DIR}
+)
+target_link_libraries(daemon_startup_contract PRIVATE
+    ${DSCC_CORE_LIBRARY}
+    ${DSCC_COMMON_LIBRARY}
+    ${DSCC_TRANSFER_LIBRARY}
+    ${WCDB_LIBRARY}
+    Qt5::Core
+    Qt5::Network
+    PkgConfig::GRPCPP
+    PkgConfig::PROTOBUF
+    PkgConfig::LIBNL_GENL
+    sentry::sentry
+    pthread
+    dl
+)
+add_test(NAME daemon_startup_contract COMMAND daemon_startup_contract)
+
 # 本地操作流水的契约测试已随 record_store 一并迁入 CoreLib
 # （data-safebox-core/test/core/db/gtest_record_ops.cpp）：流水现在是 domain.db
 # 的两张表，读写语义归 CoreLib，客户端这侧只剩转调。
