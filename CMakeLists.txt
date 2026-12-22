@@ -476,6 +476,17 @@ target_include_directories(cli_contract_smoke PRIVATE ${DSCC_INCLUDE_DIR})
 target_link_libraries(cli_contract_smoke PRIVATE ${DSCC_TRANSFER_LIBRARY})
 add_test(NAME cli_contract_smoke COMMAND cli_contract_smoke)
 
+add_executable(message_command_contract
+    test/message_command_contract.cpp
+    ${DV_SHARED_SOURCES}
+    src/cli/command_support.cpp
+    src/cli/commands/message/common.cpp
+    src/cli/commands/message/show_command.cpp
+    src/utils/table_printer.cpp
+)
+dv_configure_target(message_command_contract)
+add_test(NAME message_command_contract COMMAND message_command_contract)
+
 # Directory-mode thin-client/HTTP contract. No DSCC libraries or real daemon.
 add_executable(directory_mode_client_contract
     test/directory_mode_client_contract.cpp
