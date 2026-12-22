@@ -5,6 +5,7 @@ import {
   ApiError, arrearsApi, authApi, domainApi, instanceApi, messageApi,
   type ArrearsOverview, type DomainInfo, type InstanceInfo, type SessionInfo,
 } from "./api/client";
+import { limitStreamRetries } from "./api/sse";
 import ArrearsBanner from "./components/ArrearsBanner";
 import Sidebar from "./components/Sidebar";
 import { useT } from "./i18n";
@@ -27,6 +28,7 @@ export default function App() {
   const [instances, setInstances] = useState<InstanceInfo[]>([]);
   const [unread, setUnread] = useState(0);
   const [arrears, setArrears] = useState<ArrearsOverview | null>(null);
+  const [changeVersion, setChangeVersion] = useState(0);
   const [fatal, setFatal] = useState("");
   const navigate = useNavigate();
 
@@ -60,10 +62,40 @@ export default function App() {
 
   useEffect(refreshShell, [refreshShell]);
 
-  // 每 15s 轮询刷新侧边栏域/实例列表，使其他端或服务端的变更能自动同步到页面。
+  // 订阅守护进程经 Soketi 推送与后台同步转发的实时变更流，收到事件后立即刷新界面。
   useEffect(() => {
     if (!session) return;
-    const timer = setInterval(refreshLists, 15000);
+    const source = new EventSource("/api/data-changes");
+    source.addEventListener("change", (event) => {
+      refreshLists();
+      setChangeVersion((v) => v + 1);
+      try {
+        const payload = JSON.parse((event as MessageEvent).data) as {
+          kind?: string;
+          eventType?: string;
+        };
+        const ev = payload.eventType || "";
+        if (
+          payload.kind === "message" &&
+          (ev === "" ||
+            ev === "MSG_BALANCE_WARNING" ||
+            ev === "MSG_CHARGE_REMINDER" ||
+            ev === "MSG_SERVICE_PAUSE" ||
+            ev === "MSG_DATA_DESTROY")
+        ) {
+          arrearsApi.overview().then(setArrears).catch(() => undefined);
+        }
+      } catch {
+        // ignore malformed event payload
+      }
+    });
+    return limitStreamRetries(source);
+  }, [session, refreshLists]);
+
+  // 60s 低频兜底轮询（实时变更已由上面的 /api/data-changes SSE 驱动）。
+  useEffect(() => {
+    if (!session) return;
+    const timer = setInterval(refreshLists, 60000);
     return () => clearInterval(timer);
   }, [session, refreshLists]);
 
@@ -103,10 +135,10 @@ export default function App() {
                 创建时间等字段都由后端生成。 */}
             <Route path="/domains/create" element={<DomainCreatePage session={session} onDomainCreated={refreshShell} />} />
             {/* @ts-ignore */}
-            <Route path="/domains/:code" element={<DomainDetailPage domains={domains} instances={instances} session={session} onDomainChanged={refreshShell} />} />
+            <Route path="/domains/:code" element={<DomainDetailPage domains={domains} instances={instances} session={session} refreshVersion={changeVersion} onDomainChanged={refreshShell} />} />
             <Route path="/domains/:code/instances/create" element={<InstanceCreatePage domains={domains} onInstanceCreated={refreshShell} />} />
-            <Route path="/instances/:instanceCode" element={<InstanceDetailPage instances={instances} session={session} onUpdateInstance={refreshShell} />} />
-            <Route path="/messages" element={<MessagesPage onMessagesChanged={refreshShell} />} />
+            <Route path="/instances/:instanceCode" element={<InstanceDetailPage instances={instances} session={session} refreshVersion={changeVersion} onUpdateInstance={refreshShell} />} />
+            <Route path="/messages" element={<MessagesPage refreshVersion={changeVersion} onMessagesChanged={refreshShell} />} />
             {/* 传输历史（/transfer-history）已移除：系统尚无传输记录的持久化存储，
                 该页面只能渲染编造的历史。等后端补上记录能力后再恢复。 */}
             <Route path="/file-transfer" element={<FileTransferPage />} />

@@ -19,6 +19,14 @@ struct OpResult {
   QString error;
 };
 
+// CoreLib Soketi 实时推送或后台增量同步落库后的轻量变更通知。
+struct DataChangeNotification {
+  QString kind;          // "message" 或 "data_updated"
+  QString event_type;    // 如 "MSG_CREATE_INSTANCE"，普通更新为空
+  QString message_code;  // kind == "message" 时填充
+  QString message;       // kind == "message" 时填充
+};
+
 // CLI 的 Bridge 层：与桌面客户端 DsccBridge 同职责，把 DSCC-SDK 的异步
 // 信号模型适配成命令行的同步调用。每次 dv 进程内：
 //   InitializeApp() -> StartUserSession(session) -> [SyncData()] -> 查询/操作
@@ -47,6 +55,10 @@ class DsccBridge {
   // 仅当已初始化、且其初始化时所用环境仍等于当前 config.ini 选定的环境时才算就绪。
   // 环境一旦切换（loaded_env_ != 当前环境），返回 false，迫使调用方按新环境重建会话。
   bool Ready() const;
+
+  // 注册 Soketi 推送与后台同步变更回调（在 BridgeExecutor 所在 Qt 线程回调）。
+  using DataChangeFn = std::function<void(const DataChangeNotification&)>;
+  void SetDataChangeCallback(DataChangeFn cb);
 
   // 主动触发一轮数据同步并等待完成（尽力而为；超时返回 false，调用方可
   // 继续使用本地缓存数据）。
@@ -146,6 +158,7 @@ class DsccBridge {
   std::unique_ptr<dscc::UserAssets> assets_;
   // assets_ 初始化时所处的环境 id（test/prod）。用于 Ready() 检测环境切换。
   QString loaded_env_;
+  DataChangeFn data_change_cb_;
 };
 
 // 与 dscc/core/db/table/domain_ops.h 中的取值保持一致（该头依赖 WCDB，

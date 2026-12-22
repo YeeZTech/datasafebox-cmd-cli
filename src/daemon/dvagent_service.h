@@ -109,6 +109,8 @@ class DvAgentServiceImpl final : public dvagent::v1::DvAgent::Service {
                             grpc::ServerWriter<dvagent::v1::Event>*) override;
   grpc::Status StreamInstanceStatus(grpc::ServerContext*, const dvagent::v1::InstanceRef*,
                                     grpc::ServerWriter<dvagent::v1::InstanceStatus>*) override;
+  grpc::Status StreamDataChanges(grpc::ServerContext*, const dvagent::v1::Empty*,
+                                 grpc::ServerWriter<dvagent::v1::DataChangeEvent>*) override;
 
   // 后台文件传输。传输归 TransferManager 所有，不绑定在任何一次 RPC 上：
   // WatchTransfer 可反复挂载/断开，断开不会中止传输。

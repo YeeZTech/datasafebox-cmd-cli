@@ -1814,10 +1814,11 @@ function AuthorizedPage({ instance, onChanged }: { instance: InstanceInfo; onCha
   );
 }
 
-export default function InstanceDetailPage({ instances, session, onUpdateInstance }: {
+export default function InstanceDetailPage({ instances, session, refreshVersion = 0, onUpdateInstance }: {
   instances: InstanceInfo[];
   /** 当前会话：创建方是本人时，认证名只能从这里取（后端不回填）。 */
   session?: SessionInfo | null;
+  refreshVersion?: number;
   /** 实例发生变更后通知外壳重新拉取列表。 */
   onUpdateInstance?: () => void;
 }) {
@@ -1856,7 +1857,7 @@ export default function InstanceDetailPage({ instances, session, onUpdateInstanc
     const localInstance = instances.find(i => i.instanceCode === instanceCode);
     if (localInstance) setInstance(localInstance);
     reload();
-  }, [instanceCode, instances, reload]);
+  }, [instanceCode, instances, refreshVersion, reload]);
 
   // 把创建者的 auth_user_id 换成用户认证名。先给一个同步值（本人 / 已缓存过的），
   // 问不到再落回 id，与 dv instance show 的「创建者」一列同口径。

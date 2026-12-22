@@ -25,6 +25,7 @@ QJsonObject ToJson(const dscc::AuditInfo& info);
 QJsonObject ToJson(const dscc::MessageInfo& info);
 QJsonObject ToJson(const bridge::EventInfo& info);
 QJsonObject ToJson(const bridge::InstanceStatusInfo& info);
+QJsonObject ToJson(const bridge::DataChangeInfo& info);
 QJsonObject ToJson(const bridge::DirEntryInfo& info);
 QJsonObject ToJson(const bridge::BlockDeviceInfo& info);
 QJsonObject ToJson(const bridge::ActiveTransferInfo& info);

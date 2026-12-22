@@ -851,6 +851,32 @@ bool DsccBridge::StreamInstanceStatus(
   return true;
 }
 
+bool DsccBridge::StreamDataChanges(const std::function<bool(const DataChangeInfo&)>& on_change,
+                                   QString* error) {
+  dvagent::v1::Empty req;
+  grpc::ClientContext ctx;
+  auto reader = impl_->stub->StreamDataChanges(&ctx, req);
+  dvagent::v1::DataChangeEvent ev;
+  while (reader->Read(&ev)) {
+    DataChangeInfo info;
+    info.kind = Q(ev.kind());
+    info.event_type = Q(ev.event_type());
+    info.message_code = Q(ev.message_code());
+    info.message = Q(ev.message());
+    info.heartbeat = ev.heartbeat();
+    if (!on_change(info)) {
+      ctx.TryCancel();
+      break;
+    }
+  }
+  const grpc::Status st = reader->Finish();
+  if (!st.ok() && st.error_code() != grpc::StatusCode::CANCELLED) {
+    if (error) *error = Unreachable(st).error;
+    return false;
+  }
+  return true;
+}
+
 // ---- 点对点文件传输 ----
 OpResult DsccBridge::StartTransfer(const QString& file_path, const QString& domain_code,
                                    QString* transfer_id) {

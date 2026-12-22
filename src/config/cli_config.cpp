@@ -28,6 +28,12 @@
 #ifndef PROD_TRANSFER_SIGNAL_URL
 #define PROD_TRANSFER_SIGNAL_URL ""
 #endif
+#ifndef PROD_SOKETI_WS_URL
+#define PROD_SOKETI_WS_URL ""
+#endif
+#ifndef PROD_SOKETI_APP_KEY
+#define PROD_SOKETI_APP_KEY ""
+#endif
 #ifndef PROD_SENTRY_DSN
 #define PROD_SENTRY_DSN ""
 #endif
@@ -53,6 +59,12 @@
 #ifndef TEST_TRANSFER_SIGNAL_URL
 #define TEST_TRANSFER_SIGNAL_URL ""
 #endif
+#ifndef TEST_SOKETI_WS_URL
+#define TEST_SOKETI_WS_URL ""
+#endif
+#ifndef TEST_SOKETI_APP_KEY
+#define TEST_SOKETI_APP_KEY ""
+#endif
 #ifndef TEST_SENTRY_DSN
 #define TEST_SENTRY_DSN ""
 #endif
@@ -69,6 +81,8 @@ constexpr ServerProfile kProd{
     PROD_CASDOOR_REDIRECT_URI,
     PROD_CASDOOR_STATE_URL,
     PROD_TRANSFER_SIGNAL_URL,
+    PROD_SOKETI_WS_URL,
+    PROD_SOKETI_APP_KEY,
     PROD_SENTRY_DSN,
 };
 
@@ -81,6 +95,8 @@ constexpr ServerProfile kTest{
     TEST_CASDOOR_REDIRECT_URI,
     TEST_CASDOOR_STATE_URL,
     TEST_TRANSFER_SIGNAL_URL,
+    TEST_SOKETI_WS_URL,
+    TEST_SOKETI_APP_KEY,
     TEST_SENTRY_DSN,
 };
 

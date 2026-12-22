@@ -55,9 +55,30 @@ class EventDispatcher {
   std::shared_ptr<EventSubscriber> AddSubscriber(int domain_filter);
   void RemoveSubscriber(const std::shared_ptr<EventSubscriber>& sub);
 
+  // CoreLib Soketi 推送 / 后台同步变更的订阅分发（供 StreamDataChanges）。
+  class DataChangeSubscriber {
+   public:
+    void Push(const dvagent::v1::DataChangeEvent& ev);
+    bool WaitPop(dvagent::v1::DataChangeEvent* out, int timeout_ms);
+    void Stop();
+
+   private:
+    static constexpr size_t kMaxQueued = 256;
+    std::mutex mutex_;
+    std::condition_variable cv_;
+    std::queue<dvagent::v1::DataChangeEvent> queue_;
+    bool stopped_ = false;
+  };
+
+  void OnDataChange(const dvagent::v1::DataChangeEvent& ev);
+  std::shared_ptr<DataChangeSubscriber> AddDataChangeSubscriber();
+  void RemoveDataChangeSubscriber(const std::shared_ptr<DataChangeSubscriber>& sub);
+
  private:
   std::mutex subs_mutex_;
   std::vector<std::shared_ptr<EventSubscriber>> subscribers_;
+  std::mutex data_change_subs_mutex_;
+  std::vector<std::shared_ptr<DataChangeSubscriber>> data_change_subscribers_;
   InstanceMonitor* monitor_ = nullptr;
   std::function<void(const TrammelEvent&)> notify_sink_;
 };

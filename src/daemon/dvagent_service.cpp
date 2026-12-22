@@ -1316,6 +1316,36 @@ grpc::Status DvAgentServiceImpl::StreamInstanceStatus(
   return grpc::Status::OK;
 }
 
+grpc::Status DvAgentServiceImpl::StreamDataChanges(
+    grpc::ServerContext* ctx, const dvagent::v1::Empty*,
+    grpc::ServerWriter<dvagent::v1::DataChangeEvent>* writer) {
+  auto sub = dispatcher_.AddDataChangeSubscriber();
+  dvagent::v1::DataChangeEvent ev;
+  auto last_write = std::chrono::steady_clock::now();
+  while (!ctx->IsCancelled()) {
+    if (sub->WaitPop(&ev, 500)) {
+      if (!writer->Write(ev)) {
+        break;
+      }
+      last_write = std::chrono::steady_clock::now();
+      continue;
+    }
+    const auto now = std::chrono::steady_clock::now();
+    if (std::chrono::duration_cast<std::chrono::milliseconds>(now - last_write).count() <
+        kStreamHeartbeatMs) {
+      continue;
+    }
+    dvagent::v1::DataChangeEvent beat;
+    beat.set_heartbeat(true);
+    if (!writer->Write(beat)) {
+      break;
+    }
+    last_write = now;
+  }
+  dispatcher_.RemoveDataChangeSubscriber(sub);
+  return grpc::Status::OK;
+}
+
 // ---- 点对点文件传输：发送端（同样不走 bridge，直接在 gRPC 线程上跑）----
 
 bool DvAgentServiceImpl::HasLiveSession(dvagent::v1::StatusReply* reply) {

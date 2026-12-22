@@ -188,6 +188,14 @@ bool DvAgentDaemon::Start(const std::string& socket_path, std::string* error,
   const QString api_base = QLatin1String(cli_config::CurrentProfile().api_base_url);
   executor_.RunVoid([&]() {
     bridge_ = std::make_unique<bridge::DsccBridge>();
+    bridge_->SetDataChangeCallback([this](const bridge::DataChangeNotification& notice) {
+      dvagent::v1::DataChangeEvent ev;
+      ev.set_kind(notice.kind.toStdString());
+      ev.set_event_type(notice.event_type.toStdString());
+      ev.set_message_code(notice.message_code.toStdString());
+      ev.set_message(notice.message.toStdString());
+      dispatcher_.OnDataChange(ev);
+    });
     // backend_ (auth-side queries, e.g. CheckArrears) is constructed for the env
     // resolved at start; it is not on the domain/data path. Env switches take
     // effect for it on the next daemon restart.

@@ -198,6 +198,14 @@ struct InstanceStatusInfo {
   bool heartbeat = false;
 };
 
+struct DataChangeInfo {
+  QString kind;        // "message" | "data_updated"
+  QString event_type;  // 如 "MSG_CREATE_INSTANCE"
+  QString message_code;
+  QString message;
+  bool heartbeat = false;  // 同 EventInfo::heartbeat
+};
+
 // ---- 服务端文件浏览（Web 端的文件/磁盘选择器）----
 // 选的是**守护进程所在主机**上的文件：加密/导入/白名单都按绝对路径工作，而浏览器
 // 的 <input type=file> 只拿得到文件名。
@@ -424,6 +432,8 @@ class DsccBridge {
   bool StreamInstanceStatus(const QString& instance_code,
                             const std::function<bool(const InstanceStatusInfo&)>& on_status,
                             QString* error = nullptr);
+  bool StreamDataChanges(const std::function<bool(const DataChangeInfo&)>& on_change,
+                         QString* error = nullptr);
 
   // ---- 后台点对点文件传输 ----
   //

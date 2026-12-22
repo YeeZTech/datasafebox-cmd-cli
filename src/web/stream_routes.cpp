@@ -179,6 +179,31 @@ void RegisterStreamRoutes(httplib::Server* server, const cli_support::AppContext
                     });
               });
 
+  // ---- Soketi 推送与后台同步变更流（单页单连接，避免高频轮询）----
+  server->Get("/api/data-changes", [ctx](const httplib::Request& req, httplib::Response& res) {
+    GuardOutcome guard;
+    if (!GuardStream(ctx, req, res, &guard, /*subscription_only=*/true)) {
+      return;
+    }
+    std::shared_ptr<void> slot;
+    if (!AcquireStreamSlot(&res, &slot)) {
+      return;
+    }
+    PrepareSseHeaders(&res);
+    res.set_chunked_content_provider(
+        "text/event-stream", [ctx, slot](size_t /*offset*/, httplib::DataSink& sink) {
+          ctx.bridge.StreamDataChanges([&sink](const bridge::DataChangeInfo& change) {
+            if (change.heartbeat) {
+              return PulseAlive(sink);
+            }
+            const std::string chunk = SseEvent("change", Dump(ToJson(change)));
+            return sink.write(chunk.data(), chunk.size());
+          });
+          sink.done();
+          return false;
+        });
+  });
+
   // ---- 长耗时文件操作：启动后台作业，返回 jobId ----
 
   server->Post(R"(/api/instances/([^/]+)/import)",

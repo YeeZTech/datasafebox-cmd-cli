@@ -87,6 +87,8 @@ PROFILE_KEYS=(
   CASDOOR_REDIRECT_URI
   CASDOOR_STATE_URL
   TRANSFER_SIGNAL_URL
+  SOKETI_WS_URL
+  SOKETI_APP_KEY
   SENTRY_DSN
 )
 # Keep the explicit plugin/dlopen roots shared with the RPM ABI audit.

@@ -97,6 +97,8 @@ Debian/Ubuntu 仍使用上面的系统 gRPC/protobuf 和原 Focal SDK，未切�
 | `<ENV>_CASDOOR_REDIRECT_URI` | CLI 登录的 OAuth 回调地址 |
 | `<ENV>_CASDOOR_STATE_URL` | CLI 登录的 OAuth state 地址 |
 | `<ENV>_TRANSFER_SIGNAL_URL` | 加密文件传输的信令服务地址（`file-transfer-go`），供 `dv transfer recv`。留空则该环境下 `dv transfer recv` 不可用 |
+| `<ENV>_SOKETI_WS_URL` | Soketi 实时消息推送 WebSocket 基地址（正式环境 `wss://dsbox-api.dianshudata.com/message`，测试环境 `ws://49.232.246.86:6001`）。留空时自动降级为轮询同步 |
+| `<ENV>_SOKETI_APP_KEY` | Soketi 实时消息推送 App Key。留空时自动降级为轮询同步 |
 | `<ENV>_SENTRY_DSN` | 崩溃/错误上报的 Sentry DSN。留空即该环境完全不上报。两套通常填**同一个** DSN——Sentry 侧是同一个 project（`datasafebox-cmd-cli`），靠 `environment`（`production`/`test`）区分，与桌面客户端一致 |
 
 > 说明：所有端点均无默认值，缺省即注入空串。空端点仍可编译（便于纯编译验证），

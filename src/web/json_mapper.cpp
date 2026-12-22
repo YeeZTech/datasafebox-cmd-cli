@@ -196,6 +196,15 @@ QJsonObject ToJson(const bridge::InstanceStatusInfo& info) {
   return object;
 }
 
+QJsonObject ToJson(const bridge::DataChangeInfo& info) {
+  QJsonObject object;
+  object.insert(QStringLiteral("kind"), info.kind);
+  object.insert(QStringLiteral("eventType"), info.event_type);
+  object.insert(QStringLiteral("messageCode"), info.message_code);
+  object.insert(QStringLiteral("message"), info.message);
+  return object;
+}
+
 QString FormatBytes(quint64 bytes) {
   // 只此一份实现（utils），与 dv 的表格输出同源——同一个容量在命令行与网页上
   // 必须显示成同一个数。

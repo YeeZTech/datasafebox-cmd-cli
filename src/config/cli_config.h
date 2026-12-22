@@ -21,6 +21,9 @@ struct ServerProfile {
   // 加密文件点对点传输的信令服务（file-transfer-go）根地址。
   // 为空表示该环境未部署传输服务，`dv transfer recv` 在该环境下不可用。
   const char* transfer_signal_url;
+  // Soketi 实时消息推送 WebSocket 基地址与 App Key。任一为空时自动降级为轮询同步。
+  const char* soketi_ws_url;
+  const char* soketi_app_key;
   // 崩溃/错误上报的 Sentry DSN。为空表示该环境不上报（telemetry::Init 变 no-op）。
   // 两个环境通常填同一个 DSN——Sentry 侧是同一个 project，靠 environment 区分。
   const char* sentry_dsn;

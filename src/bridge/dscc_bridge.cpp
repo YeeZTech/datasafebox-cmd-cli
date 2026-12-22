@@ -226,14 +226,18 @@ bool DsccBridge::Ready() const {
   return assets_ != nullptr && loaded_env_ == cli_config::CurrentEnvId();
 }
 
+void DsccBridge::SetDataChangeCallback(DataChangeFn cb) { data_change_cb_ = std::move(cb); }
+
 bool DsccBridge::InitializeApp(QString* error) {
   if (!app_paths::EnsureDataRoot(error)) {
     return false;
   }
 
-  // SSO 用户查询与 OpenBao KMS 的服务地址必须在任何 DSCC 网络操作之前注入。
+  // SSO、OpenBao KMS 与 Soketi 推送端点必须在任何 DSCC 网络操作之前注入。
   const cli_config::ServerProfile& profile = cli_config::CurrentProfile();
   dscc::SetServiceEndpoints(QLatin1String(profile.sso_url), QLatin1String(profile.openbao_url));
+  dscc::SetSoketiEndpoint(QLatin1String(profile.soketi_ws_url),
+                          QLatin1String(profile.soketi_app_key));
   dscc::SetLogFilePath(app_paths::CoreLogPath());
 
   // 把 CoreLib 诊断镜像进 Sentry。没有这一步，核心失败就只存在于上面那个日志
@@ -324,6 +328,29 @@ bool DsccBridge::StartUserSession(const Session& session, QString* error, bool* 
     }
     return false;
   }
+  // 监听 CoreLib 实时推送与后台增量更新，供守护进程即时广播给 WebUI 订阅流。
+  QObject::connect(assets_.get(), &dscc::UserAssets::PushMessageReceived, assets_.get(),
+                   [this](const dscc::MessageInfo& msg, const QString& event_type) {
+                     if (!data_change_cb_) {
+                       return;
+                     }
+                     DataChangeNotification notice;
+                     notice.kind = QStringLiteral("message");
+                     notice.event_type = event_type;
+                     notice.message_code = msg.message_code;
+                     notice.message = msg.content;
+                     data_change_cb_(notice);
+                   });
+  QObject::connect(assets_.get(), &dscc::UserAssets::BackgroundDataUpdated, assets_.get(),
+                   [this]() {
+                     if (!data_change_cb_) {
+                       return;
+                     }
+                     DataChangeNotification notice;
+                     notice.kind = QStringLiteral("data_updated");
+                     data_change_cb_(notice);
+                   });
+
   // 记录本次会话初始化所用环境，供 Ready() 检测后续的 `dv config use` 切换。
   loaded_env_ = cli_config::CurrentEnvId();
   return true;

@@ -92,4 +92,64 @@ void EventDispatcher::RemoveSubscriber(const std::shared_ptr<EventSubscriber>& s
   }
 }
 
+void EventDispatcher::DataChangeSubscriber::Push(const dvagent::v1::DataChangeEvent& ev) {
+  std::lock_guard<std::mutex> lock(mutex_);
+  if (stopped_) {
+    return;
+  }
+  if (queue_.size() >= kMaxQueued) {
+    queue_.pop();
+  }
+  queue_.push(ev);
+  cv_.notify_one();
+}
+
+bool EventDispatcher::DataChangeSubscriber::WaitPop(dvagent::v1::DataChangeEvent* out,
+                                                    int timeout_ms) {
+  std::unique_lock<std::mutex> lock(mutex_);
+  if (!cv_.wait_for(lock, std::chrono::milliseconds(timeout_ms),
+                    [this]() { return stopped_ || !queue_.empty(); })) {
+    return false;
+  }
+  if (stopped_ && queue_.empty()) {
+    return false;
+  }
+  *out = queue_.front();
+  queue_.pop();
+  return true;
+}
+
+void EventDispatcher::DataChangeSubscriber::Stop() {
+  std::lock_guard<std::mutex> lock(mutex_);
+  stopped_ = true;
+  cv_.notify_all();
+}
+
+void EventDispatcher::OnDataChange(const dvagent::v1::DataChangeEvent& ev) {
+  std::lock_guard<std::mutex> lock(data_change_subs_mutex_);
+  for (const auto& sub : data_change_subscribers_) {
+    sub->Push(ev);
+  }
+}
+
+std::shared_ptr<EventDispatcher::DataChangeSubscriber> EventDispatcher::AddDataChangeSubscriber() {
+  auto sub = std::make_shared<DataChangeSubscriber>();
+  std::lock_guard<std::mutex> lock(data_change_subs_mutex_);
+  data_change_subscribers_.push_back(sub);
+  return sub;
+}
+
+void EventDispatcher::RemoveDataChangeSubscriber(const std::shared_ptr<DataChangeSubscriber>& sub) {
+  if (sub) {
+    sub->Stop();
+  }
+  std::lock_guard<std::mutex> lock(data_change_subs_mutex_);
+  for (auto it = data_change_subscribers_.begin(); it != data_change_subscribers_.end(); ++it) {
+    if (*it == sub) {
+      data_change_subscribers_.erase(it);
+      return;
+    }
+  }
+}
+
 }  // namespace daemon_rt

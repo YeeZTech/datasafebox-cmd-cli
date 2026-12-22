@@ -39,6 +39,8 @@ set(CASDOOR_STATE_URL "" CACHE STRING "Legacy single-env Casdoor state URL (fall
 set(OPENBAO_SERVICE_URL "" CACHE STRING "Legacy single-env OpenBao base URL (fallback)")
 
 set(TRANSFER_SIGNAL_URL "" CACHE STRING "Legacy single-env file transfer signaling base URL (fallback)")
+set(SOKETI_WS_URL "" CACHE STRING "Legacy single-env Soketi WebSocket base URL (fallback)")
+set(SOKETI_APP_KEY "" CACHE STRING "Legacy single-env Soketi app key (fallback)")
 
 # 崩溃/错误上报的 Sentry DSN。留空即完全关闭上报（telemetry::Init 变成 no-op），
 # 因此开发构建无需提供。test/prod 通常填同一个 DSN——Sentry 侧是同一个 project，
@@ -53,6 +55,8 @@ set(DV_ENV_KEYS
     CASDOOR_REDIRECT_URI
     CASDOOR_STATE_URL
     TRANSFER_SIGNAL_URL
+    SOKETI_WS_URL
+    SOKETI_APP_KEY
     SENTRY_DSN)
 
 foreach(env PROD TEST)

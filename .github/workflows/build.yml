@@ -137,6 +137,8 @@ jobs:
           PROD_CASDOOR_REDIRECT_URI: ${{ secrets.PROD_CASDOOR_REDIRECT_URI }}
           PROD_CASDOOR_STATE_URL: ${{ secrets.PROD_CASDOOR_STATE_URL }}
           PROD_TRANSFER_SIGNAL_URL: ${{ secrets.PROD_TRANSFER_SIGNAL_URL }}
+          PROD_SOKETI_WS_URL: ${{ secrets.PROD_SOKETI_WS_URL }}
+          PROD_SOKETI_APP_KEY: ${{ secrets.PROD_SOKETI_APP_KEY }}
           PROD_SENTRY_DSN: ${{ secrets.PROD_SENTRY_DSN }}
           TEST_DOMAIN_MGR_SERVICE_URL: ${{ secrets.TEST_DOMAIN_MGR_SERVICE_URL }}
           TEST_DIANSHU_SSO_SERVICE_URL: ${{ secrets.TEST_DIANSHU_SSO_SERVICE_URL }}
@@ -145,6 +147,8 @@ jobs:
           TEST_CASDOOR_REDIRECT_URI: ${{ secrets.TEST_CASDOOR_REDIRECT_URI }}
           TEST_CASDOOR_STATE_URL: ${{ secrets.TEST_CASDOOR_STATE_URL }}
           TEST_TRANSFER_SIGNAL_URL: ${{ secrets.TEST_TRANSFER_SIGNAL_URL }}
+          TEST_SOKETI_WS_URL: ${{ secrets.TEST_SOKETI_WS_URL }}
+          TEST_SOKETI_APP_KEY: ${{ secrets.TEST_SOKETI_APP_KEY }}
           TEST_SENTRY_DSN: ${{ secrets.TEST_SENTRY_DSN }}
         run: |
           set -euo pipefail
@@ -161,6 +165,8 @@ jobs:
               printf 'CASDOOR_REDIRECT_URI=%q\n' "$(printenv "${prefix}_CASDOOR_REDIRECT_URI")"
               printf 'CASDOOR_STATE_URL=%q\n' "$(printenv "${prefix}_CASDOOR_STATE_URL")"
               printf 'TRANSFER_SIGNAL_URL=%q\n' "$(printenv "${prefix}_TRANSFER_SIGNAL_URL")"
+              printf 'SOKETI_WS_URL=%q\n' "$(printenv "${prefix}_SOKETI_WS_URL" || true)"
+              printf 'SOKETI_APP_KEY=%q\n' "$(printenv "${prefix}_SOKETI_APP_KEY" || true)"
               # Sentry DSN 是可选的（留空 = 该环境不上报），所以在 secret 尚未
               # 创建、变量根本不存在时也不能让 set -e 把整个构建打掉。
               printf 'SENTRY_DSN=%q\n' "$(printenv "${prefix}_SENTRY_DSN" || true)"
@@ -438,6 +444,8 @@ jobs:
           PROD_CASDOOR_REDIRECT_URI: ${{ secrets.PROD_CASDOOR_REDIRECT_URI }}
           PROD_CASDOOR_STATE_URL: ${{ secrets.PROD_CASDOOR_STATE_URL }}
           PROD_TRANSFER_SIGNAL_URL: ${{ secrets.PROD_TRANSFER_SIGNAL_URL }}
+          PROD_SOKETI_WS_URL: ${{ secrets.PROD_SOKETI_WS_URL }}
+          PROD_SOKETI_APP_KEY: ${{ secrets.PROD_SOKETI_APP_KEY }}
           PROD_SENTRY_DSN: ${{ secrets.PROD_SENTRY_DSN }}
           TEST_DOMAIN_MGR_SERVICE_URL: ${{ secrets.TEST_DOMAIN_MGR_SERVICE_URL }}
           TEST_DIANSHU_SSO_SERVICE_URL: ${{ secrets.TEST_DIANSHU_SSO_SERVICE_URL }}
@@ -446,6 +454,8 @@ jobs:
           TEST_CASDOOR_REDIRECT_URI: ${{ secrets.TEST_CASDOOR_REDIRECT_URI }}
           TEST_CASDOOR_STATE_URL: ${{ secrets.TEST_CASDOOR_STATE_URL }}
           TEST_TRANSFER_SIGNAL_URL: ${{ secrets.TEST_TRANSFER_SIGNAL_URL }}
+          TEST_SOKETI_WS_URL: ${{ secrets.TEST_SOKETI_WS_URL }}
+          TEST_SOKETI_APP_KEY: ${{ secrets.TEST_SOKETI_APP_KEY }}
           TEST_SENTRY_DSN: ${{ secrets.TEST_SENTRY_DSN }}
         run: |
           set -euo pipefail
@@ -462,6 +472,8 @@ jobs:
               printf 'CASDOOR_REDIRECT_URI=%q\n' "$(printenv "${prefix}_CASDOOR_REDIRECT_URI")"
               printf 'CASDOOR_STATE_URL=%q\n' "$(printenv "${prefix}_CASDOOR_STATE_URL")"
               printf 'TRANSFER_SIGNAL_URL=%q\n' "$(printenv "${prefix}_TRANSFER_SIGNAL_URL")"
+              printf 'SOKETI_WS_URL=%q\n' "$(printenv "${prefix}_SOKETI_WS_URL" || true)"
+              printf 'SOKETI_APP_KEY=%q\n' "$(printenv "${prefix}_SOKETI_APP_KEY" || true)"
               # Sentry DSN 是可选的（留空 = 该环境不上报），所以在 secret 尚未
               # 创建、变量根本不存在时也不能让 set -e 把整个构建打掉。
               printf 'SENTRY_DSN=%q\n' "$(printenv "${prefix}_SENTRY_DSN" || true)"

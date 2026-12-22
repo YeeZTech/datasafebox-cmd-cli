@@ -106,12 +106,15 @@ export default function DomainDetailPage({
   domains,
   instances,
   session,
+  refreshVersion = 0,
   onDomainChanged,
 }: {
   domains: DomainInfo[];
   instances?: InstanceInfo[];
   /** 当前会话：创建方/申请方是本人时，认证名只能从这里取（后端不回填）。 */
   session?: SessionInfo | null;
+  /** 由外壳 SSE 实时推送递增，触发详情与审核队列即时静默刷新。 */
+  refreshVersion?: number;
   /** 任何安全域变更成功后调用，让外壳重新拉取（后端可能同时改了别的字段）。 */
   onDomainChanged?: () => void;
 }) {
@@ -707,8 +710,13 @@ export default function DomainDetailPage({
   };
 
   useEffect(() => {
+    if (!code || refreshVersion === 0) return;
+    tickRef.current();
+  }, [code, refreshVersion]);
+
+  useEffect(() => {
     if (!code) return;
-    const timer = setInterval(() => tickRef.current(), 15000);
+    const timer = setInterval(() => tickRef.current(), 60000);
     return () => clearInterval(timer);
   }, [code]);
 

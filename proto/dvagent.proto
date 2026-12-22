@@ -61,9 +61,10 @@ service DvAgent {
   rpc ReadAllMessages(Empty) returns (StatusReply);
   rpc DeleteMessage(MessageRef) returns (StatusReply);
 
-  // ---- realtime streams (kernel events / instance runtime state) ----
+  // ---- realtime streams (kernel events / instance runtime state / data changes) ----
   rpc StreamEvents(StreamEventsRequest) returns (stream Event);
   rpc StreamInstanceStatus(InstanceRef) returns (stream InstanceStatus);
+  rpc StreamDataChanges(Empty) returns (stream DataChangeEvent);
 
   // ---- 点对点文件传输：发送端 ----
   // 接收端是 `dv transfer recv <取件码>`，它在 dv 进程内直连、不经过守护进程
@@ -491,6 +492,15 @@ message InstanceStatus {
   // 保活帧，语义同 Event.heartbeat：状态字段仍然填的是当前真实状态，
   // 只是这一帧是心跳驱动而非状态变化驱动。
   bool heartbeat = 6;
+}
+
+// CoreLib Soketi 实时推送或后台同步落库后的轻量变更通知，供 WebUI 秒级刷新。
+message DataChangeEvent {
+  string kind = 1;          // "message" | "data_updated"
+  string event_type = 2;    // 如 "MSG_CREATE_INSTANCE"，非消息事件为空
+  string message_code = 3;  // kind == "message" 时填充
+  string message = 4;       // kind == "message" 时填充
+  bool heartbeat = 5;       // 保活帧，语义同 Event.heartbeat
 }
 
 // ---- 点对点文件传输（发送端）----

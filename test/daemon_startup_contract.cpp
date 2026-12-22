@@ -138,6 +138,26 @@ int main(int argc, char* argv[]) {
                   "RestoreSession must not open meta.db for an expired JWT");
   }
 
+  // ---- 4. EventDispatcher data-change fan-out for Soketi / SSE ----
+  {
+    daemon_rt::EventDispatcher dispatcher;
+    auto sub = dispatcher.AddDataChangeSubscriber();
+    dvagent::v1::DataChangeEvent pushed;
+    pushed.set_kind("message");
+    pushed.set_event_type("MSG_CREATE_INSTANCE");
+    pushed.set_message_code("M_TEST_1");
+    pushed.set_message("hello");
+    dispatcher.OnDataChange(pushed);
+
+    dvagent::v1::DataChangeEvent received;
+    CHECK_OR_FAIL(sub->WaitPop(&received, 500), "expected data change event");
+    CHECK_OR_FAIL(received.kind() == "message", "kind mismatch");
+    CHECK_OR_FAIL(received.event_type() == "MSG_CREATE_INSTANCE", "event_type mismatch");
+    CHECK_OR_FAIL(received.message_code() == "M_TEST_1", "message_code mismatch");
+    dispatcher.RemoveDataChangeSubscriber(sub);
+    CHECK_OR_FAIL(!sub->WaitPop(&received, 10), "stopped subscriber should not pop");
+  }
+
   std::cout << "daemon_startup_contract: ok" << std::endl;
   return 0;
 }

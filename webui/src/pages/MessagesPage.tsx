@@ -17,7 +17,13 @@ function formatDate(text: string): string {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 }
 
-export default function MessagesPage({ onMessagesChanged }: { onMessagesChanged?: () => void }) {
+export default function MessagesPage({
+  refreshVersion = 0,
+  onMessagesChanged,
+}: {
+  refreshVersion?: number;
+  onMessagesChanged?: () => void;
+}) {
   const t = useT();
   const [messages, setMessages] = useState<MessageInfo[]>([]);
   const [error, setError] = useState("");
@@ -34,7 +40,7 @@ export default function MessagesPage({ onMessagesChanged }: { onMessagesChanged?
       })
       .catch((e: ApiError) => setError(e.message));
   }
-  useEffect(reload, []);
+  useEffect(reload, [refreshVersion]);
 
   const filtered = useMemo(
     () => (filter === "unread" ? messages.filter((m) => m.unread) : messages),
