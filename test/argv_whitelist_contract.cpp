@@ -133,6 +133,53 @@ int main(int argc, char* argv[]) {
   }
 
   {
+    // argv[0] 已按主程序哈希锁定，--arg-file 0 / --no-arg-file 0 必须拒绝。
+    bridge::ArgvWhitelistInput arg0;
+    arg0.argv = {interpreter, S(script)};
+    arg0.file_indexes = {0};
+    CHECK_OR_FAIL(!bridge::BuildArgvWhitelistSpec(arg0).ok, "--arg-file 0 must be refused");
+
+    bridge::ArgvWhitelistInput no_arg0;
+    no_arg0.argv = {interpreter, S(script)};
+    no_arg0.no_file_indexes = {0};
+    CHECK_OR_FAIL(!bridge::BuildArgvWhitelistSpec(no_arg0).ok, "--no-arg-file 0 must be refused");
+  }
+
+  {
+    // --no-arg-file 越界下标及负下标不能静默忽略。
+    bridge::ArgvWhitelistInput past_end;
+    past_end.argv = {interpreter, S(script)};
+    past_end.no_file_indexes = {99};
+    CHECK_OR_FAIL(!bridge::BuildArgvWhitelistSpec(past_end).ok,
+                  "--no-arg-file pointing past the end must be refused");
+
+    bridge::ArgvWhitelistInput negative;
+    negative.argv = {interpreter, S(script)};
+    negative.no_file_indexes = {-1};
+    CHECK_OR_FAIL(!bridge::BuildArgvWhitelistSpec(negative).ok,
+                  "--no-arg-file with negative index must be refused");
+  }
+
+  {
+    // 同一下标同时出现在 --arg-file 和 --no-arg-file 必须报冲突，不能静默吞掉显式锁。
+    bridge::ArgvWhitelistInput conflict;
+    conflict.argv = {interpreter, S(script)};
+    conflict.file_indexes = {1};
+    conflict.no_file_indexes = {1};
+    CHECK_OR_FAIL(!bridge::BuildArgvWhitelistSpec(conflict).ok,
+                  "conflicting --arg-file and --no-arg-file must be refused");
+  }
+
+  {
+    // 空字符串参数被 --arg-file 点名时应安全拒绝而不是越界崩溃。
+    bridge::ArgvWhitelistInput empty_arg;
+    empty_arg.argv = {interpreter, ""};
+    empty_arg.file_indexes = {1};
+    CHECK_OR_FAIL(!bridge::BuildArgvWhitelistSpec(empty_arg).ok,
+                  "--arg-file pointing to empty string must be refused");
+  }
+
+  {
     // 空命令行、不存在的程序：都要给出可操作的报错。
     bridge::ArgvWhitelistInput empty;
     CHECK_OR_FAIL(!bridge::BuildArgvWhitelistSpec(empty).ok, "an empty command line is refused");

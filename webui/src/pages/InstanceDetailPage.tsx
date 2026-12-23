@@ -355,7 +355,7 @@ function PendingPage({ instance, onDeleted }: { instance: InstanceInfo; onDelete
  *
  * 文件路径一律是**守护进程所在主机**上的绝对路径，经服务端文件选择器取得。
  */
-function RunningPage({ instance, onChanged }: { instance: InstanceInfo; onChanged?: () => void }) {
+function RunningPage({ instance, refreshVersion = 0, onChanged }: { instance: InstanceInfo; refreshVersion?: number; onChanged?: () => void }) {
   const t = useT();
   const navigate = useNavigate();
   // 提示语的成败由调用方显式声明，不从文案里猜——错误消息里同样可能出现"已"。
@@ -492,7 +492,7 @@ function RunningPage({ instance, onChanged }: { instance: InstanceInfo; onChange
       })
       .catch((e: ApiError) => setWhitelistError(e.message));
   }
-  useEffect(loadWhitelistApplications, [instance.instanceCode, instance.domainCode, whitelistApplyFilesKey]);
+  useEffect(loadWhitelistApplications, [instance.instanceCode, instance.domainCode, whitelistApplyFilesKey, refreshVersion]);
 
   async function handleRemoveWhitelist(code: string) {
     setPendingRemoveCode(null);
@@ -569,7 +569,7 @@ function RunningPage({ instance, onChanged }: { instance: InstanceInfo; onChange
       })
       .catch((e: ApiError) => setExportError(e.message));
   }
-  useEffect(loadExportApplications, [instance.instanceCode, instance.domainCode]);
+  useEffect(loadExportApplications, [instance.instanceCode, instance.domainCode, refreshVersion]);
 
   async function handleStartImport() {
     if (!importPath || importing) return;
@@ -1891,7 +1891,7 @@ export default function InstanceDetailPage({ instances, session, refreshVersion 
     case "pending":
       return <PendingPage instance={instance} onDeleted={onUpdateInstance} />;
     case "running":
-      return <RunningPage instance={instance} onChanged={handleChanged} />;
+      return <RunningPage instance={instance} refreshVersion={refreshVersion} onChanged={handleChanged} />;
     // 终态三兄弟共用只读详情页：EndedPage 直接展示状态徽标，不写死文案。
     // 后端的实例状态是 0-6，4/5/6 分别是已结束/已暂停/已过期——5 是欠费停服
     // （BillingScheduleTask 的 arrearsEnforceJob 把运行中压过来的），6 是授权到期。

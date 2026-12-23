@@ -146,6 +146,9 @@ class DvAgentServiceImpl final : public dvagent::v1::DvAgent::Service {
                                 dvagent::v1::BlockDeviceListReply*) override;
   grpc::Status ResolvePath(grpc::ServerContext*, const dvagent::v1::ResolvePathRequest*,
                            dvagent::v1::ResolvePathReply*) override;
+  grpc::Status ResolveArgvWhitelist(grpc::ServerContext*,
+                                    const dvagent::v1::ResolveArgvWhitelistRequest*,
+                                    dvagent::v1::ResolveArgvWhitelistReply*) override;
 
   // db (hidden maintenance: dump the encrypted local domain DB)
   grpc::Status ListDbTables(grpc::ServerContext*, const dvagent::v1::Empty*,

@@ -8,11 +8,11 @@
 #include <algorithm>
 #include <cmath>
 #include <functional>
+#include <limits>
 #include <optional>
 
 #include <httplib.h>
 
-#include "bridge/argv_whitelist_input.h"
 #include "utils/expire_date.h"
 #include "utils/utils.h"
 #include "web/instance_create_policy.h"
@@ -335,6 +335,105 @@ void RegisterDomainRoutes(httplib::Server* server, const cli_support::AppContext
 
 // ---- 实例 ----
 
+// 解析 Web API 的细粒度白名单输入，并交由守护进程（dvagentd）完成路径解析与自动
+// 内容锁定探测：dvwebd 以非 root + ProtectHome/PrivateTmp 运行，无法可靠读取宿主
+// /root 或 /tmp 下的脚本文件，必须由守护进程在宿主文件视图下统一判定。
+bool ParseIndexArrayField(const QJsonObject& body, const QString& field_name, std::vector<int>* out,
+                          QString* error) {
+  if (!body.contains(field_name) || body.value(field_name).isNull()) {
+    return true;
+  }
+  const QJsonValue raw = body.value(field_name);
+  if (!raw.isArray()) {
+    *error = field_name + QStringLiteral(" 必须为整数数组");
+    return false;
+  }
+  for (const QJsonValue& value : raw.toArray()) {
+    if (!value.isDouble()) {
+      *error = field_name + QStringLiteral(" 中的元素必须是整数");
+      return false;
+    }
+    const double number = value.toDouble();
+    if (!std::isfinite(number) || std::floor(number) != number ||
+        number < static_cast<double>(std::numeric_limits<int>::min()) ||
+        number > static_cast<double>(std::numeric_limits<int>::max())) {
+      *error = field_name + QStringLiteral(" 中的元素必须是整数");
+      return false;
+    }
+    out->push_back(static_cast<int>(number));
+  }
+  return true;
+}
+
+bool ParseMatchModeField(const QJsonObject& body, const QString& field_name, bool* allow_extra_args,
+                         QString* error) {
+  *allow_extra_args = false;
+  if (!body.contains(field_name) || body.value(field_name).isNull()) {
+    return true;
+  }
+  const QJsonValue raw = body.value(field_name);
+  if (!raw.isString()) {
+    *error = field_name + QStringLiteral(" 仅支持 exact 或 prefix");
+    return false;
+  }
+  const QString mode = raw.toString().trimmed();
+  if (mode.isEmpty() || mode == QStringLiteral("exact")) {
+    *allow_extra_args = false;
+    return true;
+  }
+  if (mode == QStringLiteral("prefix")) {
+    *allow_extra_args = true;
+    return true;
+  }
+  *error = field_name + QStringLiteral(" 仅支持 exact 或 prefix，收到: ") + mode;
+  return false;
+}
+
+bool ParseAndResolveWebArgvWhitelist(const cli_support::AppContext& ctx, const QJsonObject& body,
+                                     const QString& argv_field, const QString& match_mode_field,
+                                     const QString& arg_files_field,
+                                     const QString& no_arg_files_field,
+                                     const QString& exec_path_override,
+                                     dscc::ArgvWhitelistSpec* spec_out, QString* exec_path_out,
+                                     int* error_code, QString* error_message) {
+  const QJsonValue raw_argv = body.value(argv_field);
+  if (!raw_argv.isArray()) {
+    *error_code = 2;
+    *error_message = argv_field + QStringLiteral(" 必须为字符串数组");
+    return false;
+  }
+  bridge::DsccBridge::ArgvWhitelistResolveInput resolve_input;
+  for (const QJsonValue& value : raw_argv.toArray()) {
+    if (!value.isString()) {
+      *error_code = 2;
+      *error_message = argv_field + QStringLiteral(" 中的每一项都必须是字符串");
+      return false;
+    }
+    resolve_input.argv.push_back(value.toString().toStdString());
+  }
+  QString parse_error;
+  if (!ParseMatchModeField(body, match_mode_field, &resolve_input.allow_extra_args, &parse_error) ||
+      !ParseIndexArrayField(body, arg_files_field, &resolve_input.file_indexes, &parse_error) ||
+      !ParseIndexArrayField(body, no_arg_files_field, &resolve_input.no_file_indexes,
+                            &parse_error)) {
+    *error_code = 2;
+    *error_message = parse_error;
+    return false;
+  }
+  resolve_input.exec_path_override = exec_path_override.toStdString();
+
+  bridge::OpResult resolve_status;
+  const auto resolved = ctx.bridge.ResolveArgvWhitelist(resolve_input, &resolve_status);
+  if (!resolved.has_value()) {
+    *error_code = resolve_status.code == 0 ? 2 : resolve_status.code;
+    *error_message = resolve_status.error;
+    return false;
+  }
+  *spec_out = resolved->spec;
+  *exec_path_out = QString::fromStdString(resolved->exec_path);
+  return true;
+}
+
 void RegisterInstanceRoutes(httplib::Server* server, const cli_support::AppContext& ctx) {
   server->Get("/api/instances", [ctx](const httplib::Request& req, httplib::Response& res) {
     Guarded(ctx, req, res, [&ctx, &req](const GuardOutcome& guard, httplib::Response& r) {
@@ -413,27 +512,20 @@ void RegisterInstanceRoutes(httplib::Server* server, const cli_support::AppConte
         return;
       }
       QString whitelist = body.value(QStringLiteral("whitelistPath")).toString().trimmed();
-      // 随实例下发的白名单同样可以被钉在一条命令行上，规则与 add-whitelist 一致。
+      // 随实例下发的白名单同样可以被钉在一条命令行上，由守护进程统一解析与校验。
       dscc::ArgvWhitelistSpec whitelist_argv_spec;
-      if (body.contains(QStringLiteral("whitelistArgv"))) {
-        bridge::ArgvWhitelistInput argv_input;
-        for (const QJsonValue& value : body.value(QStringLiteral("whitelistArgv")).toArray()) {
-          argv_input.argv.push_back(value.toString().toStdString());
-        }
-        argv_input.allow_extra_args =
-            body.value(QStringLiteral("whitelistMatchMode")).toString() == QStringLiteral("prefix");
-        argv_input.exec_path_override = whitelist.toStdString();
-        for (const QJsonValue& value :
-             body.value(QStringLiteral("whitelistArgFileIndexes")).toArray()) {
-          argv_input.file_indexes.push_back(value.toInt(-1));
-        }
-        const bridge::ArgvWhitelistParse parse = bridge::BuildArgvWhitelistSpec(argv_input);
-        if (!parse.ok) {
-          SetError(&r, 2, QString::fromStdString(parse.error));
+      if (body.contains(QStringLiteral("whitelistArgv")) &&
+          !body.value(QStringLiteral("whitelistArgv")).isNull()) {
+        int err_code = 2;
+        QString err_msg;
+        if (!ParseAndResolveWebArgvWhitelist(
+                ctx, body, QStringLiteral("whitelistArgv"), QStringLiteral("whitelistMatchMode"),
+                QStringLiteral("whitelistArgFileIndexes"),
+                QStringLiteral("whitelistNoArgFileIndexes"), whitelist, &whitelist_argv_spec,
+                &whitelist, &err_code, &err_msg)) {
+          SetError(&r, err_code, err_msg);
           return;
         }
-        whitelist_argv_spec = parse.spec;
-        whitelist = QString::fromStdString(parse.exec_path);
       }
       // 与 CLI 的非交互分支同一条规矩：网关没法弹确认框，就不替调用方默默接受一个
       // 它没看到的默认期限，而是要求显式给出。
@@ -509,29 +601,18 @@ void RegisterInstanceRoutes(httplib::Server* server, const cli_support::AppConte
       }
       QString path = body.value(QStringLiteral("path")).toString().trimmed();
       // argv 给出时按命令行授权（细粒度），否则沿用只按可执行文件路径授权的老
-      // 语义。两条入口共用 bridge::BuildArgvWhitelistSpec，与 CLI 判定一致。
+      // 语义。交由守护进程解析，确保与 CLI 共享同一宿主文件视图与校验规则。
       dscc::ArgvWhitelistSpec argv_spec;
-      if (body.contains(QStringLiteral("argv"))) {
-        bridge::ArgvWhitelistInput argv_input;
-        for (const QJsonValue& value : body.value(QStringLiteral("argv")).toArray()) {
-          argv_input.argv.push_back(value.toString().toStdString());
-        }
-        argv_input.allow_extra_args =
-            body.value(QStringLiteral("matchMode")).toString() == QStringLiteral("prefix");
-        argv_input.exec_path_override = path.toStdString();
-        for (const QJsonValue& value : body.value(QStringLiteral("argFileIndexes")).toArray()) {
-          argv_input.file_indexes.push_back(value.toInt(-1));
-        }
-        for (const QJsonValue& value : body.value(QStringLiteral("noArgFileIndexes")).toArray()) {
-          argv_input.no_file_indexes.push_back(value.toInt(-1));
-        }
-        const bridge::ArgvWhitelistParse parse = bridge::BuildArgvWhitelistSpec(argv_input);
-        if (!parse.ok) {
-          SetError(&r, 2, QString::fromStdString(parse.error));
+      if (body.contains(QStringLiteral("argv")) && !body.value(QStringLiteral("argv")).isNull()) {
+        int err_code = 2;
+        QString err_msg;
+        if (!ParseAndResolveWebArgvWhitelist(
+                ctx, body, QStringLiteral("argv"), QStringLiteral("matchMode"),
+                QStringLiteral("argFileIndexes"), QStringLiteral("noArgFileIndexes"), path,
+                &argv_spec, &path, &err_code, &err_msg)) {
+          SetError(&r, err_code, err_msg);
           return;
         }
-        argv_spec = parse.spec;
-        path = QString::fromStdString(parse.exec_path);
       }
       if (path.isEmpty()) {
         SetError(&r, 2, QStringLiteral("path 不能为空（或用 argv 给出完整命令行）"));

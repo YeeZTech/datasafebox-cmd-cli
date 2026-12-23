@@ -6,7 +6,11 @@
 #include <string>
 #include <vector>
 
+#ifdef DVAGENT_DAEMON_BUILD
+#include "dscc/core/interface/user_assets.h"
+#else
 #include "cli/sdk_facade.h"
+#endif
 
 // 把用户写的一条命令行变成可提交的细粒度白名单规格。
 //

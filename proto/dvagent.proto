@@ -106,6 +106,11 @@ service DvAgent {
   // （dscc::storage::ResolveInstancePath），客户端不再用 "/mnt/" 前缀去反推。
   rpc ResolvePath(ResolvePathRequest) returns (ResolvePathReply);
 
+  // 解析并校验细粒度白名单命令行（含自动内容锁定文件探测）。
+  // 放在守护进程而非 dvwebd：后者以 dvweb 用户 + ProtectHome=true + PrivateTmp=true 运行，
+  // 无法访问 /root、受保护目录或宿主 /tmp 下的脚本，会导致自动内容锁被静默跳过。
+  rpc ResolveArgvWhitelist(ResolveArgvWhitelistRequest) returns (ResolveArgvWhitelistReply);
+
   // ---- db (hidden maintenance: inspect the encrypted local domain DB) ----
   // The per-user domain.db is WCDB-encrypted; only the daemon (which holds the
   // CoreLib-resolved cipher credential and keeps the DB open) can read it. These
@@ -582,6 +587,22 @@ message ResolvePathReply {
   bool mounted = 5;
   // 路径正好是挂载点本身，而不是它下面的子路径。
   bool is_mount_root = 6;
+}
+
+message ResolveArgvWhitelistRequest {
+  repeated string argv = 1;
+  bool allow_extra_args = 2;
+  repeated int32 arg_file_indexes = 3;
+  repeated int32 no_arg_file_indexes = 4;
+  string exec_path_override = 5;
+}
+
+message ResolveArgvWhitelistReply {
+  StatusReply status = 1;
+  string exec_path = 2;
+  ArgvWhitelist argv_whitelist = 3;
+  repeated uint32 auto_detected_file_indexes = 4;
+  repeated uint32 relative_path_indexes = 5;
 }
 
 // ---- 本地操作记录 ----

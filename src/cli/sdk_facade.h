@@ -484,6 +484,24 @@ class DsccBridge {
   };
   std::optional<PathResolution> ResolvePath(const QString& path, OpResult* status = nullptr) const;
 
+  // 在守护进程侧解析并校验细粒度白名单命令行（与 dvagentd 同文件视图，避免
+  // dvwebd 受 ProtectHome/PrivateTmp 限制漏锁 /root 或宿主 /tmp 下的脚本）。
+  struct ArgvWhitelistResolveInput {
+    std::vector<std::string> argv;
+    bool allow_extra_args = false;
+    std::vector<int> file_indexes;
+    std::vector<int> no_file_indexes;
+    std::string exec_path_override;
+  };
+  struct ArgvWhitelistResolution {
+    std::string exec_path;
+    dscc::ArgvWhitelistSpec spec;
+    QList<int> auto_detected_file_indexes;
+    QList<int> relative_path_indexes;
+  };
+  std::optional<ArgvWhitelistResolution> ResolveArgvWhitelist(
+      const ArgvWhitelistResolveInput& input, OpResult* status = nullptr) const;
+
   static constexpr int kSyncTimeoutMs = 20 * 1000;
   static constexpr int kOpTimeoutMs = 120 * 1000;
 

@@ -1150,6 +1150,51 @@ std::optional<DsccBridge::PathResolution> DsccBridge::ResolvePath(const QString&
   return out;
 }
 
+std::optional<DsccBridge::ArgvWhitelistResolution> DsccBridge::ResolveArgvWhitelist(
+    const ArgvWhitelistResolveInput& input, OpResult* status) const {
+  dvagent::v1::ResolveArgvWhitelistRequest req;
+  for (const std::string& arg : input.argv) {
+    req.add_argv(arg);
+  }
+  req.set_allow_extra_args(input.allow_extra_args);
+  for (const int index : input.file_indexes) {
+    req.add_arg_file_indexes(index);
+  }
+  for (const int index : input.no_file_indexes) {
+    req.add_no_arg_file_indexes(index);
+  }
+  req.set_exec_path_override(input.exec_path_override);
+
+  dvagent::v1::ResolveArgvWhitelistReply reply;
+  auto ctx = Impl::Context(kOpTimeoutMs);
+  const auto st = impl_->stub->ResolveArgvWhitelist(ctx.get(), req, &reply);
+  if (status) {
+    *status = st.ok() ? FromStatus(reply.status()) : Unreachable(st);
+  }
+  if (!st.ok() || reply.status().code() != 0) {
+    return std::nullopt;
+  }
+
+  ArgvWhitelistResolution out;
+  out.exec_path = reply.exec_path();
+  for (const auto& arg : reply.argv_whitelist().argv()) {
+    out.spec.argv.push_back(Q(arg));
+  }
+  if (!out.spec.argv.isEmpty()) {
+    out.spec.match_mode = static_cast<int>(reply.argv_whitelist().match_mode());
+    for (const uint32_t index : reply.argv_whitelist().arg_file_indexes()) {
+      out.spec.arg_file_indexes.push_back(static_cast<int>(index));
+    }
+  }
+  for (const uint32_t index : reply.auto_detected_file_indexes()) {
+    out.auto_detected_file_indexes.push_back(static_cast<int>(index));
+  }
+  for (const uint32_t index : reply.relative_path_indexes()) {
+    out.relative_path_indexes.push_back(static_cast<int>(index));
+  }
+  return out;
+}
+
 QList<BlockDeviceInfo> DsccBridge::ListBlockDevices(OpResult* status) const {
   dvagent::v1::Empty req;
   dvagent::v1::BlockDeviceListReply reply;

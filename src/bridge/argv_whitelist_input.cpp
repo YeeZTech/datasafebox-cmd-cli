@@ -2,7 +2,11 @@
 
 #include <QFileInfo>
 #include <algorithm>
+#include <cerrno>
 #include <cstdlib>
+#ifndef _WIN32
+#include <sys/stat.h>
+#endif
 
 #include "utils/utils.h"
 
@@ -11,9 +15,32 @@ namespace {
 
 QString ToQ(const std::string& value) { return QString::fromStdString(value); }
 
-bool IsExistingRegularFile(const std::string& path) {
+enum class FileProbe { kRegularFile, kNotRegularFile, kNotFound, kPermissionDenied };
+
+FileProbe ProbeFile(const std::string& path) {
+  if (path.empty()) {
+    return FileProbe::kNotFound;
+  }
+#ifndef _WIN32
+  struct stat st {};
+  if (::stat(path.c_str(), &st) == 0) {
+    return S_ISREG(st.st_mode) ? FileProbe::kRegularFile : FileProbe::kNotRegularFile;
+  }
+  if (errno == EACCES || errno == EPERM) {
+    return FileProbe::kPermissionDenied;
+  }
+  return FileProbe::kNotFound;
+#else
   const QFileInfo info(ToQ(path));
-  return info.exists() && info.isFile();
+  if (!info.exists()) {
+    return FileProbe::kNotFound;
+  }
+  return info.isFile() ? FileProbe::kRegularFile : FileProbe::kNotRegularFile;
+#endif
+}
+
+bool IsExistingRegularFile(const std::string& path) {
+  return ProbeFile(path) == FileProbe::kRegularFile;
 }
 
 // 任何 POSIX shell 下都不需要引号的字符。
@@ -121,11 +148,12 @@ std::string ResolveExecutablePath(const std::string& program) {
     return utils::CanonicalizePath(program);
   }
   // 裸程序名按 shell 的规矩在 PATH 里找：用户敲的就是这个，解析结果也该是这个。
+  // systemd 服务环境可能未设置 PATH，回退到标准系统可执行目录。
   const char* path_env = std::getenv("PATH");
-  if (path_env == nullptr) {
-    return std::string();
-  }
-  const std::string paths(path_env);
+  const std::string paths =
+      (path_env != nullptr && *path_env != '\0')
+          ? std::string(path_env)
+          : std::string("/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin");
   size_t begin = 0;
   while (begin <= paths.size()) {
     const size_t end = paths.find(':', begin);
@@ -166,7 +194,12 @@ ArgvWhitelistParse BuildArgvWhitelistSpec(const ArgvWhitelistInput& input) {
                   "（不在 PATH 中，请写成绝对路径，或用 -p 指定）";
     return parse;
   }
-  if (!IsExistingRegularFile(parse.exec_path)) {
+  const FileProbe exec_probe = ProbeFile(parse.exec_path);
+  if (exec_probe == FileProbe::kPermissionDenied) {
+    parse.error = "无法访问可执行文件（权限不足）: " + parse.exec_path;
+    return parse;
+  }
+  if (exec_probe != FileProbe::kRegularFile) {
     parse.error = "应用程序不存在或不是普通文件: " + parse.exec_path;
     return parse;
   }
@@ -189,23 +222,47 @@ ArgvWhitelistParse BuildArgvWhitelistSpec(const ArgvWhitelistInput& input) {
     return std::find(list.begin(), list.end(), index) != list.end();
   };
   for (const int index : input.file_indexes) {
+    if (index == 0) {
+      parse.error = "--arg-file 不能指定下标 0：argv[0] 是程序本身，已按可执行文件哈希锁定";
+      return parse;
+    }
     if (index < 0 || static_cast<size_t>(index) >= input.argv.size()) {
       parse.error = "--arg-file " + std::to_string(index) + " 指向的参数不存在";
       return parse;
     }
-    if (input.argv[static_cast<size_t>(index)].front() != '/') {
+    const std::string& argument = input.argv[static_cast<size_t>(index)];
+    if (argument.empty() || argument.front() != '/') {
       // 不替用户改成绝对路径：那样 argv 就和进程实际传的对不上，白名单永远命中
       // 不了。必须让用户自己改写命令行，并以同样的写法启动程序。
-      parse.error = "第 " + std::to_string(index) + " 个参数 \"" +
-                    input.argv[static_cast<size_t>(index)] +
+      parse.error = "第 " + std::to_string(index) + " 个参数 \"" + argument +
                     "\" 要按内容锁定就必须写成绝对路径："
                     "内核侧没有调用方的工作目录，解析不了相对路径。"
                     "请把命令行改成绝对路径，并以同样的写法启动程序";
       return parse;
     }
+    if (ProbeFile(argument) == FileProbe::kPermissionDenied) {
+      parse.error = "无法访问第 " + std::to_string(index) + " 个参数路径 \"" + argument +
+                    "\"（权限不足），无法按内容锁定";
+      return parse;
+    }
+  }
+  for (const int index : input.no_file_indexes) {
+    if (index == 0) {
+      parse.error = "--no-arg-file 不能指定下标 0：argv[0] 是程序本身，已按可执行文件哈希锁定";
+      return parse;
+    }
+    if (index < 0 || static_cast<size_t>(index) >= input.argv.size()) {
+      parse.error = "--no-arg-file " + std::to_string(index) + " 指向的参数不存在";
+      return parse;
+    }
+    if (named(input.file_indexes, index)) {
+      parse.error = "第 " + std::to_string(index) +
+                    " 个参数同时出现在 --arg-file 与 --no-arg-file 中，二者冲突";
+      return parse;
+    }
   }
 
-  for (int i = 0; i < static_cast<int>(input.argv.size()); ++i) {
+  for (int i = 1; i < static_cast<int>(input.argv.size()); ++i) {
     if (named(input.no_file_indexes, i)) {
       continue;
     }
@@ -213,12 +270,17 @@ ArgvWhitelistParse BuildArgvWhitelistSpec(const ArgvWhitelistInput& input) {
       parse.spec.arg_file_indexes.push_back(i);
       continue;
     }
-    // argv[0] 是程序本身，已按可执行文件哈希锁定，不重复登记。
-    if (i == 0) {
-      continue;
-    }
     const std::string& argument = input.argv[static_cast<size_t>(i)];
-    if (!IsExistingRegularFile(argument)) {
+    const FileProbe probe = ProbeFile(argument);
+    if (probe == FileProbe::kPermissionDenied) {
+      // 权限不足时不能当作"文件不存在"静默放行，否则自动内容锁会被绕过。
+      parse.error = "无法访问第 " + std::to_string(i) + " 个参数路径 \"" + argument +
+                    "\"（权限不足），无法判断是否需要按内容锁定；"
+                    "请调整权限或显式使用 --no-arg-file " +
+                    std::to_string(i);
+      return parse;
+    }
+    if (probe != FileProbe::kRegularFile) {
       continue;
     }
     if (argument.front() != '/') {

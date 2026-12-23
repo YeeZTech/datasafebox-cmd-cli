@@ -18,6 +18,7 @@
 
 #include <sys/stat.h>
 
+#include "bridge/argv_whitelist_input.h"
 #include "bridge/jwt_claims.h"
 #include "bridge/session_proto.h"
 #include "bridge/session_store.h"
@@ -818,6 +819,9 @@ grpc::Status DvAgentServiceImpl::AddWhitelist(grpc::ServerContext*,
     // 刷新便能直接读取完整记录，而不需要按时间猜测后端何时同步完。
     if (result.ok) {
       bridge_.SyncData();
+      dvagent::v1::DataChangeEvent ev;
+      ev.set_kind("data_updated");
+      dispatcher_.OnDataChange(ev);
     }
     return grpc::Status::OK;
   });
@@ -839,8 +843,14 @@ grpc::Status DvAgentServiceImpl::RemoveWhitelist(grpc::ServerContext*,
     if (existing.has_value() && !EnsureInstanceLocal(*existing, "移除白名单", reply)) {
       return grpc::Status::OK;
     }
-    SetFromOp(reply, bridge_.RemoveWhitelistFromInstance(instance_code,
-                                                         QString::fromStdString(req->file_code())));
+    const auto result = bridge_.RemoveWhitelistFromInstance(
+        instance_code, QString::fromStdString(req->file_code()));
+    SetFromOp(reply, result);
+    if (result.ok) {
+      dvagent::v1::DataChangeEvent ev;
+      ev.set_kind("data_updated");
+      dispatcher_.OnDataChange(ev);
+    }
     return grpc::Status::OK;
   });
 }
@@ -1213,6 +1223,12 @@ grpc::Status DvAgentServiceImpl::ExportFile(grpc::ServerContext*,
     const auto result =
         bridge_.ExportFileFromInstance(QString::fromStdString(req->instance_code()),
                                        QString::fromStdString(source.canonical_path));
+    if (result.ok) {
+      bridge_.SyncData();
+      dvagent::v1::DataChangeEvent ev;
+      ev.set_kind("data_updated");
+      dispatcher_.OnDataChange(ev);
+    }
     dvagent::v1::Progress fin;
     fin.set_finished(true);
     SetFromOp(fin.mutable_status(), result);
@@ -1822,6 +1838,53 @@ grpc::Status DvAgentServiceImpl::ResolvePath(grpc::ServerContext*,
     reply->set_mount_point(info.mount_point);
     reply->set_mounted(info.mounted);
     reply->set_is_mount_root(info.is_mount_root);
+    SetOk(reply->mutable_status());
+    return grpc::Status::OK;
+  });
+}
+
+grpc::Status DvAgentServiceImpl::ResolveArgvWhitelist(
+    grpc::ServerContext*, const dvagent::v1::ResolveArgvWhitelistRequest* req,
+    dvagent::v1::ResolveArgvWhitelistReply* reply) {
+  std::lock_guard<std::mutex> lock(op_mutex_);
+  return executor_.Run([&]() -> grpc::Status {
+    if (!EnsureSession(reply->mutable_status())) {
+      return grpc::Status::OK;
+    }
+    bridge::ArgvWhitelistInput input;
+    for (const auto& arg : req->argv()) {
+      input.argv.push_back(arg);
+    }
+    input.allow_extra_args = req->allow_extra_args();
+    for (const int32_t index : req->arg_file_indexes()) {
+      input.file_indexes.push_back(static_cast<int>(index));
+    }
+    for (const int32_t index : req->no_arg_file_indexes()) {
+      input.no_file_indexes.push_back(static_cast<int>(index));
+    }
+    input.exec_path_override = req->exec_path_override();
+
+    const bridge::ArgvWhitelistParse parse = bridge::BuildArgvWhitelistSpec(input);
+    if (!parse.ok) {
+      reply->mutable_status()->set_code(2);
+      reply->mutable_status()->set_message(parse.error);
+      return grpc::Status::OK;
+    }
+    reply->set_exec_path(parse.exec_path);
+    auto* wl = reply->mutable_argv_whitelist();
+    for (const QString& arg : parse.spec.argv) {
+      wl->add_argv(arg.toStdString());
+    }
+    wl->set_match_mode(static_cast<uint32_t>(parse.spec.match_mode));
+    for (const int index : parse.spec.arg_file_indexes) {
+      wl->add_arg_file_indexes(static_cast<uint32_t>(index));
+    }
+    for (const int index : parse.auto_detected_file_indexes) {
+      reply->add_auto_detected_file_indexes(static_cast<uint32_t>(index));
+    }
+    for (const int index : parse.relative_path_indexes) {
+      reply->add_relative_path_indexes(static_cast<uint32_t>(index));
+    }
     SetOk(reply->mutable_status());
     return grpc::Status::OK;
   });

@@ -379,7 +379,9 @@ install(TARGETS dvwebd RUNTIME DESTINATION bin)
 # later phase; for now `dv` remains the fat client and builds unchanged.
 set(DAEMON_SOURCES
     src/config/cli_config.cpp
+    src/utils/utils.cpp
     src/bridge/app_paths.cpp
+    src/bridge/argv_whitelist_input.cpp
     src/bridge/session_store.cpp
     src/bridge/session_proto.cpp
     src/bridge/jwt_claims.cpp
@@ -402,7 +404,7 @@ set(DAEMON_SOURCES
 )
 add_executable(dvagentd src/daemon/dvagentd_main.cpp ${DAEMON_SOURCES})
 add_dependencies(dvagentd dvagent_proto)
-target_compile_definitions(dvagentd PRIVATE ${BACKEND_COMPILE_DEFINITIONS})
+target_compile_definitions(dvagentd PRIVATE ${BACKEND_COMPILE_DEFINITIONS} DVAGENT_DAEMON_BUILD)
 target_include_directories(dvagentd PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/src
     ${TRAMMEL_RESOLVED_INCLUDE_DIR}    # shared trammel generic-netlink protocol header
@@ -511,6 +513,24 @@ target_include_directories(directory_mode_client_contract PRIVATE ${CMAKE_CURREN
 target_link_libraries(directory_mode_client_contract PRIVATE PkgConfig::OPENSSL)
 add_test(NAME directory_mode_client_contract COMMAND directory_mode_client_contract)
 
+add_executable(whitelist_regression_contract
+    test/whitelist_regression_contract.cpp
+    ${DV_SHARED_SOURCES}
+    src/cli/command_support.cpp
+    src/cli/commands/instance/common.cpp
+    src/cli/commands/instance/remove_whitelist_command.cpp
+    src/utils/table_printer.cpp
+    src/web/api_routes.cpp
+    src/web/json_mapper.cpp
+    src/web/job_registry.cpp
+    src/web/runtime_guard.cpp
+    src/web/web_session.cpp
+)
+dv_configure_target(whitelist_regression_contract)
+target_include_directories(whitelist_regression_contract PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/third_party)
+target_link_libraries(whitelist_regression_contract PRIVATE PkgConfig::OPENSSL)
+add_test(NAME whitelist_regression_contract COMMAND whitelist_regression_contract)
+
 # Core-model/DTO namespaces deliberately live in separate test translation units.
 add_executable(directory_mode_daemon_contract
     test/directory_mode_daemon_contract.cpp
@@ -612,7 +632,7 @@ add_executable(daemon_startup_contract
     ${DAEMON_SOURCES}
 )
 add_dependencies(daemon_startup_contract dvagent_proto)
-target_compile_definitions(daemon_startup_contract PRIVATE ${BACKEND_COMPILE_DEFINITIONS})
+target_compile_definitions(daemon_startup_contract PRIVATE ${BACKEND_COMPILE_DEFINITIONS} DVAGENT_DAEMON_BUILD)
 target_include_directories(daemon_startup_contract PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/src
     ${TRAMMEL_RESOLVED_INCLUDE_DIR}
