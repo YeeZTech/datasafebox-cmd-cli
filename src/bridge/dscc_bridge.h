@@ -121,7 +121,8 @@ class DsccBridge {
                                   const QString& apply_reason = QString());
   OpResult RemoveWhitelistFromInstance(const QString& instance_code, const QString& file_code);
   // 导出申请没有时限：后端对 applyType=2 不存任何截止时刻，审核通过即永久有效。
-  OpResult ExportFileFromInstance(const QString& instance_code, const QString& file_path);
+  OpResult ExportFileFromInstance(const QString& instance_code, const QString& file_path,
+                                  const QString& apply_reason = QString());
 
   // progress(processed_bytes, total_bytes)，total 为 0 时未知。
   using ProgressFn = std::function<void(quint64, quint64)>;

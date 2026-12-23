@@ -674,10 +674,28 @@ void RegisterInstanceRoutes(httplib::Server* server, const cli_support::AppConte
         SetError(&r, 2, QStringLiteral("导出申请没有时限，审核通过后永久有效，请移除 expireDate"));
         return;
       }
+      QString reason;
+      const QJsonValue reason_val = body.contains(QStringLiteral("reason"))
+                                        ? body.value(QStringLiteral("reason"))
+                                        : body.value(QStringLiteral("applyReason"));
+      if (!reason_val.isUndefined() && !reason_val.isNull()) {
+        if (!reason_val.isString()) {
+          SetError(&r, 2, QStringLiteral("reason 必须是字符串"));
+          return;
+        }
+        reason = reason_val.toString().trimmed();
+        std::string reason_err;
+        if (!utils::ValidateMaxUtf8Length(reason.toStdString(), 500, "申请原因不能超过500个字符",
+                                          &reason_err)) {
+          SetError(&r, 2, Q(reason_err));
+          return;
+        }
+      }
       // 逐个提交：SDK 的 ExportFileFromInstance 一次只受理一个文件。任一失败即整体
       // 报错并中止——继续提交剩余文件只会得到一份用户没法解释的"部分成功"。
       for (const QString& path : paths) {
-        const bridge::OpResult result = ctx.bridge.ExportFileFromInstance(Q(req.matches[1]), path);
+        const bridge::OpResult result =
+            ctx.bridge.ExportFileFromInstance(Q(req.matches[1]), path, reason);
         if (!result.ok) {
           SetError(
               &r, result.code == 0 ? 1 : result.code,

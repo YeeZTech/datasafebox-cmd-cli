@@ -1220,9 +1220,9 @@ grpc::Status DvAgentServiceImpl::ExportFile(grpc::ServerContext*,
       return grpc::Status::OK;
     }
     // Pass the canonical attributed source, not the caller's symlink spelling.
-    const auto result =
-        bridge_.ExportFileFromInstance(QString::fromStdString(req->instance_code()),
-                                       QString::fromStdString(source.canonical_path));
+    const auto result = bridge_.ExportFileFromInstance(
+        QString::fromStdString(req->instance_code()), QString::fromStdString(source.canonical_path),
+        QString::fromStdString(req->apply_reason()));
     if (result.ok) {
       bridge_.SyncData();
       dvagent::v1::DataChangeEvent ev;

@@ -142,6 +142,8 @@ struct AuditInfo {
   // 一条白名单申请会展开成多行：主程序、命令行本身、被内容锁定的参数文件、
   // ldd 依赖。想「一条申请一行」的调用方按这个标志挑主程序行。
   bool is_master = false;
+  QString apply_reason;
+  QString reject_reason;
 };
 
 struct MessageInfo {
@@ -410,7 +412,8 @@ class DsccBridge {
                                   const QString& apply_reason = QString());
   OpResult RemoveWhitelistFromInstance(const QString& instance_code, const QString& file_code);
   // 导出申请没有时限：后端对 applyType=2 不存任何截止时刻，审核通过即永久有效。
-  OpResult ExportFileFromInstance(const QString& instance_code, const QString& file_path);
+  OpResult ExportFileFromInstance(const QString& instance_code, const QString& file_path,
+                                  const QString& apply_reason = QString());
 
   using ProgressFn = std::function<void(quint64, quint64)>;
   // dst_file 可留空：此时由守护进程按源文件目录 + `.sealed`（重名则 ` (N).sealed`）

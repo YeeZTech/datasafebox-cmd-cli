@@ -356,6 +356,8 @@ export const en: Record<MsgKey, string> = {
   "instance.exportHintBefore": "The file must be located inside the instance mount directory",
   "instance.exportHintAfter":
     ". After submission it requires review by the security domain creator; export applications have no deadline and remain valid once approved, after which the file can be copied or moved out with cp/mv on the server. Do not modify the file after applying.",
+  "instance.exportReasonLabel": "Export Reason (Optional)",
+  "instance.exportReasonPlaceholder": "Optional: enter export reason, visible to the security domain creator (max 500 characters)",
 
   "instance.liveStatus": "Live Status",
   "instance.stopped": "Stopped",
@@ -413,6 +415,11 @@ export const en: Record<MsgKey, string> = {
   "audit.validUntil": "Authorized Until",
   "audit.belongsToDomain": "Belongs To Security Domain",
   "audit.belongsToInstance": "Instance",
+  "audit.fileHash": "File Hash",
+  "audit.applyReason": "Application Reason",
+  "audit.rejectReason": "Rejection Reason",
+  "audit.rejectReasonOptional": "Rejection Reason (Optional)",
+  "audit.rejectReasonPlaceholder": "Optional: enter rejection reason (max 500 characters)",
 
   // ---- 创建安全域（续）----
   "domainCreate.payerPlain": "Fee Payer",

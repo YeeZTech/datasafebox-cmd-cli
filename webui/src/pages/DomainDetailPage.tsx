@@ -159,6 +159,8 @@ export default function DomainDetailPage({
     // 申请的 fileCode 作为锚点（同 dv audit whitelist 用 matches.front().file_code）；
     // 取分组里第一条 AuditInfo 的 fileCode 即可，不需要精确到"哪一个"文件。
     fileCode?: string;
+    applyReason?: string;
+    rejectReason?: string;
   } | null>(null);
 
   const [showExportModal, setShowExportModal] = useState(false);
@@ -172,10 +174,15 @@ export default function DomainDetailPage({
     status: Status;
     files: number;
     fileName: string;
+    fileHash?: string;
+    applyReason?: string;
+    rejectReason?: string;
     // 回传给 auditApi.decide 的申请编号/文件编号。
     applyCode?: string;
     fileCode?: string;
   } | null>(null);
+  const [auditRejectReason, setAuditRejectReason] = useState("");
+  const [exportHashCopied, setExportHashCopied] = useState(false);
 
   const [showEncryptModal, setShowEncryptModal] = useState(false);
   // 使用方（非创建者）点击"加密文件至此安全域"时的提示弹窗，对应 Qt 端
@@ -408,6 +415,8 @@ export default function DomainDetailPage({
     dependencyFiles?: { name: string; hash: string }[];
     /** 分组内第一条 AuditInfo 的 fileCode，审批时作为锚点传给 auditApi.decide。 */
     fileCode?: string;
+    applyReason?: string;
+    rejectReason?: string;
   };
   type ExportRow = {
     applicant: string;
@@ -419,6 +428,9 @@ export default function DomainDetailPage({
     applyCode?: string;
     fileCode?: string;
     fileName?: string;
+    fileHash?: string;
+    applyReason?: string;
+    rejectReason?: string;
   };
 
   const [instanceRows, setInstanceRows] = useState<InstanceRow[]>([]);
@@ -544,6 +556,8 @@ export default function DomainDetailPage({
               hash: g.fileHash || "-",
             })),
             fileCode: first.fileCode,
+            applyReason: first.applyReason?.trim() || group.find(g => g.applyReason?.trim())?.applyReason?.trim() || "",
+            rejectReason: first.rejectReason?.trim() || group.find(g => g.rejectReason?.trim())?.rejectReason?.trim() || "",
           };
         }));
       })
@@ -567,6 +581,9 @@ export default function DomainDetailPage({
           applyCode: a.applyCode,
           fileCode: a.fileCode,
           fileName: a.fileName,
+          fileHash: a.fileHash || "",
+          applyReason: a.applyReason?.trim() || "",
+          rejectReason: a.rejectReason?.trim() || "",
         })));
       })
       .catch((e: ApiError) => { if (!options?.silent) setError(e.message); });
@@ -1343,7 +1360,10 @@ export default function DomainDetailPage({
                         dependencyFiles: item.dependencyFiles || [],
                         applyCode: item.applyCode,
                         fileCode: item.fileCode,
+                        applyReason: item.applyReason || "",
+                        rejectReason: item.rejectReason || "",
                       });
+                      setAuditRejectReason("");
                       setShowWhitelistModal(true);
                     }}
                   >{t("common.view")}</span>
@@ -1396,9 +1416,14 @@ export default function DomainDetailPage({
                         status: item.status,
                         files: 1,
                         fileName: item.fileName || "-",
+                        fileHash: item.fileHash || "",
+                        applyReason: item.applyReason || "",
+                        rejectReason: item.rejectReason || "",
                         applyCode: item.applyCode,
                         fileCode: item.fileCode,
                       });
+                      setAuditRejectReason("");
+                      setExportHashCopied(false);
                       setShowExportModal(true);
                     }}
                   >{t("common.view")}</span>
@@ -1617,7 +1642,7 @@ export default function DomainDetailPage({
       {/* 应用白名单申请/详情弹窗：字段布局与文案取自 Qt AppWhitelistDetailDialog.qml */}
       {showWhitelistModal && selectedWhitelist && (
         <div
-          onClick={() => { setShowWhitelistModal(false); setSelectedWhitelist(null); }}
+          onClick={() => { setShowWhitelistModal(false); setSelectedWhitelist(null); setAuditRejectReason(""); }}
           style={{
             position: "fixed",
             inset: 0,
@@ -1632,6 +1657,8 @@ export default function DomainDetailPage({
             onClick={(e) => e.stopPropagation()}
             style={{
               width: 500,
+              maxHeight: "90vh",
+              overflowY: "auto",
               background: "#FFFFFF",
               borderRadius: 10,
               border: "1px solid rgba(0,0,0,0.1)",
@@ -1675,7 +1702,7 @@ export default function DomainDetailPage({
               </div>
 
               <div style={{ display: "flex", flexDirection: "column", gap: 4, minWidth: 0 }}>
-                <span style={{ fontSize: "14px", color: "var(--text-caption)" }}>{t("audit.belongsToDomain")}</span>
+                <span style={{ fontSize: "14px", color: "var(--text-caption)" }}>{t("audit.belongsToInstance")}</span>
                 <span
                   style={{ fontSize: "16px", color: "#000", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}
                   title={selectedWhitelist.instanceCode}
@@ -1748,40 +1775,99 @@ export default function DomainDetailPage({
               </div>
             </div>
 
-            {/* 弹窗底部：仅创建者对待审核的申请显示操作按钮 */}
+            {selectedWhitelist.applyReason && (
+              <div style={{ marginTop: 12 }}>
+                <div style={{ fontSize: "14px", color: "var(--text-caption)", marginBottom: 6 }}>
+                  {t("audit.applyReason")}
+                </div>
+                <div style={{
+                  border: "1px solid var(--border-field)", borderRadius: 8, padding: "10px 12px",
+                  fontSize: "14px", color: "#000", whiteSpace: "pre-wrap", wordBreak: "break-word",
+                  maxHeight: 96, overflowY: "auto",
+                }}>
+                  {selectedWhitelist.applyReason}
+                </div>
+              </div>
+            )}
+
+            {selectedWhitelist.rejectReason && (
+              <div style={{ marginTop: 12 }}>
+                <div style={{ fontSize: "14px", color: "var(--text-caption)", marginBottom: 6 }}>
+                  {t("audit.rejectReason")}
+                </div>
+                <div style={{
+                  border: "1px solid var(--border-field)", borderRadius: 8, padding: "10px 12px",
+                  fontSize: "14px", color: "#000", whiteSpace: "pre-wrap", wordBreak: "break-word",
+                  maxHeight: 96, overflowY: "auto",
+                }}>
+                  {selectedWhitelist.rejectReason}
+                </div>
+              </div>
+            )}
+
+            {/* 弹窗底部：仅创建者对待审核的申请显示拒绝原因输入与操作按钮 */}
             {canAudit && selectedWhitelist.status.key === "pending" && (
-              <DialogAuditActions
-                onReject={async () => {
-                  if (!selectedWhitelist.applyCode) {
-                    setShowWhitelistModal(false);
-                    setSelectedWhitelist(null);
-                    return;
-                  }
-                  try {
-                    await auditApi.decide(selectedWhitelist.applyCode, false, selectedWhitelist.fileCode);
-                    setShowWhitelistModal(false);
-                    setSelectedWhitelist(null);
-                    loadWhitelistTable();
-                  } catch (e) {
-                    setError(e instanceof ApiError ? e.message : String(e));
-                  }
-                }}
-                onApprove={async () => {
-                  if (!selectedWhitelist.applyCode) {
-                    setShowWhitelistModal(false);
-                    setSelectedWhitelist(null);
-                    return;
-                  }
-                  try {
-                    await auditApi.decide(selectedWhitelist.applyCode, true, selectedWhitelist.fileCode);
-                    setShowWhitelistModal(false);
-                    setSelectedWhitelist(null);
-                    loadWhitelistTable();
-                  } catch (e) {
-                    setError(e instanceof ApiError ? e.message : String(e));
-                  }
-                }}
-              />
+              <>
+                <div style={{ marginTop: 12 }}>
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 6 }}>
+                    <span style={{ fontSize: "14px", color: "var(--text-caption)" }}>{t("audit.rejectReasonOptional")}</span>
+                    <span style={{ fontSize: "12px", color: "var(--text-caption)" }}>{auditRejectReason.length}/500</span>
+                  </div>
+                  <textarea
+                    value={auditRejectReason}
+                    onChange={(e) => setAuditRejectReason(e.target.value.slice(0, 500))}
+                    maxLength={500}
+                    rows={2}
+                    placeholder={t("audit.rejectReasonPlaceholder")}
+                    style={{
+                      width: "100%", border: "1px solid var(--border-field)", borderRadius: 8,
+                      padding: "8px 10px", fontSize: "14px", color: "#000", resize: "vertical",
+                      boxSizing: "border-box", fontFamily: "inherit",
+                    }}
+                  />
+                </div>
+                <DialogAuditActions
+                  onReject={async () => {
+                    if (!selectedWhitelist.applyCode) {
+                      setShowWhitelistModal(false);
+                      setSelectedWhitelist(null);
+                      setAuditRejectReason("");
+                      return;
+                    }
+                    try {
+                      await auditApi.decide(
+                        selectedWhitelist.applyCode,
+                        false,
+                        selectedWhitelist.fileCode,
+                        auditRejectReason.trim() || undefined,
+                      );
+                      setShowWhitelistModal(false);
+                      setSelectedWhitelist(null);
+                      setAuditRejectReason("");
+                      loadWhitelistTable();
+                    } catch (e) {
+                      setError(e instanceof ApiError ? e.message : String(e));
+                    }
+                  }}
+                  onApprove={async () => {
+                    if (!selectedWhitelist.applyCode) {
+                      setShowWhitelistModal(false);
+                      setSelectedWhitelist(null);
+                      setAuditRejectReason("");
+                      return;
+                    }
+                    try {
+                      await auditApi.decide(selectedWhitelist.applyCode, true, selectedWhitelist.fileCode);
+                      setShowWhitelistModal(false);
+                      setSelectedWhitelist(null);
+                      setAuditRejectReason("");
+                      loadWhitelistTable();
+                    } catch (e) {
+                      setError(e instanceof ApiError ? e.message : String(e));
+                    }
+                  }}
+                />
+              </>
             )}
           </div>
         </div>
@@ -1791,7 +1877,7 @@ export default function DomainDetailPage({
           "文件导出详情"，不像应用白名单弹窗那样随状态切换成"申请"） */}
       {showExportModal && selectedExport && (
         <div
-          onClick={() => { setShowExportModal(false); setSelectedExport(null); }}
+          onClick={() => { setShowExportModal(false); setSelectedExport(null); setAuditRejectReason(""); }}
           style={{
             position: "fixed",
             inset: 0,
@@ -1806,6 +1892,8 @@ export default function DomainDetailPage({
             onClick={(e) => e.stopPropagation()}
             style={{
               width: 500,
+              maxHeight: "90vh",
+              overflowY: "auto",
               background: "#FFFFFF",
               borderRadius: 10,
               border: "1px solid rgba(0,0,0,0.1)",
@@ -1849,7 +1937,7 @@ export default function DomainDetailPage({
               </div>
 
               <div style={{ display: "flex", flexDirection: "column", gap: 4, minWidth: 0 }}>
-                <span style={{ fontSize: "14px", color: "var(--text-caption)" }}>{t("audit.belongsToDomain")}</span>
+                <span style={{ fontSize: "14px", color: "var(--text-caption)" }}>{t("audit.belongsToInstance")}</span>
                 <span
                   style={{ fontSize: "16px", color: "#000", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}
                   title={selectedExport.instanceCode}
@@ -1889,40 +1977,131 @@ export default function DomainDetailPage({
               >{selectedExport.fileName}</span>
             </div>
 
-            {/* 弹窗底部：仅创建者对待审核的申请显示操作按钮 */}
+            {/* 文件 SHA-256 哈希，便于审核人核对即将签名的摘要 */}
+            {selectedExport.fileHash && (
+              <div style={{ marginTop: 12 }}>
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 6 }}>
+                  <span style={{ fontSize: "14px", color: "var(--text-caption)" }}>{t("audit.fileHash")}</span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (!selectedExport.fileHash) return;
+                      void navigator.clipboard?.writeText(selectedExport.fileHash);
+                      setExportHashCopied(true);
+                      window.setTimeout(() => setExportHashCopied(false), 1500);
+                    }}
+                    style={{
+                      border: "none", background: "transparent", padding: 0, cursor: "pointer",
+                      fontSize: "12px", fontWeight: 500,
+                      color: exportHashCopied ? "#2e7d32" : "var(--color-primary)",
+                    }}
+                  >
+                    {exportHashCopied ? t("common.copied") : t("common.copy")}
+                  </button>
+                </div>
+                <div style={{
+                  background: "#F5F7FA", border: "1px solid #E3E8EF", borderRadius: 6,
+                  padding: "8px 10px", fontSize: "12px", fontFamily: "monospace",
+                  color: "#000", wordBreak: "break-all",
+                }}>
+                  {selectedExport.fileHash}
+                </div>
+              </div>
+            )}
+
+            {selectedExport.applyReason && (
+              <div style={{ marginTop: 12 }}>
+                <div style={{ fontSize: "14px", color: "var(--text-caption)", marginBottom: 6 }}>
+                  {t("audit.applyReason")}
+                </div>
+                <div style={{
+                  border: "1px solid var(--border-field)", borderRadius: 8, padding: "10px 12px",
+                  fontSize: "14px", color: "#000", whiteSpace: "pre-wrap", wordBreak: "break-word",
+                  maxHeight: 96, overflowY: "auto",
+                }}>
+                  {selectedExport.applyReason}
+                </div>
+              </div>
+            )}
+
+            {selectedExport.rejectReason && (
+              <div style={{ marginTop: 12 }}>
+                <div style={{ fontSize: "14px", color: "var(--text-caption)", marginBottom: 6 }}>
+                  {t("audit.rejectReason")}
+                </div>
+                <div style={{
+                  border: "1px solid var(--border-field)", borderRadius: 8, padding: "10px 12px",
+                  fontSize: "14px", color: "#000", whiteSpace: "pre-wrap", wordBreak: "break-word",
+                  maxHeight: 96, overflowY: "auto",
+                }}>
+                  {selectedExport.rejectReason}
+                </div>
+              </div>
+            )}
+
+            {/* 弹窗底部：仅创建者对待审核的申请显示拒绝原因输入与操作按钮 */}
             {canAudit && selectedExport.status.key === "pending" && (
-              <DialogAuditActions
-                onReject={async () => {
-                  if (!selectedExport.applyCode || !selectedExport.fileCode) {
-                    setShowExportModal(false);
-                    setSelectedExport(null);
-                    return;
-                  }
-                  try {
-                    await auditApi.decide(selectedExport.applyCode, false, selectedExport.fileCode);
-                    setShowExportModal(false);
-                    setSelectedExport(null);
-                    loadExportsTable();
-                  } catch (e) {
-                    setError(e instanceof ApiError ? e.message : String(e));
-                  }
-                }}
-                onApprove={async () => {
-                  if (!selectedExport.applyCode || !selectedExport.fileCode) {
-                    setShowExportModal(false);
-                    setSelectedExport(null);
-                    return;
-                  }
-                  try {
-                    await auditApi.decide(selectedExport.applyCode, true, selectedExport.fileCode);
-                    setShowExportModal(false);
-                    setSelectedExport(null);
-                    loadExportsTable();
-                  } catch (e) {
-                    setError(e instanceof ApiError ? e.message : String(e));
-                  }
-                }}
-              />
+              <>
+                <div style={{ marginTop: 12 }}>
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 6 }}>
+                    <span style={{ fontSize: "14px", color: "var(--text-caption)" }}>{t("audit.rejectReasonOptional")}</span>
+                    <span style={{ fontSize: "12px", color: "var(--text-caption)" }}>{auditRejectReason.length}/500</span>
+                  </div>
+                  <textarea
+                    value={auditRejectReason}
+                    onChange={(e) => setAuditRejectReason(e.target.value.slice(0, 500))}
+                    maxLength={500}
+                    rows={2}
+                    placeholder={t("audit.rejectReasonPlaceholder")}
+                    style={{
+                      width: "100%", border: "1px solid var(--border-field)", borderRadius: 8,
+                      padding: "8px 10px", fontSize: "14px", color: "#000", resize: "vertical",
+                      boxSizing: "border-box", fontFamily: "inherit",
+                    }}
+                  />
+                </div>
+                <DialogAuditActions
+                  onReject={async () => {
+                    if (!selectedExport.applyCode || !selectedExport.fileCode) {
+                      setShowExportModal(false);
+                      setSelectedExport(null);
+                      setAuditRejectReason("");
+                      return;
+                    }
+                    try {
+                      await auditApi.decide(
+                        selectedExport.applyCode,
+                        false,
+                        selectedExport.fileCode,
+                        auditRejectReason.trim() || undefined,
+                      );
+                      setShowExportModal(false);
+                      setSelectedExport(null);
+                      setAuditRejectReason("");
+                      loadExportsTable();
+                    } catch (e) {
+                      setError(e instanceof ApiError ? e.message : String(e));
+                    }
+                  }}
+                  onApprove={async () => {
+                    if (!selectedExport.applyCode || !selectedExport.fileCode) {
+                      setShowExportModal(false);
+                      setSelectedExport(null);
+                      setAuditRejectReason("");
+                      return;
+                    }
+                    try {
+                      await auditApi.decide(selectedExport.applyCode, true, selectedExport.fileCode);
+                      setShowExportModal(false);
+                      setSelectedExport(null);
+                      setAuditRejectReason("");
+                      loadExportsTable();
+                    } catch (e) {
+                      setError(e instanceof ApiError ? e.message : String(e));
+                    }
+                  }}
+                />
+              </>
             )}
           </div>
         </div>

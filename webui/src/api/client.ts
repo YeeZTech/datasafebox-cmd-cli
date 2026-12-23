@@ -226,8 +226,12 @@ export interface AuditInfo {
   applicantUserId: string;
   fileCode: string;
   fileName: string;
-  /** 文件哈希，用于白名单申请详情里的依赖文件校验展示；旧数据/mock 中可能缺省。 */
+  /** 文件哈希，用于白名单/导出申请详情里的文件校验展示；旧数据/mock 中可能缺省。 */
   fileHash?: string;
+  /** 申请人填写的申请原因（可能为空）。 */
+  applyReason?: string;
+  /** 审核人拒绝时填写的拒绝原因（可能为空）。 */
+  rejectReason?: string;
   fileSize: number;
   status: number;
   statusText: string;
@@ -464,12 +468,17 @@ export const instanceApi = {
     }),
   removeWhitelist: (code: string, fileCode: string) =>
     api.del(`/api/instances/${encodeURIComponent(code)}/whitelist/${encodeURIComponent(fileCode)}`),
-  /** 可传单个路径或多个（对齐 dv instance export -f a,b,c）。 */
-  exportFile: (code: string, paths: string | string[]) =>
-    api.post(
+  /** 可传单个路径或多个（对齐 dv instance export -f a,b,c），可选附带申请原因。 */
+  exportFile: (code: string, paths: string | string[], reason?: string) => {
+    const trimmedReason = reason?.trim();
+    return api.post(
       `/api/instances/${encodeURIComponent(code)}/export`,
-      Array.isArray(paths) ? { paths } : { path: paths },
-    ),
+      {
+        ...(Array.isArray(paths) ? { paths } : { path: paths }),
+        ...(trimmedReason ? { reason: trimmedReason } : {}),
+      },
+    );
+  },
 };
 
 export const auditApi = {

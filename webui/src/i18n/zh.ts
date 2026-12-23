@@ -332,6 +332,8 @@ export const zh = {
   "instance.pickExportFile": "选择要导出的文件",
   "instance.exportHintBefore": "文件须位于实例挂载目录",
   "instance.exportHintAfter": "内。提交后需安全域创建者审核；导出申请没有期限，审核通过后永久有效，即可在服务器上用 cp/mv 自行导出。申请后请勿再改动该文件。",
+  "instance.exportReasonLabel": "导出原因（可选）",
+  "instance.exportReasonPlaceholder": "选填：输入导出原因，将对安全域创建者可见（最多500字符）",
 
   "instance.liveStatus": "实时运行态",
   "instance.stopped": "已停止",
@@ -384,6 +386,11 @@ export const zh = {
   "audit.validUntil": "申请授权有效期至",
   "audit.belongsToDomain": "所属安全域",
   "audit.belongsToInstance": "所属实例",
+  "audit.fileHash": "文件哈希",
+  "audit.applyReason": "申请原因",
+  "audit.rejectReason": "拒绝原因",
+  "audit.rejectReasonOptional": "拒绝原因（可选）",
+  "audit.rejectReasonPlaceholder": "选填：输入拒绝原因（最多500字符）",
 
   // ---- 创建安全域（续）----
   "domainCreate.payerPlain": "费用承担方",

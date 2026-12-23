@@ -127,6 +127,8 @@ dscc::AuditInfo FromProto(const dvagent::v1::AuditInfo& p) {
   o.instance_code = Q(p.instance_code());
   o.expire_at = p.expire_at();
   o.is_master = p.is_master();
+  o.apply_reason = Q(p.apply_reason());
+  o.reject_reason = Q(p.reject_reason());
   return o;
 }
 
@@ -756,11 +758,12 @@ OpResult DriveProgress(grpc::ClientReader<dvagent::v1::Progress>* reader,
 //
 // 活性由别处保证：进度帧持续到达即说明对端在干活；对端进程死掉时流会直接断开，
 // DriveProgress 的 reader->Finish() 立刻返回错误，不需要靠超时兜底。
-OpResult DsccBridge::ExportFileFromInstance(const QString& instance_code,
-                                            const QString& file_path) {
+OpResult DsccBridge::ExportFileFromInstance(const QString& instance_code, const QString& file_path,
+                                            const QString& apply_reason) {
   dvagent::v1::ExportRequest req;
   req.set_instance_code(S(instance_code));
   req.set_file_path(S(file_path));
+  req.set_apply_reason(S(apply_reason));
   grpc::ClientContext ctx;
   auto reader = impl_->stub->ExportFile(&ctx, req);
   return DriveProgress(reader.get(), nullptr);

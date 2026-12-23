@@ -377,6 +377,7 @@ function RunningPage({ instance, refreshVersion = 0, onChanged }: { instance: In
   const [exportError, setExportError] = useState("");
   const [showExportFileModal, setShowExportFileModal] = useState(false);
   const [exportPath, setExportPath] = useState("");
+  const [exportReason, setExportReason] = useState("");
   const [showExportPicker, setShowExportPicker] = useState(false);
   const [exportSubmitting, setExportSubmitting] = useState(false);
 
@@ -387,6 +388,7 @@ function RunningPage({ instance, refreshVersion = 0, onChanged }: { instance: In
       applicant: string; expiry: string;
       /** 细粒度条目才有：被授权的完整命令行，以及 exact/prefix 匹配模式。 */
       cmdline?: string; matchMode?: "exact" | "prefix";
+      applyReason?: string; rejectReason?: string;
     }[]
   >([]);
   const [whitelistError, setWhitelistError] = useState("");
@@ -485,6 +487,8 @@ function RunningPage({ instance, refreshVersion = 0, onChanged }: { instance: In
               // expireAtText 里只有"永久"是中文，日期部分是 yyyy-MM-dd HH:mm:ss (UTC+8)，
               // 语言无关；所以按 expireAt 判永久，其余照用网关渲染好的那串。
               expiry: head.expireAt ? (head.expireAtText || "-") : t("common.permanent"),
+              applyReason: head.applyReason?.trim() || group.find((a) => a.applyReason?.trim())?.applyReason?.trim() || "",
+              rejectReason: head.rejectReason?.trim() || group.find((a) => a.rejectReason?.trim())?.rejectReason?.trim() || "",
             };
           })
         );
@@ -599,9 +603,14 @@ function RunningPage({ instance, refreshVersion = 0, onChanged }: { instance: In
     setExportSubmitting(true);
     setToast({ text: "", kind: "error" });
     try {
-      await instanceApi.exportFile(instance.instanceCode, exportPath.trim());
+      await instanceApi.exportFile(
+        instance.instanceCode,
+        exportPath.trim(),
+        exportReason.trim() || undefined,
+      );
       setShowExportFileModal(false);
       setExportPath("");
+      setExportReason("");
       notify(t("instance.exportSubmitted"), "success");
       setExportPage(1);
       loadExportApplications();
@@ -995,18 +1004,15 @@ function RunningPage({ instance, refreshVersion = 0, onChanged }: { instance: In
         )}
       </Modal>
 
-      {/* 导出申请（dv instance export）。
-          刻意不提供「导出原因」输入框：ExportRequest 里没有该字段，
-          dv instance export --reason 也在校验后被丢弃——一个内容会被静默丢掉的
-          输入框，正是本次要消灭的那类问题。 */}
+      {/* 导出申请（dv instance export） */}
       <Modal
         open={showExportFileModal}
         title={t("instance.exportTitle")}
         width={560}
-        onClose={() => setShowExportFileModal(false)}
+        onClose={() => { setShowExportFileModal(false); setExportReason(""); }}
         footer={
           <>
-            <Button onClick={() => setShowExportFileModal(false)}>{t("common.cancel")}</Button>
+            <Button onClick={() => { setShowExportFileModal(false); setExportReason(""); }}>{t("common.cancel")}</Button>
             <Button variant="primary" disabled={!exportPath.trim() || exportSubmitting} onClick={() => { void handleSubmitExport(); }}>
               {exportSubmitting ? t("instanceCreate.submitting") : t("instanceCreate.submit")}
             </Button>
@@ -1033,6 +1039,24 @@ function RunningPage({ instance, refreshVersion = 0, onChanged }: { instance: In
             </span>
           </div>
           <Button onClick={() => setShowExportPicker(true)}>{t("common.browse")}</Button>
+        </div>
+        <div style={{ marginTop: 16 }}>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 8 }}>
+            <span style={{ fontSize: "14px", color: "var(--text-label)" }}>{t("instance.exportReasonLabel")}</span>
+            <span style={{ fontSize: "12px", color: "var(--text-caption)" }}>{exportReason.length}/500</span>
+          </div>
+          <textarea
+            value={exportReason}
+            onChange={(e) => setExportReason(e.target.value.slice(0, 500))}
+            maxLength={500}
+            rows={3}
+            placeholder={t("instance.exportReasonPlaceholder")}
+            style={{
+              width: "100%", border: "1px solid #d9d9d9", borderRadius: 6,
+              padding: "8px 12px", fontSize: "14px", color: "var(--text-label)",
+              resize: "vertical", boxSizing: "border-box", fontFamily: "inherit",
+            }}
+          />
         </div>
         <div style={{ marginTop: 12, fontSize: "12px", color: "var(--text-caption)", lineHeight: 1.6 }}>
           {t("instance.exportHintBefore")} <code>{mountPath}</code>{t("instance.exportHintAfter")}
@@ -1224,6 +1248,22 @@ function RunningPage({ instance, refreshVersion = 0, onChanged }: { instance: In
                 {selectedWhitelistDetail.path || "-"}
               </span>
             </div>
+            {selectedWhitelistDetail.applyReason && (
+              <div style={{ display: "flex", flexDirection: "column", gap: 4, gridColumn: "1 / -1" }}>
+                <span style={{ fontSize: "14px", color: "var(--text-caption)" }}>{t("audit.applyReason")}</span>
+                <span style={{ fontSize: "14px", color: "var(--text-label)", whiteSpace: "pre-wrap", wordBreak: "break-word" }}>
+                  {selectedWhitelistDetail.applyReason}
+                </span>
+              </div>
+            )}
+            {selectedWhitelistDetail.rejectReason && (
+              <div style={{ display: "flex", flexDirection: "column", gap: 4, gridColumn: "1 / -1" }}>
+                <span style={{ fontSize: "14px", color: "var(--text-caption)" }}>{t("audit.rejectReason")}</span>
+                <span style={{ fontSize: "14px", color: "var(--text-label)", whiteSpace: "pre-wrap", wordBreak: "break-word" }}>
+                  {selectedWhitelistDetail.rejectReason}
+                </span>
+              </div>
+            )}
           </div>
         )}
       </Modal>

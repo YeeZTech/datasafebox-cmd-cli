@@ -290,6 +290,8 @@ message AuditInfo {
   // 12、13 曾是 1.1.5 的导出副本位置 export_path / export_error（由 dvagentd 代为
   // 复制导出文件，已改回用户自行 cp/mv），不再复用。
   reserved 12, 13;
+  string apply_reason = 14;
+  string reject_reason = 15;
 }
 
 message MessageInfo {
@@ -403,6 +405,7 @@ message ExportRequest {
   string instance_code = 1;
   string file_path = 2;
   reserved 3;  // was ttl_seconds; export approvals carry no deadline
+  string apply_reason = 4;
 }
 
 // ---- audit requests ----

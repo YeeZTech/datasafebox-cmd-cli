@@ -155,6 +155,8 @@ QJsonObject ToJson(const dscc::AuditInfo& info) {
   object.insert(QStringLiteral("expireAt"), static_cast<qint64>(info.expire_at));
   object.insert(QStringLiteral("expireAtText"),
                 QString::fromStdString(utils::FormatExpireDate(info.expire_at)));
+  object.insert(QStringLiteral("applyReason"), info.apply_reason);
+  object.insert(QStringLiteral("rejectReason"), info.reject_reason);
   PutTimestamp(&object, QStringLiteral("createdAt"), info.created_at);
   return object;
 }

@@ -1090,8 +1090,8 @@ OpResult DsccBridge::RemoveWhitelistFromInstance(const QString& instance_code,
   return waiter.Exec();
 }
 
-OpResult DsccBridge::ExportFileFromInstance(const QString& instance_code,
-                                            const QString& file_path) {
+OpResult DsccBridge::ExportFileFromInstance(const QString& instance_code, const QString& file_path,
+                                            const QString& apply_reason) {
   if (!assets_) {
     return NotReady();
   }
@@ -1110,8 +1110,8 @@ OpResult DsccBridge::ExportFileFromInstance(const QString& instance_code,
           waiter.Finish(false, NotificationText(notification, QStringLiteral("提交导出申请失败")));
         }
       });
-  const dscc::Handle handle =
-      assets_->ExportFileFromInstance(instance_code.trimmed(), file_path.trimmed());
+  const dscc::Handle handle = assets_->ExportFileFromInstance(
+      instance_code.trimmed(), file_path.trimmed(), apply_reason.trimmed());
   waiter.SetOperationId(handle.GetOperationId());
   handle.Submit();
   return waiter.Exec();

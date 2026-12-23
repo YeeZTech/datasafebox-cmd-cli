@@ -76,7 +76,7 @@ int ExportFileCommand::Run(const cli_support::AppContext& ctx, const CommandOpti
       continue;
     }
     const bridge::OpResult result = runtime.bridge.ExportFileFromInstance(
-        instance->instance_code, ToQ(utils::CanonicalizePath(trimmed)));
+        instance->instance_code, ToQ(utils::CanonicalizePath(trimmed)), ToQ(reason));
     if (!result.ok) {
       output::PrintError(ToStd(result.error) + " (" + trimmed + ")");
       return cli_support::kGeneralErrorCode;

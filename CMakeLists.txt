@@ -531,6 +531,27 @@ target_include_directories(whitelist_regression_contract PRIVATE ${CMAKE_CURRENT
 target_link_libraries(whitelist_regression_contract PRIVATE PkgConfig::OPENSSL)
 add_test(NAME whitelist_regression_contract COMMAND whitelist_regression_contract)
 
+add_executable(audit_detail_regression_contract
+    test/audit_detail_regression_contract.cpp
+    ${DV_SHARED_SOURCES}
+    src/cli/command_support.cpp
+    src/cli/commands/audit/common.cpp
+    src/cli/commands/audit/export_detail_command.cpp
+    src/cli/commands/audit/whitelist_detail_command.cpp
+    src/cli/commands/instance/common.cpp
+    src/cli/commands/instance/export_command.cpp
+    src/utils/table_printer.cpp
+    src/web/api_routes.cpp
+    src/web/json_mapper.cpp
+    src/web/job_registry.cpp
+    src/web/runtime_guard.cpp
+    src/web/web_session.cpp
+)
+dv_configure_target(audit_detail_regression_contract)
+target_include_directories(audit_detail_regression_contract PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/third_party)
+target_link_libraries(audit_detail_regression_contract PRIVATE PkgConfig::OPENSSL)
+add_test(NAME audit_detail_regression_contract COMMAND audit_detail_regression_contract)
+
 # Core-model/DTO namespaces deliberately live in separate test translation units.
 add_executable(directory_mode_daemon_contract
     test/directory_mode_daemon_contract.cpp
