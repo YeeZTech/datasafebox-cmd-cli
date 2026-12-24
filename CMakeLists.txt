@@ -538,6 +538,8 @@ add_executable(audit_detail_regression_contract
     src/cli/commands/audit/common.cpp
     src/cli/commands/audit/export_detail_command.cpp
     src/cli/commands/audit/whitelist_detail_command.cpp
+    src/cli/commands/domain/common.cpp
+    src/cli/commands/domain/create_command.cpp
     src/cli/commands/instance/common.cpp
     src/cli/commands/instance/export_command.cpp
     src/utils/table_printer.cpp

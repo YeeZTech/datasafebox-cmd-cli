@@ -22,6 +22,7 @@
 #include "bridge/casdoor_client.h"
 #include "cli/command.h"
 #include "cli/commands/audit/actions.h"
+#include "cli/commands/domain/actions.h"
 #include "cli/commands/instance/actions.h"
 #include "cli/sdk_facade.h"
 #include "dvagent.grpc.pb.h"
@@ -46,6 +47,7 @@ class MockAgent final : public wire::DvAgent::Service {
   std::vector<wire::AuditInfo> whitelist_audits;
   std::vector<wire::AuditInfo> export_audits;
   std::vector<wire::ExportRequest> export_requests;
+  std::vector<std::string> created_domain_names;
 
   grpc::Status WhoAmI(grpc::ServerContext*, const wire::Empty*, wire::WhoAmIReply* out) override {
     out->mutable_user()->set_user_id("user");
@@ -62,6 +64,22 @@ class MockAgent final : public wire::DvAgent::Service {
     auto* d = out->add_domains();
     d->set_domain_code("DOM1");
     d->set_domain_name("DemoDomain");
+    d->set_domain_status(1);
+    d->set_creator_user_id("user");
+    d->set_can_manage(true);
+    return grpc::Status::OK;
+  }
+
+  grpc::Status CreateDomain(grpc::ServerContext*, const wire::CreateDomainRequest* req,
+                            wire::DomainReply* out) override {
+    {
+      std::lock_guard<std::mutex> lock(mutex);
+      created_domain_names.push_back(req->domain_name());
+    }
+    out->mutable_status()->set_code(0);
+    auto* d = out->mutable_domain();
+    d->set_domain_code("DOM_DUP_1");
+    d->set_domain_name(req->domain_name());
     d->set_domain_status(1);
     d->set_creator_user_id("user");
     d->set_can_manage(true);
@@ -350,6 +368,20 @@ int main(int argc, char* argv[]) {
     CHECK(row.value(QStringLiteral("申请原因")).toString() == QStringLiteral("排查线上日志需要"));
     CHECK(row.value(QStringLiteral("拒绝原因")).toString() ==
           QStringLiteral("请缩小为细粒度命令行白名单"));
+  }
+
+  // 7. CLI dv domain create allows duplicate domain name (#IKWOB3)
+  {
+    auto cmd = domain_commands::MakeCreateCommand();
+    CommandOptions opts;
+    opts.options["n"] = "DemoDomain";
+    opts.options["payer"] = "创建者";
+    int rc = -1;
+    RunAndCaptureStdout(cmd.get(), ctx, opts, &rc);
+    CHECK(rc == 0);
+    std::lock_guard<std::mutex> lock(agent.mutex);
+    CHECK(agent.created_domain_names.size() == 1);
+    CHECK(agent.created_domain_names.back() == "DemoDomain");
   }
 
   grpc_server->Shutdown();

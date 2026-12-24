@@ -58,14 +58,6 @@ int CreateCommand::Run(const cli_support::AppContext& ctx, const CommandOptions&
     return runtime_rc;
   }
 
-  const QList<dscc::DomainInfo> domains = runtime.bridge.ListDomains();
-  for (const dscc::DomainInfo& domain : domains) {
-    if (domain.domain_name == ToQ(name)) {
-      output::PrintError("该名称已被使用，请尝试其他名称");
-      return 6;
-    }
-  }
-
   dscc::DomainInfo info;
   info.domain_name = ToQ(name).trimmed();
   info.remarks = ToQ(desc).trimmed();
